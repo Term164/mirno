@@ -121,6 +121,7 @@
   /* Geometry */
   --mirno-radius-control: 6px;
   --mirno-radius-panel: 8px;
+  --mirno-radius-card: var(--mirno-radius-panel);
   --mirno-radius-frame: 12px;
   --mirno-hit: 24px;
   --mirno-ring: 2px;

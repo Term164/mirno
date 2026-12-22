@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from "./Button.svelte";
   import type { ExplainNode } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { useApp } from "../context";
@@ -48,9 +49,7 @@
       Explain shows how the database plans to run the statement under the cursor. It does not run
       the query.
     </p>
-    <button type="button" class="go" onclick={() => void app.runner.explain(tab)}>
-      Explain this statement
-    </button>
+    <Button onclick={() => void app.runner.explain(tab)}>Explain this statement</Button>
   {:else if tab.explain.status === "loading"}
     <p role="status">Asking {connection?.name} for a plan.</p>
   {:else if tab.explain.status === "error"}
@@ -70,9 +69,7 @@
       <summary>Raw plan</summary>
       <pre>{plan.raw}</pre>
     </details>
-    <button type="button" class="again" onclick={() => void app.runner.explain(tab)}>
-      Explain again
-    </button>
+    <Button onclick={() => void app.runner.explain(tab)}>Explain again</Button>
   {/if}
 </div>
 
@@ -122,16 +119,6 @@
     cursor: pointer;
     min-height: 24px;
     color: var(--mirno-accent);
-    font-weight: 600;
-  }
-  .go,
-  .again {
-    justify-self: start;
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
     font-weight: 600;
   }
 </style>
