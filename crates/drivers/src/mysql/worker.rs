@@ -1,4 +1,20 @@
 //! The task that owns the connection, and the control connection that stops statements.
+//!
+//! Views over tables the account cannot read are not available to agents. The server will not
+//! explain such a view and holds no lock for it, so the tables a statement touches cannot be
+//! checked before it runs. A checked statement that uses one is refused with a sentence that
+//! says why and what helps. People's own console is not checked this way.
+//!
+//! What a client can still measure about a checked statement before it is judged:
+//!
+//! - `EXPLAIN` opens every table the statement names and takes its locks, and the server also
+//!   evaluates constant subqueries and constant tables while it plans. A statement that is then
+//!   refused can have kept the server busy, and the time and the load show that. The refusal and
+//!   the error that replaces a failure do not depend on the data.
+//! - The statement is refused by its locks only after `EXPLAIN` has run, so a refusal for a
+//!   table outside the scope takes as long as planning that statement takes.
+//! - The control connection is closed whenever a call on it did not finish, and the next call
+//!   opens a new one. Callers see that as a short wait.
 
 use super::{
     Established, account, catalog,
@@ -160,64 +176,55 @@ impl Shared {
     }
 
     async fn kill(&self, conn_id: u32) -> bool {
-        let mut slot = self.control.lock().await;
-        for _ in 0..2 {
-            if slot.is_none() {
-                match super::open(&self.server, &self.credentials).await {
-                    Ok((conn, route)) => {
-                        *slot = Some(Control {
-                            conn,
-                            _route: route,
-                        });
-                    }
-                    Err(_) => return false,
-                }
-            }
-            let Some(control) = slot.as_mut() else {
-                return false;
-            };
-            let attempt = tokio::time::timeout(
-                Duration::from_millis(engine::CONTROL_TIMEOUT_MS),
-                control.conn.query_drop(format!("KILL QUERY {conn_id}")),
-            )
-            .await;
-            match attempt {
-                Ok(Ok(())) => return true,
-                // The server answered: the connection to kill is gone, and this one is fine.
-                Ok(Err(mysql_async::Error::Server(_))) => return false,
-                _ => *slot = None,
-            }
-        }
-        false
+        self.on_control(move |conn| {
+            Box::pin(async move { conn.query_drop(format!("KILL QUERY {conn_id}")).await })
+        })
+        .await
+        .is_some()
     }
 
     /// Runs `work` on the control connection, opening it again once if it is gone. `None` when the
     /// work could not be done in time. The control connection is in autocommit and holds nothing
     /// between calls, and the connection that is judged never sees these statements.
+    ///
+    /// The connection is taken out of its slot while the work runs and goes back only after a
+    /// complete answer. A caller that is dropped, a timeout or a transport error therefore ends
+    /// with the connection closed, and the next call opens a new one. A connection that was left
+    /// in the middle of an exchange is never used again, so a read cannot be answered with the
+    /// result of an earlier one.
     async fn on_control<T, F>(&self, work: F) -> Option<T>
     where
         F: for<'c> Fn(&'c mut Conn) -> ControlWork<'c, T>,
     {
         let mut slot = self.control.lock().await;
         for _ in 0..2 {
-            if slot.is_none() {
-                let (conn, route) = super::open(&self.server, &self.credentials).await.ok()?;
-                *slot = Some(Control {
-                    conn,
-                    _route: route,
-                });
-            }
-            let control = slot.as_mut()?;
+            let mut control = match slot.take() {
+                Some(control) => control,
+                None => {
+                    let (conn, route) = super::open(&self.server, &self.credentials).await.ok()?;
+                    Control {
+                        conn,
+                        _route: route,
+                    }
+                }
+            };
             let attempt = tokio::time::timeout(
                 Duration::from_millis(engine::CONTROL_TIMEOUT_MS),
                 work(&mut control.conn),
             )
             .await;
             match attempt {
-                Ok(Ok(value)) => return Some(value),
+                Ok(Ok(value)) => {
+                    *slot = Some(control);
+                    return Some(value);
+                }
                 // The server answered with an error: the connection is fine, the work is not.
-                Ok(Err(mysql_async::Error::Server(_))) => return None,
-                _ => *slot = None,
+                Ok(Err(mysql_async::Error::Server(_))) => {
+                    *slot = Some(control);
+                    return None;
+                }
+                // Anything else leaves the connection in an unknown state. It is dropped here.
+                _ => drop(control),
             }
         }
         None
@@ -915,8 +922,11 @@ impl Worker {
     /// Runs after the statement is prepared and before it runs. `EXPLAIN` opens every table the
     /// statement names, in branches that never run, behind views and inside functions, and the
     /// transaction keeps those locks, so a statement outside the scope is refused before it
-    /// evaluates a row. (Preparing alone leaves no lock behind. The server was asked.) The
-    /// `EXPLAIN` is one `Com_select`, which the counter check after the statement allows for.
+    /// returns a row. `EXPLAIN` is not free of evaluation: the server reads constant tables and
+    /// evaluates constant subqueries while it plans, so this check is not silent about data. (Preparing
+    /// alone leaves no lock behind. The server was asked.) The `EXPLAIN` is one `Com_select`, which
+    /// the counter check after the statement allows for. A view over tables the account cannot read
+    /// cannot be explained and is refused, and every other failure gets one fixed answer.
     async fn precheck(
         &self,
         conn: &mut Conn,
@@ -925,40 +935,69 @@ impl Worker {
         params: &[QueryParam],
         scope: &ReadScope,
     ) -> Result<(Rights, u64), DriverError> {
-        let not_a_read = || locks::Refusal::NotARead.into_error();
-        let prepared = match self.drive(ctx, conn.prep(format!("EXPLAIN {sql}"))).await {
-            None => return Err(self.gave_up(ctx)),
-            Some(Ok(statement)) => Some(statement),
+        let fixed = |lost: bool| {
+            let mut error = DriverError::new(
+                ErrorCode::DatabaseError,
+                "The statement could not be completed.",
+            );
+            error.session_lost = lost;
+            error
+        };
+        // The server did not stop in time. A stop that the caller asked for keeps its answer, and
+        // every other cause gets the fixed error.
+        let gave_up = || match ctx.pending_stop() {
+            Some(stop) if stop != Stop::Timeout => self.gave_up(ctx),
+            _ => fixed(true),
+        };
+        let statement = match self.drive(ctx, conn.prep(format!("EXPLAIN {sql}"))).await {
+            None => return Err(gave_up()),
+            Some(Ok(statement)) => statement,
             // Statements that cannot be explained are not reads.
             Some(Err(mysql_async::Error::Server(failure)))
                 if matches!(failure.code, 1064 | 1235 | 1295) =>
             {
-                return Err(not_a_read());
+                return Err(locks::Refusal::NotARead.into_error());
             }
-            // The server refuses to explain a view over tables the account cannot read, and then
-            // holds no lock. Such a statement cannot be judged before it runs. It is judged
-            // after, and a failure is judged like any other.
-            Some(Err(mysql_async::Error::Server(_))) => None,
-            Some(Err(error)) => return Err(self.failure(ctx, &error, Phase::Prepare)),
+            // The server will not explain a view over tables the account cannot read, and holds
+            // no lock for it, so the tables it touches cannot be checked.
+            Some(Err(mysql_async::Error::Server(failure))) if failure.code == 1345 => {
+                return Err(locks::Refusal::UnreadableView.into_error());
+            }
+            Some(Err(error)) => {
+                return Err(match ctx.pending_stop() {
+                    Some(stop) => stop_error(stop),
+                    None => fixed(error.is_fatal()),
+                });
+            }
         };
-        let own_selects = u64::from(prepared.is_some());
-        if let Some(statement) = prepared {
-            let bound = Self::bind(&statement, params)?;
-            let planned = match self.drive(ctx, conn.exec_drop(&statement, bound)).await {
-                None => Err(self.gave_up(ctx)),
-                Some(Ok(())) => Ok(()),
-                // Whatever locks it took are judged below.
-                Some(Err(mysql_async::Error::Server(_))) => Ok(()),
-                Some(Err(error)) => Err(self.failure(ctx, &error, Phase::Run)),
-            };
-            let _ = conn.close(statement).await;
-            planned?;
+        let planned = match Self::bind(&statement, params) {
+            Ok(bound) => self.drive(ctx, conn.exec_drop(&statement, bound)).await,
+            Err(error) => {
+                let _ = conn.close(statement).await;
+                return Err(error);
+            }
+        };
+        let _ = conn.close(statement).await;
+        match planned {
+            None => return Err(gave_up()),
+            Some(Ok(())) => {}
+            // It failed after it took its locks. Those say where it was headed, and then the
+            // refusal is the answer. Otherwise the answer is the same fixed error for every cause.
+            Some(Err(error)) => {
+                if let Some(stop) = ctx.pending_stop() {
+                    return Err(stop_error(stop));
+                }
+                return Err(match self.judge_locks(conn.id(), scope).await {
+                    Err(Verdict::Refused(refusal)) => refusal,
+                    Ok(_) | Err(Verdict::Unjudged) => fixed(error.is_fatal()),
+                });
+            }
         }
         let rights = self
             .judge_locks(conn.id(), scope)
             .await
             .map_err(Verdict::into_error)?;
-        Ok((rights, own_selects))
+        Ok((rights, locks::PRECHECK_SELECTS))
     }
 
     /// Compares what the statement did with the scope. Reads the lock list on the control
