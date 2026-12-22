@@ -1,4 +1,4 @@
-import { MirnoClient } from "@mirno/contracts";
+import { MirnoClient, type Request, type ServiceError } from "@mirno/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { fixture, type FixtureName } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
@@ -91,7 +91,6 @@ describe("running queries", () => {
   it("refuses to run when a parameter has no value and prompts instead", async () => {
     const { app } = await open("fresh");
     const tab = (await app.newQueryTab({ sql: "SELECT * FROM accounts WHERE id = ?" }))!;
-    app.analyzeNow(tab);
     await until(() => app.parametersFor(tab).length > 0);
     await app.run(tab, "statement");
     expect(tab.missingBindings).toBe(true);
@@ -287,5 +286,192 @@ describe("setup events", () => {
   it("offers no project to add to when the one in front is a sample", async () => {
     const { app } = await open("investigation");
     if (app.project?.sampleData) expect(app.addTarget).toBeNull();
+  });
+});
+
+/** Lets a test hold back the answer to one kind of request. */
+function gate(transport: ReturnType<typeof createMemoryTransport>, kind: Request["kind"]) {
+  const send = transport.send.bind(transport);
+  const waiting: (() => void)[] = [];
+  const seen: Request[] = [];
+  let fail: ServiceError | null = null;
+  let closed = false;
+  transport.send = async (request) => {
+    if (request.kind !== kind) return send(request);
+    seen.push(request);
+    if (fail) return { kind: "error", error: fail };
+    const answer = await send(request);
+    if (closed) await new Promise<void>((resolve) => waiting.push(resolve));
+    return answer;
+  };
+  return {
+    seen,
+    close: () => (closed = true),
+    release: async (index = 0) => {
+      await until(() => waiting.length > index);
+      waiting.splice(index, 1)[0]?.();
+    },
+    fail: (error: ServiceError | null) => (fail = error),
+  };
+}
+
+const lost: ServiceError = { code: "INTERNAL", message: "It was not saved." };
+
+describe("what a person typed", () => {
+  it("runs the text on screen, not the text that was analysed before the last edit", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const tab = (await app.newQueryTab({ sql: "SELECT 100" }))!;
+    await until(() => tab.statements.length > 0);
+    app.setSql(tab, "SELECT 200");
+    await app.run(tab, "statement");
+    expect(runs.seen).toMatchObject([{ sql: "SELECT 200" }]);
+  });
+
+  it("starts one run when Run is pressed twice", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    await Promise.all([app.run(tab, "statement"), app.run(tab, "statement")]);
+    expect(runs.seen).toHaveLength(1);
+  });
+
+  it("saves the last edit before a tab closes", async () => {
+    const { app, transport } = await open("fresh");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    app.setSql(tab, "SELECT 1, 'typed just now'");
+    await app.closeTab(tab.id);
+    expect(app.tabs.find(tab.id)).toBeUndefined();
+    expect(transport.service.artifacts.get(tab.artifactId)?.draftSql).toContain("typed just now");
+  });
+
+  it("keeps a tab whose text could not be saved, and closes it when asked again", async () => {
+    const { app, transport } = await open("fresh");
+    const saves = gate(transport, "updateDraft");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    app.setSql(tab, "SELECT 2");
+    saves.fail(lost);
+    await app.closeTab(tab.id);
+    expect(app.tabs.find(tab.id)).toBe(tab);
+    expect(tab.sql).toBe("SELECT 2");
+    expect(tab.saveError?.message).toContain("Close the tab again");
+    await app.closeTab(tab.id);
+    expect(app.tabs.find(tab.id)).toBeUndefined();
+  });
+
+  it("never lets an older save land after a newer one", async () => {
+    const { app, transport } = await open("fresh");
+    const saves = gate(transport, "updateDraft");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    saves.close();
+    app.setSql(tab, "SELECT 2");
+    const first = tab.editor.save();
+    app.setSql(tab, "SELECT 3");
+    const second = app.rename(tab, "Named");
+    await until(() => saves.seen.length === 1);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(saves.seen).toHaveLength(1);
+    await saves.release();
+    await first;
+    await saves.release();
+    await second;
+    expect(saves.seen.at(-1)).toMatchObject({ sql: "SELECT 3", title: "Named" });
+    expect(tab.editor.dirty).toBe(false);
+  });
+});
+
+describe("tabs and projects", () => {
+  it("does not bring a closed tab back when its query ends", async () => {
+    const { app, transport } = await open("fresh");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    const artifact = tab.artifact;
+    await app.closeTab(tab.id);
+    app.handle({ kind: "artifact", artifact });
+    expect(app.tabs.find(tab.id)).toBeUndefined();
+    // Opening it on purpose still works.
+    await app.focusArtifact(artifact.id, null);
+    expect(app.tabs.find(tab.id)).toBeDefined();
+    void transport;
+  });
+
+  it("shows nothing of a project that is no longer in front", async () => {
+    const { app, transport } = await open("fresh");
+    const [first] = app.projects;
+    const other = { ...first!, id: "prj_other", name: "Other", defaultConnectionId: null };
+    app.projects = [...app.projects, other];
+    const lists = gate(transport, "listArtifacts");
+    lists.close();
+    const slow = app.selectProject(other.id);
+    await until(() => lists.seen.length === 1);
+    const quick = app.selectProject(first!.id);
+    await until(() => lists.seen.length === 2);
+    await lists.release(1);
+    await quick;
+    const threads = app.threads;
+    await lists.release(0);
+    await slow;
+    expect(app.projectId).toBe(first!.id);
+    expect(app.threads).toBe(threads);
+    expect(app.threads.every((t) => t.projectId === first!.id)).toBe(true);
+  });
+
+  it("clears the old project's lists even when the new ones cannot be loaded", async () => {
+    const { app, transport } = await open("investigation");
+    expect(app.grants.length + app.saved.length).toBeGreaterThan(0);
+    const other = { ...app.projects[0]!, id: "prj_other", name: "Other" };
+    app.projects = [...app.projects, other];
+    gate(transport, "listGrants").fail(lost);
+    gate(transport, "listSavedQueries").fail(lost);
+    await app.selectProject(other.id);
+    expect(app.grants).toEqual([]);
+    expect(app.saved).toEqual([]);
+    expect(app.loadError?.message).toBe(lost.message);
+  });
+
+  it("ignores tabs and grants of other projects", async () => {
+    const { app } = await open("investigation");
+    const artifact = app.tabs.activeQuery!.artifact;
+    const target = { ...artifact.target, connectionId: "con_elsewhere" };
+    app.tabs.clear();
+    app.handle({ kind: "artifact", artifact: { ...artifact, id: "art_elsewhere", target } });
+    expect(app.tabs.tabs).toHaveLength(0);
+    const grant = { ...app.grants[0]!, id: "gnt_elsewhere", projectId: "prj_elsewhere" };
+    app.handle({ kind: "grant", grant });
+    expect(app.grants.some((g) => g.id === "gnt_elsewhere")).toBe(false);
+  });
+
+  it("keeps the rows of a finished query in its tab alone", async () => {
+    const { app } = await open("investigation");
+    const tab = app.tabs.activeQuery!;
+    await app.run(tab, "statement");
+    await until(() => tab.activeResult?.status === "ready");
+    expect(tab.activeResult?.rows.loadedCount).toBeGreaterThan(0);
+    expect(app.runs.held).toBe(0);
+  });
+
+  it("stops a query whose tab was closed while it was starting", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const stops = gate(transport, "cancelQuery");
+    runs.close();
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    const run = app.run(tab, "statement");
+    await until(() => runs.seen.length === 1);
+    await app.closeTab(tab.id);
+    await runs.release();
+    await run;
+    expect(stops.seen).toHaveLength(1);
+  });
+
+  it("remembers Stop pressed before the query had started", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    const run = app.run(tab, "statement");
+    expect(tab.running).toBe(true);
+    await app.cancel(tab);
+    await run;
+    expect(runs.seen).toHaveLength(0);
+    expect(tab.running).toBe(false);
   });
 });

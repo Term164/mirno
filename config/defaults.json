@@ -67,6 +67,7 @@
     "scriptHostPlaceholder": "<CLIENT_HOST>"
   },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
+  "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "chartMaxRows": 10000 },
   "layout": {
     "railPx": 240,
     "agentPx": 360,
