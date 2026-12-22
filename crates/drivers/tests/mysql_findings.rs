@@ -431,3 +431,93 @@ async fn a_named_denied_column_that_the_table_lacks_or_the_account_cannot_see() 
     drop(session);
     scratch.cleanup().await;
 }
+
+// ---- 5. Rights that only an inactive role gives do not prove a column is absent ----------------
+
+/// The account has a column list on `t`. A role that is granted but not active gives it the
+/// whole table, and a view shows the denied column under another name.
+async fn inactive_role_fixture() -> Scratch {
+    let scratch = Scratch::bare().await;
+    scratch
+        .admin_script(
+            "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(10), ssn VARCHAR(20));;\
+             CREATE VIEW v AS SELECT id, ssn AS shown FROM t;;\
+             INSERT INTO t VALUES (1, 'a', 'S-1')",
+        )
+        .await;
+    for grant in [
+        "GRANT SELECT (id) ON `{db}`.t TO '{user}'@'%'",
+        "GRANT SELECT ON `{db}`.v TO '{user}'@'%'",
+        "GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'",
+        "CREATE ROLE '{user}_r'",
+        "GRANT SELECT ON `{db}`.t TO '{user}_r'",
+        "GRANT '{user}_r' TO '{user}'@'%'",
+    ] {
+        scratch.grant(grant).await;
+    }
+    scratch
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_whole_table_that_only_an_inactive_role_gives_does_not_make_a_column_absent() {
+    let scratch = inactive_role_fixture().await;
+    let active = scratch
+        .admin_text("SELECT @@global.activate_all_roles_on_login")
+        .await;
+    assert_eq!(active[0][0].as_deref(), Some("0"), "the fixture needs roles to stay inactive");
+    let mut session = scratch.agent().await;
+    for table_name in [None, Some("t")] {
+        let denied = |column: &str| {
+            scope_of(vec![DeniedColumn {
+                table: table_name.map(|name| table(&scratch, name)),
+                column: column.to_owned(),
+            }])
+        };
+        // The view shows ssn as `shown`. The account's own list for `t` has only `id`, which
+        // looks as if ssn did not exist, but the inactive role gives the whole table.
+        let error = go(session.as_mut(), "SELECT shown FROM v", &denied("ssn"))
+            .await
+            .expect_err("the view shows ssn");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        let error = go(session.as_mut(), "SELECT id FROM t", &denied("ssn"))
+            .await
+            .expect_err("the table has ssn");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        // A name that no list can show is no different: nothing proves it is absent.
+        let error = go(session.as_mut(), "SELECT id FROM t", &denied("not_a_column"))
+            .await
+            .expect_err("absence is not proven");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+    }
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_whole_table_from_an_active_role_still_proves_a_column_absent() {
+    let scratch = inactive_role_fixture().await;
+    scratch.grant("SET DEFAULT ROLE '{user}_r' TO '{user}'@'%'").await;
+    let mut session = scratch.agent().await;
+    for table_name in [None, Some("t")] {
+        let denied = |column: &str| {
+            scope_of(vec![DeniedColumn {
+                table: table_name.map(|name| table(&scratch, name)),
+                column: column.to_owned(),
+            }])
+        };
+        assert!(
+            go(session.as_mut(), "SELECT id FROM t", &denied("not_a_column"))
+                .await
+                .is_ok(),
+            "{table_name:?}"
+        );
+        let error = go(session.as_mut(), "SELECT id FROM t", &denied("ssn"))
+            .await
+            .expect_err("the table has ssn");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+    }
+    drop(session);
+    scratch.cleanup().await;
+}

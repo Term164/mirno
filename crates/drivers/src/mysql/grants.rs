@@ -372,6 +372,9 @@ pub(crate) struct Rights {
     tables: Vec<(String, String)>,
     columns: Vec<(String, String, Vec<String>)>,
     lock_list: bool,
+    /// The part of these rights that the account holds right now, without the roles it could
+    /// still activate. `None` means it is not known, and nothing then counts as active.
+    active: Option<Box<Rights>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +389,32 @@ impl Rights {
     #[cfg(test)]
     pub fn can_read_lock_list(&self) -> bool {
         self.lock_list
+    }
+
+    /// Records which of these rights are active. `active` is assessed from the grants that apply
+    /// to the session now, and the rest of `self` from every grant the account could use.
+    pub fn with_active(mut self, active: Rights) -> Self {
+        self.active = Some(Box::new(active));
+        self
+    }
+
+    /// Treats every right as active, for tests that assess a list of grants without roles.
+    #[cfg(test)]
+    pub fn all_active(self) -> Self {
+        let active = Self {
+            active: None,
+            ..self.clone()
+        };
+        self.with_active(active)
+    }
+
+    /// True when the account sees every column of this table through rights that are active now,
+    /// which is what `information_schema` lists columns for. Full access that a role gives only
+    /// when it is activated says nothing about the columns the account sees.
+    pub fn sees_every_column(&self, schema: &str, table: &str) -> bool {
+        self.active.as_deref().is_some_and(|active| {
+            !active.unknown && active.select_access(schema, table) == Access::Full
+        })
     }
 
     /// What the account can read of one table, ignoring case so that doubt counts as access.

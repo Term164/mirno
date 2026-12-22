@@ -313,8 +313,13 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
             };
             match facts.rights.select_access(facts.database, table) {
                 Access::Full => {
-                    // The account sees every column of this table, so the list is complete. A
-                    // column that is not in it does not exist here and cannot be read.
+                    // The list holds what the active rights see. It is complete, and a column
+                    // missing from it does not exist here, only when the whole table comes
+                    // from rights that are active now. A role that is granted but not active
+                    // can give the whole table, and then the list proves nothing.
+                    if !facts.rights.sees_every_column(facts.database, table) {
+                        return refuse(ColumnWhy::WholeTable);
+                    }
                     let Some(columns) = facts.columns else {
                         return Outcome::NeedColumns;
                     };
@@ -451,7 +456,7 @@ mod tests {
             .iter()
             .map(|l| parse_line(l).expect("parse"))
             .collect();
-        assess(&parsed, true).0
+        assess(&parsed, true).0.all_active()
     }
 
     fn lock(kind: &str, schema: &str, name: &str, lock_type: &str) -> LockRow {
@@ -742,6 +747,70 @@ mod tests {
             columns: None,
         };
         assert_eq!(judge(&locks, &by_name("ssn"), &facts), Outcome::NeedColumns);
+    }
+
+    #[test]
+    fn a_whole_table_from_a_role_that_is_not_active_does_not_make_a_column_absent() {
+        let parse = |lines: &[&str]| -> Vec<_> {
+            lines
+                .iter()
+                .map(|l| parse_line(l).expect("parse"))
+                .collect()
+        };
+        // Every granted role gives the whole table, but only the account's own list is active.
+        let every = parse(&[
+            "GRANT SELECT (`id`) ON `app`.`accounts` TO `r`@`%`",
+            "GRANT SELECT ON `app`.`accounts` TO `role`@`%`",
+            LOCK_GRANT,
+        ]);
+        let now = parse(&[
+            "GRANT SELECT (`id`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        let inactive = assess(&every, true).0.with_active(assess(&now, true).0);
+        let active = assess(&every, true).0.all_active();
+        let unknown_active = assess(&every, true).0;
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        for table in [None, Some(table("accounts"))] {
+            let scope = ReadScope {
+                tables: None,
+                denied_columns: vec![DeniedColumn {
+                    table: table.clone(),
+                    column: "not_a_column".to_owned(),
+                }],
+            };
+            for rights in [&inactive, &unknown_active] {
+                assert!(
+                    matches!(
+                        decide(&locks, &scope, rights, &[], &[]),
+                        Outcome::Refused(Refusal::Column {
+                            why: ColumnWhy::WholeTable,
+                            ..
+                        })
+                    ),
+                    "{table:?}"
+                );
+            }
+            assert_eq!(
+                decide(&locks, &scope, &active, &[], &[]),
+                Outcome::Allowed,
+                "{table:?}"
+            );
+        }
+        // Rights that were not all understood are no proof either.
+        let partial = assess(&every, true).0.with_active(assess(&now, false).0);
+        let scope = ReadScope {
+            tables: None,
+            denied_columns: vec![DeniedColumn {
+                table: None,
+                column: "not_a_column".to_owned(),
+            }],
+        };
+        assert!(matches!(
+            decide(&locks, &scope, &partial, &[], &[]),
+            Outcome::Refused(Refusal::Column { .. })
+        ));
     }
 
     #[test]

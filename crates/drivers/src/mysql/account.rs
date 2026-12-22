@@ -123,54 +123,77 @@ pub(crate) async fn load_rights(
             )
         },
     );
-    let mut lines = Vec::new();
+    let mut base = Vec::new();
     let mut complete = true;
-    let mut roles = Vec::new();
+    let mut granted_roles = Vec::new();
     for line in grant_lines(conn, "SHOW GRANTS").await? {
         match parse_line(&line) {
             Some(Line::Roles {
                 roles: granted,
                 admin_option,
             }) => {
-                roles.extend(granted.clone());
-                lines.push(Line::Roles {
+                granted_roles.extend(granted.clone());
+                base.push(Line::Roles {
                     roles: granted,
                     admin_option,
                 });
             }
-            Some(other) => lines.push(other),
+            Some(other) => base.push(other),
             None => complete = false,
         }
     }
-    for list in [&active_roles, &mandatory_roles] {
-        match role_list(list) {
-            Some(more) => roles.extend(more),
-            None => complete = false,
-        }
+    // The roles in use now, and every role the account could use.
+    let mut active = Vec::new();
+    match role_list(&active_roles) {
+        Some(found) => active.extend(found),
+        None => complete = false,
     }
+    let mut every = granted_roles;
+    every.extend(active.iter().cloned());
+    match role_list(&mandatory_roles) {
+        Some(found) => every.extend(found),
+        None => complete = false,
+    }
+    let (all_lines, all_complete) = with_roles(conn, &base, every).await?;
+    let (active_lines, active_complete) = with_roles(conn, &base, active).await?;
+    let (rights, violation) = assess(&all_lines, complete && all_complete);
+    let (now, _) = assess(&active_lines, complete && active_complete);
+    Ok((rights.with_active(now), violation))
+}
+
+/// The account's own grants and what `roles` add to them. False when a role's grants could not be
+/// read or understood.
+async fn with_roles(
+    conn: &mut Conn,
+    base: &[Line],
+    mut roles: Vec<super::grants::Role>,
+) -> Result<(Vec<Line>, bool), mysql_async::Error> {
+    let mut lines = base.to_vec();
+    let mut complete = true;
     roles.sort_by(|a, b| (&a.name, &a.host).cmp(&(&b.name, &b.host)));
     roles.dedup();
-    if !roles.is_empty() {
-        let using: Vec<String> = roles
-            .iter()
-            .map(|r| format!("{}@{}", quote(&r.name), quote(&r.host)))
-            .collect();
-        let sql = format!("SHOW GRANTS FOR CURRENT_USER() USING {}", using.join(", "));
-        match grant_lines(conn, &sql).await {
-            Ok(extra) => {
-                for line in extra {
-                    match parse_line(&line) {
-                        Some(parsed) => lines.push(parsed),
-                        None => complete = false,
-                    }
+    if roles.is_empty() {
+        return Ok((lines, complete));
+    }
+    let using: Vec<String> = roles
+        .iter()
+        .map(|r| format!("{}@{}", quote(&r.name), quote(&r.host)))
+        .collect();
+    let sql = format!("SHOW GRANTS FOR CURRENT_USER() USING {}", using.join(", "));
+    match grant_lines(conn, &sql).await {
+        Ok(extra) => {
+            for line in extra {
+                match parse_line(&line) {
+                    Some(parsed) => lines.push(parsed),
+                    None => complete = false,
                 }
             }
-            // The rights of a role that cannot be read are unknown.
-            Err(mysql_async::Error::Server(_)) => complete = false,
-            Err(other) => return Err(other),
         }
+        // The rights of a role that cannot be read are unknown.
+        Err(mysql_async::Error::Server(_)) => complete = false,
+        Err(other) => return Err(other),
     }
-    Ok(assess(&lines, complete))
+    Ok((lines, complete))
 }
 
 /// Reads the locks another connection holds. The caller must not be the connection it asks about.
