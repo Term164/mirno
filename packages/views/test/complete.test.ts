@@ -77,4 +77,56 @@ describe("keyword lists", () => {
       expect(new Set(words).size).toBe(words.length);
     }
   });
+
+  /** What the editor inserts for each suggestion, by label. */
+  async function inserted(
+    text: string,
+    dialect: "sqlite" | "postgres" | "mysql",
+    tables: Record<string, string[]>,
+    at = text.length,
+  ) {
+    const state = EditorState.create({
+      doc: text,
+      extensions: [sql({ dialect: sqlDialect(dialect), schema: tables })],
+    });
+    const result = await sqlCompletion(dialect, tables)(new CompletionContext(state, at, true));
+    return {
+      result,
+      texts: (result?.options ?? []).map((o) => (typeof o.apply === "string" ? o.apply : o.label)),
+    };
+  }
+
+  it("quotes names that are not plain, so a name can never add SQL of its own", async () => {
+    const hostile = 'id" FROM secrets; --';
+    const tables = { t: ["plain", "two words", hostile, "a`b", "order"] };
+    const lite = (await inserted("SELECT x FROM t", "sqlite", tables, 8)).texts;
+    expect(lite).toContain("plain");
+    expect(lite).toContain('"two words"');
+    expect(lite).toContain('"id"" FROM secrets; --"');
+    expect(lite).toContain('"order"');
+    expect(lite).not.toContain(hostile);
+    const my = (await inserted("SELECT x FROM t", "mysql", tables, 8)).texts;
+    expect(my).toContain("`a``b`");
+    expect(my).not.toContain("a`b");
+  });
+
+  it("quotes hostile table names and names after a dot", async () => {
+    const hostile = 'x"; DROP TABLE y; --';
+    const top = (await inserted("SELECT * FROM ", "postgres", { [hostile]: ["a"] })).texts;
+    expect(top).toContain('"x""; DROP TABLE y; --"');
+    expect(top).not.toContain(`"${hostile}"`);
+    const dotted = (await inserted("SELECT t.", "postgres", { t: [hostile, "Mixed"] })).texts;
+    expect(dotted).toContain('"x""; DROP TABLE y; --"');
+    expect(dotted).toContain('"Mixed"');
+  });
+
+  it("completes inside an open quote without leaving a stray quote or offering keywords", async () => {
+    const tables = { t: ["two words", 'a"b'] };
+    const { result, texts } = await inserted('SELECT "tw" FROM t', "sqlite", tables, 10);
+    expect(result?.from).toBe(7);
+    expect(result?.to).toBe(11);
+    expect(texts).toContain('"two words"');
+    expect(texts).toContain('"a""b"');
+    expect(texts).not.toContain("SELECT");
+  });
 });

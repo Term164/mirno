@@ -1,5 +1,5 @@
-import type { Cell, ResultColumn } from "@mirno/contracts";
-import { GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
+import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
+import { ChangeReviewCard, GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
 import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -28,6 +28,50 @@ describe("TargetBadge", () => {
     render(TargetBadge, { environment: "local", permission: "reviewChanges" });
     await expect.element(page.getByText("Local")).toBeVisible();
     await expect.element(page.getByText("Review changes")).toBeVisible();
+  });
+});
+
+describe("ChangeReviewCard", () => {
+  const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
+  const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
+  const plan = {
+    table: { schema: "main", name: "accounts" },
+    sql: "UPDATE accounts SET note = ? WHERE id = ?",
+    keyColumns: ["id"],
+    changedColumns: ["note"],
+    bindings: [{ column: "note", value: value(long("p"), true) }],
+    rows: [
+      {
+        key: [{ column: "id", value: { t: "int", v: "6" } }],
+        before: [{ column: "note", value: value(long("c")) }],
+        after: [{ column: "note", value: value(long("p"), true) }],
+      },
+    ],
+    warnings: [],
+  } as unknown as ChangePlan;
+
+  it("shows long values whole and says when one is cut short", async () => {
+    const screen = await render(ChangeReviewCard, {
+      projectName: "Lumen",
+      environment: "production",
+      permission: "reviewChanges",
+      database: "lumen_production",
+      dialect: "sqlite",
+      plan,
+      recovery: { kind: "none", reason: "Test." },
+      secondsRemaining: null,
+      onCancel: () => undefined,
+    });
+    await screen.getByRole("button", { name: "View SQL and bindings" }).click();
+    const cells = [...screen.container.querySelectorAll<HTMLElement>("th, td")];
+    expect(cells.length).toBeGreaterThan(6);
+    const card = screen.container.querySelector<HTMLElement>("section")!.getBoundingClientRect();
+    for (const cell of cells) {
+      expect(cell.scrollWidth, cell.textContent).toBeLessThanOrEqual(cell.clientWidth + 1);
+      expect(cell.getBoundingClientRect().right).toBeLessThanOrEqual(card.right);
+      expect(["pre-wrap", "break-spaces"]).toContain(getComputedStyle(cell).whiteSpace);
+    }
+    expect(screen.getByText(/^Truncated\. Showing the first part/).elements()).toHaveLength(2);
   });
 });
 

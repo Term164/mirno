@@ -1,9 +1,5 @@
 import type { Dialect } from "@mirno/contracts";
-
-export function quoteIdentifier(dialect: Dialect, name: string): string {
-  if (dialect === "mysql") return `\`${name.replace(/`/g, "``")}\``;
-  return `"${name.replace(/"/g, '""')}"`;
-}
+import { quoteIdentifier } from "@mirno/views";
 
 /** A first look at a table. SQLite exposes the logical schema as main, so it is left out there. */
 export function previewQuery(dialect: Dialect, schema: string, table: string, limit = 100): string {

@@ -499,6 +499,8 @@
     }
     if (!loadedAll)
       return `Covers ${loaded} of ${total} rows loaded so far. The full query is unchanged.`;
+    if (source.loadedCount === 1)
+      return "Covers the only row of this result. The query itself is unchanged.";
     return `Covers all ${total} rows of this result. The query itself is unchanged.`;
   });
 

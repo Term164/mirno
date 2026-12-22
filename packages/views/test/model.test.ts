@@ -7,6 +7,7 @@ import {
   formatBytes,
   signedNumber,
   tsvField,
+  tsvHeader,
 } from "../src/format/cell";
 import {
   boundsOf,
@@ -178,6 +179,25 @@ describe("copy and spreadsheet formulas", () => {
     expect(result.text.split("\n")[0]).toBe("=SUM(A1)\t-3\t-1");
     expect(result.text).toContain("@home\t+7");
     expect(result.formulaRisk).toBe(true);
+  });
+
+  it.each([
+    "\n=1+1",
+    " =1+1",
+    "\u00a0@x",
+    "\u200b-1",
+    "\ufeff+1",
+    "\uff1d1+1",
+    "\uff201",
+    "\u0000=1",
+  ])("treats %j as a formula", (value) => {
+    expect(tsvField(text(value)).risky).toBe(true);
+    expect(tsvField(text(value), { spreadsheet: true }).text.replace(/^"/, "")).toMatch(/^'/);
+    expect(tsvHeader(value).risky).toBe(true);
+  });
+
+  it.each([" plain", "a=b", "\u200bplain", ""])("does not treat %j as a formula", (value) => {
+    expect(tsvField(text(value)).risky).toBe(false);
   });
 
   it("reports no risk when only typed numbers are negative", () => {

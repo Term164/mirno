@@ -6,6 +6,7 @@ import type {
   CompletionSource,
 } from "@codemirror/autocomplete";
 import type { Dialect } from "@mirno/contracts";
+import { quoteIdentifier } from "./quote";
 import { sqlDialect } from "./theme";
 
 /** Words every supported database accepts. Shown after tables and columns that are in scope. */
@@ -157,6 +158,32 @@ const SCOPE_RANK = 5;
 
 type Columns = readonly string[];
 
+const RESERVED = new Set(COMMON.flatMap((words) => words.split(" ")));
+
+/**
+ * How a name from the database is written into the query. Names come from other people's schemas,
+ * so anything that is not a plain word is quoted and cannot add SQL of its own.
+ */
+function insertable(dialect: Dialect, name: string): string {
+  const plain = dialect === "postgres" ? /^[a-z_][a-z_\d]*$/ : /^[a-z_][a-z_\d]*$/i;
+  return plain.test(name) && !RESERVED.has(name.toUpperCase())
+    ? name
+    : quoteIdentifier(dialect, name);
+}
+
+/** Every table, schema and column name in the schema, as the database spells it. */
+function namesIn(schema: SQLNamespace, names = new Set<string>()): Set<string> {
+  if (Array.isArray(schema)) {
+    for (const column of schema) names.add(typeof column === "string" ? column : column.label);
+  } else if (!("self" in schema) && !("children" in schema)) {
+    for (const [name, child] of Object.entries(schema)) {
+      names.add(name);
+      namesIn(child as SQLNamespace, names);
+    }
+  }
+  return names;
+}
+
 function flatten(schema: SQLNamespace, defaultSchema?: string): Map<string, Columns> {
   const tables = new Map<string, Columns>();
   const visit = (node: SQLNamespace, path: string[]): void => {
@@ -207,6 +234,8 @@ export function sqlCompletion(
     ...(defaultSchema ? { defaultSchema } : {}),
   });
   const known = flatten(schema, defaultSchema);
+  const names = namesIn(schema);
+  if (defaultSchema) names.add(defaultSchema);
   const words: Completion[] = keywordsFor(dialect).map((label) => ({
     label,
     type: "keyword",
@@ -219,21 +248,38 @@ export function sqlCompletion(
     const typed = context.matchBefore(/[\w$]+$/);
     const qualified = context.matchBefore(/[\w$]+\.[\w$]*$/) !== null;
     const withWords = (result: CompletionResult | null): CompletionResult | null => {
-      const options = (result?.options ?? []).map((o) => ({
-        ...o,
-        boost: (o.boost ?? 0) + SCHEMA_RANK,
-      }));
+      const open = result ? context.state.sliceDoc(result.from, result.from + 1) : "";
+      const quote = /["`]/.test(open) ? open : "";
+      // Inside an open quote the library wraps each label in that quote. Names are taken from the
+      // schema again so that the text inserted is always quoted by one rule.
+      const nameOf = (label: string): string | null => {
+        if (names.has(label)) return label;
+        const inner = quote ? label.slice(1, -1) : "";
+        return names.has(inner) ? inner : null;
+      };
+      const options: Completion[] = (result?.options ?? []).map((o) => {
+        const name = nameOf(o.label);
+        return {
+          ...o,
+          ...(name === null
+            ? {}
+            : { apply: quote ? quoteIdentifier(dialect, name) : insertable(dialect, name) }),
+          boost: (o.boost ?? 0) + SCHEMA_RANK,
+        };
+      });
       if (qualified) return result ? { ...result, options } : null;
       for (const table of tablesInScope(context.state.doc.toString(), context.pos, known)) {
         for (const column of known.get(table) ?? []) {
           options.push({
-            label: column,
+            label: quote ? `${quote}${column}${quote}` : column,
+            apply: quote ? quoteIdentifier(dialect, column) : insertable(dialect, column),
             type: "property",
             detail: table,
             boost: SCHEMA_RANK + SCOPE_RANK,
           });
         }
       }
+      if (quote && result) return { ...result, options };
       if (!typed && !context.explicit) return result ? { ...result, options } : null;
       const from = result?.from ?? typed?.from ?? context.pos;
       return {

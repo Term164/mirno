@@ -47,3 +47,4 @@ export {
 export { attachEditorHost, type EditorHost } from "./sql/shadow";
 export { ColumnTypeScanner } from "./format/infer";
 export { keywordsFor, sqlCompletion, tablesInScope } from "./sql/complete";
+export { quoteIdentifier } from "./sql/quote";

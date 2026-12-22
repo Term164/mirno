@@ -147,8 +147,11 @@ export function copyText(cell: Cell): { text: string; incomplete: boolean } {
   }
 }
 
-/** A spreadsheet reads text that starts with one of these as a formula. */
-const FORMULA_START = /^[=+\-@\t\r]/;
+/**
+ * A spreadsheet reads text that starts with one of these as a formula. Some skip blank, control and
+ * invisible characters first, and some accept the full-width forms, so both count.
+ */
+const FORMULA_START = /^(?:[\t\r\n]|[\s\p{Cc}\p{Cf}]*[=+\-@\uff1d\uff0b\uff0d\uff20])/u;
 
 export function startsLikeFormula(text: string): boolean {
   return FORMULA_START.test(text);

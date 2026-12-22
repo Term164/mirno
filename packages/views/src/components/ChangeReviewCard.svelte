@@ -108,7 +108,12 @@
             {#each plan.bindings as binding, index (index)}
               <tr>
                 <th scope="row">{binding.column}</th>
-                <td>{displayCell(binding.value).text}</td>
+                {const shown = $derived(displayCell(binding.value))}
+                <td>
+                  {shown.text}{#if shown.truncated && shown.description}<span class="cut">
+                      {shown.description}
+                    </span>{/if}
+                </td>
               </tr>
             {/each}
           </tbody>
@@ -132,7 +137,11 @@
             {#each columns as column (column.id)}
               {const cell = $derived(reviewCell(row, column))}
               {const shown = $derived(cell ? displayCell(cell) : null)}
-              <td class={[column.role, shown?.kind === "null" && "null"]}>{shown?.text ?? ""}</td>
+              <td class={[column.role, shown?.kind === "null" && "null"]}>
+                {shown?.text ?? ""}{#if shown?.truncated && shown.description}<span class="cut">
+                    {shown.description}
+                  </span>{/if}
+              </td>
             {/each}
           </tr>
         {/each}
@@ -281,6 +290,7 @@
   }
   .bindings {
     width: 100%;
+    table-layout: fixed;
     border-collapse: collapse;
     border-top: 1px solid var(--mirno-rule);
     font-family: var(--mirno-font-mono);
@@ -296,6 +306,9 @@
   .bindings td {
     padding: 2px 12px;
     text-align: left;
+    vertical-align: top;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
   .table-wrap {
     border-radius: var(--mirno-radius-control);
@@ -312,13 +325,22 @@
     color: var(--mirno-muted);
     font-weight: 600;
     text-align: left;
-    white-space: nowrap;
+    vertical-align: bottom;
+    white-space: pre-wrap;
   }
   .rows td {
     padding: var(--mirno-space-2) var(--mirno-space-3);
     border-bottom: 1px solid var(--mirno-rule);
     font-family: var(--mirno-font-mono);
-    white-space: nowrap;
+    vertical-align: top;
+    white-space: pre-wrap;
+  }
+  .cut {
+    display: block;
+    color: var(--mirno-review);
+    font-family: var(--mirno-font-sans);
+    font-size: var(--mirno-text-meta);
+    font-weight: 600;
   }
   .rows td.after {
     font-weight: 700;
