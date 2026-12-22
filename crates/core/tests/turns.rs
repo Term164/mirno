@@ -539,3 +539,78 @@ async fn a_stopped_turn_is_no_longer_reported_as_running() {
     wait_turn_finished(&mut h.rx).await;
     assert_eq!(thread_of(&h, &thread).await.active_turn, None);
 }
+
+fn shape(parts: &[MessagePart]) -> Vec<String> {
+    parts
+        .iter()
+        .map(|p| match p {
+            MessagePart::Text { text } => text.clone(),
+            MessagePart::Tool { activity } => format!("[{}]", activity.tool),
+            _ => "[other]".into(),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_agent_says_before_a_tool_call_stays_before_it() {
+    const ROUNDS: usize = 30;
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
+        Box::pin(async move {
+            for n in 0..ROUNDS {
+                for word in ["a", "b", "c"] {
+                    let text = format!("{word}{n} ");
+                    events.send(ProviderEvent::Text(text)).await.unwrap();
+                }
+                tools.call(ToolCall::ListTargets {}).await.unwrap();
+            }
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    wait_turn_finished(&mut h.rx).await;
+    let expected: Vec<String> = (0..ROUNDS)
+        .flat_map(|n| [format!("a{n} b{n} c{n} "), "[list_targets]".into()])
+        .collect();
+    let stored = thread_of(&h, &thread).await;
+    assert_eq!(shape(&stored.messages.last().unwrap().parts), expected);
+}
+
+#[tokio::test]
+async fn a_provider_that_hung_up_can_still_finish_its_tool_call() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
+        Box::pin(async move {
+            drop(events);
+            tokio::task::yield_now().await;
+            tools.call(ToolCall::ListTargets {}).await?;
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    let (outcome, _) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+}
+
+#[tokio::test]
+async fn a_provider_that_hung_up_and_hangs_can_still_be_stopped() {
+    let mut h = Harness::build(None, |o| o.limits.metadata.timeout_ms = 100, false).await;
+    *h.provider.script.lock().unwrap() = script(|_, _, events, _| {
+        Box::pin(async move {
+            drop(events);
+            std::future::pending().await
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.req(Request::StopTurn {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    let (outcome, error) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!((outcome, error), (TurnOutcome::Stopped, None));
+}

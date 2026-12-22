@@ -5,10 +5,16 @@ use crate::{
     state::TurnCtx,
     util::{internal, stamp},
 };
-use mirno_agents::{AgentProvider, Prompt, ProviderEvent};
-use mirno_contracts::{AgentEvent, MessagePart, ServiceError, ToolState, TurnOutcome};
+use async_trait::async_trait;
+use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use mirno_contracts::{
+    AgentEvent, MessagePart, ServiceError, ToolCall, ToolOutput, ToolState, TurnOutcome,
+};
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::mpsc, task::JoinError};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinError,
+};
 
 const PROVIDER_EVENT_BUFFER: usize = 64;
 
@@ -31,6 +37,24 @@ fn outcome_of(
     }
 }
 
+/// The tools of one turn. What an agent says comes through a queue and its tool calls do not, so
+/// a call first waits until everything said before it is in the message.
+struct TurnTools {
+    tools: Arc<dyn ToolHost>,
+    settle: mpsc::Sender<oneshot::Sender<()>>,
+}
+
+#[async_trait]
+impl ToolHost for TurnTools {
+    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        let (done, settled) = oneshot::channel();
+        if self.settle.send(done).await.is_ok() {
+            let _ = settled.await;
+        }
+        self.tools.call(call).await
+    }
+}
+
 impl Service {
     pub(super) async fn run_turn(
         self: &Arc<Self>,
@@ -47,7 +71,11 @@ impl Service {
         .await;
 
         let (events_tx, mut events_rx) = mpsc::channel(PROVIDER_EVENT_BUFFER);
-        let host = self.tool_host(turn.actor());
+        let (settle, mut settle_requests) = mpsc::channel(1);
+        let host = Arc::new(TurnTools {
+            tools: self.tool_host(turn.actor()),
+            settle,
+        });
         let stop_rx = turn.stop.subscribe();
         let mut task =
             tokio::spawn(async move { provider.prompt(prompt, host, events_tx, stop_rx).await });
@@ -55,25 +83,22 @@ impl Service {
         let mut stop_watch = turn.stop.subscribe();
         let mut abandon_at: Option<tokio::time::Instant> = None;
 
+        let mut talking = true;
+
         let joined = loop {
             tokio::select! {
-                event = events_rx.recv() => match event {
-                    Some(ProviderEvent::Text(text)) => {
-                        let change = Self::append_text(&turn, &text);
-                        self.publish_agent(AgentEvent::TextDelta {
-                            turn_id: turn.turn_id.clone(),
-                            thread_id: turn.thread_id.clone(),
-                            message_id: turn.message_id.clone(),
-                            change,
-                            text,
-                        })
-                        .await;
-                    }
-                    Some(ProviderEvent::Notice(text)) => {
-                        self.push_part(&turn, MessagePart::Notice { text }).await;
-                    }
-                    None => break (&mut task).await,
+                event = events_rx.recv(), if talking => match event {
+                    Some(event) => self.take_event(&turn, event).await,
+                    None => talking = false,
                 },
+                joined = &mut task, if !talking => break joined,
+                Some(settled) = settle_requests.recv() => {
+                    for _ in 0..events_rx.len() {
+                        let Ok(event) = events_rx.try_recv() else { break };
+                        self.take_event(&turn, event).await;
+                    }
+                    let _ = settled.send(());
+                }
                 () = async { let _ = stop_watch.wait_for(|s| *s).await; }, if abandon_at.is_none() => {
                     abandon_at = Some(tokio::time::Instant::now() + grace);
                 }
@@ -104,6 +129,26 @@ impl Service {
             error,
         })
         .await;
+    }
+
+    /// Adds what the agent said to its message.
+    async fn take_event(&self, turn: &TurnCtx, event: ProviderEvent) {
+        match event {
+            ProviderEvent::Text(text) => {
+                let change = Self::append_text(turn, &text);
+                self.publish_agent(AgentEvent::TextDelta {
+                    turn_id: turn.turn_id.clone(),
+                    thread_id: turn.thread_id.clone(),
+                    message_id: turn.message_id.clone(),
+                    change,
+                    text,
+                })
+                .await;
+            }
+            ProviderEvent::Notice(text) => {
+                self.push_part(turn, MessagePart::Notice { text }).await;
+            }
+        }
     }
 
     /// Nothing runs any more, so no tool is shown as running, and an error is part of the message.
