@@ -1,4 +1,10 @@
-import type { CheckStepKind, IdentityFinding, SecretState, StepStatus } from "@mirno/contracts";
+import type {
+  CheckReport,
+  CheckStepKind,
+  IdentityFinding,
+  SecretState,
+  StepStatus,
+} from "@mirno/contracts";
 import type { SecretKind } from "./form";
 
 const STEP_LABELS: Record<CheckStepKind, string> = {
@@ -67,5 +73,60 @@ export function identityText(finding: IdentityFinding): string | null {
       return "This is the database Mirno knew for this connection.";
     case "different":
       return "Another database answers at this address. It is not the one Mirno knew for this connection.";
+  }
+}
+
+/** The catalog step says whether the tables were read. Nothing else decides it. */
+function catalogStep(report: CheckReport) {
+  return report.steps.find((step) => step.step === "catalog") ?? null;
+}
+
+function tablesRead(report: CheckReport): boolean {
+  return catalogStep(report)?.status === "passed";
+}
+
+/** What a finished check says to a screen reader. For a connection it adds what happened to the tables. */
+export function checkSummary(report: CheckReport): string {
+  switch (report.outcome) {
+    case "connected": {
+      const catalog = catalogStep(report);
+      return catalog ? `Connected. ${catalog.message}` : "Connected.";
+    }
+    case "needsHostKey":
+      return "The check stopped. Compare the SSH host key before going on.";
+    case "failed":
+      return "The check failed. The steps show where it stopped.";
+  }
+}
+
+/** The heading of a check result. */
+export function checkTitle(report: CheckReport): string {
+  switch (report.outcome) {
+    case "connected":
+      return tablesRead(report) ? "Connected" : "Connected, but the tables were not read";
+    case "needsHostKey":
+      return "Stopped before login";
+    case "failed":
+      return "The check failed";
+  }
+}
+
+/**
+ * Whether exactly the values in the form were checked. `fresh` is the report for these values,
+ * and `hadReport` says an earlier one exists for other values.
+ */
+export function checkedNote(fresh: CheckReport | null, hadReport: boolean): string {
+  if (!fresh) {
+    return hadReport
+      ? "You changed the form after the last check. These values have not been checked."
+      : "These values have not been checked.";
+  }
+  switch (fresh.outcome) {
+    case "connected":
+      return "These values were checked. Mirno connected.";
+    case "needsHostKey":
+      return "These values were checked. The check stopped at the SSH host key.";
+    case "failed":
+      return "These values were checked and the check failed.";
   }
 }

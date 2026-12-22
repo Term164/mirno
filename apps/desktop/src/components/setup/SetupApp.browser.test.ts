@@ -1,5 +1,5 @@
 import type { CheckReport, ConnectionDraft } from "@mirno/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import { SetupClient } from "../../lib/setup/client";
@@ -134,6 +134,37 @@ describe("the setup form", () => {
     await expect.element(page.getByLabelText("Name")).toHaveValue("Renamed");
   });
 
+  it("does not offer a reload for a taken name, and puts the message beside the name", async () => {
+    await mountSetup({
+      draft: saved(),
+      saveErrors: [
+        { code: "NAME_TAKEN", message: "This project already has a connection called Other." },
+      ],
+    });
+    await page.getByLabelText("Name").fill("Other");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect.element(page.getByText("The name is taken")).toBeVisible();
+    expect(
+      page.getByRole("button", { name: /Discard my input and reload/ }).elements(),
+    ).toHaveLength(0);
+    await expect.element(page.getByLabelText("Name")).toHaveAttribute("aria-invalid", "true");
+    await expect.element(page.getByLabelText("Name")).toHaveFocus();
+  });
+
+  it("asks for a stored password again beside the field when the service says so", async () => {
+    await mountSetup({
+      draft: saved(),
+      secrets: { password: "stored", sshPassphrase: "notSet" },
+      refuseKeep: { password: true },
+    });
+    await page.getByLabelText("Host").fill("other.example.test");
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect
+      .element(page.getByRole("group", { name: "Password" }).getByText(/Enter the password again/))
+      .toBeVisible();
+    await expect.element(page.getByLabelText("New password")).toHaveFocus();
+  });
+
   it("shows field problems beside the field and does not send", async () => {
     const { transport } = await mountSetup();
     await page.getByRole("button", { name: "Check connection" }).click();
@@ -246,6 +277,50 @@ describe("the check", () => {
   });
 });
 
+describe("what the footer says about the check", () => {
+  it("says it plainly before a check, after one, and after an edit, also for a saved connection", async () => {
+    await mountSetup({ draft: saved() });
+    const footer = page.getByRole("contentinfo");
+    await expect.element(footer.getByText("These values have not been checked.")).toBeVisible();
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect
+      .element(footer.getByText(/These values were checked\. Mirno connected/))
+      .toBeVisible();
+    await userEvent.type(page.getByLabelText("Host"), "x");
+    await expect
+      .element(footer.getByText(/You changed the form after the last check/))
+      .toBeVisible();
+  });
+
+  it("still lets a save go ahead without a check", async () => {
+    const { transport } = await mountSetup();
+    await fillServer();
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await expect.element(page.getByText(/Saved Billing/)).toBeVisible();
+    expect(transport.requests.some((r) => r.kind === "saveDraft")).toBe(true);
+  });
+
+  it("names a connection that could not read its tables instead of claiming it did", async () => {
+    await mountSetup({
+      reports: [
+        passedReport({
+          steps: [
+            { step: "connect", status: "passed", message: "Connected." },
+            {
+              step: "catalog",
+              status: "warning",
+              message: "The table definitions could not be read. Permission denied.",
+            },
+          ],
+        }),
+      ],
+    });
+    await fillServer();
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect.element(page.getByText("Connected, but the tables were not read")).toBeVisible();
+  });
+});
+
 describe("waiting and closing", () => {
   it("says it is waiting for the host's dialog on a removal and keeps Cancel usable", async () => {
     await mountSetup({ draft: saved({ environment: "production" }), confirmMs: 600 });
@@ -260,6 +335,40 @@ describe("waiting and closing", () => {
     await expect.element(page.getByRole("alertdialog")).toBeVisible();
     await page.getByRole("button", { name: "Keep editing" }).click();
     await expect.element(page.getByLabelText("Name")).toHaveValue("Half done");
+  });
+
+  it("closes the window from the question, once, without asking again, and keeps the password until then", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    await mountSetup();
+    await page.getByLabelText("Name").fill("Half done");
+    await page.getByLabelText("Password (optional)").fill(SECRET);
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect.element(page.getByRole("alertdialog")).toBeVisible();
+    expect(close).not.toHaveBeenCalled();
+    // The window is still open, so the password is still there if the person changes their mind.
+    expect(document.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe(SECRET);
+    await page.getByRole("button", { name: "Close and drop my input" }).click();
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockRestore();
+  });
+
+  it("closes a clean window straight away with Cancel", async () => {
+    const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+    await mountSetup();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    expect(close).toHaveBeenCalledTimes(1);
+    close.mockRestore();
+  });
+
+  it("asks the browser to prompt on leaving only while input is unsaved", async () => {
+    await mountSetup();
+    const clean = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+    await page.getByLabelText("Name").fill("Half done");
+    const dirty = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
   });
 
   it("says the service is not reachable when loading fails", async () => {

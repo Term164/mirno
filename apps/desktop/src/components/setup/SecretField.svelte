@@ -1,6 +1,6 @@
 <script lang="ts">
   import { CircleAlert, Info } from "@lucide/svelte";
-  import { secretStillBound, type SecretKind } from "../../lib/setup/form";
+  import type { SecretKind } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
   import { secretName, secretStateText } from "../../lib/setup/text";
 
@@ -15,9 +15,6 @@
   const setup = useSetup();
   const state = $derived(setup.secretState(kind));
   const input = $derived(setup.secret(kind));
-  const held = $derived(state === "stored" || state === "sessionOnly");
-  const bound = $derived(secretStillBound(setup.original, setup.values, kind));
-  const keepBlocked = $derived(held && !bound);
   const problem = $derived(setup.problem(kind));
   const showInput = $derived(state === "notSet" || input.change === "set");
   const name = $derived(secretName(kind));
@@ -41,24 +38,14 @@
 
   {#if state !== "notSet"}
     <div class="options" role="radiogroup" aria-label="What to do with the {name}">
-      <label class={["s-choice", keepBlocked && "disabled"]}>
+      <label class="s-choice">
         <input
           type="radio"
           name="{id}-change"
           checked={input.change === "keep"}
-          disabled={keepBlocked}
           onchange={() => setup.chooseSecretOption(kind, "keep")}
         />
-        <span>
-          Keep it
-          {#if keepBlocked}
-            <span class="note">
-              It was saved for another {kind === "password"
-                ? "server, user, route or TLS setting"
-                : "SSH host, user or key"}.
-            </span>
-          {/if}
-        </span>
+        Keep it
       </label>
       <label class="s-choice">
         <input
