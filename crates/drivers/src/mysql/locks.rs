@@ -11,12 +11,14 @@ use super::names::{Names, maybe_same, same_column};
 use crate::{DriverError, ReadScope};
 use mirno_contracts::ErrorCode;
 
-/// Reads the locks of the connection that runs it. A connection the server does not instrument
-/// has no thread id, and then the list is empty and the probe is missing.
-pub(crate) fn lock_list_sql() -> String {
+/// Reads the locks of another connection, by its connection id. The connection that is judged
+/// never reads the lock list itself, so a statement that does is seen as one. A connection the
+/// server does not instrument has no thread id, and then the list is empty and the probe is
+/// missing.
+pub(crate) fn lock_list_sql(connection_id: u32) -> String {
     format!(
         "SELECT OBJECT_TYPE, OBJECT_SCHEMA, OBJECT_NAME, LOCK_TYPE, LOCK_STATUS \
-         FROM performance_schema.metadata_locks WHERE OWNER_THREAD_ID = PS_CURRENT_THREAD_ID() LIMIT {}",
+         FROM performance_schema.metadata_locks WHERE OWNER_THREAD_ID = PS_THREAD_ID({connection_id}) LIMIT {}",
         engine::MAX_LOCK_ROWS + 1
     )
 }
@@ -35,12 +37,11 @@ const ALLOWED_COUNTERS: [&str; 6] = [
 
 /// Compares the session's statement counters before and after one statement. Statements such as
 /// `SHOW CREATE TABLE` or `SHOW PROCESSLIST` take no table lock, so the lock list cannot see them;
-/// their own counter moves instead. `selects_run_by_driver` counts the plain reads the driver
-/// itself ran in between, and the statement must have added at least one more.
+/// their own counter moves instead. The driver runs no plain read between the two snapshots, so a
+/// statement that is a read adds at least one to `Com_select`.
 pub(crate) fn judge_counters(
     before: &std::collections::BTreeMap<String, u64>,
     after: &std::collections::BTreeMap<String, u64>,
-    selects_run_by_driver: u64,
 ) -> Result<(), Refusal> {
     let mut selects = 0;
     for (name, value) in after {
@@ -56,17 +57,20 @@ pub(crate) fn judge_counters(
             _ => return Err(Refusal::NotARead),
         }
     }
-    if selects > selects_run_by_driver {
+    if selects >= 1 {
         Ok(())
     } else {
         Err(Refusal::NotARead)
     }
 }
 
-/// Runs first in every checked transaction. The statement takes a lock on the lock list itself, so
-/// the lock list must show it. A server whose lock instrumentation is off shows nothing, and then
-/// the check cannot be trusted.
-pub(crate) const PROBE_SQL: &str = "SELECT 1 FROM performance_schema.metadata_locks LIMIT 0";
+/// Takes a named user lock before every checked statement. The lock list must show it. A server
+/// whose lock instrumentation is off shows nothing, and then the check cannot be trusted. The name
+/// is unique to the session, so a statement cannot fake the probe by taking a lock of its own
+/// without knowing the name, and any other user lock is refused.
+pub(crate) fn probe_sql(name: &str) -> String {
+    format!("SELECT GET_LOCK('{name}', 0)")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LockRow {
@@ -87,6 +91,8 @@ pub(crate) struct GeneratedColumn {
 /// What the decision knows beyond the lock list. `None` means "not fetched yet".
 pub(crate) struct Facts<'a> {
     pub database: &'a str,
+    /// Name of the user lock taken before the statement.
+    pub probe: &'a str,
     pub names: Names,
     pub rights: &'a Rights,
     /// Names of the views in the connection's database.
@@ -206,16 +212,18 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                 if !is_read_lock(&lock.lock_type) {
                     return Outcome::Refused(Refusal::NotARead);
                 }
-                if maybe_same(schema, engine::LOCK_SCHEMA) && maybe_same(name, engine::LOCK_TABLE)
-                {
-                    probe = true;
-                } else if is_system_schema(schema) {
+                if is_system_schema(schema) {
                     return Outcome::Refused(Refusal::Table(format!("{schema}.{name}")));
                 } else if !facts.names.same(schema, facts.database) {
                     return Outcome::Refused(Refusal::OtherDatabase);
                 } else if !tables.contains(&name) {
                     tables.push(name);
                 }
+            }
+            "USER LEVEL LOCK"
+                if lock.name.as_deref() == Some(facts.probe) && lock.lock_type == "EXCLUSIVE" =>
+            {
+                probe = true;
             }
             "SCHEMA" if matches!(lock.lock_type.as_str(), "INTENTION_EXCLUSIVE" | "SHARED") => {}
             _ => return Outcome::Refused(Refusal::NotARead),
@@ -422,8 +430,7 @@ mod tests {
 
     fn base() -> Vec<LockRow> {
         vec![
-            read("performance_schema", "metadata_locks"),
-            lock("SCHEMA", "performance_schema", "", "INTENTION_EXCLUSIVE"),
+            lock("USER LEVEL LOCK", "", "probe", "EXCLUSIVE"),
         ]
     }
 
@@ -446,6 +453,7 @@ mod tests {
         let views: Vec<String> = views.iter().map(|v| (*v).to_owned()).collect();
         let facts = Facts {
             database: "app",
+            probe: "probe",
             names: Names::from_variable(0).expect("names"),
             rights,
             views: Some(&views),
@@ -487,6 +495,7 @@ mod tests {
             (lock("TABLE", "app", "t", "EXCLUSIVE"), Refusal::NotARead),
             (lock("GLOBAL", "", "", "INTENTION_EXCLUSIVE"), Refusal::NotARead),
             (lock("USER LEVEL LOCK", "", "x", "EXCLUSIVE"), Refusal::NotARead),
+            (read("performance_schema", "metadata_locks"), Refusal::Table("performance_schema.metadata_locks".to_owned())),
             (lock("FUNCTION", "app", "f", "SHARED"), Refusal::NotARead),
             (lock("SCHEMA", "app", "", "EXCLUSIVE"), Refusal::NotARead),
         ] {
@@ -551,6 +560,7 @@ mod tests {
         // The view may not be known yet.
         let facts = Facts {
             database: "app",
+            probe: "probe",
             names: Names::from_variable(0).expect("names"),
             rights: &rights,
             views: None,
@@ -661,35 +671,27 @@ mod tests {
         };
         let before = counters(&[("Com_select", 4), ("Com_show_status", 1)]);
         let read = counters(&[
-            ("Com_select", 7),
+            ("Com_select", 5),
             ("Com_show_status", 2),
             ("Com_begin", 1),
             ("Com_set_option", 2),
             ("Com_stmt_prepare", 1),
             ("Com_stmt_execute", 1),
         ]);
-        assert_eq!(judge_counters(&before, &read, 2), Ok(()));
-        // The statement was not a SELECT: nothing beyond the driver's own reads.
-        let show_create = counters(&[
-            ("Com_select", 6),
-            ("Com_show_status", 2),
-            ("Com_show_create_table", 1),
-        ]);
-        assert_eq!(judge_counters(&before, &show_create, 2), Err(Refusal::NotARead));
+        assert_eq!(judge_counters(&before, &read), Ok(()));
+        // Not a SELECT: its own counter moves and Com_select does not.
+        let show_create = counters(&[("Com_select", 4), ("Com_show_status", 2), ("Com_show_create_table", 1)]);
+        assert_eq!(judge_counters(&before, &show_create), Err(Refusal::NotARead));
         // A statement kind with its own counter is refused even when a SELECT also ran.
-        let processlist = counters(&[
-            ("Com_select", 7),
-            ("Com_show_status", 2),
-            ("Com_show_processlist", 1),
-        ]);
-        assert_eq!(judge_counters(&before, &processlist, 2), Err(Refusal::NotARead));
+        let processlist = counters(&[("Com_select", 5), ("Com_show_status", 2), ("Com_show_processlist", 1)]);
+        assert_eq!(judge_counters(&before, &processlist), Err(Refusal::NotARead));
         // A second SHOW STATUS is the statement's own.
-        let status = counters(&[("Com_select", 7), ("Com_show_status", 3)]);
-        assert_eq!(judge_counters(&before, &status, 2), Err(Refusal::NotARead));
+        let status = counters(&[("Com_select", 5), ("Com_show_status", 3)]);
+        assert_eq!(judge_counters(&before, &status), Err(Refusal::NotARead));
         // No write counters pass, whatever else is in the window.
         for write in ["Com_insert", "Com_update", "Com_delete", "Com_call_procedure", "Com_analyze", "Com_checksum"] {
-            let after = counters(&[("Com_select", 7), ("Com_show_status", 2), (write, 1)]);
-            assert_eq!(judge_counters(&before, &after, 2), Err(Refusal::NotARead), "{write}");
+            let after = counters(&[("Com_select", 5), ("Com_show_status", 2), (write, 1)]);
+            assert_eq!(judge_counters(&before, &after), Err(Refusal::NotARead), "{write}");
         }
     }
 

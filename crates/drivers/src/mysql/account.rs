@@ -4,7 +4,7 @@
 use super::errors::{Phase, map};
 use super::grants::{Line, Rights, Violation, assess, parse_line};
 use super::guard::engine;
-use super::locks::{LockRow, PROBE_SQL, lock_list_sql};
+use super::locks::{LockRow, lock_list_sql, probe_sql};
 use super::names::Names;
 use super::rows::{opt_text, opt_uint, text};
 use crate::DriverError;
@@ -144,25 +144,27 @@ pub(crate) async fn load_rights(
     Ok(assess(&lines, complete))
 }
 
-/// Proves that the lock list works for this connection: a read of the lock list itself must show
-/// up in it. A server with the instrument off, or one that does not instrument this connection,
-/// shows nothing, and then no statement can be judged by its locks.
-pub(crate) async fn lock_list_works(conn: &mut Conn) -> bool {
+/// Reads the locks another connection holds. The caller must not be the connection it asks about.
+pub(crate) async fn read_locks(control: &mut Conn, connection_id: u32) -> Result<Vec<LockRow>, mysql_async::Error> {
+    let rows: Vec<Row> = control.query(lock_list_sql(connection_id)).await?;
+    Ok(rows.iter().map(lock_row).collect())
+}
+
+/// True when a lock taken by `conn` shows up in the list read by `control`. A server with the
+/// instrument off, or one that does not instrument this connection, shows nothing, and then no
+/// statement can be judged by its locks.
+pub(crate) async fn lock_list_works(conn: &mut Conn, control: &mut Conn, probe: &str) -> bool {
     let attempt = async {
-        conn.query_drop("START TRANSACTION READ ONLY").await?;
-        let outcome = async {
-            conn.query_drop(PROBE_SQL).await?;
-            conn.query::<Row, _>(lock_list_sql()).await
-        }
-        .await;
-        conn.query_drop("ROLLBACK").await?;
-        outcome
+        conn.query_drop(probe_sql(probe)).await?;
+        let rows = read_locks(control, conn.id()).await;
+        conn.query_drop("DO RELEASE_ALL_LOCKS()").await?;
+        rows
     };
     match attempt.await {
         Ok(rows) => rows.iter().any(|row| {
-            text(row, 0) == "TABLE"
-                && text(row, 1).eq_ignore_ascii_case(engine::LOCK_SCHEMA)
-                && text(row, 2).eq_ignore_ascii_case(engine::LOCK_TABLE)
+            row.object_type == "USER LEVEL LOCK"
+                && row.name.as_deref() == Some(probe)
+                && row.status == "GRANTED"
         }),
         Err(_) => false,
     }

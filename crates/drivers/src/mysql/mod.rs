@@ -90,16 +90,10 @@ pub(crate) async fn connect(
     crate::net::check(server)?;
     check_database(&server.database)?;
     let (mut conn, route) = open(server, credentials).await?;
-    let established = match establish(&mut conn, server, role).await {
-        Ok(established) => established,
-        Err(error) => {
-            let _ = conn.disconnect().await;
-            return Err(error);
-        }
-    };
-    // The control connection is opened now, so a server that allows only one connection for the
-    // account fails here and not at the first cancel.
-    let control = match open(server, credentials).await {
+    // The second connection cancels statements and reads the lock list of the first. It is opened
+    // now, so a server that allows only one connection for the account fails here and not at the
+    // first cancel.
+    let (mut control, control_route) = match open(server, credentials).await {
         Ok(control) => control,
         Err(error) => {
             let _ = conn.disconnect().await;
@@ -112,7 +106,19 @@ pub(crate) async fn connect(
             ));
         }
     };
-    let shared = Shared::new(server.clone(), credentials.clone(), control);
+    let established = match establish(&mut conn, &mut control, server, role).await {
+        Ok(established) => established,
+        Err(error) => {
+            let _ = conn.disconnect().await;
+            let _ = control.disconnect().await;
+            return Err(error);
+        }
+    };
+    let shared = Shared::new(
+        server.clone(),
+        credentials.clone(),
+        (control, control_route),
+    );
     let (jobs, inbox) = mpsc::unbounded_channel();
     let capabilities = established.capabilities.clone();
     let identity = established.identity.clone();
@@ -134,16 +140,20 @@ pub(crate) struct Established {
     pub capabilities: Capabilities,
     /// False when the lock list cannot be used, so checked statements are refused.
     pub lock_list_ok: bool,
+    /// Name of the user lock taken before each checked statement.
+    pub probe: String,
 }
 
 async fn establish(
     conn: &mut Conn,
+    control: &mut Conn,
     server: &ServerEndpoint,
     role: SessionRole,
 ) -> Result<Established, DriverError> {
     let facts = account::inspect(conn, &server.database).await?;
     let (rights, violation) = account::load_rights(conn, &facts).await?;
-    let lock_list_ok = account::lock_list_works(conn).await;
+    let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
+    let lock_list_ok = account::lock_list_works(conn, control, &probe).await;
     let reason = match (violation, lock_list_ok) {
         (Some(violation), _) => Some(violation.reason().to_owned()),
         (None, false) => Some(
@@ -179,6 +189,7 @@ async fn establish(
         rights,
         capabilities,
         lock_list_ok,
+        probe,
     })
 }
 

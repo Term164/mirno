@@ -141,7 +141,10 @@ impl Scratch {
 
     pub async fn grant(&self, sql: &str) {
         let mut conn = admin().await;
-        conn.query_drop(self.fill(sql)).await.expect("grant");
+        let statement = self.fill(sql);
+        if let Err(error) = conn.query_drop(statement.as_str()).await {
+            panic!("setup statement failed: {statement}: {error}");
+        }
         conn.disconnect().await.expect("disconnect");
     }
 

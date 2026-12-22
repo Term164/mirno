@@ -6,7 +6,7 @@ use super::{
     errors::{Phase, map},
     grants::Rights,
     guard::engine,
-    locks::{self, Facts, GeneratedColumn, LockRow, Outcome, PROBE_SQL},
+    locks::{self, Facts, GeneratedColumn, LockRow, Outcome, probe_sql},
     names::Names,
     plan, rows,
     transport::LocalRoute,
@@ -191,6 +191,31 @@ impl Shared {
         false
     }
 
+    /// Reads the locks held by connection `id`, on the control connection.
+    async fn read_locks(&self, id: u32) -> Option<Vec<LockRow>> {
+        let mut slot = self.control.lock().await;
+        for _ in 0..2 {
+            if slot.is_none() {
+                let (conn, route) = super::open(&self.server, &self.credentials).await.ok()?;
+                *slot = Some(Control {
+                    conn,
+                    _route: route,
+                });
+            }
+            let control = slot.as_mut()?;
+            let attempt = tokio::time::timeout(
+                Duration::from_millis(engine::CONTROL_TIMEOUT_MS),
+                account::read_locks(&mut control.conn, id),
+            )
+            .await;
+            match attempt {
+                Ok(Ok(rows)) => return Some(rows),
+                _ => *slot = None,
+            }
+        }
+        None
+    }
+
     async fn close_control(&self) {
         if let Some(control) = self.control.lock().await.take() {
             let _ = tokio::time::timeout(
@@ -313,6 +338,7 @@ pub(super) struct Worker {
     names: Names,
     rights: Rights,
     lock_list_ok: bool,
+    probe: String,
     grace: Duration,
 }
 
@@ -384,6 +410,7 @@ impl Worker {
             names: established.names,
             rights: established.rights,
             lock_list_ok: established.lock_list_ok,
+            probe: established.probe,
             grace: Duration::from_millis(engine::STOP_GRACE_MS),
         }
     }
@@ -520,6 +547,7 @@ impl Worker {
         let agent = self.role == SessionRole::AgentReader;
         let work = async {
             conn.query_drop("ROLLBACK").await?;
+            conn.query_drop("DO RELEASE_ALL_LOCKS()").await?;
             // An agent session carries nothing to the next query: no user variables, no
             // GET_LOCK, no session settings.
             if agent && !conn.reset().await? {
@@ -690,16 +718,18 @@ impl Worker {
         self.step(ctx, Phase::Run, conn.query_drop(settings)).await?;
         self.preflight(conn, ctx).await?;
         let baseline = if checked {
+            // Held until the transaction ends, so the lock list must show it.
+            let taken: Option<Option<i64>> = self
+                .step(ctx, Phase::Run, conn.query_first(probe_sql(&self.probe)))
+                .await?;
+            if taken != Some(Some(1)) {
+                return Err(locks::Refusal::ListUnavailable.into_error());
+            }
             Some(self.counters(conn, ctx).await?)
         } else {
             None
         };
-        let start = if checked {
-            format!("START TRANSACTION READ ONLY; {PROBE_SQL}")
-        } else {
-            "START TRANSACTION READ ONLY".to_owned()
-        };
-        self.step(ctx, Phase::Run, conn.query_drop(start)).await?;
+        self.step(ctx, Phase::Run, conn.query_drop("START TRANSACTION READ ONLY")).await?;
         Ok(baseline)
     }
 
@@ -722,19 +752,20 @@ impl Worker {
             conn.query_drop("SET SESSION sql_select_limit = DEFAULT"),
         )
         .await?;
-        let rows: Vec<Row> = self
-            .step(ctx, Phase::Run, conn.query(locks::lock_list_sql()))
-            .await?;
-        let held: Vec<LockRow> = rows.iter().map(account::lock_row).collect();
+        // The lock list comes first: reading the counters takes a lock of its own.
+        let held: Vec<LockRow> = match self.shared.read_locks(conn.id()).await {
+            Some(rows) => rows,
+            None => return Err(locks::Refusal::ListUnavailable.into_error()),
+        };
         let after = self.counters(conn, ctx).await?;
-        // The probe and the lock list are the reads the driver ran itself.
-        locks::judge_counters(baseline, &after, 2).map_err(locks::Refusal::into_error)?;
+        locks::judge_counters(baseline, &after).map_err(locks::Refusal::into_error)?;
 
         let mut views: Option<Vec<String>> = None;
         let mut generated: Option<Vec<GeneratedColumn>> = None;
         loop {
             let facts = Facts {
                 database: &self.database,
+                probe: &self.probe,
                 names: self.names,
                 rights: &self.rights,
                 views: views.as_deref(),
@@ -925,6 +956,21 @@ impl Worker {
                 ErrorCode::SqlNotReadOnly,
                 "Only statements that read and return rows are allowed on this connection.",
             ));
+        }
+        // The server names the table behind each output column. A column of a system table is
+        // refused before anything runs. This also covers system tables that take no lock.
+        for column in statement.columns().iter() {
+            let schema = column.schema_str();
+            if engine::SYSTEM_SCHEMAS
+                .iter()
+                .any(|system| super::names::maybe_same(system, &schema))
+            {
+                return Err(locks::Refusal::Table(format!(
+                    "{schema}.{}",
+                    column.org_table_str()
+                ))
+                .into_error());
+            }
         }
         let params = Self::bind(statement, &query.params)?;
         // One more row than allowed, so the server stops a large result by itself and the driver
