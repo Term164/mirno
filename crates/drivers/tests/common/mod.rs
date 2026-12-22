@@ -82,6 +82,7 @@ pub fn read_query(sql: &str) -> ReadQuery {
         batch_rows: limits.batch.max_rows,
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
+        scope: mirno_drivers::ReadScope::default(),
     }
 }
 

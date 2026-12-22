@@ -6,9 +6,10 @@ use super::{
     control::{Control, Stop},
     guard::{self, Denial, Guard, Mode},
     identity::{self, Fingerprint},
+    scope::ActiveScope,
     uri, value,
 };
-use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ServerIdentity};
+use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity};
 use mirno_contracts::{
     CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, QueryParam, ResultColumn,
     TruncationReason,
@@ -47,6 +48,7 @@ pub(crate) enum Job {
         id: u64,
         sql: String,
         params: Vec<QueryParam>,
+        scope: ReadScope,
         timeout: Duration,
         reply: oneshot::Sender<Result<(Vec<ExplainNode>, String), DriverError>>,
     },
@@ -203,13 +205,21 @@ impl Worker {
                     id,
                     sql,
                     params,
+                    scope,
                     timeout,
                     reply,
                 } => {
                     if reply.is_closed() {
                         continue;
                     }
-                    let _ = reply.send(self.ctx.explain(&mut self.db, id, &sql, &params, timeout));
+                    let _ = reply.send(self.ctx.explain(
+                        &mut self.db,
+                        id,
+                        &sql,
+                        &params,
+                        &scope,
+                        timeout,
+                    ));
                 }
                 Job::Verify { reply } => {
                     let _ = reply.send(identity::verify(&self.configured, &self.fingerprint));
@@ -226,12 +236,13 @@ impl Ctx {
         &self,
         db: &mut Connection,
         id: u64,
-        mode: Mode,
         deadline: Instant,
         sink: Option<&mpsc::Sender<DriverEvent>>,
+        scope: Option<(&ReadScope, &str)>,
         work: impl FnOnce(&Connection) -> Result<T, DriverError>,
     ) -> Result<T, DriverError> {
-        self.guard.set_mode(mode);
+        self.guard.set_mode(Mode::Internal);
+        self.guard.set_scope(None);
         self.control.begin(id);
         let control = Arc::clone(&self.control);
         let watched = sink.cloned();
@@ -248,7 +259,16 @@ impl Ctx {
                 false
             }),
         );
-        let outcome = work(db);
+        let outcome = (|| {
+            if let Some((scope, sql)) = scope {
+                // Facts about the schema are read in internal mode, then the scope goes live.
+                let active = ActiveScope::build(db, scope, sql)?.map(Arc::new);
+                self.guard.set_mode(Mode::User);
+                self.guard.set_scope(active);
+            }
+            work(db)
+        })();
+        self.guard.set_scope(None);
         if installed.is_ok() {
             let _ = db.progress_handler(0, None::<fn() -> bool>);
         }
@@ -257,7 +277,19 @@ impl Ctx {
         outcome
     }
 
+    /// Errors raised while stepping or reading values. The text is always one of a few fixed
+    /// sentences: engine messages at this stage can quote stored values.
     fn map_error(&self, error: &rusqlite::Error) -> DriverError {
+        self.map(error, false)
+    }
+
+    /// Errors raised while preparing. The engine's message may be forwarded because it can only
+    /// quote the SQL text and schema names, and it is cleaned and capped first.
+    fn map_prepare(&self, error: &rusqlite::Error) -> DriverError {
+        self.map(error, true)
+    }
+
+    fn map(&self, error: &rusqlite::Error, forward: bool) -> DriverError {
         use rusqlite::ErrorCode as Sq;
         let (failure, message) = match error {
             rusqlite::Error::SqliteFailure(failure, message) => (Some(failure), message.as_deref()),
@@ -290,10 +322,11 @@ impl Ctx {
                 .session_lost(),
                 Sq::TooBig => DriverError::new(
                     ErrorCode::DatabaseError,
-                    "A value or statement is larger than the engine allows.",
+                    "A value is larger than this connection reads or builds.",
                 ),
                 _ if message.is_some_and(|m| m.starts_with("not authorized")) => self.denied(),
-                _ => DriverError::new(ErrorCode::DatabaseError, engine_message(message)),
+                _ if forward => DriverError::new(ErrorCode::DatabaseError, engine_message(message)),
+                _ => DriverError::new(ErrorCode::DatabaseError, fixed_message(message)),
             },
             _ => DriverError::new(
                 ErrorCode::DatabaseError,
@@ -308,6 +341,14 @@ impl Ctx {
                 ErrorCode::SqlFunctionNotApproved,
                 "That SQL function is not approved on this connection.",
             ),
+            Some(Denial::Table(table)) => DriverError::new(
+                ErrorCode::PermissionDenied,
+                format!("Reading table {table} is not allowed here."),
+            ),
+            Some(Denial::Column(table, column)) => DriverError::new(
+                ErrorCode::PermissionDenied,
+                format!("Reading column {table}.{column} is not allowed here."),
+            ),
             _ => DriverError::new(
                 ErrorCode::SqlNotReadOnly,
                 "Only reads are allowed on this connection.",
@@ -321,14 +362,9 @@ impl Ctx {
         id: u64,
         timeout: Duration,
     ) -> Result<Vec<CatalogTable>, DriverError> {
-        self.supervised(
-            db,
-            id,
-            Mode::Internal,
-            Instant::now() + timeout,
-            None,
-            |db| catalog::load(db).map_err(|error| self.map_error(&error)),
-        )
+        self.supervised(db, id, Instant::now() + timeout, None, None, |db| {
+            catalog::load(db).map_err(|error| self.map_error(&error))
+        })
     }
 
     fn explain(
@@ -337,13 +373,17 @@ impl Ctx {
         id: u64,
         sql: &str,
         params: &[QueryParam],
+        scope: &ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError> {
         guard::require_single_statement(sql)?;
         guard::require_read_keyword(sql)?;
-        self.supervised(db, id, Mode::User, Instant::now() + timeout, None, |db| {
+        let deadline = Instant::now() + timeout;
+        self.supervised(db, id, deadline, None, Some((scope, sql)), |db| {
             let text = format!("EXPLAIN QUERY PLAN {sql}");
-            let mut statement = db.prepare(&text).map_err(|error| self.map_error(&error))?;
+            let mut statement = db
+                .prepare(&text)
+                .map_err(|error| self.map_prepare(&error))?;
             for (index, param) in params.iter().enumerate().take(statement.parameter_count()) {
                 if let Some(cell) = &param.value {
                     let bound = to_value(cell)?;
@@ -376,9 +416,14 @@ impl Ctx {
         let started = Instant::now();
         let deadline = started + query.timeout;
         let watched = sink.clone();
-        self.supervised(db, id, Mode::User, deadline, Some(&watched), |db| {
-            self.stream(db, &query, &sink, started, deadline)
-        })
+        self.supervised(
+            db,
+            id,
+            deadline,
+            Some(&watched),
+            Some((&query.scope, &query.sql)),
+            |db| self.stream(db, &query, &sink, started, deadline),
+        )
     }
 
     fn stream(
@@ -391,7 +436,7 @@ impl Ctx {
     ) -> Result<QueryStats, DriverError> {
         let mut statement = db
             .prepare(&query.sql)
-            .map_err(|error| self.map_error(&error))?;
+            .map_err(|error| self.map_prepare(&error))?;
         if statement.column_count() == 0 || !statement.readonly() {
             return Err(DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -517,22 +562,41 @@ impl Ctx {
     }
 }
 
+/// A prepare-time engine message: first line only, printable characters, capped.
 fn engine_message(message: Option<&str>) -> String {
     let first = message
         .unwrap_or_default()
         .lines()
         .next()
-        .unwrap_or_default()
-        .trim();
-    if first.is_empty() {
+        .unwrap_or_default();
+    let clean: String = first
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_ENGINE_MESSAGE)
+        .collect();
+    let clean = clean.trim();
+    if clean.is_empty() {
         "The database could not run that statement.".to_owned()
+    } else if clean.ends_with('.') {
+        clean.to_owned()
     } else {
-        let cut: String = first.chars().take(MAX_ENGINE_MESSAGE).collect();
-        let mut text = cut;
-        if !text.ends_with('.') {
-            text.push('.');
-        }
-        text
+        format!("{clean}.")
+    }
+}
+
+/// Execution-time errors never repeat the engine's text. Recognised messages pick a sentence.
+fn fixed_message(message: Option<&str>) -> &'static str {
+    let text = message.unwrap_or_default();
+    if text.starts_with("integer overflow") {
+        "An integer calculation overflowed."
+    } else if text.starts_with("string or blob too big") {
+        "A value is larger than this connection reads or builds."
+    } else if text.contains("JSON") {
+        "A JSON function received text that is not valid JSON or not a valid path."
+    } else if text.starts_with("no such function") || text.contains("wrong number of arguments") {
+        "A function was called with arguments it does not accept."
+    } else {
+        "The database could not finish that statement."
     }
 }
 

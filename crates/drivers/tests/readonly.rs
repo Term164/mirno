@@ -97,6 +97,7 @@ async fn every_write_form_is_refused_and_the_file_never_changes() {
                 .explain(
                     (*sql).to_owned(),
                     Vec::new(),
+                    mirno_drivers::ReadScope::default(),
                     std::time::Duration::from_secs(5),
                 )
                 .await;

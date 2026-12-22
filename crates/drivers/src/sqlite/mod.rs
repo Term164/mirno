@@ -6,14 +6,17 @@
 mod catalog;
 mod control;
 mod ddl;
+mod functions;
 mod guard;
 mod identity;
+mod scope;
 mod uri;
 mod value;
 mod worker;
 
 use crate::{
-    CancelHandle, DriverError, DriverEvent, QueryStats, ReadQuery, ServerIdentity, Session,
+    CancelHandle, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity,
+    Session,
 };
 use async_trait::async_trait;
 use control::Control;
@@ -152,12 +155,14 @@ impl Session for SqliteSession {
         &mut self,
         sql: String,
         params: Vec<QueryParam>,
+        scope: ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError> {
         self.submit(|id, reply| Job::Explain {
             id,
             sql,
             params,
+            scope,
             timeout,
             reply,
         })

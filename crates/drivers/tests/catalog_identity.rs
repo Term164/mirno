@@ -232,6 +232,7 @@ async fn explain_returns_a_plan_without_running_the_statement() {
         .explain(
             "SELECT * FROM accounts WHERE id = ?1".to_owned(),
             Vec::new(),
+            mirno_drivers::ReadScope::default(),
             TIMEOUT,
         )
         .await
@@ -245,6 +246,7 @@ async fn explain_returns_a_plan_without_running_the_statement() {
         .explain(
             "SELECT count(*) FROM activity_samples a, activity_samples b WHERE a.value * 1.0001 = b.value + 3.0".to_owned(),
             Vec::new(),
+            mirno_drivers::ReadScope::default(),
             TIMEOUT,
         )
         .await
@@ -261,13 +263,19 @@ async fn explain_returns_a_plan_without_running_the_statement() {
             "SELECT * FROM events e JOIN accounts a ON a.id = e.account_id ORDER BY e.occurred_at"
                 .to_owned(),
             Vec::new(),
+            mirno_drivers::ReadScope::default(),
             TIMEOUT,
         )
         .await
         .expect("explain");
     assert!(joined.0.len() >= 2, "{}", joined.1);
     let error = session
-        .explain("SELECT FROM WHERE".to_owned(), Vec::new(), TIMEOUT)
+        .explain(
+            "SELECT FROM WHERE".to_owned(),
+            Vec::new(),
+            mirno_drivers::ReadScope::default(),
+            TIMEOUT,
+        )
         .await
         .expect_err("syntax");
     assert_eq!(error.code, ErrorCode::DatabaseError);

@@ -5,7 +5,7 @@
 use super::ddl;
 use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
 use rusqlite::{Connection, params};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The schema name SQLite uses for the main database.
 pub(crate) const SCHEMA: &str = "main";
@@ -16,7 +16,19 @@ struct Object {
     sql: Option<String>,
 }
 
+/// Virtual tables and their shadow tables, by lowercase name.
+fn virtual_names(db: &Connection) -> rusqlite::Result<HashSet<String>> {
+    let mut statement = db.prepare(
+        "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('virtual', 'shadow')",
+    )?;
+    statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .map(|name| name.map(|n| n.to_ascii_lowercase()))
+        .collect()
+}
+
 pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
+    let virtuals = virtual_names(db)?;
     let mut objects: Vec<Object> = Vec::new();
     let mut triggers: HashMap<String, Vec<String>> = HashMap::new();
     {
@@ -33,8 +45,12 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             let sql: Option<String> = row.get(3)?;
             match kind.as_str() {
                 "table" => objects.push(Object {
+                    kind: if virtuals.contains(&name.to_ascii_lowercase()) {
+                        RelationKind::Virtual
+                    } else {
+                        RelationKind::Table
+                    },
                     name,
-                    kind: RelationKind::Table,
                     sql,
                 }),
                 "view" => objects.push(Object {
@@ -54,7 +70,13 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             .as_deref()
             .map(|sql| ddl::extract(sql, object.kind == RelationKind::View))
             .unwrap_or_default();
-        let columns = columns(db, &object.name, &comments.columns)?;
+        // Connecting a virtual table can make its module try to write (an R-tree repairs its
+        // root node); that is refused, so such a table is listed without columns.
+        let columns = match columns(db, &object.name, &comments.columns) {
+            Ok(columns) => columns,
+            Err(_) if object.kind == RelationKind::Virtual => Vec::new(),
+            Err(error) => return Err(error),
+        };
         let (indexes, foreign_keys) = if object.kind == RelationKind::Table {
             (indexes(db, &object.name)?, foreign_keys(db, &object.name)?)
         } else {

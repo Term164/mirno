@@ -5,6 +5,7 @@
 //! of functions; and statements that return no rows (for example `VACUUM INTO`, which the authorizer
 //! cannot see) are never stepped.
 
+use super::scope::ActiveScope;
 use crate::DriverError;
 use mirno_contracts::ErrorCode;
 use rusqlite::{
@@ -27,12 +28,13 @@ pub(crate) mod engine {
     pub const EXPR_DEPTH: i32 = 200;
     pub const COMPOUND_SELECT: i32 = 100;
     pub const FUNCTION_ARG: i32 = 32;
-    pub const LIKE_PATTERN_LENGTH: i32 = 10_000;
+    pub const LIKE_PATTERN_LENGTH: i32 = 64;
     pub const VARIABLE_NUMBER: i32 = 1_000;
     pub const COLUMN: i32 = 2_000;
     pub const VDBE_OP: i32 = 250_000;
-    /// Largest string or blob the engine will build.
-    pub const LENGTH: i32 = 256 * 1024 * 1024;
+    /// Largest string, blob or table row the connection reads or builds. A stored row above it
+    /// fails with a clear error instead of a partial result.
+    pub const LENGTH: i32 = 8 * 1024 * 1024;
     pub const BUSY_TIMEOUT_MS: u64 = 1_500;
 }
 
@@ -48,16 +50,20 @@ pub(crate) enum Mode {
     User = 2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Denial {
     Function,
     Statement,
+    /// A table outside the caller's scope, or a virtual table.
+    Table(String),
+    Column(String, String),
 }
 
 /// Shared between the authorizer callback and the worker.
 pub(crate) struct Guard {
     mode: AtomicU8,
     last_denial: Mutex<Option<Denial>>,
+    scope: Mutex<Option<Arc<ActiveScope>>>,
 }
 
 impl Guard {
@@ -65,6 +71,7 @@ impl Guard {
         Arc::new(Self {
             mode: AtomicU8::new(Mode::Setup as u8),
             last_denial: Mutex::new(None),
+            scope: Mutex::new(None),
         })
     }
 
@@ -88,7 +95,19 @@ impl Guard {
     }
 
     pub fn last_denial(&self) -> Option<Denial> {
-        self.last_denial.lock().ok().and_then(|slot| *slot)
+        self.last_denial.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Installs the scope for the job that is about to prepare statements. Always cleared when the
+    /// job ends, so one query's scope cannot reach the next.
+    pub fn set_scope(&self, scope: Option<Arc<ActiveScope>>) {
+        if let Ok(mut slot) = self.scope.lock() {
+            *slot = scope;
+        }
+    }
+
+    fn scope(&self) -> Option<Arc<ActiveScope>> {
+        self.scope.lock().ok().and_then(|slot| slot.clone())
     }
 }
 
@@ -210,7 +229,6 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "json_extract",
     "json_insert",
     "json_object",
-    "json_patch",
     "json_pretty",
     "json_quote",
     "json_remove",
@@ -227,7 +245,6 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "jsonb_extract",
     "jsonb_insert",
     "jsonb_object",
-    "jsonb_patch",
     "jsonb_remove",
     "jsonb_replace",
     "jsonb_set",
@@ -255,6 +272,7 @@ const SETUP_PRAGMAS: &[&str] = &[
 ];
 const INTERNAL_PRAGMAS: &[&str] = &[
     "table_xinfo",
+    "table_list",
     "table_info",
     "index_list",
     "index_xinfo",
@@ -275,7 +293,19 @@ fn pragma_allowed(mode: Mode, name: &str) -> bool {
 fn authorize(guard: &Guard, context: &AuthContext<'_>) -> Authorization {
     let mode = guard.mode();
     let verdict = match context.action {
-        AuthAction::Select | AuthAction::Read { .. } | AuthAction::Recursive => Ok(()),
+        AuthAction::Select | AuthAction::Recursive => Ok(()),
+        AuthAction::Read {
+            table_name,
+            column_name,
+        } => match (mode, guard.scope()) {
+            (Mode::User, Some(scope)) => scope.check_read(
+                context.database_name,
+                context.accessor,
+                table_name,
+                column_name,
+            ),
+            _ => Ok(()),
+        },
         AuthAction::Function { function_name } => {
             if function_allowed(function_name) {
                 Ok(())
@@ -314,6 +344,7 @@ pub(crate) fn harden(db: &mut Connection, guard: &Arc<Guard>) -> Result<(), Driv
         authorize(&callback_guard, &context)
     }))
     .map_err(failed)?;
+    super::functions::install(db).map_err(failed)?;
     db.busy_timeout(Duration::from_millis(engine::BUSY_TIMEOUT_MS))
         .map_err(failed)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
