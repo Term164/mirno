@@ -113,7 +113,9 @@
     "editorMinPx": 96,
     "editorSplit": 0.34,
     "editorSplitMin": 0.15,
-    "editorSplitMax": 0.8
+    "editorSplitMax": 0.8,
+    "splitStepPx": 16,
+    "splitStepLargePx": 64
   },
   "shortcuts": {
     "commandPalette": "Mod-k",

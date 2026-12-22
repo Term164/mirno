@@ -1,26 +1,23 @@
 <script lang="ts">
   import { showsGrid } from "../lib/grid-visibility";
-  import { TriangleAlert } from "@lucide/svelte";
-  import type { Cell, ChartSpec, NextAction, ResultView, ServiceError } from "@mirno/contracts";
+  import type { Cell, ChartSpec, NextAction } from "@mirno/contracts";
   import { defaults } from "@mirno/contracts";
   import {
-    PagedRows,
-    ProvenanceLine,
     ResultChart,
     ResultGrid,
-    SqlView,
     StateNotice,
     formatCount,
-    formatDuration,
     formatUtc,
     type NoticeAction,
   } from "@mirno/views";
   import { useApp, useUi } from "../context";
-  import { NEXT_ACTION_LABELS } from "../lib/next-actions";
+  import { noticeActionsFor } from "../lib/result-actions";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";
   import ChartBuilder from "./ChartBuilder.svelte";
+  import ResultHead from "./ResultHead.svelte";
+  import ResultProvenance from "./ResultProvenance.svelte";
   import ExplainView from "./ExplainView.svelte";
   import { prefs } from "../lib/prefs.svelte";
 
@@ -38,36 +35,12 @@
   const version = $derived(tab.active);
   const result = $derived(tab.activeResult);
   const connected = $derived(connection?.status.kind === "connected");
-  // The editor already shows this version's SQL, so it is shown once: View SQL goes to the editor.
-  const sameSql = $derived(version !== null && version.sql === tab.sql);
-  function toggleSql(): void {
-    if (sameSql) tab.focus.request();
-    else tab.sqlOpen = !tab.sqlOpen;
-  }
   const stale = $derived(result !== null && result.status === "ready" && !connected);
   const rowHeight = $derived(
     prefs.density === "comfortable"
       ? defaults.grid.comfortableRowHeightPx
       : defaults.grid.rowHeightPx,
   );
-
-  const views: { id: ResultView; label: string }[] = [
-    { id: "table", label: "Table" },
-    { id: "chart", label: "Chart" },
-    { id: "explain", label: "Explain" },
-  ];
-
-  function onTabKey(event: KeyboardEvent, index: number): void {
-    const next =
-      event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    const target = views[(next + views.length) % views.length];
-    if (target) {
-      tab.chooseView(target.id);
-      queueMicrotask(() => document.getElementById(`view-${tab.id}-${target.id}`)?.focus());
-    }
-  }
 
   /** Rows loaded so far, as plain arrays for the chart. Re-read whenever pages arrive. */
   const chartRows = $derived.by((): Cell[][] => {
@@ -84,34 +57,8 @@
 
   const chartSpec = $derived<ChartSpec | null>(version?.chart ?? null);
 
-  function actionFor(action: NextAction | undefined, error: ServiceError): NoticeAction[] {
-    if (!action) return [];
-    const label = NEXT_ACTION_LABELS[action];
-    if (!label) return [];
-    const make = (onclick: () => void): NoticeAction[] => [{ label, onclick }];
-    switch (action) {
-      case "retry":
-      case "runAgain":
-        return make(() =>
-          tab.activeVersion
-            ? void app.runner.runVersionAgain(tab, tab.activeVersion)
-            : void app.runner.run(tab),
-        );
-      case "reconnect":
-        return connection ? make(() => void app.connections.connect(connection.id)) : [];
-      case "editSql":
-        return make(() => tab.focus.request());
-      case "fillBindings":
-        return make(() => (tab.missingBindings = true));
-      case "copyToCurrentRevision":
-        return make(() => void app.queries.copyTabTo(tab, tab.connectionId));
-      case "openProviderSetup":
-        return make(() => ui.openSettings("providers"));
-      default:
-        void error;
-        return [];
-    }
-  }
+  const actionsFor = (action: NextAction | undefined): NoticeAction[] =>
+    noticeActionsFor({ app, ui, tab, connection }, action);
 
   function runAgain(versionNumber: number, why: string): NoticeAction[] {
     return [
@@ -120,13 +67,6 @@
         : { label: "Run again", onclick: () => undefined, disabled: true, reason: why },
     ];
   }
-
-  const rowsText = $derived.by(() => {
-    const summary = result?.summary;
-    if (result?.status === "running") return `${formatCount(result.rows.loadedCount)} rows so far`;
-    if (!summary) return null;
-    return `${formatCount(summary.rows)} ${summary.rows === 1 ? "row" : "rows"}`;
-  });
 
   // Computed columns have no declared type, so the suggestion reads what the loaded values are.
   const effectiveColumns = $derived.by(() => {
@@ -138,53 +78,12 @@
 
   const truncation = $derived(result?.summary?.truncated ?? null);
 
-  function origin(): string {
-    if (!version?.messageId) return "you";
-    for (const conversation of app.threads.conversations.values()) {
-      const message = conversation.messages.find((m) => m.id === version.messageId);
-      if (message) return message.author ?? "an agent";
-    }
-    return "an agent";
-  }
-
-  async function openSource(): Promise<void> {
-    const threadId = tab.artifact.threadId;
-    if (threadId) await app.threads.open(threadId);
-  }
-
   const targetName = $derived(connection?.name ?? "Unknown connection");
   const runName = $derived(connection ? `Run on ${connection.name}` : "Run");
 </script>
 
 <div class="pane">
-  <div class="head">
-    <div class="views" role="tablist" aria-label="Result view">
-      {#each views as view, index (view.id)}
-        <button
-          id="view-{tab.id}-{view.id}"
-          type="button"
-          role="tab"
-          class="vtab"
-          aria-selected={tab.view === view.id}
-          aria-controls="view-panel-{tab.id}"
-          tabindex={tab.view === view.id ? 0 : -1}
-          onclick={() => tab.chooseView(view.id)}
-          onkeydown={(e) => onTabKey(e, index)}
-        >
-          {view.label}
-        </button>
-      {/each}
-    </div>
-    <p class="figures">
-      {#if rowsText}<span>{rowsText}</span>{/if}
-      {#if result?.summary}<span aria-hidden="true">·</span><span>
-          {formatDuration(result.summary.elapsedMs)}
-        </span>{/if}
-      {#if truncation}
-        <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
-      {/if}
-    </p>
-  </div>
+  <ResultHead {tab} />
 
   <div
     id="view-panel-{tab.id}"
@@ -202,7 +101,7 @@
             title="This did not run"
             body={tab.runError.message}
             live="alert"
-            actions={actionFor(tab.runError.nextAction, tab.runError)}
+            actions={actionsFor(tab.runError.nextAction)}
           />
         </div>
       {/if}
@@ -277,10 +176,7 @@
             title="The query failed"
             body={result.error?.message ?? "The database reported an error."}
             live="alert"
-            actions={actionFor(
-              result.error?.nextAction,
-              result.error ?? { code: "INTERNAL", message: "" },
-            )}
+            actions={actionsFor(result.error?.nextAction)}
           />
         </div>
       {:else if result.status === "loading" && result.rows.loadedCount === 0}
@@ -366,33 +262,7 @@
   </div>
 
   {#if version}
-    <div class="prov">
-      <ProvenanceLine
-        version={version.version}
-        {targetName}
-        revision={result?.summary?.target.revision ?? tab.artifact.target.revision}
-        generatedAt={result?.summary?.executedAt ?? version.createdAt}
-        origin={version.messageId ? origin() : null}
-        note={version.note}
-        sqlOpen={tab.sqlOpen && !sameSql}
-        onToggleSql={toggleSql}
-        onOpenMessage={version.messageId && tab.artifact.threadId
-          ? () => void openSource()
-          : undefined}
-      />
-      {#if tab.sqlOpen && !sameSql && connection}
-        <div class="sqlbox">
-          <SqlView
-            sql={version.sql}
-            dialect={connection.dialect}
-            label="SQL for version {version.version}"
-          />
-          <button type="button" class="load" onclick={() => tab.setSql(version.sql)}>
-            Load this SQL into the editor
-          </button>
-        </div>
-      {/if}
-    </div>
+    <ResultProvenance {tab} />
   {/if}
 </div>
 
@@ -402,55 +272,6 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-  }
-  .head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex: none;
-    padding: 0 20px;
-    min-height: 40px;
-  }
-  .views {
-    display: flex;
-    gap: 16px;
-  }
-  .vtab {
-    min-height: 40px;
-    padding: 0;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    background: none;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-chat);
-    font-weight: 500;
-  }
-  .vtab:hover {
-    color: var(--mirno-ink);
-  }
-  .vtab[aria-selected="true"] {
-    color: var(--mirno-accent);
-    border-bottom-color: var(--mirno-accent);
-    font-weight: 600;
-  }
-  .figures {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--mirno-font-mono);
-    font-size: var(--mirno-text-meta);
-    color: var(--mirno-muted);
-  }
-  .trunc {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0 6px;
-    border: 1px solid var(--mirno-review);
-    border-radius: var(--mirno-radius-control);
-    color: var(--mirno-review);
-    font-family: var(--mirno-font-sans);
-    font-weight: 700;
   }
   .body {
     flex: 1;
@@ -482,26 +303,5 @@
     min-height: 24px;
     color: var(--mirno-accent);
     font-weight: 600;
-  }
-  .prov {
-    flex: none;
-    padding: 4px 20px 8px;
-    border-top: 1px solid var(--mirno-rule);
-  }
-  .sqlbox {
-    margin-top: 4px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-canvas);
-    max-height: 180px;
-    overflow: auto;
-  }
-  .load {
-    margin: 4px 8px 8px;
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
   }
 </style>
