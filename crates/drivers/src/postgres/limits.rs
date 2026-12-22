@@ -49,3 +49,7 @@ pub(super) const MAX_LABEL_CHARS: usize = 64;
 pub(super) const MIN_SERVER_VERSION: i32 = 140_000;
 /// Name the driver gives itself on the server. It carries no user or host.
 pub(super) const APPLICATION_NAME: &str = "mirno";
+
+/// How deep arrays, records and ranges may nest inside each other. A deeper value is handed to the
+/// server to render, which has its own bounds.
+pub(super) const MAX_NESTING: usize = 16;

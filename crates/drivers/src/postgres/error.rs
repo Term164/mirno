@@ -23,12 +23,19 @@ pub(super) struct Cause {
     pub stop: Option<Stop>,
     /// The statement's own deadline has passed.
     pub overdue: bool,
+    /// The statement was checked against a scope, so its errors must not carry anything a
+    /// function chose to say.
+    pub checked: bool,
+    /// The connection ended because the server sent more than a row or message may hold.
+    pub oversize: bool,
 }
 
 impl Cause {
     pub(super) const NONE: Self = Self {
         stop: None,
         overdue: false,
+        checked: false,
+        oversize: false,
     };
 }
 
@@ -56,7 +63,7 @@ pub(super) fn label(text: &str) -> String {
         .collect()
 }
 
-fn too_large(error: &tokio_postgres::Error) -> bool {
+pub(super) fn too_large(error: &tokio_postgres::Error) -> bool {
     let mut source = error.source();
     while let Some(inner) = source {
         if let Some(io) = inner.downcast_ref::<std::io::Error>()
@@ -70,18 +77,14 @@ fn too_large(error: &tokio_postgres::Error) -> bool {
     false
 }
 
-/// Finds the rustls failure behind a handshake error, if there is one.
-fn tls_failure(error: &tokio_postgres::Error) -> Option<rustls::Error> {
+/// The reason a TLS handshake was refused, told by the shared transport module.
+fn tls_failure(error: &tokio_postgres::Error) -> Option<DriverError> {
     let mut source = error.source();
     while let Some(inner) = source {
-        if let Some(tls) = inner.downcast_ref::<rustls::Error>() {
-            return Some(tls.clone());
-        }
         if let Some(io) = inner.downcast_ref::<std::io::Error>()
-            && let Some(wrapped) = io.get_ref()
-            && let Some(tls) = wrapped.downcast_ref::<rustls::Error>()
+            && let Some(told) = crate::net::tls_failure(io)
         {
-            return Some(tls.clone());
+            return Some(told);
         }
         source = inner.source();
     }
@@ -100,13 +103,8 @@ pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
             _ => "The server refused the connection.",
         });
     }
-    if let Some(tls) = tls_failure(error) {
-        return failed(match tls {
-            rustls::Error::InvalidCertificate(_) => {
-                "The server's certificate could not be verified for this host."
-            }
-            _ => "A secure connection could not be set up with the server.",
-        });
+    if let Some(told) = tls_failure(error) {
+        return told;
     }
     if too_large(error) {
         return failed("The server sent more data than a login allows.");
@@ -217,11 +215,19 @@ fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
     }
 }
 
+/// True for an error that code written in the database raised, or that happened inside such code:
+/// the server gives it a context, or it is a `RAISE` of a procedural language.
+fn raised_by_a_function(db: &DbError) -> bool {
+    db.code().code().starts_with("P0")
+        || db.where_().is_some()
+        || db.routine() == Some("exec_stmt_raise")
+}
+
 /// Maps an error from a statement. `cause` says whether the driver itself cancelled or the
 /// deadline passed, which the server reports as the same `57014`.
 pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> DriverError {
     let Some(db) = error.as_db_error() else {
-        if too_large(error) {
+        if too_large(error) || cause.oversize {
             return DriverError::new(
                 ErrorCode::DatabaseError,
                 "A row is larger than this connection reads. Select fewer or smaller columns.",
@@ -248,6 +254,15 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
         return DriverError::new(
             ErrorCode::TimedOut,
             "The query took longer than the time allowed and was stopped.",
+        );
+    }
+    if cause.checked && raised_by_a_function(db) {
+        // The table locks the driver compares with the scope are gone once a statement fails, and
+        // a function may have read other tables by then. What it raised is its own word, down to
+        // the code it picked, so none of it is passed on.
+        return DriverError::new(
+            ErrorCode::DatabaseError,
+            "A function stopped the statement with an error.",
         );
     }
     let (kind, sentence, session_lost) = describe(code);

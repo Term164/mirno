@@ -183,7 +183,7 @@ pub(crate) async fn connect(
         Some(reason) => Capability::disabled(reason),
     };
     let reviewed_changes = "Reviewed changes are not available in this build.";
-    let shared = Shared::new(main.client.cancel_token(), Arc::clone(&dial));
+    let shared = Shared::new(main.client.cancel_token(), Arc::clone(&dial), main.oversize());
     Ok(Box::new(PgSession {
         identity: ServerIdentity {
             fingerprint: identity.fingerprint,
@@ -347,6 +347,7 @@ impl PgSession {
                 shared,
                 deadline: Instant::now() + job.timeout,
                 sink: job.sink,
+                checked: job.enforce,
             },
             inspector,
             inspector_failed,

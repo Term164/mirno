@@ -9,6 +9,7 @@
 //! Nothing here panics on bad input: every length is checked, and a value that does not parse is
 //! handed to the server rather than guessed at.
 
+use super::limits;
 use mirno_contracts::{Cell, ColumnType};
 use std::fmt::Write as _;
 use tokio_postgres::types::{Kind, Type};
@@ -21,37 +22,161 @@ pub(super) enum Decoded {
     ServerText,
 }
 
-/// Collects text but keeps only a prefix, while counting everything written.
+/// Memory held by the text buffers of one rendering, counted so a test can bound it.
+#[derive(Debug, Default)]
+pub(super) struct Meter {
+    current: std::cell::Cell<usize>,
+    peak: std::cell::Cell<usize>,
+}
+
+impl Meter {
+    fn add(&self, bytes: usize) {
+        let now = self.current.get() + bytes;
+        self.current.set(now);
+        self.peak.set(self.peak.get().max(now));
+    }
+
+    fn sub(&self, bytes: usize) {
+        self.current.set(self.current.get().saturating_sub(bytes));
+    }
+
+    #[cfg(test)]
+    fn peak(&self) -> usize {
+        self.peak.get()
+    }
+}
+
+/// Counts a temporary string against the meter while it lives.
+struct Held(std::rc::Rc<Meter>, usize);
+
+impl Held {
+    fn new(meter: &std::rc::Rc<Meter>, bytes: usize) -> Self {
+        meter.add(bytes);
+        Self(std::rc::Rc::clone(meter), bytes)
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.sub(self.1);
+    }
+}
+
+/// Which characters a piece of text holds, for deciding whether a container must quote it.
+#[derive(Debug, Default, Clone, Copy)]
+struct Seen {
+    space: bool,
+    brace: bool,
+    comma: bool,
+    quote: bool,
+    backslash: bool,
+    paren: bool,
+    bracket: bool,
+}
+
+impl Seen {
+    fn note(&mut self, piece: &str) {
+        for c in piece.chars() {
+            match c {
+                '{' | '}' => self.brace = true,
+                ',' => self.comma = true,
+                '"' => self.quote = true,
+                '\\' => self.backslash = true,
+                '(' | ')' => self.paren = true,
+                '[' | ']' => self.bracket = true,
+                c if c.is_whitespace() => self.space = true,
+                _ => {}
+            }
+        }
+    }
+
+    fn merge(&mut self, other: Self) {
+        self.space |= other.space;
+        self.brace |= other.brace;
+        self.comma |= other.comma;
+        self.quote |= other.quote;
+        self.backslash |= other.backslash;
+        self.paren |= other.paren;
+        self.bracket |= other.bracket;
+    }
+}
+
+/// How a container writes an element that needs quotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Style {
+    /// Arrays: a quote or backslash gets a backslash in front.
+    Array,
+    /// Records and ranges: a quote or backslash is written twice.
+    Record,
+    Range,
+}
+
+/// Collects text but keeps only a prefix, while counting everything written. A rendering never
+/// holds more than the prefix: a nested value is rendered into a child with the room that is left,
+/// and what does not fit is counted and dropped, so escaping at every level cannot multiply memory.
 pub(super) struct Out {
     text: String,
     total: usize,
     limit: usize,
+    seen: Seen,
+    head: [u8; 4],
+    quotes: usize,
+    backslashes: usize,
+    meter: std::rc::Rc<Meter>,
 }
 
 impl Out {
-    pub(super) fn new(limit: usize) -> Self {
+    fn with_meter(limit: usize, meter: std::rc::Rc<Meter>) -> Self {
         Self {
             text: String::new(),
             total: 0,
             limit,
+            seen: Seen::default(),
+            head: [0; 4],
+            quotes: 0,
+            backslashes: 0,
+            meter,
         }
     }
 
+    /// A buffer for one nested value, with no more room than this one has left.
+    fn child(&self) -> Self {
+        Self::with_meter(
+            self.limit.saturating_sub(self.text.len()),
+            std::rc::Rc::clone(&self.meter),
+        )
+    }
+
     fn push(&mut self, piece: &str) {
+        self.seen.note(piece);
+        for byte in piece.bytes() {
+            match byte {
+                b'"' => self.quotes += 1,
+                b'\\' => self.backslashes += 1,
+                _ => {}
+            }
+        }
+        self.store(piece);
+    }
+
+    /// Stores what fits and counts the rest, without looking at what the text holds.
+    fn store(&mut self, piece: &str) {
+        for (offset, byte) in piece.bytes().take(4).enumerate() {
+            if self.total + offset < 4 {
+                self.head[self.total + offset] = byte;
+            }
+        }
         self.total += piece.len();
         let room = self.limit.saturating_sub(self.text.len());
         if room == 0 {
             return;
         }
-        if piece.len() <= room {
-            self.text.push_str(piece);
-        } else {
-            let mut cut = room;
-            while !piece.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            self.text.push_str(&piece[..cut]);
+        let mut cut = piece.len().min(room);
+        while !piece.is_char_boundary(cut) {
+            cut -= 1;
         }
+        self.text.push_str(&piece[..cut]);
+        self.meter.add(cut);
     }
 
     fn push_char(&mut self, c: char) {
@@ -59,12 +184,90 @@ impl Out {
         self.push(c.encode_utf8(&mut buffer));
     }
 
-    fn into_cell(self) -> Cell {
-        Cell::Text {
-            truncated: self.total > self.text.len(),
-            bytes: self.total as u64,
-            v: self.text,
+    fn is_null_word(&self) -> bool {
+        self.total == 4 && self.head.eq_ignore_ascii_case(b"null")
+    }
+
+    fn needs_quotes(&self, style: Style) -> bool {
+        let seen = &self.seen;
+        self.total == 0
+            || seen.space
+            || seen.comma
+            || seen.quote
+            || seen.backslash
+            || match style {
+                Style::Array => seen.brace || self.is_null_word(),
+                Style::Record => seen.paren,
+                Style::Range => seen.paren || seen.bracket,
+            }
+    }
+
+    /// Writes a nested value, quoted when `style` says it must be. The value is escaped as it is
+    /// copied, and only as much of it as fits is kept. Its size and what it holds are still counted
+    /// in full, so the size reported at the end is the size of the whole rendering.
+    fn push_nested(&mut self, inner: &Self, style: Style) {
+        if !inner.needs_quotes(style) {
+            self.seen.merge(inner.seen);
+            self.quotes += inner.quotes;
+            self.backslashes += inner.backslashes;
+            self.store_flagged(&inner.text, inner.total - inner.text.len());
+            return;
         }
+        let escape = |c: char, into: &mut String| match (c, style) {
+            ('"', Style::Array) => into.push_str("\\\""),
+            ('"', _) => into.push_str("\"\""),
+            ('\\', _) => into.push_str("\\\\"),
+            (c, _) => into.push(c),
+        };
+        self.push_char('"');
+        let mut prefix_quotes = 0;
+        let mut prefix_backslashes = 0;
+        let mut piece = String::new();
+        for c in inner.text.chars() {
+            piece.clear();
+            escape(c, &mut piece);
+            match c {
+                '"' => prefix_quotes += 1,
+                '\\' => prefix_backslashes += 1,
+                _ => {}
+            }
+            self.push(&piece);
+        }
+        // What the child did not keep, as it reads once escaped.
+        let rest = inner.total - inner.text.len();
+        let rest_quotes = inner.quotes - prefix_quotes;
+        let rest_backslashes = inner.backslashes - prefix_backslashes;
+        let (more_quotes, more_backslashes) = match style {
+            Style::Array => (rest_quotes, rest_backslashes * 2 + rest_quotes),
+            _ => (rest_quotes * 2, rest_backslashes * 2),
+        };
+        self.seen.merge(inner.seen);
+        self.quotes += more_quotes;
+        self.backslashes += more_backslashes;
+        self.store_flagged("", rest + rest_quotes + rest_backslashes);
+        self.push_char('"');
+    }
+
+    /// Stores `kept`, and counts `dropped` more bytes that were not kept.
+    fn store_flagged(&mut self, kept: &str, dropped: usize) {
+        self.store(kept);
+        self.total += dropped;
+    }
+
+    fn into_cell(mut self) -> Cell {
+        let kept = std::mem::take(&mut self.text);
+        self.meter.sub(kept.len());
+        Cell::Text {
+            truncated: self.total > kept.len(),
+            bytes: self.total as u64,
+            v: kept,
+        }
+    }
+}
+
+impl Drop for Out {
+    fn drop(&mut self) {
+        self.meter.sub(self.text.len());
     }
 }
 
@@ -200,6 +403,16 @@ pub(super) fn is_bounded(ty: &Type) -> bool {
 }
 
 pub(super) fn decode(ty: &Type, raw: Option<&[u8]>, preview_bytes: usize) -> Decoded {
+    decode_metered(ty, raw, preview_bytes, &std::rc::Rc::default())
+}
+
+/// [`decode`], counting the memory its text buffers hold in `meter`.
+fn decode_metered(
+    ty: &Type,
+    raw: Option<&[u8]>,
+    preview_bytes: usize,
+    meter: &std::rc::Rc<Meter>,
+) -> Decoded {
     let Some(raw) = raw else {
         return Decoded::Cell(Cell::Null);
     };
@@ -208,15 +421,15 @@ pub(super) fn decode(ty: &Type, raw: Option<&[u8]>, preview_bytes: usize) -> Dec
         Kind::Simple => scalar(ty, raw, preview_bytes),
         Kind::Enum(_) => Decoded::Cell(text_cell(raw, preview_bytes)),
         Kind::Array(_) | Kind::Range(_) | Kind::Multirange(_) | Kind::Composite(_) => {
-            let mut out = Out::new(preview_bytes);
-            match render(ty, raw, &mut out) {
+            let mut out = Out::with_meter(preview_bytes, std::rc::Rc::clone(meter));
+            match render(ty, raw, &mut out, 0) {
                 Some(()) => Decoded::Cell(out.into_cell()),
                 None => Decoded::ServerText,
             }
         }
         Kind::Pseudo if *ty == Type::RECORD => {
-            let mut out = Out::new(preview_bytes);
-            match render_record(None, raw, &mut out) {
+            let mut out = Out::with_meter(preview_bytes, std::rc::Rc::clone(meter));
+            match render_record(None, raw, &mut out, 0) {
                 Some(()) => Decoded::Cell(out.into_cell()),
                 None => Decoded::ServerText,
             }
@@ -670,9 +883,8 @@ fn small_text(ty: &Type, raw: &[u8]) -> Option<String> {
     })
 }
 
-/// Text of one value inside a container. Leaves are rendered whole.
-fn element_text(ty: &Type, raw: &[u8]) -> Option<String> {
-    let ty = base(ty);
+/// Text of a value that is not a container.
+fn leaf_text(ty: &Type, raw: &[u8]) -> Option<String> {
     match ty.kind() {
         Kind::Simple => match *ty {
             Type::BOOL => match raw {
@@ -712,58 +924,37 @@ fn element_text(ty: &Type, raw: &[u8]) -> Option<String> {
             _ => small_text(ty, raw),
         },
         Kind::Enum(_) => Some(String::from_utf8_lossy(raw).into_owned()),
-        Kind::Pseudo if *ty == Type::RECORD => {
-            let mut out = Out::new(usize::MAX);
-            render_record(None, raw, &mut out)?;
-            Some(out.text)
-        }
-        _ => {
-            let mut out = Out::new(usize::MAX);
-            render(ty, raw, &mut out)?;
-            Some(out.text)
-        }
+        _ => None,
     }
 }
 
-fn needs_quotes_array(text: &str) -> bool {
-    text.is_empty()
-        || text.eq_ignore_ascii_case("null")
-        || text
-            .chars()
-            .any(|c| matches!(c, '{' | '}' | ',' | '"' | '\\') || c.is_whitespace())
-}
-
-fn needs_quotes_record(text: &str) -> bool {
-    text.is_empty()
-        || text
-            .chars()
-            .any(|c| matches!(c, '"' | '\\' | ',' | '(' | ')') || c.is_whitespace())
-}
-
-fn needs_quotes_range(text: &str) -> bool {
-    text.is_empty()
-        || text
-            .chars()
-            .any(|c| matches!(c, '"' | '\\' | ',' | '(' | ')' | '[' | ']') || c.is_whitespace())
-}
-
-fn quoted(out: &mut Out, text: &str, backslash_escapes: bool) {
-    out.push_char('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push(if backslash_escapes { "\\\"" } else { "\"\"" }),
-            '\\' => out.push("\\\\"),
-            c => out.push_char(c),
+/// Writes one value inside a container into `out`, quoted the way `style` says.
+fn write_element(ty: &Type, raw: &[u8], out: &mut Out, style: Style, depth: usize) -> Option<()> {
+    let ty = base(ty);
+    let mut inner = out.child();
+    match ty.kind() {
+        Kind::Simple | Kind::Enum(_) => {
+            let text = leaf_text(ty, raw)?;
+            let _held = Held::new(&out.meter, text.len());
+            inner.push(&text);
+            out.push_nested(&inner, style);
+            return Some(());
         }
+        Kind::Pseudo if *ty == Type::RECORD => render_record(None, raw, &mut inner, depth + 1)?,
+        _ => render(ty, raw, &mut inner, depth + 1)?,
     }
-    out.push_char('"');
+    out.push_nested(&inner, style);
+    Some(())
 }
 
 /// Renders an array, range, multirange or composite value as a PostgreSQL literal.
-fn render(ty: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
+fn render(ty: &Type, raw: &[u8], out: &mut Out, depth: usize) -> Option<()> {
+    if depth > limits::MAX_NESTING {
+        return None;
+    }
     match ty.kind() {
-        Kind::Array(element) => render_array(element, raw, out),
-        Kind::Range(subtype) => render_range(subtype, raw, out),
+        Kind::Array(element) => render_array(element, raw, out, depth),
+        Kind::Range(subtype) => render_range(subtype, raw, out, depth),
         Kind::Multirange(range) => {
             // The library names the range's subtype here; accept the range type as well.
             let subtype = match range.kind() {
@@ -779,7 +970,7 @@ fn render(ty: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
                 if index > 0 {
                     out.push_char(',');
                 }
-                render_range(subtype, body, out)?;
+                render_range(subtype, body, out, depth)?;
                 at += 4 + length;
             }
             out.push_char('}');
@@ -787,13 +978,13 @@ fn render(ty: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
         }
         Kind::Composite(fields) => {
             let types: Vec<&Type> = fields.iter().map(tokio_postgres::types::Field::type_).collect();
-            render_record(Some(&types), raw, out)
+            render_record(Some(&types), raw, out, depth)
         }
         _ => None,
     }
 }
 
-fn render_array(element: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
+fn render_array(element: &Type, raw: &[u8], out: &mut Out, depth: usize) -> Option<()> {
     let ndim = usize::try_from(be_i32(raw, 0)?).ok()?;
     let elem_oid = be_i32(raw, 8)? as u32;
     if ndim > 6 || elem_oid != element.oid() {
@@ -825,7 +1016,7 @@ fn render_array(element: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
         out.push_char('=');
     }
     let mut cursor = at;
-    write_level(element, raw, &dims, 0, &mut cursor, out)?;
+    write_level(element, raw, &dims, 0, &mut cursor, out, depth)?;
     (cursor == raw.len()).then_some(())
 }
 
@@ -836,6 +1027,7 @@ fn write_level(
     level: usize,
     cursor: &mut usize,
     out: &mut Out,
+    depth: usize,
 ) -> Option<()> {
     out.push_char('{');
     for index in 0..dims[level].0 {
@@ -843,7 +1035,7 @@ fn write_level(
             out.push_char(',');
         }
         if level + 1 < dims.len() {
-            write_level(element, raw, dims, level + 1, cursor, out)?;
+            write_level(element, raw, dims, level + 1, cursor, out, depth)?;
             continue;
         }
         let length = be_i32(raw, *cursor)?;
@@ -855,49 +1047,40 @@ fn write_level(
         let length = usize::try_from(length).ok()?;
         let body = raw.get(*cursor..*cursor + length)?;
         *cursor += length;
-        let text = element_text(element, body)?;
-        if needs_quotes_array(&text) {
-            quoted(out, &text, true);
-        } else {
-            out.push(&text);
-        }
+        write_element(element, body, out, Style::Array, depth)?;
     }
     out.push_char('}');
     Some(())
 }
 
-fn render_range(subtype: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
+fn render_range(subtype: &Type, raw: &[u8], out: &mut Out, depth: usize) -> Option<()> {
     let flags = *raw.first()?;
     if flags & 0x01 != 0 {
         out.push("empty");
         return (raw.len() == 1).then_some(());
     }
     let mut at = 1;
-    let bound = |present: bool, at: &mut usize| -> Option<Option<String>> {
+    let mut bound = |present: bool| -> Option<Option<&[u8]>> {
         if !present {
             return Some(None);
         }
-        let length = usize::try_from(be_i32(raw, *at)?).ok()?;
-        let body = raw.get(*at + 4..*at + 4 + length)?;
-        *at += 4 + length;
-        element_text(subtype, body).map(Some)
+        let length = usize::try_from(be_i32(raw, at)?).ok()?;
+        let body = raw.get(at + 4..at + 4 + length)?;
+        at += 4 + length;
+        Some(Some(body))
     };
-    let lower = bound(flags & 0x08 == 0, &mut at)?;
-    let upper = bound(flags & 0x10 == 0, &mut at)?;
+    let lower = bound(flags & 0x08 == 0)?;
+    let upper = bound(flags & 0x10 == 0)?;
     if at != raw.len() {
         return None;
     }
     out.push_char(if flags & 0x02 != 0 { '[' } else { '(' });
-    for (index, text) in [lower, upper].into_iter().enumerate() {
+    for (index, body) in [lower, upper].into_iter().enumerate() {
         if index == 1 {
             out.push_char(',');
         }
-        if let Some(text) = text {
-            if needs_quotes_range(&text) {
-                quoted(out, &text, false);
-            } else {
-                out.push(&text);
-            }
+        if let Some(body) = body {
+            write_element(subtype, body, out, Style::Range, depth)?;
         }
     }
     out.push_char(if flags & 0x04 != 0 { ']' } else { ')' });
@@ -906,7 +1089,10 @@ fn render_range(subtype: &Type, raw: &[u8], out: &mut Out) -> Option<()> {
 
 /// A composite or anonymous record. `types` is `None` for a record, whose fields carry only an
 /// object id, which must then name a builtin type.
-fn render_record(types: Option<&[&Type]>, raw: &[u8], out: &mut Out) -> Option<()> {
+fn render_record(types: Option<&[&Type]>, raw: &[u8], out: &mut Out, depth: usize) -> Option<()> {
+    if depth > limits::MAX_NESTING {
+        return None;
+    }
     let count = usize::try_from(be_i32(raw, 0)?).ok()?;
     if types.is_some_and(|t| t.len() != count) || count > raw.len() / 8 {
         return None;
@@ -940,12 +1126,7 @@ fn render_record(types: Option<&[&Type]>, raw: &[u8], out: &mut Out) -> Option<(
         let length = usize::try_from(length).ok()?;
         let body = raw.get(at..at + length)?;
         at += length;
-        let text = element_text(ty, body)?;
-        if needs_quotes_record(&text) {
-            quoted(out, &text, false);
-        } else {
-            out.push(&text);
-        }
+        write_element(ty, body, out, Style::Record, depth)?;
     }
     out.push_char(')');
     (at == raw.len()).then_some(())
@@ -1247,5 +1428,84 @@ mod tests {
         assert_eq!(type_name(&Type::TIMESTAMPTZ), "timestamp with time zone");
         assert_eq!(type_name(&Type::TEXT), "text");
         assert!(is_bounded(&Type::INT8) && !is_bounded(&Type::TEXT));
+    }
+
+    /// The text of one level of a record holding one text field, as PostgreSQL writes it.
+    fn reference_nested(depth: usize, leaf: &str) -> String {
+        let mut text = leaf.to_owned();
+        for _ in 0..depth {
+            let escaped = text.replace('\\', "\\\\").replace('"', "\"\"");
+            text = format!("(\"{escaped}\")");
+        }
+        text
+    }
+
+    fn nested_record(depth: usize, leaf: &[u8]) -> Vec<u8> {
+        let mut raw = leaf.to_vec();
+        let mut oid = Type::TEXT.oid();
+        for _ in 0..depth {
+            let mut next = 1_i32.to_be_bytes().to_vec();
+            next.extend_from_slice(&oid.to_be_bytes());
+            next.extend_from_slice(&(raw.len() as i32).to_be_bytes());
+            next.extend_from_slice(&raw);
+            raw = next;
+            oid = Type::RECORD.oid();
+        }
+        raw
+    }
+
+    #[test]
+    fn nested_records_match_postgres_and_report_their_full_size() {
+        let leaf = "a\"b\\c, d";
+        for depth in 1..=6 {
+            let raw = nested_record(depth, leaf.as_bytes());
+            let expected = reference_nested(depth, leaf);
+            let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
+                decode(&Type::RECORD, Some(&raw), usize::MAX)
+            else {
+                panic!("text expected");
+            };
+            assert_eq!((v, truncated, bytes), (expected.clone(), false, expected.len() as u64));
+            // A preview cuts the same text short and still reports the whole size.
+            let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
+                decode(&Type::RECORD, Some(&raw), 9)
+            else {
+                panic!("text expected");
+            };
+            assert!(truncated && bytes == expected.len() as u64, "{depth}");
+            assert!(expected.starts_with(&v) && v.len() <= 9, "{depth}: {v}");
+        }
+    }
+
+    #[test]
+    fn escaping_at_every_level_does_not_multiply_what_is_held() {
+        let depth = limits::MAX_NESTING - 1;
+        let leaf = "\"\\".repeat(2_000);
+        let raw = nested_record(depth, leaf.as_bytes());
+        let meter = std::rc::Rc::new(Meter::default());
+        let preview = 256;
+        let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
+            decode_metered(&Type::RECORD, Some(&raw), preview, &meter)
+        else {
+            panic!("text expected");
+        };
+        assert!(truncated && v.len() <= preview);
+        // Unbounded, the leaf alone would grow about 3 times per level, to many megabytes. Here the
+        // buffers hold a preview per level and the leaf once.
+        let reference = reference_nested(depth, &leaf).len();
+        assert_eq!(bytes as usize, reference, "the reported size stays exact");
+        let bound = (depth + 2) * preview + 2 * leaf.len() + 4_096;
+        assert!(
+            meter.peak() <= bound,
+            "held {} bytes, bound {bound}, full text {reference}",
+            meter.peak()
+        );
+        assert!(reference > 50 * bound, "the test is only meaningful when the full text is large");
+    }
+
+    #[test]
+    fn nesting_beyond_the_limit_goes_to_the_server() {
+        let raw = nested_record(limits::MAX_NESTING + 2, b"x");
+        assert_eq!(decode(&Type::RECORD, Some(&raw), 100), Decoded::ServerText);
     }
 }

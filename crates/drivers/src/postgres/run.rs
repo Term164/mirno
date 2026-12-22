@@ -110,15 +110,24 @@ impl Env<'_> {
             .run(tx.simple_query(&setup_sql(self.schema, self.timeout)))
             .await?;
         let found = messages.iter().find_map(|message| match message {
-            SimpleQueryMessage::Row(row) => row.get(0).map(str::to_owned),
+            SimpleQueryMessage::Row(row) => Some((
+                row.get(0).map(str::to_owned),
+                row.get(1).and_then(|pid| pid.parse::<i32>().ok()),
+            )),
             _ => None,
         });
-        if found.as_deref() != Some(self.expected) {
-            return Err(DriverError::new(
-                ErrorCode::IdentityMismatch,
-                "The server behind this connection is not the one that was configured.",
-            )
-            .session_lost());
+        // The lock list is read for `self.pid`, so the backend that runs this transaction must be
+        // that one. Behind a pooler, or after a reconnect, it may not be.
+        match found {
+            Some((Some(fingerprint), Some(pid)))
+                if fingerprint == self.expected && pid == self.pid => {}
+            _ => {
+                return Err(DriverError::new(
+                    ErrorCode::IdentityMismatch,
+                    "The server behind this connection is not the one that was configured.",
+                )
+                .session_lost());
+            }
         }
         Ok(tx)
     }
@@ -476,4 +485,75 @@ pub(super) async fn catalog(
 ) -> Result<Vec<CatalogTable>, DriverError> {
     let tx = env.open(client, true).await?;
     env.sup.run(catalog::load(&tx)).await
+}
+
+/// Tests that need the fixture servers. They read `MIRNO_SERVERS` and fail without it.
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod server_tests {
+    use super::*;
+    use crate::{
+        Credentials, ReadScope, Secret, ServerEndpoint, TlsPolicy,
+        postgres::{link::Shared, transport::Dial},
+    };
+    use mirno_fixtures::Servers;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    #[ignore = "needs a server"]
+    async fn a_transaction_on_another_backend_than_the_inspected_one_is_refused() {
+        let servers = Servers::from_env().expect("MIRNO_SERVERS describes the fixture servers");
+        let login = servers.postgres.readers.get("lumen_local").expect("reader");
+        let endpoint = ServerEndpoint {
+            host: servers.postgres.host.clone(),
+            port: servers.postgres.port,
+            database: "lumen_local".to_owned(),
+            schema: Some("core".to_owned()),
+            user: login.user.clone(),
+            tls: TlsPolicy::Verify {
+                ca_file: Some(servers.ca_file.clone()),
+            },
+            ssh: None,
+        };
+        let credentials = Credentials {
+            password: Some(Secret::new(login.password.clone())),
+            ssh_passphrase: None,
+        };
+        let dial = Arc::new(Dial::new(&endpoint, &credentials).expect("dial"));
+        let (mut client, task) = dial.connect("").await.expect("connect");
+        let row = client.query_one(IDENTITY_SQL, &[]).await.expect("identity");
+        let fingerprint: String = row.get(0);
+        let pid: i32 = row.get(1);
+        let shared = Shared::new(
+            client.cancel_token(),
+            Arc::clone(&dial),
+            Arc::clone(&task.oversize),
+        );
+        let scope = ReadScope::default();
+        let flag = AtomicBool::new(false);
+        let env = |pid: i32| Env {
+            sup: Sup {
+                shared: &shared,
+                deadline: Instant::now() + Duration::from_secs(10),
+                sink: None,
+                checked: false,
+            },
+            inspector: None,
+            inspector_failed: &flag,
+            pid,
+            schema: "core",
+            expected: &fingerprint,
+            scope: &scope,
+            enforce: false,
+            timeout: Duration::from_secs(10),
+        };
+        let wrong = env(pid + 1).open(&mut client, false).await.err().expect("refused");
+        assert_eq!(wrong.code, ErrorCode::IdentityMismatch);
+        assert!(wrong.session_lost);
+        drop(wrong);
+        let right = env(pid);
+        let tx = right.open(&mut client, false).await.expect("same backend");
+        drop(tx);
+        task.handle.abort();
+    }
 }

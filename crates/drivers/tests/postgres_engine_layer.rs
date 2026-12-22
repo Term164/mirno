@@ -32,6 +32,23 @@ CREATE VIEW app.v_name AS SELECT id, name FROM app.users;
 CREATE VIEW app.v_outside AS SELECT s FROM app.outside;
 CREATE VIEW app.v_hidden AS SELECT h FROM app.hidden;
 CREATE SEQUENCE app.seq;
+CREATE FUNCTION app.peek() RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE v text;
+BEGIN
+  SELECT s INTO v FROM app.outside LIMIT 1;
+  RAISE EXCEPTION 'SENTINEL-%', v USING ERRCODE = 'ZZ' || lpad(length(v)::text, 3, '0'),
+    DETAIL = v, HINT = v;
+END $$;
+CREATE FUNCTION app.pick() RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE v text;
+BEGIN
+  SELECT s INTO v FROM app.outside LIMIT 1;
+  IF v = 'O-A' THEN RAISE division_by_zero; ELSE RAISE undefined_table; END IF;
+END $$;
+CREATE FUNCTION app.divide() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT 1 / (length(s) - 3) FROM app.outside LIMIT 1 $$;
+CREATE VIEW app.v_peek AS SELECT app.peek() AS p;
+CREATE VIEW app.v_pick AS SELECT app.pick() AS p;
+CREATE VIEW app.v_divide AS SELECT app.divide() AS p;
 CREATE FUNCTION app.leak() RETURNS SETOF text LANGUAGE sql STABLE AS $$ SELECT ssn FROM app.users $$;
 
 INSERT INTO app.users (id, name, ssn) VALUES (1, 'ann', 'S-{tag}-1'), (2, 'bob', 'S-{tag}-2');
@@ -44,7 +61,7 @@ INSERT INTO app.inh_child VALUES ('c-{tag}', 'child-{tag}');
 
 GRANT USAGE ON SCHEMA app TO {{reader}};
 GRANT SELECT (id, name) ON app.users TO {{reader}};
-GRANT SELECT ON app.solo, app.outside, app.v_ssn, app.v_name, app.v_outside, app.v_hidden TO {{reader}};
+GRANT SELECT ON app.solo, app.outside, app.v_ssn, app.v_name, app.v_outside, app.v_hidden, app.v_peek, app.v_pick, app.v_divide TO {{reader}};
 GRANT SELECT (id, note) ON app.events TO {{reader}};
 GRANT SELECT (id, note) ON app.events_p1 TO {{reader}};
 GRANT SELECT ON app.inh_parent, app.inh_child TO {{reader}};
@@ -63,22 +80,22 @@ fn t(name: &str) -> TableRef {
 fn scope() -> ReadScope {
     ReadScope {
         tables: Some(
-            ["users", "solo", "v_name", "v_ssn", "v_hidden", "events", "inh_parent"]
+            ["users", "solo", "v_name", "v_ssn", "v_hidden", "v_peek", "v_pick", "v_divide", "events", "inh_parent"]
                 .into_iter()
                 .map(t)
                 .collect(),
         ),
         denied_columns: vec![
             DeniedColumn {
-                table: t("users"),
+                table: Some(t("users")),
                 column: "ssn".to_owned(),
             },
             DeniedColumn {
-                table: t("users"),
+                table: Some(t("users")),
                 column: "g_stored".to_owned(),
             },
             DeniedColumn {
-                table: t("events"),
+                table: Some(t("events")),
                 column: "secret".to_owned(),
             },
         ],
@@ -453,4 +470,101 @@ async fn writes_in_every_shape_are_stopped_and_change_nothing() {
         Cell::text("0"),
         "the time limit stays set"
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn an_error_raised_by_a_function_says_nothing_a_function_chose() {
+    // The views are in scope and the statement passes both checks. The function reads a table
+    // that is not, and by the time it raises, its locks are gone with the transaction.
+    let mut pair = pair().await;
+    for sql in [
+        "SELECT p FROM v_peek",
+        "SELECT p FROM v_pick",
+        "SELECT p FROM v_divide",
+        "SELECT app.peek()",
+    ] {
+        let a = scoped(&mut *pair.a, sql).await.expect_err(sql);
+        let b = scoped(&mut *pair.b, sql).await.expect_err(sql);
+        assert_eq!(a.message, b.message, "{sql}: the message depends on the data");
+        assert_eq!(a.code, b.code);
+        let shown = format!("{a:?}");
+        for word in ["SENTINEL", "O-A", "O-B", "ZZ", "Code", "undefined", "division", "peek", "pick"] {
+            assert!(!shown.contains(word), "{sql}: {shown}");
+        }
+        assert!(!a.session_lost, "{sql}");
+    }
+    // Still usable afterwards, and an error of the statement itself keeps its sentence.
+    assert_eq!(scalar(&mut *pair.a, "SELECT 1").await, Cell::int(1));
+    let own = scoped(&mut *pair.a, "SELECT 1 / 0").await.expect_err("own error");
+    assert!(own.message.contains("Division by zero"), "{own:?}");
+}
+
+fn only(denied: Vec<DeniedColumn>) -> ReadScope {
+    ReadScope {
+        tables: scope().tables,
+        denied_columns: denied,
+    }
+}
+
+async fn with(session: &mut dyn Session, denied: Vec<DeniedColumn>, sql: &str) -> Result<usize, DriverError> {
+    let mut query = read_query(sql);
+    query.scope = only(denied);
+    run_query(session, query).await.map(|c| c.rows.len())
+}
+
+fn any(column: &str) -> DeniedColumn {
+    DeniedColumn {
+        table: None,
+        column: column.to_owned(),
+    }
+}
+
+fn one(table: &str, column: &str) -> DeniedColumn {
+    DeniedColumn {
+        table: Some(t(table)),
+        column: column.to_owned(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn denied_columns_are_resolved_where_the_server_shows_every_column() {
+    let db = TestDb::new(&schema("A")).await;
+    let mut session = db.agent("app").await;
+    let s = &mut *session;
+    // The column exists on `users` and the account cannot read it: a view over it is refused,
+    // because a view could show what the account cannot see; a plain read of other columns runs.
+    for denied in [vec![any("ssn")], vec![one("users", "ssn")]] {
+        assert_eq!(with(s, denied.clone(), "SELECT id FROM users").await.expect("plain"), 2);
+        let error = with(s, denied.clone(), "SELECT id FROM v_name").await.expect_err("view");
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert!(error.message.contains("view"), "{error:?}");
+        assert!(with(s, denied.clone(), "SELECT ssn FROM users").await.is_err());
+        assert_eq!(with(s, denied, "SELECT x FROM solo").await.expect("other table"), 2);
+    }
+    // A column that is on no touched table refuses nothing, with or without a table named, and
+    // whether or not the table or column exists at all.
+    for denied in [
+        vec![any("no_such_column")],
+        vec![one("users", "no_such_column")],
+        vec![one("ghost_table", "ssn")],
+        vec![any("ssn_elsewhere")],
+        vec![one("solo", "ssn")],
+    ] {
+        assert_eq!(
+            with(s, denied.clone(), "SELECT id FROM v_name").await.expect("view"),
+            2,
+            "{denied:?}"
+        );
+        assert_eq!(with(s, denied, "SELECT count(*) FROM users").await.expect("count"), 1);
+    }
+    // A column every table has, that the account can read, is refused on the table it reads.
+    let error = with(s, vec![any("id")], "SELECT id FROM users").await.expect_err("readable");
+    assert!(error.message.contains("can read the restricted column"), "{error:?}");
+    assert_eq!(with(s, vec![any("id")], "SELECT 1").await.expect("no table"), 1);
+    // `None` finds the column on a table of the account's own choosing: `name` exists on `users`
+    // and its view, readable, so a statement on `users` is refused while `solo` is not touched.
+    assert!(with(s, vec![any("name")], "SELECT name FROM users").await.is_err());
+    assert_eq!(with(s, vec![any("name")], "SELECT x FROM solo").await.expect("solo"), 2);
 }

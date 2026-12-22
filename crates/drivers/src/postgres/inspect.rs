@@ -81,11 +81,15 @@ walk(oid, child, edge) AS (
         AND EXISTS (SELECT 1 FROM pg_catalog.pg_class x WHERE x.oid = w.oid AND x.relkind = 't')
   ) p
 )
-SELECT w.oid::int8, w.child::int8, w.edge::text, n.nspname::text, c.relname::text, c.relkind::text,
-       COALESCE(pg_catalog.has_table_privilege(c.oid, 'SELECT') OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT'), true)
-FROM walk w
-JOIN pg_catalog.pg_class c ON c.oid = w.oid
-JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+SELECT o.open, w.oid::int8, w.child::int8, w.edge::text, w.nspname, w.relname, w.relkind, w.direct
+FROM (SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks t WHERE t.pid = $1 AND t.locktype = 'virtualxid') AS open) o
+LEFT JOIN (
+  SELECT w.oid, w.child, w.edge, n.nspname::text AS nspname, c.relname::text AS relname, c.relkind::text AS relkind,
+         COALESCE(pg_catalog.has_table_privilege(c.oid, 'SELECT') OR pg_catalog.has_any_column_privilege(c.oid, 'SELECT'), true) AS direct
+  FROM walk w
+  JOIN pg_catalog.pg_class c ON c.oid = w.oid
+  JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+) w ON true
 ";
 
 const COLUMNS: &str = "
@@ -118,9 +122,13 @@ async fn bounded<T>(
     }
 }
 
-/// Reads the lock list of backend `pid`.
+/// Reads the lock list of backend `pid`. A backend that holds no virtual transaction lock is not
+/// inside a transaction, so its list says nothing: that is "could not check", never "nothing locked".
 pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failure> {
     let rows = bounded(client.query(WALK, &[&pid])).await?;
+    if rows.is_empty() {
+        return Err(unavailable());
+    }
     if rows.len() > limits::MAX_LOCKED_RELATIONS {
         return Err(Failure::Refused {
             error: DriverError::new(
@@ -133,18 +141,25 @@ pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failu
     let mut locks = Locks::default();
     let mut seen = HashSet::new();
     for row in &rows {
+        let open: bool = row.try_get(0).map_err(|_| unavailable())?;
+        if !open {
+            return Err(unavailable());
+        }
+        let Some(oid) = row.try_get::<_, Option<i64>>(1).map_err(|_| unavailable())? else {
+            // The transaction is open and has locked no relation.
+            continue;
+        };
         let read = || -> Result<_, tokio_postgres::Error> {
             Ok((
-                row.try_get::<_, i64>(0)?,
-                row.try_get::<_, Option<i64>>(1)?,
-                row.try_get::<_, Option<String>>(2)?,
-                row.try_get::<_, String>(3)?,
+                row.try_get::<_, Option<i64>>(2)?,
+                row.try_get::<_, Option<String>>(3)?,
                 row.try_get::<_, String>(4)?,
                 row.try_get::<_, String>(5)?,
-                row.try_get::<_, bool>(6)?,
+                row.try_get::<_, String>(6)?,
+                row.try_get::<_, bool>(7)?,
             ))
         };
-        let (oid, child, edge, schema, name, kind, direct) = read().map_err(|_| unavailable())?;
+        let (child, edge, schema, name, kind, direct) = read().map_err(|_| unavailable())?;
         locks.info.entry(oid).or_insert(Info {
             schema,
             name,
@@ -215,23 +230,6 @@ impl Locks {
             if let Some(parents) = self.parents.get(&found[at]) {
                 for (parent, edge) in parents {
                     if *edge == Edge::Partition && !found.contains(parent) {
-                        found.push(*parent);
-                    }
-                }
-            }
-            at += 1;
-        }
-        found
-    }
-
-    /// Every relation `oid` leads to through any link, itself included.
-    fn lineage(&self, oid: i64) -> Vec<i64> {
-        let mut found = vec![oid];
-        let mut at = 0;
-        while at < found.len() && found.len() < 256 {
-            if let Some(parents) = self.parents.get(&found[at]) {
-                for (parent, _) in parents {
-                    if !found.contains(parent) {
                         found.push(*parent);
                     }
                 }
@@ -312,54 +310,73 @@ fn compare(locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
     }
 }
 
-/// Denied columns of the tables the statement touches: which relations, and which columns.
-struct Touch {
-    table: Info,
-    relations: Vec<i64>,
-    columns: Vec<String>,
+/// One relation the statement locked, and a denied column that may belong to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Candidate {
+    relation: i64,
+    column: String,
 }
 
-fn denied_touches(locks: &Locks, scope: &ReadScope) -> Vec<Touch> {
-    let mut touches: Vec<Touch> = Vec::new();
-    for (oid, info) in &locks.info {
-        let columns: Vec<String> = scope
-            .denied_columns
-            .iter()
-            .filter(|d| d.table.schema == info.schema && d.table.name == info.name)
-            .map(|d| d.column.clone())
-            .collect();
-        if columns.is_empty() {
+fn table_like(kind: char) -> bool {
+    matches!(kind, 'r' | 'p' | 'v' | 'm' | 'f')
+}
+
+/// Which (relation, column) pairs could be a denied column. A denial that names a table covers
+/// that table and its partitions; one that does not covers every relation. Whether the relation
+/// has the column at all is the server's to say, in [`COLUMNS`].
+fn candidates(locks: &Locks, scope: &ReadScope) -> Vec<Candidate> {
+    let mut found: Vec<Candidate> = Vec::new();
+    for oid in &locks.locked {
+        let Some(info) = locks.info(*oid) else {
+            continue;
+        };
+        if !table_like(info.kind) {
             continue;
         }
-        let mut relations: Vec<i64> = locks
-            .locked
-            .iter()
-            .copied()
-            .filter(|locked| locks.lineage(*locked).contains(oid))
+        let family: Vec<&Info> = locks
+            .with_partition_ancestors(*oid)
+            .into_iter()
+            .filter_map(|o| locks.info(o))
             .collect();
-        if relations.is_empty() {
-            continue;
+        for denied in &scope.denied_columns {
+            let applies = match &denied.table {
+                None => true,
+                Some(table) => family
+                    .iter()
+                    .any(|i| i.schema == table.schema && i.name == table.name),
+            };
+            let candidate = Candidate {
+                relation: *oid,
+                column: denied.column.clone(),
+            };
+            if applies && !found.contains(&candidate) {
+                found.push(candidate);
+            }
         }
-        relations.sort_unstable();
-        touches.push(Touch {
-            table: info.clone(),
-            relations,
-            columns,
-        });
     }
-    touches
+    found
 }
 
-/// Checks the denied columns against the account's rights.
-async fn check_denied(
-    client: &Client,
-    locks: &Locks,
-    scope: &ReadScope,
-) -> Result<(), Failure> {
-    let refuse = |message: String| Failure::Refused {
+/// A denied column that exists on a relation the statement locked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Present {
+    relation: i64,
+    column: String,
+    /// The account may read it.
+    readable: bool,
+    /// A generated column the account may read that is computed from it.
+    generated: Option<String>,
+}
+
+fn refusal(message: String) -> Failure {
+    Failure::Refused {
         error: DriverError::new(ErrorCode::PermissionDenied, message),
         only_catalogs: false,
-    };
+    }
+}
+
+/// The rules for denied columns, given which of them exist on what the statement locked.
+fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
     // A materialized view or foreign table holds or reaches data this code cannot trace.
     if let Some(info) = locks
         .locked
@@ -367,69 +384,79 @@ async fn check_denied(
         .filter_map(|oid| locks.info(*oid))
         .find(|info| matches!(info.kind, 'm' | 'f'))
     {
-        return Err(refuse(format!(
+        return Err(refusal(format!(
             "Reading {}.{} is not allowed while columns are restricted, because Mirno cannot trace what it holds.",
             label(&info.schema),
             label(&info.name)
         )));
     }
-    let touches = denied_touches(locks, scope);
-    let Some(first) = touches.first() else {
+    let name_of = |relation: i64| -> (String, String) {
+        locks
+            .info(relation)
+            .map(|i| (label(&i.schema), label(&i.name)))
+            .unwrap_or_default()
+    };
+    let Some(first) = present.first() else {
         return Ok(());
     };
+    // A column the account cannot read still counts here: a view can show it.
     if locks
         .locked
         .iter()
         .filter_map(|oid| locks.info(*oid))
         .any(|info| info.kind == 'v')
     {
-        return Err(refuse(format!(
-            "This statement reads a view while {}.{} has restricted columns. Mirno cannot tell what a view exposes, so it was not run.",
-            label(&first.table.schema),
-            label(&first.table.name)
+        let (schema, name) = name_of(first.relation);
+        return Err(refusal(format!(
+            "This statement reads a view while {schema}.{name} has restricted columns. Mirno cannot tell what a view exposes, so it was not run."
         )));
     }
-    let mut relations: Vec<u32> = Vec::new();
-    let mut columns: Vec<String> = Vec::new();
-    let mut owner: HashMap<(u32, String), &Info> = HashMap::new();
-    for touch in &touches {
-        for relation in &touch.relations {
-            let oid = u32::try_from(*relation).map_err(|_| unavailable())?;
-            for column in &touch.columns {
-                relations.push(oid);
-                columns.push(column.clone());
-                owner.insert((oid, column.clone()), &touch.table);
-            }
-        }
-    }
-    let rows = bounded(client.query(COLUMNS, &[&relations, &columns])).await?;
-    for row in &rows {
-        let relation = row.try_get::<_, i64>(0).map_err(|_| unavailable())?;
-        let column = row.try_get::<_, String>(1).map_err(|_| unavailable())?;
-        let readable = row.try_get::<_, bool>(2).map_err(|_| unavailable())?;
-        let generated = row
-            .try_get::<_, Option<String>>(3)
-            .map_err(|_| unavailable())?;
-        let table = u32::try_from(relation)
-            .ok()
-            .and_then(|oid| owner.get(&(oid, column.clone())).copied())
-            .ok_or_else(unavailable)?;
-        let (schema, name) = (label(&table.schema), label(&table.name));
-        if readable {
-            return Err(refuse(format!(
+    for found in present {
+        let (schema, name) = name_of(found.relation);
+        if found.readable {
+            return Err(refusal(format!(
                 "This account can read the restricted column {schema}.{name}.{}. Revoke SELECT on that column from the account.",
-                label(&column)
+                label(&found.column)
             )));
         }
-        if let Some(generated) = generated {
-            return Err(refuse(format!(
+        if let Some(generated) = &found.generated {
+            return Err(refusal(format!(
                 "This account can read the generated column {schema}.{name}.{} that is computed from the restricted column {}. Revoke SELECT on it from the account.",
                 label(generated.split(',').next().unwrap_or_default()),
-                label(&column)
+                label(&found.column)
             )));
         }
     }
     Ok(())
+}
+
+/// Checks the denied columns against what exists and what the account may read.
+async fn check_denied(
+    client: &Client,
+    locks: &Locks,
+    scope: &ReadScope,
+) -> Result<(), Failure> {
+    let wanted = candidates(locks, scope);
+    let mut present = Vec::new();
+    if !wanted.is_empty() {
+        let mut relations = Vec::with_capacity(wanted.len());
+        let mut columns = Vec::with_capacity(wanted.len());
+        for candidate in &wanted {
+            relations.push(u32::try_from(candidate.relation).map_err(|_| unavailable())?);
+            columns.push(candidate.column.clone());
+        }
+        let rows = bounded(client.query(COLUMNS, &[&relations, &columns])).await?;
+        for row in &rows {
+            present.push(Present {
+                relation: row.try_get(0).map_err(|_| unavailable())?,
+                column: row.try_get(1).map_err(|_| unavailable())?,
+                readable: row.try_get(2).map_err(|_| unavailable())?,
+                generated: row.try_get(3).map_err(|_| unavailable())?,
+            });
+        }
+        present.sort_by(|a, b| (a.relation, &a.column).cmp(&(b.relation, &b.column)));
+    }
+    judge(locks, &present)
 }
 
 /// The whole check for one point in a statement's life.
@@ -572,29 +599,165 @@ mod tests {
         assert!(refused(&odd, &scope(None)).is_some());
     }
 
-    #[test]
-    fn denied_columns_are_found_through_indexes_toast_and_partitions() {
-        let denied = ReadScope {
+    fn named(table: Option<&str>, column: &str) -> DeniedColumn {
+        DeniedColumn {
+            table: table.map(self::table),
+            column: column.to_owned(),
+        }
+    }
+
+    fn scope_with(denied: Vec<DeniedColumn>) -> ReadScope {
+        ReadScope {
             tables: None,
-            denied_columns: vec![
-                DeniedColumn {
-                    table: table("accounts"),
-                    column: "recovery_code".to_owned(),
-                },
-                DeniedColumn {
-                    table: table("metrics"),
-                    column: "secret".to_owned(),
-                },
-            ],
+            denied_columns: denied,
+        }
+    }
+
+    fn pair(relation: i64, column: &str) -> Candidate {
+        Candidate {
+            relation,
+            column: column.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_denial_with_a_table_covers_that_table_and_its_partitions() {
+        let denied = scope_with(vec![
+            named(Some("accounts"), "recovery_code"),
+            named(Some("metrics"), "secret"),
+        ]);
+        assert_eq!(candidates(&world(&[1, 2]), &denied), [pair(1, "recovery_code")]);
+        // A partition read on its own carries the denial of the table it belongs to.
+        assert_eq!(candidates(&world(&[9]), &denied), [pair(9, "secret")]);
+        assert!(candidates(&world(&[5]), &denied).is_empty());
+    }
+
+    #[test]
+    fn a_denial_without_a_table_covers_every_relation_that_may_have_the_column() {
+        let denied = scope_with(vec![named(None, "ssn")]);
+        assert_eq!(
+            candidates(&world(&[1, 5, 6, 2]), &denied),
+            [pair(1, "ssn"), pair(5, "ssn"), pair(6, "ssn")],
+            "tables and views, never indexes"
+        );
+    }
+
+    fn present(relation: i64, column: &str, readable: bool, generated: Option<&str>) -> Present {
+        Present {
+            relation,
+            column: column.to_owned(),
+            readable,
+            generated: generated.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_denied_column_that_does_not_exist_on_what_was_touched_refuses_nothing() {
+        // The server found no such column on any locked relation, so nothing is "present", not even
+        // with a view among the locks.
+        assert!(judge(&world(&[1, 6]), &[]).is_ok());
+        assert!(judge(&world(&[1]), &[]).is_ok());
+    }
+
+    #[test]
+    fn a_column_that_exists_and_cannot_be_read_still_counts_for_views() {
+        let hidden = [present(1, "recovery_code", false, None)];
+        assert!(judge(&world(&[1]), &hidden).is_ok());
+        let error = judge(&world(&[1, 6]), &hidden).expect_err("view");
+        let Failure::Refused { error, .. } = error else {
+            panic!("refused expected");
         };
-        let touches = denied_touches(&world(&[2, 4]), &denied);
-        assert_eq!(touches.len(), 1);
-        assert_eq!(touches[0].table.name, "accounts");
-        assert_eq!(touches[0].relations, vec![2, 4]);
-        let touches = denied_touches(&world(&[9]), &denied);
-        assert_eq!(touches.len(), 1);
-        assert_eq!(touches[0].table.name, "metrics");
-        assert_eq!(touches[0].relations, vec![9]);
-        assert!(denied_touches(&world(&[5]), &denied).is_empty());
+        assert!(error.message.contains("view"), "{error:?}");
+    }
+
+    #[test]
+    fn a_readable_or_derived_denied_column_is_refused() {
+        let readable = [present(1, "recovery_code", true, None)];
+        assert!(judge(&world(&[1]), &readable).is_err());
+        let derived = [present(1, "recovery_code", false, Some("upper_code"))];
+        assert!(judge(&world(&[1]), &derived).is_err());
+        assert!(judge(&world(&[1]), &[present(1, "recovery_code", false, None)]).is_ok());
+    }
+
+    #[test]
+    fn matviews_and_foreign_tables_are_refused_while_columns_are_restricted() {
+        let mut locks = world(&[5]);
+        locks.info.insert(11, info("core", "snapshot", 'm', true));
+        locks.locked.push(11);
+        assert!(judge(&locks, &[]).is_err());
+    }
+}
+
+/// Tests that need the fixture servers. They read `MIRNO_SERVERS` and fail without it.
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod server_tests {
+    use super::*;
+    use mirno_fixtures::Servers;
+    use tokio_postgres::NoTls;
+
+    async fn connect(user: &str, password: &str) -> (Client, i32) {
+        let servers = Servers::from_env().expect("MIRNO_SERVERS describes the fixture servers");
+        let mut config = tokio_postgres::Config::new();
+        config
+            .host(&servers.postgres.host)
+            .port(servers.postgres.port)
+            .user(user)
+            .password(password)
+            .dbname("lumen_local");
+        let (client, connection) = config.connect(NoTls).await.expect("connect");
+        tokio::spawn(connection);
+        let pid = client
+            .query_one("SELECT pg_backend_pid()", &[])
+            .await
+            .expect("pid")
+            .get(0);
+        (client, pid)
+    }
+
+    async fn reader() -> (Client, i32) {
+        let servers = Servers::from_env().expect("MIRNO_SERVERS");
+        let login = servers.postgres.readers.get("lumen_local").expect("reader");
+        connect(&login.user, &login.password).await
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a server"]
+    async fn the_lock_list_of_a_backend_without_a_transaction_is_not_an_answer() {
+        let (inspector, _) = reader().await;
+        let (_idle, idle_pid) = reader().await;
+        let outcome = read_locks(&inspector, idle_pid).await;
+        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        // A pid that belongs to nobody is the same.
+        let outcome = read_locks(&inspector, 2_000_000_000).await;
+        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        // The full check refuses to pass it, whatever the scope.
+        let outcome = check(&inspector, idle_pid, &ReadScope::default()).await;
+        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a server"]
+    async fn the_lock_list_of_a_backend_in_a_transaction_is_read() {
+        let (inspector, _) = reader().await;
+        let (busy, pid) = reader().await;
+        busy.batch_execute("BEGIN READ ONLY").await.expect("begin");
+        let empty = read_locks(&inspector, pid).await.expect("open, nothing locked");
+        assert!(empty.locked.is_empty());
+        busy.batch_execute("SELECT id FROM core.accounts LIMIT 1")
+            .await
+            .expect("read");
+        let locks = read_locks(&inspector, pid).await.expect("locks");
+        assert!(
+            locks
+                .locked
+                .iter()
+                .filter_map(|oid| locks.info(*oid))
+                .any(|i| i.schema == "core" && i.name == "accounts"),
+            "{locks:?}"
+        );
+        busy.batch_execute("ROLLBACK").await.expect("rollback");
+        let outcome = read_locks(&inspector, pid).await;
+        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
     }
 }

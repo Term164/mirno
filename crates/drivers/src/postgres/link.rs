@@ -7,7 +7,7 @@
 use super::{
     error::{Cause, Failed, Stop},
     limits,
-    transport::Dial,
+    transport::{Dial, Task},
 };
 use crate::{DriverError, DriverEvent};
 use mirno_contracts::ErrorCode;
@@ -34,18 +34,22 @@ const RECEIVER_GONE: u8 = 2;
 /// A connection to the server and the task that reads from it.
 pub(super) struct Link {
     pub(super) client: Client,
-    task: JoinHandle<()>,
+    task: Task,
 }
 
 impl Link {
-    pub(super) fn new(client: Client, task: JoinHandle<()>) -> Self {
+    pub(super) fn new(client: Client, task: Task) -> Self {
         Self { client, task }
+    }
+
+    pub(super) fn oversize(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.task.oversize)
     }
 }
 
 impl Drop for Link {
     fn drop(&mut self) {
-        self.task.abort();
+        self.task.handle.abort();
     }
 }
 
@@ -59,10 +63,11 @@ pub(super) struct Shared {
     token: CancelToken,
     dial: Arc<Dial>,
     pending: Mutex<Option<JoinHandle<bool>>>,
+    oversize: Arc<AtomicBool>,
 }
 
 impl Shared {
-    pub(super) fn new(token: CancelToken, dial: Arc<Dial>) -> Arc<Self> {
+    pub(super) fn new(token: CancelToken, dial: Arc<Dial>, oversize: Arc<AtomicBool>) -> Arc<Self> {
         Arc::new(Self {
             running: AtomicBool::new(false),
             stop: AtomicU8::new(NO_STOP),
@@ -71,6 +76,7 @@ impl Shared {
             token,
             dial,
             pending: Mutex::new(None),
+            oversize,
         })
     }
 
@@ -207,6 +213,8 @@ pub(super) struct Sup<'a> {
     pub(super) shared: &'a Arc<Shared>,
     pub(super) deadline: Instant,
     pub(super) sink: Option<&'a mpsc::Sender<DriverEvent>>,
+    /// Errors are cut down to what cannot carry a value.
+    pub(super) checked: bool,
 }
 
 impl Sup<'_> {
@@ -218,6 +226,8 @@ impl Sup<'_> {
         Cause {
             stop: self.shared.stop(),
             overdue: Instant::now() + OVERDUE_SLACK >= self.deadline,
+            checked: self.checked,
+            oversize: self.shared.oversize.load(Ordering::SeqCst),
         }
     }
 

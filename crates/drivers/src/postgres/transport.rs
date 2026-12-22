@@ -1,16 +1,16 @@
 //! The road to the server: a stream, TLS on top of it, and a guard that bounds what the server
 //! may send.
 //!
-//! `open_stream`, `tls_config` and `BoxedStream` are the seam to `crate::net`. They are private
-//! here until that module provides them; switching is one `use` line.
+//! Streams and TLS settings come from `crate::net`, for the main connection, the second connection
+//! and cancel requests alike, so all of them verify TLS the same way.
 
 use super::limits;
-use crate::{Credentials, DriverError, ServerEndpoint, TlsPolicy};
-use mirno_contracts::ErrorCode;
-use rustls::{
-    ClientConfig, RootCertStore,
-    pki_types::{CertificateDer, ServerName, pem::PemObject},
+use crate::{
+    Credentials, DriverError, ServerEndpoint,
+    net::{BoxedStream, open_stream, server_name, tls_config},
 };
+use mirno_contracts::ErrorCode;
+use rustls::{ClientConfig, pki_types::ServerName};
 use std::{
     future::Future,
     io,
@@ -21,7 +21,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
-    net::TcpStream,
 };
 use tokio_postgres::{
     CancelToken, Client, Config, Connection,
@@ -29,65 +28,8 @@ use tokio_postgres::{
     tls::{ChannelBinding, TlsConnect, TlsStream},
 };
 
-pub(crate) trait Duplex: AsyncRead + AsyncWrite + Unpin + Send {}
-impl<T: AsyncRead + AsyncWrite + Unpin + Send> Duplex for T {}
-/// Raw TCP, or later an SSH channel.
-pub(crate) type BoxedStream = Box<dyn Duplex>;
-
 fn refused(message: &str) -> DriverError {
     DriverError::new(ErrorCode::ConnectionFailed, message)
-}
-
-pub(crate) async fn open_stream(
-    server: &ServerEndpoint,
-    _credentials: &Credentials,
-) -> Result<BoxedStream, DriverError> {
-    if server.ssh.is_some() {
-        return Err(refused("SSH tunnels are not available in this build."));
-    }
-    let stream = TcpStream::connect((server.host.as_str(), server.port))
-        .await
-        .map_err(|_| refused("The server could not be reached."))?;
-    let _ = stream.set_nodelay(true);
-    Ok(Box::new(stream))
-}
-
-pub(crate) fn tls_config(
-    server: &ServerEndpoint,
-) -> Result<Option<Arc<ClientConfig>>, DriverError> {
-    let TlsPolicy::Verify { ca_file } = &server.tls else {
-        return Ok(None);
-    };
-    let mut roots = RootCertStore::empty();
-    match ca_file {
-        Some(path) => {
-            let mut added = 0;
-            for cert in CertificateDer::pem_file_iter(path)
-                .map_err(|_| refused("The certificate authority file could not be read."))?
-            {
-                let cert = cert
-                    .map_err(|_| refused("The certificate authority file could not be read."))?;
-                roots
-                    .add(cert)
-                    .map_err(|_| refused("The certificate authority file holds a bad certificate."))?;
-                added += 1;
-            }
-            if added == 0 {
-                return Err(refused(
-                    "The certificate authority file holds no certificate.",
-                ));
-            }
-        }
-        None => roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
-    }
-    #[expect(deprecated, reason = "the post-quantum provider is not part of the workspace features")]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|_| refused("TLS could not be set up."))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Some(Arc::new(config)))
 }
 
 /// Watches the bytes the server sends, once the protocol is in its framed phase, and fails the
@@ -280,7 +222,13 @@ impl TlsConnect<Wire<Conn>> for Tls {
     }
 }
 
-type Task = tokio::task::JoinHandle<()>;
+/// The task that reads from a connection, and whether it ended because the server sent more than
+/// one row or message may hold.
+pub(super) struct Task {
+    pub(super) handle: tokio::task::JoinHandle<()>,
+    pub(super) oversize: Arc<std::sync::atomic::AtomicBool>,
+}
+
 pub(super) type Live = Connection<Wire<Conn>, Secured>;
 
 /// Everything needed to open another connection to the same server, for the main session, the
@@ -300,10 +248,7 @@ impl Dial {
         crate::net::check(server)?;
         let tls = tls_config(server)?;
         let name = if tls.is_some() {
-            Some(
-                ServerName::try_from(server.host.clone())
-                    .map_err(|_| refused("The server name is not valid for TLS."))?,
-            )
+            Some(server_name(server)?)
         } else {
             None
         };
@@ -382,9 +327,23 @@ impl Dial {
 /// Reads what the server sends on its own (notices, notifications) and drops it. A notice can
 /// carry a value, so none of it is logged, and nothing is kept.
 fn drive(mut connection: Live) -> Task {
-    tokio::spawn(async move {
-        while let Some(Ok(_)) = std::future::poll_fn(|cx| connection.poll_message(cx)).await {}
-    })
+    let oversize = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&oversize);
+    let handle = tokio::spawn(async move {
+        loop {
+            match std::future::poll_fn(|cx| connection.poll_message(cx)).await {
+                Some(Ok(_)) => {}
+                Some(Err(error)) => {
+                    if super::error::too_large(&error) {
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    return;
+                }
+                None => return,
+            }
+        }
+    });
+    Task { handle, oversize }
 }
 
 #[cfg(test)]
