@@ -31,6 +31,38 @@ pub(crate) mod engine {
     pub const LOCK_TABLE: &str = "metadata_locks";
     /// `GROUP_CONCAT` cuts its result at this length and says nothing, so the limit is generous.
     pub const GROUP_CONCAT_MAX_LEN: u64 = 16 * 1024 * 1024;
-    /// Rows from the catalog queries above this count are refused as unreasonable.
+    /// Every list that a decision depends on (views, generated columns, columns, the catalog) is
+    /// asked for with this many rows plus one. A list that fills the extra row is cut short, and
+    /// the decision is refused: a row that is missing from a cut list proves nothing.
     pub const MAX_CATALOG_ROWS: usize = 500_000;
+    /// `sql_select_limit` that means no limit. Every connection sets it, because the server's
+    /// own default is whatever an administrator made it, and `DEFAULT` means that value.
+    pub const NO_SELECT_LIMIT: u64 = u64::MAX;
+
+    /// The settings that do not depend on a statement, set on every connection the driver opens
+    /// and again before every job. All values are explicit: none leaves the choice to the server.
+    pub fn fixed_session_settings() -> String {
+        format!(
+            "SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci; \
+             SET SESSION sql_mode = '{SQL_MODE}', time_zone = '+00:00', \
+             sql_select_limit = {NO_SELECT_LIMIT}, group_concat_max_len = {GROUP_CONCAT_MAX_LEN}"
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::engine;
+
+    #[test]
+    fn the_fixed_settings_leave_nothing_to_the_servers_defaults() {
+        let sql = engine::fixed_session_settings();
+        assert!(!sql.to_uppercase().contains("DEFAULT"), "{sql}");
+        assert!(
+            sql.contains("sql_select_limit = 18446744073709551615"),
+            "{sql}"
+        );
+        assert!(sql.contains("time_zone = '+00:00'"), "{sql}");
+        assert!(sql.contains(engine::SQL_MODE), "{sql}");
+    }
 }

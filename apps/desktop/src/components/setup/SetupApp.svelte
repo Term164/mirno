@@ -48,6 +48,11 @@
     });
   });
 
+  // The news of a save is at the top of the form, and Save is mostly pressed further down.
+  $effect(() => {
+    if (setup?.saved) void tick().then(() => body?.scrollTo({ top: 0 }));
+  });
+
   let loaded = false;
   $effect(() => {
     if (setup?.phase === "ready" && !loaded) {

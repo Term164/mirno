@@ -44,6 +44,11 @@ pub(crate) fn judge_counters(
     after: &std::collections::BTreeMap<String, u64>,
     own_selects: u64,
 ) -> Result<(), Refusal> {
+    // The same list must come back both times. A list that lost rows to a limit would hide the
+    // counter of a statement that is not a read.
+    if !before.keys().eq(after.keys()) {
+        return Err(Refusal::StatusIncomplete);
+    }
     let mut selects = 0;
     for (name, value) in after {
         let delta = value.saturating_sub(before.get(name).copied().unwrap_or(0));
@@ -62,6 +67,16 @@ pub(crate) fn judge_counters(
         Ok(())
     } else {
         Err(Refusal::NotARead)
+    }
+}
+
+/// The server could not record some metadata locks while the statement ran if this counter moved,
+/// and a lock that was not recorded is missing from the lock list.
+pub(crate) fn judge_lock_loss(before: u64, after: u64) -> Result<(), Refusal> {
+    if before == after {
+        Ok(())
+    } else {
+        Err(Refusal::LocksLost)
     }
 }
 
@@ -122,6 +137,16 @@ pub(crate) enum Refusal {
     /// The lock list did not show the probe, so it cannot be trusted.
     ListUnavailable,
     TooManyLocks,
+    /// A list that a decision depends on is longer than the driver reads.
+    TooManyObjects,
+    /// The plan has a table that is not an engine table, such as one that takes no lock, or the
+    /// server could not plan the statement. The two share one answer: planning evaluates constant
+    /// subqueries, so the difference would show what such a table holds.
+    PlanNotProven,
+    /// The server did not record every lock while the statement ran.
+    LocksLost,
+    /// The statement counters came back with other names than before.
+    StatusIncomplete,
     /// The account is not a verified reader any more.
     Account(Violation),
     /// The account's rights were different before and after the statement.
@@ -170,6 +195,22 @@ impl Refusal {
             Self::TooManyLocks => DriverError::new(
                 ErrorCode::PermissionDenied,
                 "The statement uses more tables than can be checked.",
+            ),
+            Self::TooManyObjects => DriverError::new(
+                ErrorCode::PermissionDenied,
+                "This database has more tables and columns than can be checked.",
+            ),
+            Self::PlanNotProven => DriverError::new(
+                ErrorCode::PermissionDenied,
+                "Mirno could not check the plan of this statement, so it was not run. It may read one of the server's own information tables, or fail on a value.",
+            ),
+            Self::LocksLost => DriverError::new(
+                ErrorCode::PermissionDenied,
+                "The server could not record every table this statement used, so its result was dropped. Try again.",
+            ),
+            Self::StatusIncomplete => DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                "The server did not report the statement counters in full, so the statement cannot be checked.",
             ),
             Self::Account(violation) => DriverError::new(
                 ErrorCode::PermissionDenied,
@@ -415,14 +456,15 @@ fn tainted_column(
             if tainted.contains(&column.column.as_str()) {
                 continue;
             }
-            let identifiers = identifiers(&column.expression);
-            let mentions_denied = identifiers.iter().any(|i| same_column(i, denied));
-            let mentions_tainted = identifiers
+            let words = identifiers(&column.expression);
+            let mentions_denied = mentions(&column.expression, &words, denied);
+            let mentions_tainted = tainted
                 .iter()
-                .any(|i| tainted.iter().any(|t| same_column(t, i)));
-            let mentions_hidden = identifiers
+                .any(|t| mentions(&column.expression, &words, t));
+            let mentions_hidden = words
                 .iter()
-                .any(|i| !visible.contains(i) && !same_column(i, denied));
+                .any(|i| !visible.contains(i) && !same_column(i, denied))
+                || !only_visible_names(&column.expression, visible);
             if mentions_denied || mentions_tainted || mentions_hidden {
                 tainted.push(&column.column);
             }
@@ -434,54 +476,63 @@ fn tainted_column(
     tainted.first().map(|c| (*c).to_owned())
 }
 
-/// Every quoted or bare identifier-like word in an expression. Function names are included, which
-/// only makes the comparison stricter.
+/// Every word in an expression, as the information schema prints it. Nothing is skipped: the text
+/// is an escaped copy of the expression, so a literal ends with a backslash and a quote, and no
+/// reading of quotes is certain across servers. A word inside a literal counts as a mention, which
+/// can only make the answer stricter. Function names and keywords count too, for the same reason.
+/// Characters above ASCII are part of a word, as they are part of an unquoted name.
 fn identifiers(expression: &str) -> Vec<String> {
     let mut found = Vec::new();
-    let mut chars = expression.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '`' {
-            let mut name = String::new();
-            while let Some(next) = chars.next() {
-                if next == '`' {
-                    if chars.peek() == Some(&'`') {
-                        chars.next();
-                        name.push('`');
-                    } else {
-                        break;
-                    }
-                } else {
-                    name.push(next);
-                }
-            }
-            found.push(name);
-        } else if c == '\'' {
-            // String literals hold no names.
-            while let Some(next) = chars.next() {
-                if next == '\\' {
-                    chars.next();
-                } else if next == '\'' {
-                    if chars.peek() == Some(&'\'') {
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-            }
-        } else if c.is_alphabetic() || c == '_' {
-            let mut word = String::from(c);
-            while let Some(&next) = chars.peek() {
-                if next.is_alphanumeric() || next == '_' || next == '$' {
-                    word.push(next);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            found.push(word);
+    let mut word = String::new();
+    for c in expression.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii() {
+            word.push(c);
+        } else if !word.is_empty() {
+            found.push(std::mem::take(&mut word));
         }
     }
+    if !word.is_empty() {
+        found.push(word);
+    }
     found
+}
+
+/// Whether everything between backticks is a column the account sees. The server prints each column
+/// of an expression between backticks, and the words of a hidden name such as `a b` can each be a
+/// visible column. A name with a backtick in it, and a literal with one that shifts the pairs, do
+/// not read as visible names, so both are refused.
+fn only_visible_names(expression: &str, visible: &ProvenColumns) -> bool {
+    let parts: Vec<&str> = expression.split('`').collect();
+    let last = parts.len() - 1;
+    last.is_multiple_of(2)
+        && parts.iter().enumerate().all(|(at, part)| {
+            if at.is_multiple_of(2) {
+                // Nothing between two names is a doubled backtick inside one name.
+                at == 0 || at == last || !part.is_empty()
+            } else {
+                visible.contains(part)
+            }
+        })
+}
+
+/// A name that only a quoted identifier can spell: anything but letters, digits, `_` and `$`.
+fn needs_quotes(name: &str) -> bool {
+    name.chars()
+        .any(|c| !(c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii()))
+}
+
+/// Whether the expression may mention the column. A plain name is a mention when it is one of the
+/// words. A name with other characters is a mention when the text contains it at all, because its
+/// words alone do not spell it.
+fn mentions(expression: &str, words: &[String], name: &str) -> bool {
+    if needs_quotes(name) {
+        // A backtick inside a quoted name is written twice.
+        let text = expression.to_lowercase();
+        let plain = name.to_lowercase();
+        text.contains(&plain) || text.contains(&plain.replace('`', "``"))
+    } else {
+        words.iter().any(|word| same_column(word, name))
+    }
 }
 
 #[cfg(test)]
@@ -1158,6 +1209,9 @@ mod tests {
             vec![generated("upper(SSN)")],
             vec![generated("(`g2` + 1)"), g2("length(`ssn`)")],
             vec![generated("concat(`id`, `hidden`)")],
+            // The words of a hidden name can each be a column the account sees.
+            vec![generated("(`id g2` + `id`)")],
+            vec![generated("(`id``g2` + `id`)")],
         ] {
             assert!(
                 matches!(
@@ -1176,10 +1230,24 @@ mod tests {
                 &scope,
                 &with_generated,
                 &[],
-                &[generated("(`id` * 2)"), g2("(`id` > 'ssn')")]
+                &[generated("(`id` * `id`)"), g2("(`id` > `id`)")]
             ),
             Outcome::Allowed
         );
+        // A word in a literal counts as a mention: no reading of quotes is certain.
+        assert!(matches!(
+            decide(
+                &locks,
+                &scope,
+                &with_generated,
+                &[],
+                &[generated("(`id` * 2)"), g2("(`id` > 'ssn')")]
+            ),
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::Generated(_),
+                ..
+            })
+        ));
 
         // A view among the locks can show the column with its owner's rights.
         let mut through = locks.clone();
@@ -1204,12 +1272,37 @@ mod tests {
         ));
     }
 
+    /// The server lists every counter, those that are still zero too, every time it is asked.
+    fn counters(pairs: &[(&str, u64)]) -> std::collections::BTreeMap<String, u64> {
+        let mut all: std::collections::BTreeMap<String, u64> = [
+            "Com_select",
+            "Com_show_status",
+            "Com_begin",
+            "Com_set_option",
+            "Com_stmt_prepare",
+            "Com_stmt_execute",
+            "Com_stmt_reprepare",
+            "Com_stmt_close",
+            "Com_show_create_table",
+            "Com_show_processlist",
+            "Com_insert",
+            "Com_update",
+            "Com_delete",
+            "Com_call_procedure",
+            "Com_analyze",
+            "Com_checksum",
+        ]
+        .iter()
+        .map(|name| ((*name).to_owned(), 0))
+        .collect();
+        for (name, value) in pairs {
+            all.insert((*name).to_owned(), *value);
+        }
+        all
+    }
+
     #[test]
     fn statement_kinds_without_a_lock_are_caught_by_their_counters() {
-        use std::collections::BTreeMap;
-        let counters = |pairs: &[(&str, u64)]| -> BTreeMap<String, u64> {
-            pairs.iter().map(|(k, v)| ((*k).to_owned(), *v)).collect()
-        };
         let before = counters(&[("Com_select", 4), ("Com_show_status", 1)]);
         let read = counters(&[
             ("Com_select", 5),
@@ -1266,11 +1359,55 @@ mod tests {
     }
 
     #[test]
-    fn identifiers_come_from_quoted_and_bare_words_but_not_string_literals() {
+    fn every_word_of_an_expression_counts_whatever_the_quoting() {
+        // As the information schema prints it: the delimiters of a literal are a backslash and a
+        // quote, and a quote or a backslash inside the literal has one more backslash in front.
+        let printed = r#"concat(`a`,_latin1\'it\\\'s \\\\ \\\' "q"\',`ssn`)"#;
+        let words = identifiers(printed);
+        for expected in ["concat", "a", "latin1", "ssn"] {
+            assert!(
+                words.iter().any(|w| w.trim_start_matches('_') == expected),
+                "{expected} in {words:?}"
+            );
+        }
+        // A literal that holds a backtick does not hide the name after it.
+        let tick = r"concat(`a`,_latin1\'`\',`ssn`)";
+        assert!(identifiers(tick).iter().any(|w| w == "ssn"), "{tick}");
+        // Characters above ASCII belong to a word, as in an unquoted name.
+        assert_eq!(identifiers("a\u{20ac}b + c"), ["a\u{20ac}b", "c"]);
+    }
+
+    #[test]
+    fn a_name_with_other_characters_is_found_by_its_text() {
+        let expression = "concat(`we``ird`,'x')";
+        let words = identifiers(expression);
+        assert!(mentions(expression, &words, "we`ird"));
+        assert!(mentions(expression, &words, "WE`IRD"));
+        assert!(!mentions(expression, &words, "we`ird2"));
+        assert!(mentions(expression, &words, "CONCAT"));
+        assert!(!mentions(expression, &words, "ssn"));
+        assert!(needs_quotes("a b"));
+        assert!(!needs_quotes("a_b$1"));
+    }
+
+    #[test]
+    fn counters_are_compared_by_name_as_well_as_by_value() {
+        let before = counters(&[("Com_select", 1)]);
+        let mut after = counters(&[("Com_select", 3)]);
+        assert_eq!(judge_counters(&before, &after, 1), Ok(()));
+        // A list cut short has lost the counter of a kind of statement that is not a read.
+        after.remove("Com_show_create_table");
         assert_eq!(
-            identifiers("concat(`a`, 'not_a_column', `b``c`, d1)"),
-            ["concat", "a", "b`c", "d1"]
+            judge_counters(&before, &after, 1),
+            Err(Refusal::StatusIncomplete)
         );
+    }
+
+    #[test]
+    fn locks_that_were_lost_make_the_list_incomplete() {
+        assert_eq!(judge_lock_loss(4, 4), Ok(()));
+        assert_eq!(judge_lock_loss(4, 5), Err(Refusal::LocksLost));
+        assert_eq!(judge_lock_loss(5, 4), Err(Refusal::LocksLost));
     }
 
     #[test]

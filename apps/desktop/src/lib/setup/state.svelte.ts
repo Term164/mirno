@@ -649,6 +649,7 @@ export class SetupState {
     const sentPins = { ...this.#pins };
     const sentPassword = { ...this.password };
     const sentPassphrase = { ...this.passphrase };
+    const sentKey = this.formKey;
     try {
       const response = await this.client.request({
         kind: "saveDraft",
@@ -662,6 +663,7 @@ export class SetupState {
         keepSecretsForSessionOnly: this.sessionOnly || !this.secureStorage.available,
       });
       const connection = response.connection;
+      const checkedAsSent = this.#reportKey === sentKey && this.formKey === sentKey;
       for (const target of [this.values, sentValues]) {
         target.connectionId = connection.id;
         target.projectId = connection.projectId;
@@ -671,6 +673,9 @@ export class SetupState {
       if (sameSecret(this.password, sentPassword)) this.password = noSecretInput();
       if (sameSecret(this.passphrase, sentPassphrase)) this.passphrase = noSecretInput();
       this.#markSaved(sentValues, sentPins);
+      // The typed secrets are gone from the form, so its key changed without an edit. The report
+      // still holds only when it is about exactly what was saved.
+      this.#reportKey = checkedAsSent ? this.formKey : null;
       this.saved = {
         connection,
         revisionChanged: response.revisionChanged,

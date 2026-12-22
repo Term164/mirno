@@ -57,6 +57,19 @@ afterEach(() => {
 });
 
 describe("the setup form", () => {
+  it("shows that it was saved, also when Save is pressed far down", async () => {
+    await mountSetup();
+    await fillServer();
+    const form = document.querySelector<HTMLElement>(".scroll")!;
+    // The window has a fixed height; the test page grows with its content.
+    form.parentElement!.style.height = "500px";
+    form.scrollTo({ top: form.scrollHeight });
+    expect(form.scrollTop).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await expect.element(page.getByText("Added Billing")).toBeVisible();
+    await vi.waitFor(() => expect(form.scrollTop).toBe(0));
+  });
+
   it("shows a stored password as stored and never as a value", async () => {
     await mountSetup({
       draft: saved(),

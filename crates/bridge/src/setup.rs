@@ -9,9 +9,10 @@
 //!   servers, of the matching engine, with no CA file or one the fixtures ship, or one inside the
 //!   data directory.
 //!
-//! It refuses SSH, every other endpoint, and keeps secrets in memory only. The file chooser
+//! It refuses SSH, every other endpoint, and keeps connection secrets in memory only. The file chooser
 //! returns a fixture file instead of opening a dialog.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -173,7 +174,11 @@ fn dev_secrets(data_dir: &Path) -> MemorySecrets {
     let key = std::fs::read_to_string(&path).or_else(|_| {
         let (_, key) = ContentKey::generate();
         std::fs::create_dir_all(data_dir)?;
-        std::fs::write(&path, key.expose())?;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(&path)?.write_all(key.expose().as_bytes())?;
         Ok::<_, std::io::Error>(key.expose().to_owned())
     });
     match key.map(|key| secrets.set(&SecretKey::Content, &mirno_contracts::SecretText::new(key))) {
