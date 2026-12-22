@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowUp, Paperclip, Square, X } from "@lucide/svelte";
+  import { defaults } from "@mirno/contracts";
   import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
@@ -42,7 +43,7 @@
     void app.threads.composerText;
     if (area) {
       area.style.height = "auto";
-      area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+      area.style.height = `${Math.min(area.scrollHeight, defaults.composer.maxHeightPx)}px`;
     }
   });
 

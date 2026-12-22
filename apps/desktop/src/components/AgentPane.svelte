@@ -1,9 +1,9 @@
 <script lang="ts">
   import { PanelRightClose, X } from "@lucide/svelte";
-  import { unknownKind } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
+  import { providerStatusText } from "../lib/rules/provider";
   import { prefs } from "../lib/prefs.svelte";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { suggestQuestions } from "../lib/suggest";
@@ -33,24 +33,7 @@
   const suggestions = $derived(suggestQuestions(catalog));
   const online = $derived(provider?.status.kind === "ready");
 
-  const statusText = $derived.by(() => {
-    const status = provider?.status;
-    if (!status) return "No provider";
-    switch (status.kind) {
-      case "ready":
-        return "Ready";
-      case "notInstalled":
-        return "Not installed";
-      case "notAuthenticated":
-        return "Not signed in";
-      case "unsupportedVersion":
-        return "Unsupported version";
-      case "unavailable":
-        return "Unavailable";
-      default:
-        return unknownKind(status, "Unavailable", "provider status");
-    }
-  });
+  const statusText = $derived(providerStatusText(provider?.status));
 
   function onScroll(): void {
     pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;

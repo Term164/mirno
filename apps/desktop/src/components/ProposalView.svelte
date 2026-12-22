@@ -7,6 +7,7 @@
     TargetBadge,
     formatUtc,
   } from "@mirno/views";
+  import { secondsUntil } from "../lib/rules/preview";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -27,7 +28,7 @@
   });
   const secondsRemaining = $derived.by(() => {
     if (state?.kind !== "previewed") return null;
-    return Math.max(0, Math.floor((Date.parse(state.expiresAt) - app.now) / 1000));
+    return secondsUntil(state.expiresAt, app.now);
   });
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
 </script>

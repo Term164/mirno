@@ -45,7 +45,11 @@
     else tab.sqlOpen = !tab.sqlOpen;
   }
   const stale = $derived(result !== null && result.status === "ready" && !connected);
-  const rowHeight = $derived(prefs.density === "comfortable" ? 32 : 28);
+  const rowHeight = $derived(
+    prefs.density === "comfortable"
+      ? defaults.grid.comfortableRowHeightPx
+      : defaults.grid.rowHeightPx,
+  );
 
   const views: { id: ResultView; label: string }[] = [
     { id: "table", label: "Table" },

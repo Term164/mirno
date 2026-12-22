@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Ellipsis, Pin, PinOff, Pencil, Search, Trash } from "@lucide/svelte";
-  import type { ThreadSummary } from "@mirno/contracts";
+  import { defaults, type ThreadSummary } from "@mirno/contracts";
   import { DropdownMenu } from "bits-ui";
   import { useApp, useUi } from "../context";
   import { groupByDate } from "../lib/dates";
@@ -27,7 +27,7 @@
 
   function onSearch(): void {
     clearTimeout(timer);
-    timer = setTimeout(() => void app.threads.refresh(), 200);
+    timer = setTimeout(() => void app.threads.refresh(), defaults.threads.searchDelayMs);
   }
 
   function open(thread: ThreadSummary): void {
