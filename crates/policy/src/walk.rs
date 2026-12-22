@@ -13,6 +13,7 @@ use sqlparser::ast::{
     Value, ValueWithSpan, Visit, Visitor,
 };
 
+use crate::builders;
 use crate::functions::{self, Position};
 use crate::names::{echo, ident_name, plain_parts};
 use crate::prepare::{not_read_only, not_understood};
@@ -300,6 +301,9 @@ impl Walker {
         }
         match functions::check(self.dialect, &function.name, Position::Scalar) {
             Ok(name) => {
+                if let Err(error) = builders::check_size(self.dialect, &name, &function.args) {
+                    return stop(error);
+                }
                 if let FunctionArguments::List(list) = &function.args {
                     for arg in &list.args {
                         let (FunctionArg::Unnamed(arg)

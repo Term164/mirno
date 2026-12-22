@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Starts the development bridge and the Vite dev server together, and stops both on exit.
 //
-//   pnpm dev:web [--port <n>] [--fresh]
+//   pnpm dev:web [--port <n>] [--fresh] [--engine sqlite|postgres|mysql]
 //
 // --port   Port for the bridge. Default: any free port.
 // --fresh  Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
+// --engine Where the sample databases live. Default: sqlite. The others need `pnpm servers up`.
 //
 // The bridge token is made here for each run and handed to both programs through their
 // environment. It never appears in a URL, an argument or a log line.
@@ -20,7 +21,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const desktop = join(root, "apps", "desktop");
 // Vite runs on this host and port with a strict port (see apps/desktop/vite.config.ts).
 const DEV_ORIGIN = "http://127.0.0.1:5177";
-const DATA_DIR = join(root, ".mirno", "dev");
+const SERVERS = join(root, ".mirno", "servers", "servers.json");
+const ENGINES = ["sqlite", "postgres", "mysql"];
 const LISTENING = "MIRNO_BRIDGE_LISTENING ";
 
 function fail(message) {
@@ -29,7 +31,7 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const options = { port: 0, fresh: false };
+  const options = { port: 0, fresh: false, engine: "sqlite" };
   for (let i = 0; i < argv.length; i += 1) {
     const [name, inline] = argv[i].split("=", 2);
     if (name === "--fresh") options.fresh = true;
@@ -38,12 +40,22 @@ function parseArgs(argv) {
       const port = Number(value);
       if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be 0 to 65535");
       options.port = port;
+    } else if (name === "--engine") {
+      options.engine = inline ?? argv[(i += 1)];
+      if (!ENGINES.includes(options.engine)) fail(`--engine must be ${ENGINES.join(", ")}`);
     } else fail(`unknown argument ${argv[i]}`);
   }
   return options;
 }
 
 const options = parseArgs(process.argv.slice(2));
+// Each engine keeps its own app data, because the same connection names point at other databases.
+const DATA_DIR = join(
+  root,
+  ".mirno",
+  options.engine === "sqlite" ? "dev" : `dev-${options.engine}`,
+);
+if (options.engine !== "sqlite" && !existsSync(SERVERS)) fail("run `pnpm servers up` first");
 if (options.fresh) rmSync(DATA_DIR, { recursive: true, force: true });
 
 const children = [];
@@ -92,8 +104,20 @@ if (!existsSync(binary)) fail(`missing ${binary}`);
 const token = randomBytes(32).toString("hex");
 const bridge = run(
   binary,
-  ["--origin", DEV_ORIGIN, "--data-dir", DATA_DIR, "--port", String(options.port)],
-  { env: { ...process.env, MIRNO_BRIDGE_TOKEN: token }, stdio: ["ignore", "inherit", "pipe"] },
+  [
+    "--origin",
+    DEV_ORIGIN,
+    "--data-dir",
+    DATA_DIR,
+    "--port",
+    String(options.port),
+    "--engine",
+    options.engine,
+  ],
+  {
+    env: { ...process.env, MIRNO_BRIDGE_TOKEN: token, MIRNO_SERVERS: SERVERS },
+    stdio: ["ignore", "inherit", "pipe"],
+  },
 );
 
 let vite = null;

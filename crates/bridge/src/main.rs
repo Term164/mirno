@@ -9,20 +9,23 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use mirno_bridge::sample_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
+use mirno_bridge::{sample_config, server_config};
+use mirno_contracts::Dialect;
 use mirno_core::Service;
+use mirno_fixtures::Servers;
 use tokio::sync::watch;
 
 const TOKEN_VARIABLE: &str = "MIRNO_BRIDGE_TOKEN";
 const USAGE: &str = "usage: mirno-bridge --origin <http://host:port> --data-dir <path> \
-[--port <n>] [--confirm allow|deny]";
+[--port <n>] [--confirm allow|deny] [--engine sqlite|postgres|mysql]";
 
 struct Args {
     origin: String,
     data_dir: PathBuf,
     port: u16,
     confirm_allow: bool,
+    engine: Dialect,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -30,6 +33,7 @@ fn parse_args() -> Result<Args, String> {
     let mut data_dir = None;
     let mut port = 0u16;
     let mut confirm_allow = true;
+    let mut engine = Dialect::Sqlite;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let (name, inline) = match flag.split_once('=') {
@@ -57,6 +61,14 @@ fn parse_args() -> Result<Args, String> {
                     _ => return Err("--confirm must be allow or deny".to_owned()),
                 }
             }
+            "--engine" => {
+                engine = match value()?.as_str() {
+                    "sqlite" => Dialect::Sqlite,
+                    "postgres" => Dialect::Postgres,
+                    "mysql" => Dialect::Mysql,
+                    _ => return Err("--engine must be sqlite, postgres or mysql".to_owned()),
+                }
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -65,6 +77,7 @@ fn parse_args() -> Result<Args, String> {
         data_dir: data_dir.ok_or("--data-dir is required")?,
         port,
         confirm_allow,
+        engine,
     })
 }
 
@@ -95,11 +108,18 @@ async fn run() -> Result<(), String> {
     let confirmation = Arc::new(FixtureConfirmation::new(args.confirm_allow));
     // Writing the sample databases blocks, so keep it off the async threads.
     let data_dir = args.data_dir.clone();
-    let config = tokio::task::spawn_blocking(move || {
-        sample_config(&data_dir, env!("CARGO_PKG_VERSION"), confirmation)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    let version = env!("CARGO_PKG_VERSION");
+    let config = match args.engine {
+        Dialect::Sqlite => {
+            tokio::task::spawn_blocking(move || sample_config(&data_dir, version, confirmation))
+                .await
+                .map_err(|error| error.to_string())?
+        }
+        engine => {
+            let servers = Servers::from_env().map_err(|error| error.to_string())?;
+            server_config(&data_dir, version, confirmation, engine, &servers)
+        }
+    }
     .map_err(|error| error.to_string())?;
     let service = Service::start(config)
         .await
