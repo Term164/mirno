@@ -1,5 +1,6 @@
 <script lang="ts">
   import { PanelRightClose, X } from "@lucide/svelte";
+  import { unknownKind } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
@@ -45,6 +46,8 @@
         return "Unsupported version";
       case "unavailable":
         return "Unavailable";
+      default:
+        return unknownKind(status, "Unavailable", "provider status");
     }
   });
 

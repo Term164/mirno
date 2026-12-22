@@ -1,5 +1,6 @@
 import {
   MirnoError,
+  assertNever,
   type ArtifactId,
   type MirnoClient,
   type QueryEvent,
@@ -155,6 +156,8 @@ export class QueryRuns {
         break;
       case "started":
         break;
+      default:
+        assertNever(event, "query event");
     }
   }
 

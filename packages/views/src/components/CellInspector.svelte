@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from "@lucide/svelte";
-  import type { Cell, ResultColumn } from "@mirno/contracts";
+  import { unknownKind, type Cell, type ResultColumn } from "@mirno/contracts";
   import { displayCell, formatBytes } from "../format/cell";
   import { prettyJson } from "../grid/model";
 
@@ -16,7 +16,8 @@
 
   const body = $derived.by((): { text: string; note: string | null } => {
     if (!cell) return { text: "", note: "This row has not been loaded yet." };
-    switch (cell.t) {
+    const kind = cell.t;
+    switch (kind) {
       case "null":
         return { text: "NULL", note: "No value. NULL is different from an empty string." };
       case "text":
@@ -37,8 +38,21 @@
         };
       case "unsupported":
         return { text: "", note: `The driver cannot show values of type ${cell.type}.` };
-      default:
+      case "bool":
+      case "int":
+      case "decimal":
+      case "float":
+      case "date":
+      case "time":
+      case "timestamp":
+      case "uuid":
         return { text: displayCell(cell).text, note: null };
+      default:
+        return unknownKind(
+          kind,
+          { text: "", note: "This window does not know this type of value." },
+          "cell",
+        );
     }
   });
 </script>

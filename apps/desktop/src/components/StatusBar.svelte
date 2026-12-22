@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { unknownKind } from "@mirno/contracts";
   import { dialectLabel, environmentLabel, formatCount, formatDuration } from "@mirno/views";
   import { useApp } from "../context";
   import { statusBarConnection } from "../lib/status";
@@ -43,6 +44,8 @@
         return "Failed";
       case "expired":
         return "Expired";
+      default:
+        return unknownKind(result.status, null, "result status");
     }
   });
 </script>

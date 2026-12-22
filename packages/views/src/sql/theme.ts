@@ -3,7 +3,7 @@ import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { tags as t } from "@lezer/highlight";
 import { MySQL, PostgreSQL, SQLite, sql, type SQLDialect } from "@codemirror/lang-sql";
-import type { Dialect } from "@mirno/contracts";
+import { unknownKind, type Dialect } from "@mirno/contracts";
 
 export function sqlDialect(dialect: Dialect): SQLDialect {
   switch (dialect) {
@@ -13,6 +13,8 @@ export function sqlDialect(dialect: Dialect): SQLDialect {
       return MySQL;
     case "sqlite":
       return SQLite;
+    default:
+      return unknownKind(dialect, SQLite, "dialect");
   }
 }
 
@@ -24,6 +26,8 @@ export function dialectLabel(dialect: Dialect): string {
       return "MySQL";
     case "sqlite":
       return "SQLite";
+    default:
+      return unknownKind(dialect, "SQL", "dialect");
   }
 }
 

@@ -1,6 +1,6 @@
 /** Display helpers. Every string that came from a database passes through `inert` first. */
 
-import type { Cell, Environment, Permission } from "@mirno/contracts";
+import { unknownKind, type Cell, type Environment, type Permission } from "@mirno/contracts";
 import { environmentLabel, permissionLabel } from "@mirno/views";
 import type { ViewColumn, ViewTarget } from "./model";
 
@@ -27,6 +27,8 @@ export function environmentTone(environment: Environment): Tone {
       return "review";
     case "production":
       return "production";
+    default:
+      return unknownKind(environment, "production", "environment");
   }
 }
 
@@ -55,7 +57,8 @@ function identifierLike(column: ViewColumn): boolean {
 
 export function describeCell(cell: Cell, column: ViewColumn): CellView {
   const numeric = NUMERIC_TAGS.has(cell.t) && !identifierLike(column);
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return { text: "", kind: "null", numeric: false, truncated: false, label: "NULL" };
     case "bool":
@@ -77,8 +80,17 @@ export function describeCell(cell: Cell, column: ViewColumn): CellView {
           ? `truncated, ${cell.bytes.toLocaleString("en-US")} bytes in all`
           : null,
       };
-    default:
+    case "int":
+    case "decimal":
+    case "float":
+    case "json":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "uuid":
       return value(inert(cell.v), numeric);
+    default:
+      return unknownKind(kind, value("unknown value", false), "cell");
   }
 }
 
@@ -88,7 +100,8 @@ function value(text: string, numeric: boolean): CellView {
 
 /** Plain text for a cell, used in table cells' accessible names and chart labels. */
 export function cellText(cell: Cell): string {
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return "NULL";
     case "bool":
@@ -97,8 +110,18 @@ export function cellText(cell: Cell): string {
       return `${cell.size} bytes`;
     case "unsupported":
       return inert(cell.type);
-    default:
+    case "int":
+    case "decimal":
+    case "float":
+    case "json":
+    case "text":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "uuid":
       return inert(cell.v);
+    default:
+      return unknownKind(kind, "unknown value", "cell");
   }
 }
 
