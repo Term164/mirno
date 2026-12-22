@@ -15,12 +15,12 @@ mod value;
 mod worker;
 
 use crate::{
-    CancelHandle, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity,
-    Session,
+    CancelHandle, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery,
+    ServerIdentity, Session,
 };
 use async_trait::async_trait;
 use control::Control;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     path::Path,
     sync::{
@@ -224,19 +224,10 @@ impl Session for SqliteSession {
         .await
     }
 
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        self.submit(Some(timeout), |id, reply| Job::Explain {
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {
+        self.submit(Some(request.timeout), |id, reply| Job::Explain {
             id,
-            sql,
-            params,
-            scope,
-            timeout,
+            request,
             reply,
         })
         .await

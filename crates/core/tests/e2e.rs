@@ -348,12 +348,9 @@ impl mirno_drivers::Session for SpySession {
     }
     async fn explain(
         &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: mirno_drivers::ReadScope,
-        timeout: std::time::Duration,
-    ) -> Result<(Vec<ExplainNode>, String), mirno_drivers::DriverError> {
-        self.inner.explain(sql, params, scope, timeout).await
+        request: mirno_drivers::ExplainRequest,
+    ) -> Result<mirno_drivers::Plan, mirno_drivers::DriverError> {
+        self.inner.explain(request).await
     }
 }
 

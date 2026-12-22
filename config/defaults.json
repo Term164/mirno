@@ -4,11 +4,6 @@
     "slug": "mirno",
     "developmentIdentifier": "local.mirno.desktop"
   },
-  "links": {
-    "repository": "https://github.com/Term164/mirno",
-    "website": null,
-    "documentation": null
-  },
   "limits": {
     "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },
     "manual": { "timeoutMs": 60000, "maxRows": 50000, "maxBytes": 33554432 },
@@ -26,13 +21,6 @@
     "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
   },
   "simulator": { "chunkDelayMs": 40 },
-  "changes": {
-    "maxRows": 100,
-    "previewTtlSeconds": 300,
-    "recoveryRetentionDays": 7,
-    "lockTimeoutMs": 2000,
-    "statementTimeoutMs": 5000
-  },
   "grants": {
     "defaultTtlSeconds": 3600,
     "maximumTtlSeconds": 86400,

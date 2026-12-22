@@ -204,12 +204,13 @@ async fn denied_columns_are_refused_by_the_engine_in_every_shape() {
             assert!(!error.session_lost, "{sql}");
         }
         let planned =
-            p.a.explain(
-                (*sql).to_owned(),
-                Vec::new(),
-                denied(),
-                Duration::from_secs(5),
-            )
+            p.a.explain(mirno_drivers::ExplainRequest {
+                sql: (*sql).to_owned(),
+                params: Vec::new(),
+                scope: denied(),
+                names: None,
+                timeout: Duration::from_secs(5),
+            })
             .await;
         assert!(planned.is_err(), "explain must refuse too: {sql}");
     }
@@ -373,12 +374,13 @@ async fn a_scope_never_leaks_into_the_next_query() {
         .expect("unscoped read works again");
     assert_eq!(plain.rows[0][0], Cell::text("S1-alpha"));
     assert!(
-        s.explain(
-            "SELECT secret FROM t".to_owned(),
-            Vec::new(),
-            ReadScope::default(),
-            Duration::from_secs(5)
-        )
+        s.explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT secret FROM t".to_owned(),
+            params: Vec::new(),
+            scope: ReadScope::default(),
+            names: None,
+            timeout: Duration::from_secs(5)
+        })
         .await
         .is_ok()
     );

@@ -229,13 +229,13 @@ async fn an_agent_statement_whose_names_are_not_known_is_refused() {
         .expect_err("names unknown");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
     let error = agent
-        .explain_with(
-            "SELECT v FROM allowed".to_owned(),
-            vec![],
-            allowed_only(),
-            None,
-            Duration::from_secs(5),
-        )
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT v FROM allowed".to_owned(),
+            params: vec![],
+            scope: allowed_only(),
+            names: None,
+            timeout: Duration::from_secs(5),
+        })
         .await
         .expect_err("names unknown");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
@@ -248,25 +248,25 @@ async fn explain_checks_names_and_code_paths_too() {
     let mut agent = db.agent("app").await;
     let sql = "SELECT lower(id) FROM allowed";
     let error = agent
-        .explain_with(
-            sql.to_owned(),
-            vec![],
-            allowed_only(),
-            Some(names_of(sql)),
-            Duration::from_secs(5),
-        )
+        .explain(mirno_drivers::ExplainRequest {
+            sql: sql.to_owned(),
+            params: vec![],
+            scope: allowed_only(),
+            names: Some(names_of(sql)),
+            timeout: Duration::from_secs(5),
+        })
         .await
         .expect_err("shadowed");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
     let sql = "SELECT upper(v) FROM allowed";
     agent
-        .explain_with(
-            sql.to_owned(),
-            vec![],
-            allowed_only(),
-            Some(names_of(sql)),
-            Duration::from_secs(5),
-        )
+        .explain(mirno_drivers::ExplainRequest {
+            sql: sql.to_owned(),
+            params: vec![],
+            scope: allowed_only(),
+            names: Some(names_of(sql)),
+            timeout: Duration::from_secs(5),
+        })
         .await
         .expect("a built-in");
 }
@@ -377,13 +377,13 @@ async fn code_created_after_the_session_opened_is_seen_by_the_next_statement() {
             error.message
         );
         let error = agent
-            .explain_with(
-                case.statement.to_owned(),
-                vec![],
-                allowed_only(),
-                Some(names_of("SELECT 1")),
-                Duration::from_secs(5),
-            )
+            .explain(mirno_drivers::ExplainRequest {
+                sql: case.statement.to_owned(),
+                params: vec![],
+                scope: allowed_only(),
+                names: Some(names_of("SELECT 1")),
+                timeout: Duration::from_secs(5),
+            })
             .await
             .expect_err("explain checks too");
         assert_eq!(

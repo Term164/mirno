@@ -4,4 +4,4 @@ import type { Classification } from "./Classification";
 /**
  * UTF-8 byte offsets into the submitted text.
  */
-export type StatementSpan = { start: number; end: number; classification: Classification };
+export type StatementSpan = { start: number, end: number, classification: Classification, };

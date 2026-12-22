@@ -2776,20 +2776,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "mirno-changes"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "mirno-contracts",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "mirno-contracts"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "schemars 1.2.3",
  "serde",
  "serde_json",
@@ -2805,7 +2794,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "mirno-agents",
- "mirno-changes",
  "mirno-contracts",
  "mirno-drivers",
  "mirno-fixtures",
@@ -2862,7 +2850,6 @@ dependencies = [
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
- "tracing",
  "uuid",
  "webpki-roots",
 ]
@@ -2901,7 +2888,6 @@ dependencies = [
  "chrono",
  "mirno-contracts",
  "sqlparser",
- "tracing",
 ]
 
 [[package]]
@@ -2918,7 +2904,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
 ]
 
 [[package]]

@@ -9,10 +9,12 @@ use super::{
     scope::ActiveScope,
     uri, value,
 };
-use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity};
+use crate::{
+    DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
+    ServerIdentity,
+};
 use mirno_contracts::{
-    CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, QueryParam, ResultColumn,
-    TruncationReason,
+    CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, ResultColumn, TruncationReason,
 };
 use rusqlite::{Connection, OpenFlags, types::Value};
 use std::{
@@ -46,11 +48,8 @@ pub(crate) enum Job {
     },
     Explain {
         id: u64,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-        reply: oneshot::Sender<Result<(Vec<ExplainNode>, String), DriverError>>,
+        request: ExplainRequest,
+        reply: oneshot::Sender<Result<Plan, DriverError>>,
     },
     Verify {
         reply: oneshot::Sender<Result<(), DriverError>>,
@@ -209,25 +208,11 @@ impl Worker {
                     }
                     let _ = reply.send(self.ctx.catalog(&mut self.db, id, timeout));
                 }
-                Job::Explain {
-                    id,
-                    sql,
-                    params,
-                    scope,
-                    timeout,
-                    reply,
-                } => {
+                Job::Explain { id, request, reply } => {
                     if reply.is_closed() {
                         continue;
                     }
-                    let _ = reply.send(self.ctx.explain(
-                        &mut self.db,
-                        id,
-                        &sql,
-                        &params,
-                        &scope,
-                        timeout,
-                    ));
+                    let _ = reply.send(self.ctx.explain(&mut self.db, id, &request));
                 }
                 Job::Verify { reply } => {
                     let _ = reply.send(identity::verify(&self.configured, &self.fingerprint));
@@ -430,14 +415,18 @@ impl Ctx {
         &self,
         db: &mut Connection,
         id: u64,
-        sql: &str,
-        params: &[QueryParam],
-        scope: &ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        request: &ExplainRequest,
+    ) -> Result<Plan, DriverError> {
+        let ExplainRequest {
+            sql,
+            params,
+            scope,
+            timeout,
+            names: _,
+        } = request;
         guard::require_single_statement(sql)?;
         guard::require_read_keyword(sql)?;
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + *timeout;
         self.supervised(db, id, deadline, None, Some((scope, sql)), |db| {
             let text = format!("EXPLAIN QUERY PLAN {sql}");
             let mut statement = db
@@ -698,7 +687,7 @@ fn to_value(cell: &Cell) -> Result<Value, DriverError> {
     })
 }
 
-fn plan_tree(flat: &[(i64, i64, String)]) -> (Vec<ExplainNode>, String) {
+fn plan_tree(flat: &[(i64, i64, String)]) -> Plan {
     fn build(flat: &[(i64, i64, String)], parent: i64, depth: usize) -> Vec<ExplainNode> {
         if depth > 64 {
             return Vec::new();
@@ -735,7 +724,7 @@ fn plan_tree(flat: &[(i64, i64, String)]) -> (Vec<ExplainNode>, String) {
     let nodes = build(flat, 0, 0);
     let mut raw = String::from("QUERY PLAN\n");
     render(&nodes, "", &mut raw);
-    (nodes, raw)
+    Plan { nodes, raw }
 }
 
 fn split_label(detail: &str) -> (String, Option<String>) {
@@ -764,7 +753,7 @@ mod tests {
             (5, 2, "SCAN events".to_owned()),
             (9, 0, "USE TEMP B-TREE FOR ORDER BY".to_owned()),
         ];
-        let (nodes, raw) = plan_tree(&flat);
+        let Plan { nodes, raw } = plan_tree(&flat);
         assert_eq!(nodes.len(), 2);
         assert_eq!(nodes[0].label, "SEARCH accounts");
         assert_eq!(

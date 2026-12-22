@@ -9,7 +9,6 @@ pub struct Defaults {
     pub product: Product,
     pub limits: Limits,
     pub simulator: Simulator,
-    pub changes: Changes,
     pub grants: Grants,
     pub setup: Setup,
     pub windows: Windows,
@@ -66,16 +65,6 @@ pub struct Limits {
 pub struct Simulator {
     /// Pause between text chunks from the simulated agent.
     pub chunk_delay_ms: u64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Changes {
-    pub max_rows: usize,
-    pub preview_ttl_seconds: i64,
-    pub recovery_retention_days: u32,
-    pub lock_timeout_ms: u64,
-    pub statement_timeout_ms: u64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

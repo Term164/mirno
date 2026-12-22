@@ -5,16 +5,8 @@ import type { GrantAction } from "./GrantAction";
 import type { TableRef } from "./TableRef";
 import type { Target } from "./Target";
 
-export type AccessRequest = {
-  id: AccessRequestId;
-  actor: Actor;
-  target: Target;
-  actions: Array<GrantAction>;
-  tables: Array<TableRef>;
-  reason: string;
-  /**
-   * Named when approval would let data leave the device.
-   */
-  providerName: string | null;
-  leavesDevice: boolean;
-};
+export type AccessRequest = { id: AccessRequestId, actor: Actor, target: Target, actions: Array<GrantAction>, tables: Array<TableRef>, reason: string, 
+/**
+ * Named when approval would let data leave the device.
+ */
+providerName: string | null, leavesDevice: boolean, };

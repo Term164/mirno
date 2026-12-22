@@ -94,12 +94,13 @@ async fn every_write_form_is_refused_and_the_file_never_changes() {
         // A plan never runs the statement, so table-valued reads may be planned; everything else is refused.
         if !sql.starts_with("SELECT * FROM") {
             let explained = session
-                .explain(
-                    (*sql).to_owned(),
-                    Vec::new(),
-                    mirno_drivers::ReadScope::default(),
-                    std::time::Duration::from_secs(5),
-                )
+                .explain(mirno_drivers::ExplainRequest {
+                    sql: (*sql).to_owned(),
+                    params: Vec::new(),
+                    scope: mirno_drivers::ReadScope::default(),
+                    names: None,
+                    timeout: std::time::Duration::from_secs(5),
+                })
                 .await;
             assert!(explained.is_err(), "explain should refuse: {sql}");
         }

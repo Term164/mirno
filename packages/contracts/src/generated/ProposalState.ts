@@ -5,21 +5,4 @@ import type { RecoveryCoverage } from "./RecoveryCoverage";
 import type { RowChange } from "./RowChange";
 import type { ServiceError } from "./ServiceError";
 
-export type ProposalState =
-  | { kind: "draft" }
-  | {
-      kind: "previewed";
-      plan: ChangePlan;
-      recovery: RecoveryCoverage;
-      server: string;
-      previewedAt: string;
-      expiresAt: string;
-    }
-  | { kind: "expired" }
-  | { kind: "ineligible"; reason: string }
-  | { kind: "discarded" }
-  | { kind: "executing" }
-  | { kind: "committed"; receiptId: ReceiptId }
-  | { kind: "conflict"; summary: string; rows: Array<RowChange> }
-  | { kind: "failed"; error: ServiceError }
-  | { kind: "outcomeUnknown"; receiptId: ReceiptId };
+export type ProposalState = { "kind": "draft" } | { "kind": "previewed", plan: ChangePlan, recovery: RecoveryCoverage, server: string, previewedAt: string, expiresAt: string, } | { "kind": "expired" } | { "kind": "ineligible", reason: string, } | { "kind": "discarded" } | { "kind": "executing" } | { "kind": "committed", receiptId: ReceiptId, } | { "kind": "conflict", summary: string, rows: Array<RowChange>, } | { "kind": "failed", error: ServiceError, } | { "kind": "outcomeUnknown", receiptId: ReceiptId, };

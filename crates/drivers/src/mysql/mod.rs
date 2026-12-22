@@ -29,13 +29,13 @@ mod worker;
 
 use crate::net::{LocalRoute, local_address};
 use crate::{
-    CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
-    ServerEndpoint, ServerIdentity, Session, SessionRole,
+    CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
+    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
 use guard::engine;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -340,20 +340,11 @@ impl Session for MysqlSession {
         .await
     }
 
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {
         self.submit(|id, flags, reply| Job::Explain {
             id,
             flags,
-            sql,
-            params,
-            scope,
-            timeout,
+            request,
             reply,
         })
         .await

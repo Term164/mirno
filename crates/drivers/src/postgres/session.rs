@@ -8,11 +8,11 @@ use super::{
     transport::Dial,
 };
 use crate::{
-    CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
-    ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
+    CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
+    ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
 };
 use async_trait::async_trait;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
@@ -515,30 +515,14 @@ impl Session for PgSession {
         self.finish(result, abandon, false).await
     }
 
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        self.explain_with(sql, params, scope, None, timeout).await
-    }
-
-    async fn explain_with(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        names: Option<StatementNames>,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {
         self.ready().await?;
-        let enforce = self.role == SessionRole::AgentReader || !scope.is_open();
+        let enforce = self.role == SessionRole::AgentReader || !request.scope.is_open();
         if enforce {
             self.ensure_inspector().await?;
         }
-        self.check_statement(names.as_ref(), timeout).await?;
+        self.check_statement(request.names.as_ref(), request.timeout)
+            .await?;
         let abandon = Abandon::new(&self.shared);
         self.shared.begin();
         let failed = AtomicBool::new(false);
@@ -549,13 +533,13 @@ impl Session for PgSession {
                 &failed,
                 (self.pid, &self.schema, &self.identity.fingerprint),
                 Job {
-                    scope: &scope,
+                    scope: &request.scope,
                     enforce,
-                    timeout,
+                    timeout: request.timeout,
                     sink: None,
                 },
             );
-            run::explain(&env, &mut self.main.client, &sql, &params).await
+            run::explain(&env, &mut self.main.client, &request.sql, &request.params).await
         };
         self.finish(result, abandon, failed.load(Ordering::SeqCst))
             .await

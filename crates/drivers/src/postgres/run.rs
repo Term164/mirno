@@ -14,10 +14,8 @@ use super::{
     params::{self, Raw, RawParam},
     value::{self, Decoded},
 };
-use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope};
-use mirno_contracts::{
-    CatalogTable, Cell, ErrorCode, ExplainNode, QueryParam, ResultColumn, TruncationReason,
-};
+use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope};
+use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn, TruncationReason};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
@@ -438,7 +436,7 @@ pub(super) async fn explain(
     client: &mut Client,
     sql: &str,
     given: &[QueryParam],
-) -> Result<(Vec<ExplainNode>, String), DriverError> {
+) -> Result<Plan, DriverError> {
     for attempt in 0..2 {
         let tx = env.open(client, false).await?;
         let inner = prepare(env, &tx, sql).await?;

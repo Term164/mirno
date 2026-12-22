@@ -12,7 +12,7 @@ use mirno_contracts::{
     Proposal, ProposalId, ProposalState, QueryParam, Request, Response, SavedQuery, SavedQueryId,
     ServiceError, ServiceEvent, Thread, ThreadId, ThreadSummary,
 };
-use mirno_drivers::SessionRole;
+use mirno_drivers::{ExplainRequest, SessionRole};
 use std::{sync::Arc, time::Duration};
 
 const NEW_THREAD_TITLE: &str = "New thread";
@@ -986,13 +986,13 @@ impl Service {
         let timeout = Duration::from_millis(budget.timeout_ms);
         let planned = tokio::time::timeout(
             timeout + Duration::from_millis(self.limits.metadata.timeout_ms),
-            lease.session().explain_with(
-                sql.to_owned(),
+            lease.session().explain(ExplainRequest {
+                sql: sql.to_owned(),
                 params,
-                prepared.scope.clone(),
-                Some(prepared.names.clone()),
+                scope: prepared.scope.clone(),
+                names: Some(prepared.names.clone()),
                 timeout,
-            ),
+            }),
         )
         .await
         .map_err(|_| {
@@ -1003,8 +1003,8 @@ impl Service {
         lease.release();
         Ok(ExplainPlan {
             target: rt.target(),
-            nodes: planned.0,
-            raw: planned.1,
+            nodes: planned.nodes,
+            raw: planned.raw,
             caveats: vec![
                 "These are the database's own estimates. Nothing was run or timed.".to_owned(),
             ],

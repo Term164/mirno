@@ -34,12 +34,11 @@ use super::{
     plan, rows, value,
 };
 use crate::{
-    Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerEndpoint,
-    SessionRole, net::LocalRoute,
+    Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
+    ServerEndpoint, SessionRole, net::LocalRoute,
 };
 use mirno_contracts::{
-    CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, QueryParam, ResultColumn,
-    TruncationReason,
+    CatalogTable, Cell, ColumnType, ErrorCode, QueryParam, ResultColumn, TruncationReason,
 };
 use mysql_async::{
     BinaryProtocol, Column, Conn, Params, QueryResult, Row, Statement, prelude::Queryable,
@@ -98,11 +97,8 @@ pub(super) enum Job {
     Explain {
         id: u64,
         flags: Arc<JobFlags>,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-        reply: oneshot::Sender<Result<(Vec<ExplainNode>, String), DriverError>>,
+        request: ExplainRequest,
+        reply: oneshot::Sender<Result<Plan, DriverError>>,
     },
 }
 
@@ -653,18 +649,13 @@ impl Worker {
             Job::Explain {
                 id,
                 flags,
-                sql,
-                params,
-                scope,
-                timeout,
+                request,
                 reply,
             } => {
-                let result = match self.start(id, &flags, timeout, None).await {
+                let result = match self.start(id, &flags, request.timeout, None).await {
                     Err(error) => Err(error),
                     Ok((mut conn, ctx)) => {
-                        let outcome = self
-                            .explain(&mut conn, &ctx, &sql, &params, &scope, timeout)
-                            .await;
+                        let outcome = self.explain(&mut conn, &ctx, &request).await;
                         self.finish(conn, &ctx, outcome).await
                     }
                 };
@@ -1225,11 +1216,16 @@ impl Worker {
         &self,
         conn: &mut Conn,
         ctx: &Ctx,
-        sql: &str,
-        params: &[QueryParam],
-        scope: &ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        request: &ExplainRequest,
+    ) -> Result<Plan, DriverError> {
+        let ExplainRequest {
+            sql,
+            params,
+            scope,
+            timeout,
+            names: _,
+        } = request;
+        let timeout = *timeout;
         let checked = self.needs_check(scope);
         let baseline = self.begin(conn, ctx, timeout, false, checked).await?;
         // The statement itself must prepare on its own and return rows. This keeps anything that
@@ -1285,7 +1281,10 @@ impl Worker {
                     "The server returned no plan for that statement.",
                 )
             })?;
-        Ok((plan::parse_tree(&raw), raw))
+        Ok(Plan {
+            nodes: plan::parse_tree(&raw),
+            raw,
+        })
     }
 
     async fn query(

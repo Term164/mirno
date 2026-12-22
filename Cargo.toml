@@ -16,7 +16,6 @@ mirno-policy = { path = "crates/policy" }
 mirno-drivers = { path = "crates/drivers" }
 mirno-store = { path = "crates/store" }
 mirno-agents = { path = "crates/agents" }
-mirno-changes = { path = "crates/changes" }
 mirno-core = { path = "crates/core" }
 mirno-fixtures = { path = "crates/fixtures" }
 

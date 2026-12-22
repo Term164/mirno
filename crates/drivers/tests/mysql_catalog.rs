@@ -133,17 +133,12 @@ async fn explain_returns_a_plan_without_running_the_statement() {
     let scratch = Scratch::with(SETUP).await;
     let mut session = scratch.agent().await;
     let started = Instant::now();
-    let (nodes, raw) = session
-        .explain(
-            "SELECT p.code FROM parent p JOIN child c ON c.parent_id = p.id WHERE p.id = ? AND SLEEP(30) = 0".to_owned(),
-            vec![mirno_contracts::QueryParam {
+    let mirno_drivers::Plan { nodes, raw } = session
+        .explain(mirno_drivers::ExplainRequest { sql: "SELECT p.code FROM parent p JOIN child c ON c.parent_id = p.id WHERE p.id = ? AND SLEEP(30) = 0".to_owned(), params: vec![mirno_contracts::QueryParam {
                 label: "id".to_owned(),
                 param_type: mirno_contracts::ColumnType::Int,
                 value: Some(mirno_contracts::Cell::Int { v: "1".to_owned() }),
-            }],
-            ReadScope::default(),
-            Duration::from_secs(10),
-        )
+            }], scope: ReadScope::default(), names: None, timeout: Duration::from_secs(10) })
         .await
         .expect("explain");
     assert!(
@@ -171,12 +166,13 @@ async fn explain_returns_a_plan_without_running_the_statement() {
         "SELECT 1; SELECT 2",
     ] {
         let result = session
-            .explain(
-                sql.to_owned(),
-                Vec::new(),
-                ReadScope::default(),
-                Duration::from_secs(5),
-            )
+            .explain(mirno_drivers::ExplainRequest {
+                sql: sql.to_owned(),
+                params: Vec::new(),
+                scope: ReadScope::default(),
+                names: None,
+                timeout: Duration::from_secs(5),
+            })
             .await;
         assert!(result.is_err(), "{sql}");
     }
@@ -190,12 +186,13 @@ async fn explain_returns_a_plan_without_running_the_statement() {
         denied_columns: Vec::new(),
     };
     let error = session
-        .explain(
-            "SELECT * FROM child".to_owned(),
-            Vec::new(),
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT * FROM child".to_owned(),
+            params: Vec::new(),
             scope,
-            Duration::from_secs(5),
-        )
+            names: None,
+            timeout: Duration::from_secs(5),
+        })
         .await
         .expect_err("outside the scope");
     assert_eq!(error.code, ErrorCode::PermissionDenied, "{error:?}");

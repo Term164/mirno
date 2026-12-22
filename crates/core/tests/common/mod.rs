@@ -12,9 +12,8 @@ use mirno_contracts::{
     AccessRequest, Actor, AgentEvent, Capabilities, Capability, CatalogColumn, CatalogForeignKey,
     CatalogIndex, CatalogTable, Cell, ColumnType, ConnectionId, Dialect, Environment, ErrorCode,
     ExplainNode, FilePurpose, Outcome, PROTOCOL_VERSION, Project, Provider, ProviderCapabilities,
-    ProviderStatus, QueryEvent, QueryParam, RelationKind, Request, RequestEnvelope, Response,
-    ResultColumn, ServiceError, ServiceEvent, ThreadId, TruncationReason, TurnOutcome,
-    defaults::defaults,
+    ProviderStatus, QueryEvent, RelationKind, Request, RequestEnvelope, Response, ResultColumn,
+    ServiceError, ServiceEvent, ThreadId, TruncationReason, TurnOutcome, defaults::defaults,
 };
 use mirno_core::{
     AccessPrompt, ClientSession, Clock, ConnectionSeed, Connector, HostKeyProbe, LoweringPrompt,
@@ -327,19 +326,19 @@ impl Session for FakeSession {
     }
     async fn explain(
         &mut self,
-        sql: String,
-        _params: Vec<QueryParam>,
-        _scope: mirno_drivers::ReadScope,
-        _timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        request: mirno_drivers::ExplainRequest,
+    ) -> Result<mirno_drivers::Plan, DriverError> {
         let node = ExplainNode {
             label: "SCAN".into(),
-            detail: Some(sql),
+            detail: Some(request.sql),
             estimated_cost: None,
             estimated_rows: None,
             children: vec![],
         };
-        Ok((vec![node], "SCAN accounts".into()))
+        Ok(mirno_drivers::Plan {
+            nodes: vec![node],
+            raw: "SCAN accounts".into(),
+        })
     }
 }
 

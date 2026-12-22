@@ -67,12 +67,13 @@ async fn execution_errors_never_quote_stored_values() {
             assert!(!error.message.contains("9137"), "{sql}: {}", error.message);
         }
         let planned = session
-            .explain(
-                sql.to_owned(),
-                Vec::new(),
-                ReadScope::default(),
-                Duration::from_secs(5),
-            )
+            .explain(mirno_drivers::ExplainRequest {
+                sql: sql.to_owned(),
+                params: Vec::new(),
+                scope: ReadScope::default(),
+                names: None,
+                timeout: Duration::from_secs(5),
+            })
             .await;
         if let Err(error) = planned {
             assert!(

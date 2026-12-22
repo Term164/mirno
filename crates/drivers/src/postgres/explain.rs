@@ -4,6 +4,7 @@
 //! so a plan cannot smuggle text into the result beyond the expressions the statement itself holds.
 
 use super::limits;
+use crate::Plan;
 use mirno_contracts::ExplainNode;
 use serde_json::Value;
 
@@ -77,7 +78,7 @@ fn node(plan: &Value, depth: usize) -> Option<ExplainNode> {
 }
 
 /// The plan tree and the plan as indented JSON. `None` when the text is not a plan.
-pub(super) fn parse(json: &str) -> Option<(Vec<ExplainNode>, String)> {
+pub(super) fn parse(json: &str) -> Option<Plan> {
     let value: Value = serde_json::from_str(json).ok()?;
     let nodes: Vec<ExplainNode> = value
         .as_array()?
@@ -87,7 +88,10 @@ pub(super) fn parse(json: &str) -> Option<(Vec<ExplainNode>, String)> {
     if nodes.is_empty() {
         return None;
     }
-    Some((nodes, serde_json::to_string_pretty(&value).ok()?))
+    Some(Plan {
+        nodes,
+        raw: serde_json::to_string_pretty(&value).ok()?,
+    })
 }
 
 #[cfg(test)]
@@ -103,7 +107,7 @@ mod tests {
             {"Node Type": "Seq Scan", "Relation Name": "events", "Filter": "(kind = 'x'::text)", "Plan Rows": 3},
             {"Node Type": "Index Scan", "Index Name": "accounts_pkey", "Relation Name": "accounts",
              "Index Cond": "(id = events.account_id)", "Plan Rows": 1}]}}]"#;
-        let (nodes, raw) = parse(json).expect("plan");
+        let Plan { nodes, raw } = parse(json).expect("plan");
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].label, "Nested Loop");
         assert_eq!(nodes[0].detail.as_deref(), Some("Join Type: Inner"));

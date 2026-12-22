@@ -6,7 +6,6 @@ fn defaults_file_is_valid() {
     let d = defaults();
     assert_eq!(d.product.name, "Mirno");
     assert_eq!(d.limits.agent.max_rows, 1000);
-    assert_eq!(d.changes.max_rows, 100);
 }
 
 #[test]

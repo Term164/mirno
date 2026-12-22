@@ -5,4 +5,4 @@ import type { ColumnType } from "./ColumnType";
 /**
  * A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: "null"}`.
  */
-export type QueryParam = { label: string; type: ColumnType; value: Cell | null };
+export type QueryParam = { label: string, type: ColumnType, value: Cell | null, };

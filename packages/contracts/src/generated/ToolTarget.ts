@@ -4,10 +4,4 @@ import type { Dialect } from "./Dialect";
 import type { Environment } from "./Environment";
 import type { Permission } from "./Permission";
 
-export type ToolTarget = {
-  connectionId: ConnectionId;
-  name: string;
-  environment: Environment;
-  dialect: Dialect;
-  permission: Permission;
-};
+export type ToolTarget = { connectionId: ConnectionId, name: string, environment: Environment, dialect: Dialect, permission: Permission, };
