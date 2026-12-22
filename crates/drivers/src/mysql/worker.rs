@@ -1078,13 +1078,15 @@ impl Worker {
             None => return Err(gave_up()),
             Some(Ok(found)) => found.first().map(|row| rows::text(row, 0)),
             // It failed after it took its locks. Those say where it was headed, and then the
-            // refusal is the answer. Otherwise the answer is the same fixed error for every cause.
+            // refusal is the answer. Otherwise the answer is the one a plan that is not accepted
+            // gets, so that neither says what a constant subquery found.
             Some(Err(error)) => {
                 if let Some(stop) = ctx.pending_stop() {
                     return Err(stop_error(stop));
                 }
                 return Err(match self.judge_locks(conn.id(), scope, base).await {
                     Err(Verdict::Refused(refusal)) => refusal,
+                    Ok(_) if !error.is_fatal() => locks::Refusal::PlanNotProven.into_error(),
                     Ok(_) | Err(Verdict::Unjudged) => fixed(error.is_fatal()),
                 });
             }
@@ -1094,7 +1096,7 @@ impl Worker {
             .await
             .map_err(Verdict::into_error)?;
         if !plan.as_deref().is_some_and(plan::only_engine_tables) {
-            return Err(locks::Refusal::SystemTable.into_error());
+            return Err(locks::Refusal::PlanNotProven.into_error());
         }
         Ok((rights, locks::PRECHECK_SELECTS))
     }

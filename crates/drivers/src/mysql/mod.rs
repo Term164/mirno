@@ -219,7 +219,7 @@ async fn establish(
     Ok(Established {
         identity: ServerIdentity {
             fingerprint: format!("mysql:{}", facts.uuid),
-            server_version: facts.version,
+            server_version: format!("MySQL {}", facts.version),
             database: facts.database,
         },
         names: facts.names,

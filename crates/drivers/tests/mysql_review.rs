@@ -163,11 +163,33 @@ async fn a_table_without_a_lock_is_refused_in_every_place_an_expression_can_hold
         let error = go(session.as_mut(), sql, &open).await.expect_err(sql);
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
         assert!(
-            error.message.contains("cannot check"),
+            error.message.contains("could not check the plan"),
             "{sql}: {}",
             error.message
         );
     }
+    drop(session);
+    scratch.cleanup().await;
+}
+
+/// The server evaluates constant subqueries while it plans. A statement that makes planning fail
+/// for one content of a table without a lock, and not for another, must get one answer for both.
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_plan_that_fails_and_a_plan_that_is_refused_get_the_same_answer() {
+    let scratch = with_schema().await;
+    let mut session = scratch.agent().await;
+    let listed = scope(&scratch, &["pub"], &[]);
+    let mut answers = Vec::new();
+    for fails_when in ["> 0", "< 0"] {
+        let sql = format!(
+            "SELECT id FROM pub WHERE id = (SELECT EXP(IF(COUNT(*) {fails_when}, 9999, 0)) \
+             FROM information_schema.PLUGINS)"
+        );
+        let error = go(session.as_mut(), &sql, &listed).await.expect_err(&sql);
+        answers.push((error.code, error.message, error.session_lost));
+    }
+    assert_eq!(answers[0], answers[1]);
     drop(session);
     scratch.cleanup().await;
 }

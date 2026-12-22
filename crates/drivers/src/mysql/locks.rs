@@ -139,8 +139,10 @@ pub(crate) enum Refusal {
     TooManyLocks,
     /// A list that a decision depends on is longer than the driver reads.
     TooManyObjects,
-    /// The plan has a table that is not an engine table, such as one that takes no lock.
-    SystemTable,
+    /// The plan has a table that is not an engine table, such as one that takes no lock, or the
+    /// server could not plan the statement. The two share one answer: planning evaluates constant
+    /// subqueries, so the difference would show what such a table holds.
+    PlanNotProven,
     /// The server did not record every lock while the statement ran.
     LocksLost,
     /// The statement counters came back with other names than before.
@@ -198,9 +200,9 @@ impl Refusal {
                 ErrorCode::PermissionDenied,
                 "This database has more tables and columns than can be checked.",
             ),
-            Self::SystemTable => DriverError::new(
+            Self::PlanNotProven => DriverError::new(
                 ErrorCode::PermissionDenied,
-                "This statement reads a table that Mirno cannot check, such as one of the server's own information tables, so it was not run.",
+                "Mirno could not check the plan of this statement, so it was not run. It may read one of the server's own information tables, or fail on a value.",
             ),
             Self::LocksLost => DriverError::new(
                 ErrorCode::PermissionDenied,
@@ -461,7 +463,8 @@ fn tainted_column(
                 .any(|t| mentions(&column.expression, &words, t));
             let mentions_hidden = words
                 .iter()
-                .any(|i| !visible.contains(i) && !same_column(i, denied));
+                .any(|i| !visible.contains(i) && !same_column(i, denied))
+                || !only_visible_names(&column.expression, visible);
             if mentions_denied || mentions_tainted || mentions_hidden {
                 tainted.push(&column.column);
             }
@@ -492,6 +495,24 @@ fn identifiers(expression: &str) -> Vec<String> {
         found.push(word);
     }
     found
+}
+
+/// Whether everything between backticks is a column the account sees. The server prints each column
+/// of an expression between backticks, and the words of a hidden name such as `a b` can each be a
+/// visible column. A name with a backtick in it, and a literal with one that shifts the pairs, do
+/// not read as visible names, so both are refused.
+fn only_visible_names(expression: &str, visible: &ProvenColumns) -> bool {
+    let parts: Vec<&str> = expression.split('`').collect();
+    let last = parts.len() - 1;
+    last.is_multiple_of(2)
+        && parts.iter().enumerate().all(|(at, part)| {
+            if at.is_multiple_of(2) {
+                // Nothing between two names is a doubled backtick inside one name.
+                at == 0 || at == last || !part.is_empty()
+            } else {
+                visible.contains(part)
+            }
+        })
 }
 
 /// A name that only a quoted identifier can spell: anything but letters, digits, `_` and `$`.
@@ -1188,6 +1209,9 @@ mod tests {
             vec![generated("upper(SSN)")],
             vec![generated("(`g2` + 1)"), g2("length(`ssn`)")],
             vec![generated("concat(`id`, `hidden`)")],
+            // The words of a hidden name can each be a column the account sees.
+            vec![generated("(`id g2` + `id`)")],
+            vec![generated("(`id``g2` + `id`)")],
         ] {
             assert!(
                 matches!(
