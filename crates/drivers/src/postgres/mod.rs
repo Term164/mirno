@@ -1,15 +1,21 @@
 //! PostgreSQL driver.
+//!
+//! Every statement runs in `BEGIN READ ONLY`, with the session's rules set by `SET LOCAL` inside
+//! the transaction, and is always rolled back. For an agent the server's own lock list says which
+//! tables the statement used, and rows leave the driver only after it has been compared with the
+//! scope. See `docs/server-engines.md` for the design.
 
-use crate::{Credentials, DriverError, ServerEndpoint, Session, SessionRole, net};
+mod catalog;
+mod error;
+mod explain;
+mod inspect;
+mod limits;
+mod link;
+mod params;
+mod reader;
+mod run;
+mod session;
+mod transport;
+mod value;
 
-pub(crate) async fn connect(
-    server: &ServerEndpoint,
-    _credentials: &Credentials,
-    _role: SessionRole,
-) -> Result<Box<dyn Session>, DriverError> {
-    net::check(server)?;
-    Err(DriverError::new(
-        mirno_contracts::ErrorCode::ConnectionFailed,
-        "PostgreSQL connections are not available in this build.",
-    ))
-}
+pub(crate) use session::connect;

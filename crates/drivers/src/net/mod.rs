@@ -4,17 +4,6 @@
 //! library can only connect to an address), then wraps the stream in TLS with [`tls_config`] and
 //! [`server_name`]. A failed handshake goes through [`tls_failure`] to be told in words.
 
-// Remove this attribute when the PostgreSQL and MySQL drivers call the entry points below: it
-// expects the dead code that exists only until then.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        unused_imports,
-        reason = "the PostgreSQL and MySQL drivers are the callers"
-    )
-)]
-
 mod failure;
 mod limits;
 mod peer;
