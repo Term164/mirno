@@ -12,17 +12,21 @@
   const provider = $derived(app.selectedProvider);
   const ready = $derived(provider?.status.kind === "ready");
   const target = $derived(app.promptConnection);
-  const conversation = $derived(app.activeConversation);
+  const conversation = $derived(app.threads.activeConversation);
   const busy = $derived(conversation?.activeTurn != null);
   const attached = $derived(
-    app.composerAttachments.map((id) => {
+    app.threads.attachments.map((id) => {
       for (const tab of app.tabs.queryTabs())
         if (tab.artifactId === id) return { id, title: tab.title };
       return { id, title: "Attached result" };
     }),
   );
   const canSend = $derived(
-    ready && target !== null && app.composerText.trim() !== "" && !app.sending && !busy,
+    ready &&
+      target !== null &&
+      app.threads.composerText.trim() !== "" &&
+      !app.threads.sending &&
+      !busy,
   );
   const reason = $derived.by(() => {
     if (!provider) return "No provider is set up.";
@@ -40,7 +44,7 @@
   });
 
   $effect(() => {
-    void app.composerText;
+    void app.threads.composerText;
     if (area) {
       area.style.height = "auto";
       area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
@@ -50,19 +54,19 @@
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (canSend) void app.send();
+      if (canSend) void app.threads.send();
     }
   }
 </script>
 
 <div class="composer">
-  {#if app.composerError}
+  {#if app.threads.composerError}
     <StateNotice
       tone="production"
       compact
-      title={app.composerError.message}
+      title={app.threads.composerError.message}
       live="alert"
-      actions={app.composerError.nextAction === "openProviderSetup"
+      actions={app.threads.composerError.nextAction === "openProviderSetup"
         ? [
             {
               label: NEXT_ACTION_LABELS.openProviderSetup ?? "Open provider setup",
@@ -81,7 +85,7 @@
           <button
             type="button"
             aria-label="Remove {chip.title} from the message"
-            onclick={() => app.detach(chip.id)}
+            onclick={() => app.threads.detach(chip.id)}
           >
             <X size={12} aria-hidden="true" />
           </button>
@@ -94,7 +98,7 @@
     rows="2"
     aria-label="Message the agent"
     placeholder="Ask about your data"
-    bind:value={app.composerText}
+    bind:value={app.threads.composerText}
     onkeydown={onKey}></textarea>
   <div class="row">
     <div class="target">
@@ -112,7 +116,7 @@
       <button
         type="button"
         class="send stop"
-        onclick={() => void app.stop()}
+        onclick={() => void app.threads.stop()}
         disabled={conversation?.stopping}
       >
         <Square size={14} aria-hidden="true" />
@@ -124,13 +128,13 @@
         class="send"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
-        onclick={() => void app.send()}
+        onclick={() => void app.threads.send()}
       >
         <ArrowUp size={14} aria-hidden="true" /> Send
       </button>
     {/if}
   </div>
-  {#if reason && app.composerText.trim() !== ""}<p id="composer-reason" class="reason">
+  {#if reason && app.threads.composerText.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
   <p class="hint">

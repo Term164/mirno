@@ -31,10 +31,10 @@
 
   const connection = $derived(app.connection(tab.connectionId));
   const editorDialect = $derived(connection?.dialect ?? tab.removed?.dialect ?? null);
-  const catalog = $derived(app.catalogs.get(tab.connectionId)?.catalog ?? null);
+  const catalog = $derived(app.connections.catalogs.get(tab.connectionId)?.catalog ?? null);
   const completion = $derived(completionSchema(catalog?.tables ?? []));
-  const params = $derived(app.parametersFor(tab));
-  const blocked = $derived(app.runBlockReason(tab));
+  const params = $derived(tab.statementParams);
+  const blocked = $derived(app.runner.blockReason(tab));
   const others = $derived(app.projectConnections.filter((c) => c.id !== tab.connectionId));
   const sameRevisionStale = $derived(
     connection !== null && connection.revision !== tab.artifact.target.revision,
@@ -122,14 +122,14 @@
             'a removed connection'}"
           focusRequest={tab.focusRequest}
           running={tab.running}
-          onChange={(text) => app.setSql(tab, text)}
+          onChange={(text) => tab.setSql(text)}
           onSelection={(from, to, head) => {
             tab.selectionFrom = from;
             tab.selectionTo = to;
             tab.cursor = head;
           }}
-          onRunStatement={() => void app.run(tab, "statement")}
-          onRunScript={() => void app.run(tab, "script")}
+          onRunStatement={() => void app.runner.run(tab, "statement")}
+          onRunScript={() => void app.runner.run(tab, "script")}
         />
       {/if}
     </div>
@@ -138,7 +138,7 @@
       <ParamsPanel
         {params}
         missingPrompt={tab.missingBindings}
-        onChange={(index, param) => app.setParam(tab, index, param)}
+        onChange={(index, param) => tab.setParam(index, param)}
       />
     {/if}
 
@@ -162,7 +162,7 @@
                 {#each [...tab.versions].reverse() as version (version.version)}
                   <DropdownMenu.Item
                     class="mirno-menu-item"
-                    onSelect={() => app.selectVersion(tab, version.version)}
+                    onSelect={() => app.runner.selectVersion(tab, version.version)}
                   >
                     <span class="vnum">
                       {version.version === tab.activeVersion ? "●" : "○"} v{version.version}
@@ -200,7 +200,7 @@
                 {#each others as other (other.id)}
                   <DropdownMenu.Item
                     class="mirno-menu-item"
-                    onSelect={() => void app.copyTabTo(tab, other.id)}
+                    onSelect={() => void app.queries.copyTabTo(tab, other.id)}
                   >
                     Copy to {other.name}
                     <span class="vmeta">
@@ -215,7 +215,7 @@
                 {#if sameRevisionStale && connection}
                   <DropdownMenu.Item
                     class="mirno-menu-item"
-                    onSelect={() => void app.copyTabTo(tab, connection.id)}
+                    onSelect={() => void app.queries.copyTabTo(tab, connection.id)}
                   >
                     Copy to current revision of {connection.name}
                   </DropdownMenu.Item>
@@ -225,7 +225,11 @@
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
 
-        <button type="button" class="tool" onclick={() => void app.saveQuery(tab, tab.title)}>
+        <button
+          type="button"
+          class="tool"
+          onclick={() => void app.queries.saveQuery(tab, tab.title)}
+        >
           <Bookmark size={14} aria-hidden="true" /> Save
         </button>
         {#if tab.saveError}<span class="problem" role="alert">{tab.saveError.message}</span>{/if}
@@ -235,7 +239,11 @@
         {#if runDisabled && !tab.running && blocked}
           <span class="reason" id="run-reason-{tab.id}">{blocked}</span>
           {#if connection && (connection.status.kind === "disconnected" || connection.status.kind === "failed")}
-            <button type="button" class="tool" onclick={() => void app.connect(connection.id)}>
+            <button
+              type="button"
+              class="tool"
+              onclick={() => void app.connections.connect(connection.id)}
+            >
               Reconnect
             </button>
           {/if}
@@ -244,7 +252,7 @@
           type="button"
           class="tool secondary"
           disabled={runDisabled || tab.running}
-          onclick={() => void app.run(tab, "script")}
+          onclick={() => void app.runner.run(tab, "script")}
           title="Runs the whole editor text. {shortcutLabel('runScript')}"
         >
           Run script
@@ -253,7 +261,7 @@
           <button
             type="button"
             class="run stop"
-            onclick={() => void app.cancel(tab)}
+            onclick={() => void app.runner.cancel(tab)}
             aria-label="Stop the running query. {shortcutLabel('cancelQuery')}"
           >
             <Square size={14} aria-hidden="true" /> Stop
@@ -267,7 +275,7 @@
             title="{shortcutLabel(
               'runStatement',
             )} runs the selection or the statement under the cursor"
-            onclick={() => void app.run(tab, "statement")}
+            onclick={() => void app.runner.run(tab, "statement")}
           >
             <Play size={14} aria-hidden="true" />
             {connection ? runLabel(connection) : "Run"}

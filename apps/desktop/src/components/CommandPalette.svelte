@@ -34,29 +34,29 @@
           ? `Run statement on ${app.connection(tab.connectionId)?.name ?? ""}`
           : "Run statement",
         hint: shortcutLabel("runStatement"),
-        disabled: tab ? (app.runBlockReason(tab) ?? undefined) : "Open a SQL tab first.",
-        run: () => void (tab && app.run(tab, "statement")),
+        disabled: tab ? (app.runner.blockReason(tab) ?? undefined) : "Open a SQL tab first.",
+        run: () => void (tab && app.runner.run(tab, "statement")),
       },
       {
         id: "script",
         label: "Run whole script",
         hint: shortcutLabel("runScript"),
-        disabled: tab ? (app.runBlockReason(tab) ?? undefined) : "Open a SQL tab first.",
-        run: () => void (tab && app.run(tab, "script")),
+        disabled: tab ? (app.runner.blockReason(tab) ?? undefined) : "Open a SQL tab first.",
+        run: () => void (tab && app.runner.run(tab, "script")),
       },
       {
         id: "cancel",
         label: "Stop the running query",
         hint: shortcutLabel("cancelQuery"),
         disabled: tab?.running ? undefined : "Nothing is running.",
-        run: () => void (tab && app.cancel(tab)),
+        run: () => void (tab && app.runner.cancel(tab)),
       },
       {
         id: "add-connection",
         label: "Add a connection",
         run: () => void app.openSetup({ projectId: app.addTarget }),
       },
-      { id: "new-tab", label: "New SQL tab", run: () => void app.newQueryTab() },
+      { id: "new-tab", label: "New SQL tab", run: () => void app.queries.newQueryTab() },
       { id: "new-thread", label: "New thread", hint: shortcutLabel("newThread"), run: onNewThread },
       {
         id: "attach",
@@ -86,7 +86,7 @@
       list.push({
         id: `schema:${connection.id}`,
         label: `Open schema of ${connection.name}`,
-        run: () => void app.openSchema(connection.id),
+        run: () => void app.queries.openSchema(connection.id),
       });
       if (connection.userDefined) {
         list.push({
@@ -104,13 +104,13 @@
           run: () => void app.setDefaultConnection(connection.id),
         });
       }
-      const catalog = app.catalogs.get(connection.id)?.catalog;
+      const catalog = app.connections.catalogs.get(connection.id)?.catalog;
       for (const table of catalog?.tables ?? []) {
         list.push({
           id: `table:${connection.id}:${table.schema}.${table.name}`,
           label: `Query ${table.name} on ${connection.name}`,
           run: () =>
-            void app.newQueryTab({
+            void app.queries.newQueryTab({
               connectionId: connection.id,
               sql: previewQuery(connection.dialect, table.schema, table.name),
               title: table.name,
@@ -118,11 +118,11 @@
         });
       }
     }
-    for (const thread of app.threads.slice(0, 20)) {
+    for (const thread of app.threads.list.slice(0, 20)) {
       list.push({
         id: `thread:${thread.id}`,
         label: `Open thread: ${thread.title}`,
-        run: () => void app.openThread(thread.id),
+        run: () => void app.threads.open(thread.id),
       });
     }
     return list;

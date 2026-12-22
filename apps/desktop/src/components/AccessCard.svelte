@@ -4,14 +4,16 @@
   import { TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
   import { sentenceCase } from "../lib/text";
-  import type { AccessCardState } from "../lib/state/conversation.svelte";
+  import type { AccessCardState } from "../lib/state/access.svelte";
 
   let { card }: { card: AccessCardState } = $props();
   const app = useApp();
 
   const request = $derived(card.request);
   const connection = $derived(app.connection(request.target.connectionId));
-  const catalog = $derived(app.catalogs.get(request.target.connectionId)?.catalog ?? null);
+  const catalog = $derived(
+    app.connections.catalogs.get(request.target.connectionId)?.catalog ?? null,
+  );
 
   const ACTION_TEXT: Record<GrantAction, string> = {
     readMetadata: "Read table and column definitions",
@@ -121,7 +123,7 @@
       <button
         type="button"
         class="deny-btn"
-        onclick={() => void app.resolveAccess(request.id, false, [])}
+        onclick={() => void app.access.resolve(request.id, false, [])}
       >
         Deny
       </button>
@@ -129,7 +131,7 @@
         type="button"
         class="allow"
         disabled={card.confirming}
-        onclick={() => void app.resolveAccess(request.id, true, deniedList)}
+        onclick={() => void app.access.resolve(request.id, true, deniedList)}
       >
         Allow…
       </button>

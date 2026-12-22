@@ -30,7 +30,7 @@
     if (!tab) return null;
     const connectionId =
       tab.kind === "proposal"
-        ? (app.proposals.find((p) => p.id === tab.proposalId)?.target.connectionId ?? null)
+        ? (app.proposals.list.find((p) => p.id === tab.proposalId)?.target.connectionId ?? null)
         : tab.connectionId;
     const connection = app.connection(connectionId);
     if (!connection) return null;
@@ -44,7 +44,7 @@
     if (!tab) return app.project?.name ?? "Mirno";
     if (tab.kind === "query") return tab.title;
     if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.find((p) => p.id === tab.proposalId)?.title ?? "Change proposal";
+    return app.proposals.list.find((p) => p.id === tab.proposalId)?.title ?? "Change proposal";
   });
 </script>
 

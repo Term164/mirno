@@ -23,9 +23,11 @@
   let pinned = true;
 
   const provider = $derived(app.selectedProvider);
-  const conversation = $derived(app.activeConversation);
+  const conversation = $derived(app.threads.activeConversation);
   const messages = $derived(conversation?.messages ?? []);
-  const catalog = $derived(app.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null);
+  const catalog = $derived(
+    app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
+  );
   const suggestions = $derived(suggestQuestions(catalog));
   const online = $derived(provider?.status.kind === "ready");
 
@@ -161,7 +163,7 @@
               <li>
                 <button
                   type="button"
-                  onclick={() => ((app.composerText = suggestion), (ui.composerFocus += 1))}
+                  onclick={() => ((app.threads.composerText = suggestion), (ui.composerFocus += 1))}
                 >
                   {suggestion}
                 </button>

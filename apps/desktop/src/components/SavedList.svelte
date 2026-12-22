@@ -6,17 +6,17 @@
   const app = useApp();
 </script>
 
-{#if app.saved.length === 0}
+{#if app.queries.saved.length === 0}
   <p class="empty">Saved SQL appears here. Use Save on a tab to keep a query.</p>
 {:else}
   <ul>
-    {#each app.saved as query (query.id)}
+    {#each app.queries.saved as query (query.id)}
       <li>
         <button
           type="button"
           class="open"
           title={query.sql}
-          onclick={() => void app.openSaved(query)}
+          onclick={() => void app.queries.openSaved(query)}
         >
           <span class="title">{query.title}</span>
           <span class="meta">
@@ -26,7 +26,7 @@
         <IconButton
           icon={Trash}
           label="Delete saved query {query.title}"
-          onclick={() => void app.deleteSaved(query.id)}
+          onclick={() => void app.queries.deleteSaved(query.id)}
         />
       </li>
     {/each}

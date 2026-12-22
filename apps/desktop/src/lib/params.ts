@@ -105,6 +105,14 @@ export const BINDABLE_TYPES: readonly ColumnType[] = [
   "json",
 ];
 
+/** Exactly `count` values, with empty ones added at the end where there are fewer. */
+export function bindingsFor(values: readonly QueryParam[], count: number): QueryParam[] {
+  const list = values.slice(0, count);
+  while (list.length < count)
+    list.push({ label: `Parameter ${list.length + 1}`, type: "text", value: null });
+  return list;
+}
+
 export function isNullBinding(param: QueryParam): boolean {
   return param.value?.t === "null";
 }

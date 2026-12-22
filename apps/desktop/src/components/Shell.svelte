@@ -77,7 +77,7 @@
       const tab = app.tabs.activeQuery;
       if (tab?.running) {
         event.preventDefault();
-        void app.cancel(tab);
+        void app.runner.cancel(tab);
       }
     }
   }
@@ -85,14 +85,14 @@
   async function newThread(): Promise<void> {
     showAgent();
     ui.railView = "threads";
-    await app.newThread();
+    await app.threads.newThread();
     ui.composerFocus += 1;
   }
 
   function attachCurrent(): void {
     const tab = app.tabs.activeQuery;
     if (!tab) return;
-    app.attach(tab.artifactId);
+    app.threads.attach(tab.artifactId);
     showAgent();
     ui.composerFocus += 1;
     announcer.say(`Attached ${tab.title} to the message. Nothing has been sent.`);

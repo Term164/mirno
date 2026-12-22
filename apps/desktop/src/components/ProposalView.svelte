@@ -17,13 +17,13 @@
   let { tab }: Props = $props();
   const app = useApp();
 
-  const proposal = $derived(app.proposals.find((p) => p.id === tab.proposalId) ?? null);
+  const proposal = $derived(app.proposals.list.find((p) => p.id === tab.proposalId) ?? null);
   const connection = $derived(app.connection(proposal?.target.connectionId));
   const state = $derived(proposal?.state);
   const receipt = $derived.by(() => {
     if (!state || (state.kind !== "committed" && state.kind !== "outcomeUnknown")) return null;
     const id = state.receiptId;
-    return app.receipts.find((r) => r.id === id) ?? null;
+    return app.proposals.receipts.find((r) => r.id === id) ?? null;
   });
   const secondsRemaining = $derived.by(() => {
     if (state?.kind !== "previewed") return null;
@@ -73,9 +73,9 @@
         plan={state.plan}
         recovery={state.recovery}
         {secondsRemaining}
-        review={{ mode: "inspect", onOpenReview: () => void app.openReview(proposal.id) }}
+        review={{ mode: "inspect", onOpenReview: () => void app.proposals.openReview(proposal.id) }}
         cancelLabel="Discard"
-        onCancel={() => void app.discardProposal(proposal.id)}
+        onCancel={() => void app.proposals.discard(proposal.id)}
       />
     {:else if state?.kind === "expired"}
       <StateNotice
@@ -137,7 +137,7 @@
     {#if state?.kind !== "discarded" && state?.kind !== "committed" && others.length > 0}
       <div class="copy">
         {#each others as other (other.id)}
-          <button type="button" onclick={() => void app.copyProposal(proposal.id, other.id)}>
+          <button type="button" onclick={() => void app.proposals.copy(proposal.id, other.id)}>
             Copy to {other.name}
             <TargetBadge
               environment={other.environment}

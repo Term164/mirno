@@ -14,7 +14,7 @@
   const app = useApp();
 
   const connection = $derived(app.connection(tab.connectionId));
-  const cat = $derived(app.catalogs.get(tab.connectionId));
+  const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const catalog = $derived(cat?.catalog ?? null);
   const selected = $derived(
     catalog?.tables.find((t) => `${t.schema}.${t.name}` === tab.selectedTable) ??
@@ -23,7 +23,8 @@
   );
 
   $effect(() => {
-    if (!app.catalogs.has(tab.connectionId)) void app.loadCatalog(tab.connectionId);
+    if (!app.connections.catalogs.has(tab.connectionId))
+      void app.connections.loadCatalog(tab.connectionId);
   });
 </script>
 
@@ -58,7 +59,10 @@
         body={cat.error?.message}
         live="status"
         actions={[
-          { label: "Try again", onclick: () => void app.loadCatalog(tab.connectionId, true) },
+          {
+            label: "Try again",
+            onclick: () => void app.connections.loadCatalog(tab.connectionId, true),
+          },
         ]}
       />
     {:else if !catalog || !selected}
@@ -77,7 +81,7 @@
           <button
             type="button"
             class="link"
-            onclick={() => void app.loadCatalog(tab.connectionId, true)}
+            onclick={() => void app.connections.loadCatalog(tab.connectionId, true)}
           >
             <RefreshCw size={12} aria-hidden="true" /> Refresh
           </button>
@@ -93,7 +97,7 @@
             type="button"
             class="open"
             onclick={() =>
-              void app.newQueryTab({
+              void app.queries.newQueryTab({
                 connectionId: connection.id,
                 sql: previewQuery(connection.dialect, selected.schema, selected.name),
                 title: selected.name,

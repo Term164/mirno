@@ -21,14 +21,15 @@
   const ui = useUi();
 
   const connection = $derived(app.connection(ui.explorerConnectionId) ?? app.defaultConnection);
-  const cat = $derived(connection ? app.catalogs.get(connection.id) : undefined);
+  const cat = $derived(connection ? app.connections.catalogs.get(connection.id) : undefined);
   const catalog = $derived(cat?.catalog ?? null);
 
   let open = $state(new Set<string>());
   let focused = $state<string | null>(null);
 
   $effect(() => {
-    if (connection && !app.catalogs.has(connection.id)) void app.loadCatalog(connection.id);
+    if (connection && !app.connections.catalogs.has(connection.id))
+      void app.connections.loadCatalog(connection.id);
   });
 
   interface Node {
@@ -168,7 +169,7 @@
 
   function activate(node: Node): void {
     if (node.kind === "table" && node.table && connection) {
-      void app.openSchema(connection.id, `${node.table.schema}.${node.table.name}`);
+      void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`);
     } else if (node.expandable) {
       toggle(node.id);
     }
@@ -176,7 +177,7 @@
 
   async function query(table: CatalogTable): Promise<void> {
     if (!connection) return;
-    await app.newQueryTab({
+    await app.queries.newQueryTab({
       connectionId: connection.id,
       sql: previewQuery(connection.dialect, table.schema, table.name),
       title: table.name,
@@ -253,7 +254,7 @@
         icon={RefreshCw}
         label="Refresh the index for {connection?.name ?? 'this connection'}"
         disabled={!connection || cat?.status === "loading"}
-        onclick={() => connection && void app.loadCatalog(connection.id, true)}
+        onclick={() => connection && void app.connections.loadCatalog(connection.id, true)}
       />
     </div>
     {#if connection}
@@ -278,7 +279,7 @@
         actions={[
           {
             label: "Try again",
-            onclick: () => connection && void app.loadCatalog(connection.id, true),
+            onclick: () => connection && void app.connections.loadCatalog(connection.id, true),
           },
         ]}
       />
@@ -311,7 +312,7 @@
             ondblclick={() =>
               node.table &&
               connection &&
-              void app.openSchema(connection.id, `${node.table.schema}.${node.table.name}`)}
+              void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`)}
           >
             <span class="twisty" aria-hidden="true">
               {#if node.expandable}{#if open.has(node.id)}<ChevronDown

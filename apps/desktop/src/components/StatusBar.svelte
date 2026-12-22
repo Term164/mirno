@@ -9,7 +9,9 @@
     const active = app.tabs.active;
     if (!active) return null;
     if (active.kind === "proposal")
-      return app.proposals.find((p) => p.id === active.proposalId)?.target.connectionId ?? null;
+      return (
+        app.proposals.list.find((p) => p.id === active.proposalId)?.target.connectionId ?? null
+      );
     return active.connectionId;
   });
   const connection = $derived(app.connection(connectionId) ?? app.defaultConnection);

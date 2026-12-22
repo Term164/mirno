@@ -48,7 +48,7 @@
       Explain shows how the database plans to run the statement under the cursor. It does not run
       the query.
     </p>
-    <button type="button" class="go" onclick={() => void app.explain(tab)}>
+    <button type="button" class="go" onclick={() => void app.runner.explain(tab)}>
       Explain this statement
     </button>
   {:else if tab.explain.status === "loading"}
@@ -59,7 +59,7 @@
       title="No plan"
       body={tab.explain.error.message}
       live="alert"
-      actions={[{ label: "Try again", onclick: () => void app.explain(tab) }]}
+      actions={[{ label: "Try again", onclick: () => void app.runner.explain(tab) }]}
     />
   {:else}
     {const plan = $derived(tab.explain.plan)}
@@ -70,7 +70,9 @@
       <summary>Raw plan</summary>
       <pre>{plan.raw}</pre>
     </details>
-    <button type="button" class="again" onclick={() => void app.explain(tab)}>Explain again</button>
+    <button type="button" class="again" onclick={() => void app.runner.explain(tab)}>
+      Explain again
+    </button>
   {/if}
 </div>
 

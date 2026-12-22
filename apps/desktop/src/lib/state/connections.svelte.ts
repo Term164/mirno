@@ -1,0 +1,131 @@
+import type {
+  Catalog,
+  Connection,
+  ConnectionId,
+  Environment,
+  ProjectId,
+  ServiceError,
+} from "@mirno/contracts";
+import { toServiceError } from "@mirno/contracts";
+import { SvelteMap } from "svelte/reactivity";
+import type { StateHost } from "./host";
+import { upsertById } from "./workspace.svelte";
+
+export interface CatalogState {
+  status: "loading" | "ready" | "error";
+  catalog: Catalog | null;
+  error: ServiceError | null;
+}
+
+/** From the safest target to the most serious. */
+const ENVIRONMENT_ORDER: readonly Environment[] = [
+  "local",
+  "sandbox",
+  "productionDump",
+  "production",
+  "unclassified",
+];
+
+function environmentRank(environment: Environment): number {
+  const index = ENVIRONMENT_ORDER.indexOf(environment);
+  return index < 0 ? ENVIRONMENT_ORDER.length : index;
+}
+
+/** A project's connections from the safest target to the most serious, then in the service's order. */
+export function connectionsOf(
+  connections: readonly Connection[],
+  projectId: ProjectId,
+): Connection[] {
+  return connections
+    .filter((c) => c.projectId === projectId)
+    .map((connection, order) => ({ connection, order }))
+    .sort(
+      (a, b) =>
+        environmentRank(a.connection.environment) - environmentRank(b.connection.environment) ||
+        a.order - b.order,
+    )
+    .map((entry) => entry.connection);
+}
+
+/** Every connection the window knows, and the table definitions read from them. */
+export class ConnectionsState {
+  readonly #host: Pick<StateHost, "client" | "report">;
+  list = $state.raw<Connection[]>([]);
+  readonly catalogs = new SvelteMap<ConnectionId, CatalogState>();
+
+  constructor(host: Pick<StateHost, "client" | "report">) {
+    this.#host = host;
+  }
+
+  get(id: ConnectionId | null | undefined): Connection | null {
+    return id ? (this.list.find((c) => c.id === id) ?? null) : null;
+  }
+
+  ofProject(projectId: ProjectId): Connection[] {
+    return connectionsOf(this.list, projectId);
+  }
+
+  /**
+   * A connection was added, edited or reconnected. Says whether it is new or has a new revision (`fresh`).
+   * A new revision may have other tables behind it, so the cached definitions go.
+   */
+  changed(connection: Connection): { fresh: boolean } {
+    const before = this.get(connection.id);
+    this.list = upsertById(this.list, connection);
+    const fresh = before === null || before.revision !== connection.revision;
+    if (before && before.revision !== connection.revision) this.catalogs.delete(connection.id);
+    return { fresh };
+  }
+
+  /** Forgets a connection and returns it, or null when it was not known. */
+  removed(id: ConnectionId): Connection | null {
+    const gone = this.get(id);
+    this.list = this.list.filter((c) => c.id !== id);
+    this.catalogs.delete(id);
+    return gone;
+  }
+
+  async connect(connectionId: ConnectionId): Promise<void> {
+    try {
+      const response = await this.#host.client.request({ kind: "connect", connectionId });
+      this.list = upsertById(this.list, response.connection);
+      void this.loadCatalog(connectionId, true);
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  async disconnect(connectionId: ConnectionId): Promise<void> {
+    try {
+      const response = await this.#host.client.request({ kind: "disconnect", connectionId });
+      this.list = upsertById(this.list, response.connection);
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  async loadCatalog(connectionId: ConnectionId, refresh = false): Promise<void> {
+    const existing = this.catalogs.get(connectionId);
+    if (existing?.status === "loading") return;
+    if (existing?.status === "ready" && !refresh) return;
+    this.catalogs.set(connectionId, {
+      status: "loading",
+      catalog: existing?.catalog ?? null,
+      error: null,
+    });
+    try {
+      const response = await this.#host.client.request({
+        kind: "getCatalog",
+        connectionId,
+        refresh,
+      });
+      this.catalogs.set(connectionId, { status: "ready", catalog: response.catalog, error: null });
+    } catch (error) {
+      this.catalogs.set(connectionId, {
+        status: "error",
+        catalog: existing?.catalog ?? null,
+        error: toServiceError(error),
+      });
+    }
+  }
+}

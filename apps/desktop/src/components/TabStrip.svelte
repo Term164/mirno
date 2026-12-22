@@ -11,7 +11,7 @@
   function label(tab: Tab): string {
     if (tab.kind === "query") return tab.title;
     if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.find((p) => p.id === tab.proposalId)?.title ?? "Proposal";
+    return app.proposals.list.find((p) => p.id === tab.proposalId)?.title ?? "Proposal";
   }
 
   function kindLabel(tab: Tab): string {
@@ -21,7 +21,7 @@
   function targetName(tab: Tab): string {
     const id =
       tab.kind === "proposal"
-        ? app.proposals.find((p) => p.id === tab.proposalId)?.target.connectionId
+        ? app.proposals.list.find((p) => p.id === tab.proposalId)?.target.connectionId
         : tab.connectionId;
     return app.connection(id ?? null)?.name ?? "";
   }
@@ -42,7 +42,7 @@
     else if (event.key === "End") target = tabs.at(-1);
     else if (event.key === "Delete") {
       const current = tabs[index];
-      if (current) void app.closeTab(current.id);
+      if (current) void app.queries.closeTab(current.id);
       return;
     } else if (event.key === "F2") {
       const current = tabs[index];
@@ -66,7 +66,7 @@
     const tab = app.tabs.find(id);
     const title = draft.trim();
     renaming = null;
-    if (tab?.kind === "query" && title !== "" && title !== tab.title) await app.rename(tab, title);
+    if (tab?.kind === "query" && title !== "" && title !== tab.title) await tab.rename(title);
   }
 </script>
 
@@ -121,7 +121,7 @@
             aria-label="Close {label(tab)}"
             title="Close tab"
             tabindex="-1"
-            onclick={() => void app.closeTab(tab.id)}
+            onclick={() => void app.queries.closeTab(tab.id)}
           >
             <X size={14} aria-hidden="true" />
           </button>
@@ -129,7 +129,7 @@
       </div>
     {/each}
   </div>
-  <IconButton icon={Plus} label="New SQL tab" onclick={() => void app.newQueryTab()} />
+  <IconButton icon={Plus} label="New SQL tab" onclick={() => void app.queries.newQueryTab()} />
 </div>
 
 <style>

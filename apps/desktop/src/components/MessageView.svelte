@@ -49,14 +49,14 @@
         <button
           type="button"
           class="link"
-          onclick={() => void app.focusArtifact(part.artifactId, part.version)}
+          onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
         >
           <Table2 size={14} aria-hidden="true" />
           {part.title}{part.version !== null ? ` · version ${part.version}` : ""}
         </button>
       {:else if group.part.kind === "proposal"}
         {const part = $derived(group.part)}
-        <button type="button" class="link" onclick={() => void app.openProposal(part.proposalId)}>
+        <button type="button" class="link" onclick={() => void app.proposals.open(part.proposalId)}>
           <FileText size={14} aria-hidden="true" />
           {part.title} · change proposal
         </button>

@@ -17,10 +17,10 @@
   ];
 
   const active = $derived(
-    app.grants.filter((g) => g.revokedAt === null && Date.parse(g.expiresAt) > app.now),
+    app.access.grants.filter((g) => g.revokedAt === null && Date.parse(g.expiresAt) > app.now),
   );
   const past = $derived(
-    app.grants.filter((g) => g.revokedAt !== null || Date.parse(g.expiresAt) <= app.now),
+    app.access.grants.filter((g) => g.revokedAt !== null || Date.parse(g.expiresAt) <= app.now),
   );
 
   function connectionName(id: string): string {
@@ -133,7 +133,7 @@
                   </div>
                   <button
                     type="button"
-                    onclick={() => void app.revokeGrant(grant.id)}
+                    onclick={() => void app.access.revokeGrant(grant.id)}
                     aria-label="Revoke access to {connectionName(grant.connectionId)}"
                   >
                     Revoke

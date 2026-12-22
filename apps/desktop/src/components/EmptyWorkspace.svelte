@@ -25,7 +25,7 @@
       title="No tab is open"
       body="Open a thread, pick a table in Explorer, or start a query. New tabs start on {app
         .defaultConnection?.name ?? 'the first connection'}."
-      actions={[{ label: "New SQL tab", onclick: () => void app.newQueryTab() }]}
+      actions={[{ label: "New SQL tab", onclick: () => void app.queries.newQueryTab() }]}
     />
   {/if}
 </div>

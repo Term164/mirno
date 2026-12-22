@@ -31,14 +31,14 @@
     if (!app) return;
     await app.start();
     if (app.phase !== "ready" || !initial) return;
-    if (initial.threadId) await app.openThread(initial.threadId);
-    if (initial.artifactId) await app.focusArtifact(initial.artifactId, null);
-    if (initial.proposalId) await app.openProposal(initial.proposalId);
+    if (initial.threadId) await app.threads.open(initial.threadId);
+    if (initial.artifactId) await app.queries.focusArtifact(initial.artifactId, null);
+    if (initial.proposalId) await app.proposals.open(initial.proposalId);
   }
 
   onMount(() => {
     if (!app) return;
-    stopWatchingClose = watchWindowClose({ beforeClose: () => app.beforeClose() });
+    stopWatchingClose = watchWindowClose({ beforeClose: () => app.queries.beforeClose() });
     if (transport && observesConnection(transport)) {
       stopObserving = transport.onState((state) => {
         const previous = app.link;

@@ -13,9 +13,12 @@ import type {
   ServiceError,
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
-import type { LocatedStatement } from "../statements";
+import { bindingsFor } from "../params";
+import { parametersAt, type Caret, type LocatedStatement } from "../statements";
+import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
+import { IDLE, isBusy, nextRun, queryOf, type RunEvent, type RunState } from "./run-lifecycle";
 
 export type ExplainState =
   | { status: "idle" }
@@ -35,20 +38,15 @@ export class QueryTab {
   #viewChosen = false;
   activeVersion = $state<number | null>(null);
   readonly results = new SvelteMap<number, ResultSet>();
-  runningQueryId = $state<QueryId | null>(null);
-  /** A run was asked for and the service has not answered yet. */
-  starting = $state(false);
-  /** Stop was pressed while the run was still starting. */
-  stopRequested = false;
+  /** Where the run is. Changed only through `advanceRun`. */
+  runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   sqlOpen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
-  /** Closing was refused because the text could not be saved. Closing again drops it. */
-  closeRefused = false;
-  /** The tab is saved before it closes. A second press changes nothing. */
-  closing = false;
+  /** Closing saves the text first. When that fails, closing again drops it. */
+  closeState: CloseState = "open";
   /** Caret position in the editor, as a UTF-16 index. */
   cursor = $state(0);
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
@@ -108,7 +106,53 @@ export class QueryTab {
   }
 
   get running(): boolean {
-    return this.starting || this.runningQueryId !== null;
+    return isBusy(this.runState);
+  }
+
+  /** The query the service named for this run, while it runs or is being stopped. */
+  get runningQueryId(): QueryId | null {
+    return queryOf(this.runState);
+  }
+
+  /** Returns the query the caller must now ask the service to stop, if any. */
+  advanceRun(event: RunEvent): QueryId | null {
+    const step = nextRun(this.runState, event);
+    this.runState = step.state;
+    return step.cancel;
+  }
+
+  advanceClose(event: CloseEvent): CloseAction {
+    const step = nextClose(this.closeState, event);
+    this.closeState = step.state;
+    return step.action;
+  }
+
+  get caret(): Caret {
+    return { cursor: this.cursor, from: this.selectionFrom, to: this.selectionTo };
+  }
+
+  /** The values the statement at the caret needs, with empty ones where the tab has none yet. */
+  get statementParams(): QueryParam[] {
+    return bindingsFor(this.params, parametersAt(this.statements, this.caret));
+  }
+
+  setSql(sql: string): void {
+    this.advanceClose("edited");
+    this.editor.setText(sql);
+  }
+
+  /** Sets one value. The tab keeps the others, also those another statement needs. */
+  setParam(index: number, param: QueryParam): void {
+    const params = bindingsFor(this.params, Math.max(this.params.length, index + 1));
+    params[index] = param;
+    this.advanceClose("edited");
+    this.editor.setParams(params);
+    this.missingBindings = false;
+  }
+
+  /** A failure is shown next to the editor. */
+  async rename(title: string): Promise<void> {
+    await this.editor.save(title).catch(() => undefined);
   }
 
   /** An unexecuted copy has no versions yet. */

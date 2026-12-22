@@ -21,9 +21,9 @@ async function setup(confirmChoice: "allow" | "cancel" = "allow") {
   await app.start();
   const production = app.projectConnections.find((c) => c.environment === "production")!;
   await app.setDefaultConnection(production.id);
-  await app.newQueryTab();
-  app.composerText = "Which country gained the most signups last week?";
-  await app.send();
+  await app.queries.newQueryTab();
+  app.threads.composerText = "Which country gained the most signups last week?";
+  await app.threads.send();
   await vi.waitFor(() => expect(app.access.cards.some((c) => c.decision === "pending")).toBe(true));
   return { app, request: app.access.cards[0]!.request };
 }
@@ -71,14 +71,14 @@ describe("AccessCard", () => {
 
   it("hides exactly the column that was ticked, whatever its name contains", async () => {
     const { app, request } = await setup();
-    const state = app.catalogs.get(request.target.connectionId)!;
+    const state = app.connections.catalogs.get(request.target.connectionId)!;
     const [table] = state.catalog!.tables.filter((t) => t.name === request.tables[0]!.name);
     const odd = { ...table!.columns[0]!, name: "a.first name" };
-    app.catalogs.set(request.target.connectionId, {
+    app.connections.catalogs.set(request.target.connectionId, {
       ...state,
       catalog: { ...state.catalog!, tables: [{ ...table!, columns: [odd] }] },
     });
-    const resolve = vi.spyOn(app, "resolveAccess").mockResolvedValue();
+    const resolve = vi.spyOn(app.access, "resolve").mockResolvedValue();
     const screen = await render(AccessCardHarness, { app, requestId: request.id });
     await screen.getByRole("checkbox", { name: /a\.first name/ }).click();
     await screen.getByRole("button", { name: "Allow…" }).click();

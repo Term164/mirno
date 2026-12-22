@@ -88,16 +88,18 @@
       case "retry":
       case "runAgain":
         return make(() =>
-          tab.activeVersion ? void app.runVersionAgain(tab, tab.activeVersion) : void app.run(tab),
+          tab.activeVersion
+            ? void app.runner.runVersionAgain(tab, tab.activeVersion)
+            : void app.runner.run(tab),
         );
       case "reconnect":
-        return connection ? make(() => void app.connect(connection.id)) : [];
+        return connection ? make(() => void app.connections.connect(connection.id)) : [];
       case "editSql":
         return make(() => (tab.focusRequest += 1));
       case "fillBindings":
         return make(() => (tab.missingBindings = true));
       case "copyToCurrentRevision":
-        return make(() => void app.copyTabTo(tab, tab.connectionId));
+        return make(() => void app.queries.copyTabTo(tab, tab.connectionId));
       case "openProviderSetup":
         return make(() => ui.openSettings("providers"));
       default:
@@ -109,7 +111,7 @@
   function runAgain(versionNumber: number, why: string): NoticeAction[] {
     return [
       connected
-        ? { label: "Run again", onclick: () => void app.runVersionAgain(tab, versionNumber) }
+        ? { label: "Run again", onclick: () => void app.runner.runVersionAgain(tab, versionNumber) }
         : { label: "Run again", onclick: () => undefined, disabled: true, reason: why },
     ];
   }
@@ -133,7 +135,7 @@
 
   function origin(): string {
     if (!version?.messageId) return "you";
-    for (const conversation of app.conversations.values()) {
+    for (const conversation of app.threads.conversations.values()) {
       const message = conversation.messages.find((m) => m.id === version.messageId);
       if (message) return message.author ?? "an agent";
     }
@@ -142,7 +144,7 @@
 
   async function openSource(): Promise<void> {
     const threadId = tab.artifact.threadId;
-    if (threadId) await app.openThread(threadId);
+    if (threadId) await app.threads.open(threadId);
   }
 
   const targetName = $derived(connection?.name ?? "Unknown connection");
@@ -214,11 +216,16 @@
             live="status"
             actions={[
               ...(connection
-                ? [{ label: "Reconnect", onclick: () => void app.connect(connection.id) }]
+                ? [
+                    {
+                      label: "Reconnect",
+                      onclick: () => void app.connections.connect(connection.id),
+                    },
+                  ]
                 : []),
               {
                 label: "Run again",
-                onclick: () => void app.run(tab),
+                onclick: () => void app.runner.run(tab),
                 disabled: true,
                 reason: "Reconnect first.",
               },
@@ -293,7 +300,7 @@
                 ? `${formatCount(result.rows.loadedCount)} rows arrived before it stopped.`
                 : "The server has not confirmed that the query stopped."}
               live="status"
-              actions={[{ label: "Run again", onclick: () => void app.run(tab) }]}
+              actions={[{ label: "Run again", onclick: () => void app.runner.run(tab) }]}
             />
           </div>
         {:else if result.status === "running"}
@@ -334,7 +341,7 @@
             <ChartBuilder
               columns={result.columns}
               initial={chartSpec}
-              onApply={(spec) => void app.setChart(tab, version.version, spec)}
+              onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
             />
           </details>
         </div>
@@ -348,7 +355,7 @@
           <ChartBuilder
             columns={result.columns}
             initial={suggestChart(effectiveColumns)}
-            onApply={(spec) => void app.setChart(tab, version.version, spec)}
+            onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
           />
         </div>
       {/if}
@@ -377,7 +384,7 @@
             dialect={connection.dialect}
             label="SQL for version {version.version}"
           />
-          <button type="button" class="load" onclick={() => app.setSql(tab, version.sql)}>
+          <button type="button" class="load" onclick={() => tab.setSql(version.sql)}>
             Load this SQL into the editor
           </button>
         </div>

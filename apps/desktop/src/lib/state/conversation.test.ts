@@ -1,6 +1,6 @@
 import type { AccessRequest, AgentEvent, Message } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { AccessCards, Conversation } from "./conversation.svelte";
+import { Conversation } from "./conversation.svelte";
 
 const base = { turnId: "t1", threadId: "th1", messageId: "m1" };
 const name = () => "Codex";
@@ -102,50 +102,44 @@ describe("conversation", () => {
   });
 });
 
-describe("access cards", () => {
-  it("starts pending, waits for confirmation, and only an AccessResolved allows", () => {
-    const cards = new AccessCards();
-    cards.requested(request, "th1");
-    expect(cards.get("ar1")).toMatchObject({ decision: "pending", confirming: false });
-    cards.setConfirming("ar1", true);
-    expect(cards.get("ar1")).toMatchObject({ decision: "pending", confirming: true });
-    cards.resolved("ar1", "allowed");
-    expect(cards.get("ar1")).toMatchObject({ decision: "allowed", confirming: false });
+describe("conversation refreshed after the link came back", () => {
+  const stored = (text: string): Message => ({
+    id: "m1",
+    threadId: "th1",
+    role: "agent",
+    author: "Codex",
+    target,
+    parts: [{ kind: "text", text }],
+    createdAt: "2026-12-22T10:00:00Z",
   });
 
-  it("turns to denied when the native dialog is cancelled", () => {
-    const cards = new AccessCards();
-    cards.requested(request, "th1");
-    cards.setConfirming("ar1", true);
-    cards.resolved("ar1", "denied");
-    expect(cards.get("ar1")).toMatchObject({ decision: "denied", confirming: false });
-  });
-
-  it("applies a decision that arrives before the request", () => {
-    const cards = new AccessCards();
-    cards.resolved("ar1", "allowed");
-    cards.requested(request, "th1");
-    expect(cards.get("ar1")?.decision).toBe("allowed");
-  });
-
-  it("shows a failure on the card and ends the waiting state", () => {
-    const cards = new AccessCards();
-    cards.requested(request, "th1");
-    cards.setConfirming("ar1", true);
-    cards.fail("ar1", { code: "INTERNAL", message: "no dialog" });
-    expect(cards.get("ar1")).toMatchObject({
-      decision: "pending",
-      confirming: false,
-      error: { message: "no dialog" },
+  it("takes the stored text but keeps the turn flags of a message this window was streaming", () => {
+    const c = new Conversation("th1");
+    c.apply({ kind: "turnStarted", ...base, providerId: "codex" }, name);
+    c.apply({ kind: "textDelta", ...base, text: "Slov" }, name);
+    c.refresh([stored("Slovenia gained 19.")]);
+    expect(c.messages[0]).toMatchObject({
+      parts: [{ kind: "text", text: "Slovenia gained 19." }],
+      streaming: true,
+      turnId: "t1",
     });
+    expect(c.running).toBe(true);
   });
 
-  it("ignores a duplicate request", () => {
-    const cards = new AccessCards();
-    cards.requested(request, "th1");
-    cards.resolved("ar1", "denied");
-    cards.requested(request, "th1");
-    expect(cards.cards).toHaveLength(1);
-    expect(cards.get("ar1")?.decision).toBe("denied");
+  it("does not decide that a turn ended, even when the stored message looks complete", () => {
+    const c = new Conversation("th1");
+    c.apply({ kind: "turnStarted", ...base, providerId: "codex" }, name);
+    c.refresh([stored("Done.")]);
+    expect(c.messages[0]!.streaming).toBe(true);
+    expect(c.activeTurn).not.toBeNull();
+  });
+
+  it("adds messages the window missed and keeps a streaming one the service does not know yet", () => {
+    const c = new Conversation("th1");
+    c.apply({ kind: "turnStarted", ...base, messageId: "m2", providerId: "codex" }, name);
+    c.refresh([stored("Earlier answer.")]);
+    expect(c.messages.map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(c.messages[0]!.streaming).toBe(false);
+    expect(c.messages[1]!.streaming).toBe(true);
   });
 });
