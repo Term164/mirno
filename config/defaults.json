@@ -22,7 +22,8 @@
     "resultStoreBytes": 67108864,
     "cellPreviewBytes": 4096,
     "concurrentQueriesPerTarget": 4,
-    "agentSummaryRows": 50
+    "agentSummaryRows": 50,
+    "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
   },
   "simulator": { "chunkDelayMs": 40 },
   "changes": {

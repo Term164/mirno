@@ -2,12 +2,13 @@
 
 use crate::{
     ConnectionSeed, Service,
+    query::CancelReason,
     util::{Guard, internal, same_ignoring_case, stamp, store_error},
 };
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, CatalogTable, Connection, ConnectionId,
     ConnectionStatus, DraftEndpoint, ErrorCode, NextAction, RelationKind, SecretStates,
-    ServiceError, ServiceEvent, Target,
+    ServiceError, ServiceEvent, Target, defaults::SessionLimits,
 };
 use mirno_drivers::{Session, SessionRole};
 use mirno_store::{ConnectionRecord, SecretHome};
@@ -20,8 +21,16 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
+use tokio::time::Instant;
 
-pub(crate) type Pinned = Arc<AsyncMutex<Option<Box<dyn Session>>>>;
+/// A session kept for reuse.
+pub(crate) struct Held {
+    session: Box<dyn Session>,
+    opened: Instant,
+    used: Instant,
+}
+
+pub(crate) type Pinned = Arc<AsyncMutex<Option<Held>>>;
 
 pub(crate) struct RtState {
     pub status: ConnectionStatus,
@@ -56,7 +65,7 @@ pub(crate) struct ConnRuntime {
     pub max_idle: usize,
     pub state: Mutex<RtState>,
     pub metadata: AsyncMutex<Option<Box<dyn Session>>>,
-    pub idle_agents: Mutex<Vec<Box<dyn Session>>>,
+    pub idle_agents: Mutex<Vec<Held>>,
     pub consoles: Mutex<HashMap<ArtifactId, Pinned>>,
     pub expected_identity: Mutex<Option<String>>,
 }
@@ -250,17 +259,50 @@ impl ConnRuntime {
         self.idle_agents.guard().clear();
         self.consoles.guard().clear();
     }
+
+    /// Whether a session that finished its work may be kept. Asked under the lock of the place it
+    /// goes to, so a disconnect that empties that place afterwards still finds it.
+    fn keeps_sessions(&self) -> bool {
+        !self.is_retired() && !self.state.guard().manually_disconnected
+    }
+
+    /// Closes tab sessions nobody used for a while, and the longest unused ones above the limit.
+    /// A session at work holds its slot and is passed over.
+    pub(crate) fn close_unused_consoles(&self, limits: &SessionLimits) {
+        let idle = Duration::from_millis(limits.console_idle_ms);
+        let mut consoles = self.consoles.guard();
+        let mut waiting: Vec<(Instant, ArtifactId)> = Vec::new();
+        consoles.retain(|artifact, slot| {
+            // Someone works with this slot, or is about to.
+            if Arc::strong_count(slot) > 1 {
+                return true;
+            }
+            let Ok(held) = slot.try_lock() else {
+                return true;
+            };
+            let Some(held) = held.as_ref() else {
+                return false;
+            };
+            if held.used.elapsed() >= idle {
+                return false;
+            }
+            waiting.push((held.used, artifact.clone()));
+            true
+        });
+        waiting.sort_unstable_by_key(|(used, _)| *used);
+        let surplus = waiting.len().saturating_sub(limits.consoles_max);
+        for (_, artifact) in waiting.into_iter().take(surplus) {
+            consoles.remove(&artifact);
+        }
+    }
 }
 
 /// A borrowed session. Dropping it without `release` discards the session.
 pub(crate) struct Lease {
-    session: Option<Box<dyn Session>>,
-    home: Home,
-}
-
-enum Home {
-    Pool(Arc<ConnRuntime>),
-    Pinned(OwnedMutexGuard<Option<Box<dyn Session>>>),
+    held: Option<Held>,
+    rt: Arc<ConnRuntime>,
+    /// The tab's own slot. An agent session goes back to the pool.
+    slot: Option<OwnedMutexGuard<Option<Held>>>,
 }
 
 impl Lease {
@@ -269,22 +311,24 @@ impl Lease {
             clippy::expect_used,
             reason = "the session is only taken by release or drop"
         )]
-        self.session.as_mut().expect("lease holds a session")
+        &mut self.held.as_mut().expect("lease holds a session").session
     }
 
     /// Returns a clean session for reuse. Anything uncertain must be dropped instead.
     pub(crate) fn release(mut self) {
-        let Some(session) = self.session.take() else {
+        let Some(mut held) = self.held.take() else {
             return;
         };
-        match &mut self.home {
-            Home::Pool(rt) => {
-                let mut idle = rt.idle_agents.guard();
-                if idle.len() < rt.max_idle {
-                    idle.push(session);
-                }
+        held.used = Instant::now();
+        if let Some(slot) = &mut self.slot {
+            if self.rt.keeps_sessions() {
+                **slot = Some(held);
             }
-            Home::Pinned(slot) => **slot = Some(session),
+            return;
+        }
+        let mut idle = self.rt.idle_agents.guard();
+        if idle.len() < self.rt.max_idle && self.rt.keeps_sessions() {
+            idle.push(held);
         }
     }
 }
@@ -404,8 +448,8 @@ impl Service {
         Ok(())
     }
 
-    /// Checks out a session for a query. Console sessions are pinned per artifact; agent sessions
-    /// come from a pool of clean idle sessions.
+    /// Checks out a session for a query, with the database behind it verified. Console sessions
+    /// are pinned per artifact; agent sessions come from a pool of clean idle sessions.
     pub(crate) async fn lease(
         &self,
         rt: &Arc<ConnRuntime>,
@@ -415,30 +459,54 @@ impl Service {
         if rt.is_retired() {
             return Err(rt.retired_error());
         }
-        if let (SessionRole::Console, Some(artifact)) = (role, pin) {
-            let slot = {
-                let mut consoles = rt.consoles.guard();
-                consoles.entry(artifact.clone()).or_default().clone()
-            };
-            let mut guard = slot.lock_owned().await;
-            let session = match guard.take() {
-                Some(session) => session,
-                None => self.open_db_session(rt, role).await?,
-            };
-            return Ok(Lease {
-                session: Some(session),
-                home: Home::Pinned(guard),
-            });
-        }
-        let reused = rt.idle_agents.guard().pop();
-        let session = match reused {
-            Some(session) => session,
-            None => self.open_db_session(rt, role).await?,
+        let (reused, slot) = match (role, pin) {
+            (SessionRole::Console, Some(artifact)) => {
+                rt.close_unused_consoles(&self.limits.sessions);
+                let slot = {
+                    let mut consoles = rt.consoles.guard();
+                    consoles.entry(artifact.clone()).or_default().clone()
+                };
+                let mut guard = slot.lock_owned().await;
+                (guard.take(), Some(guard))
+            }
+            _ => {
+                let max_age = Duration::from_millis(self.limits.sessions.agent_max_age_ms);
+                let mut idle = rt.idle_agents.guard();
+                idle.retain(|held| held.opened.elapsed() < max_age);
+                (idle.pop(), None)
+            }
+        };
+        let held = match reused {
+            Some(held) => self.still_good(held).await,
+            None => None,
+        };
+        let held = match held {
+            Some(held) => held,
+            None => {
+                let session = self.open_db_session(rt, role).await?;
+                let now = Instant::now();
+                Held {
+                    session,
+                    opened: now,
+                    used: now,
+                }
+            }
         };
         Ok(Lease {
-            session: Some(session),
-            home: Home::Pool(Arc::clone(rt)),
+            held: Some(held),
+            rt: Arc::clone(rt),
+            slot,
         })
+    }
+
+    /// The session when it still answers for the same database. The server may have closed it
+    /// while it was idle. Then a new one is opened, and that is checked against the known database.
+    async fn still_good(&self, mut held: Held) -> Option<Held> {
+        let limit = Duration::from_millis(self.limits.metadata.timeout_ms);
+        match tokio::time::timeout(limit, held.session.verify_identity()).await {
+            Ok(Ok(())) => Some(held),
+            _ => None,
+        }
     }
 
     pub(crate) async fn connect_runtime(&self, rt: &Arc<ConnRuntime>) -> Result<(), ServiceError> {
@@ -547,8 +615,9 @@ impl Service {
             state.manually_disconnected = true;
             state.status = ConnectionStatus::Disconnected;
         }
-        *rt.metadata.lock().await = None;
+        self.cancel_queries_on(rt.id(), rt.revision(), CancelReason::Disconnected);
         rt.drop_sessions();
+        *rt.metadata.lock().await = None;
         self.publish_connection(rt).await;
     }
 

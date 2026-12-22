@@ -434,10 +434,16 @@ impl Service {
             expires_at: stamp(now + ChronoDuration::seconds(ttl)),
             revoked_at: None,
         };
-        self.grant_deadlines.guard().insert(
-            grant.id.clone(),
-            tokio::time::Instant::now() + Duration::from_secs(u64::try_from(ttl).unwrap_or(0)),
-        );
+        {
+            let now = tokio::time::Instant::now();
+            let mut deadlines = self.grant_deadlines.guard();
+            // A grant without a deadline counts as ended, so past ones need not be kept.
+            deadlines.retain(|_, end| *end > now);
+            deadlines.insert(
+                grant.id.clone(),
+                now + Duration::from_secs(u64::try_from(ttl).unwrap_or(0)),
+            );
+        }
         let stored = grant.clone();
         self.store
             .call(move |db| db.insert_grant(&stored))

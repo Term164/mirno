@@ -71,9 +71,16 @@ pub(crate) async fn inspect(
             "The server did not open the database that was asked for.",
         ));
     }
+    // Without it another server behind the same address could not be told apart.
+    let uuid = text(&row, 2);
+    if uuid.is_empty() {
+        return Err(failed(
+            "The server did not say which server it is, so Mirno cannot recognise it again.",
+        ));
+    }
     Ok(Server {
         version,
-        uuid: text(&row, 2),
+        uuid,
         database,
         names,
     })

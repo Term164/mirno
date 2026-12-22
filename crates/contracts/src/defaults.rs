@@ -57,6 +57,7 @@ pub struct Limits {
     pub cell_preview_bytes: usize,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
+    pub sessions: SessionLimits,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -85,6 +86,18 @@ pub struct Grants {
     pub access_request_timeout_seconds: u64,
     /// Most tables one access request may name. The native dialog lists all of them.
     pub tables_per_request_max: usize,
+}
+
+/// How long database sessions are kept for reuse.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionLimits {
+    /// A tab's own session is closed after this long without a query. The next one opens another.
+    pub console_idle_ms: u64,
+    /// Most tab sessions one connection keeps. The one unused the longest goes first.
+    pub consoles_max: usize,
+    /// An agent session older than this is replaced, so the account's rights are checked again.
+    pub agent_max_age_ms: u64,
 }
 
 /// Limits and fixed words for adding, checking and saving connections. Both the service and the

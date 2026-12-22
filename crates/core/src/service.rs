@@ -233,8 +233,27 @@ impl Service {
         }
         service.load_user_connections(&now).await?;
         service.refresh_providers().await;
+        service.watch_unused_sessions();
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
+    }
+
+    /// Closes tab sessions that were left alone, also when no other query runs. Ends with the
+    /// service.
+    fn watch_unused_sessions(self: &Arc<Self>) {
+        let service = Arc::downgrade(self);
+        let pause = Duration::from_millis((self.limits.sessions.console_idle_ms / 2).max(100));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(pause).await;
+                let Some(service) = service.upgrade() else {
+                    return;
+                };
+                for rt in service.all_runtimes() {
+                    rt.close_unused_consoles(&service.limits.sessions);
+                }
+            }
+        });
     }
 
     /// Opens a window-facing session. The receiver gets every event the service publishes.
@@ -326,7 +345,11 @@ impl Service {
         old: &Arc<ConnRuntime>,
         current: u32,
     ) -> Result<(), ServiceError> {
-        self.cancel_queries_on(old.id(), old.revision());
+        self.cancel_queries_on(
+            old.id(),
+            old.revision(),
+            crate::query::CancelReason::Reconfigured,
+        );
         old.drop_sessions();
         if let Ok(mut metadata) = old.metadata.try_lock() {
             *metadata = None;

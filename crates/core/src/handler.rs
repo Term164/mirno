@@ -980,11 +980,6 @@ impl Service {
                 .await?;
         }
         let mut lease = self.lease(rt, role, pin).await?;
-        lease
-            .session()
-            .verify_identity()
-            .await
-            .map_err(ServiceError::from)?;
         let timeout = Duration::from_millis(budget.timeout_ms);
         let planned = tokio::time::timeout(
             timeout + Duration::from_millis(self.limits.metadata.timeout_ms),

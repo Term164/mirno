@@ -34,6 +34,8 @@ pub(crate) enum CancelReason {
     Revoked,
     /// The connection was replaced or removed while the query ran.
     Reconfigured,
+    /// The person disconnected while the query ran.
+    Disconnected,
     NoListener,
     Stalled,
     Deadline,
@@ -158,6 +160,13 @@ fn cancelled_terminal(reason: CancelReason, confirmed: bool) -> Terminal {
             )
             .with_action(NextAction::CopyToCurrentRevision),
         ),
+        CancelReason::Disconnected => Terminal::Failed(
+            ServiceError::new(
+                ErrorCode::Disconnected,
+                "The connection was disconnected, so the query was stopped.",
+            )
+            .with_action(NextAction::Reconnect),
+        ),
         CancelReason::Stalled => Terminal::Failed(
             ServiceError::new(
                 ErrorCode::ConsumerStalled,
@@ -197,20 +206,11 @@ fn denied_columns(
             denied.push(entry);
         }
     };
-    let by_grant = denied_by_grants
-        .iter()
-        .map(|entry| match entry.rsplit_once('.') {
-            Some((table, column)) => (table.rsplit('.').next(), column),
-            None => (None, entry.as_str()),
-        });
-    let by_connection = restricted
-        .iter()
-        .map(|(table, column)| (Some(table.as_str()), column.as_str()));
-    for (table, column) in by_connection.chain(by_grant) {
-        let Some(table) = table else {
-            deny(None, column);
-            continue;
-        };
+    // A grant hides a column name in every table. The name is taken as it is, dots included.
+    for column in denied_by_grants {
+        deny(None, column);
+    }
+    for (table, column) in restricted {
         // A table named without a schema is meant in every schema that shows it, and in the
         // connection's own schema even when it is not shown there.
         deny(
@@ -362,10 +362,15 @@ impl Service {
     }
 
     /// Stops every query that was accepted for this revision of the connection.
-    pub(crate) fn cancel_queries_on(&self, connection: &ConnectionId, revision: u32) {
+    pub(crate) fn cancel_queries_on(
+        &self,
+        connection: &ConnectionId,
+        revision: u32,
+        reason: CancelReason,
+    ) {
         for query in self.queries.guard().values() {
             if query.connection == *connection && query.revision == revision {
-                let _ = query.cancel.send(Some(CancelReason::Reconfigured));
+                let _ = query.cancel.send(Some(reason));
             }
         }
     }
@@ -583,13 +588,6 @@ impl Service {
             Err(error) => return Terminal::Failed(error),
         };
 
-        let identity = tokio::select! {
-            result = lease.session().verify_identity() => result,
-            reason = wait_cancel(&mut cancel) => return cancelled_terminal(reason, true),
-        };
-        if let Err(error) = identity {
-            return Terminal::Failed(error.into());
-        }
         let expected = rt.expected_identity.guard().clone();
         if expected.is_some_and(|e| e != lease.session().identity().fingerprint) {
             return Terminal::Failed(
@@ -931,10 +929,10 @@ mod tests {
     #[test]
     fn nothing_is_left_out_when_no_table_is_known() {
         let restricted = [("accounts".to_owned(), "ssn".to_owned())];
-        let grants = ["salary".to_owned(), "core.staff.pay".to_owned()];
+        let grants = ["salary".to_owned(), "a.b".to_owned()];
         assert_eq!(
             names(&denied_columns("core", &[], &restricted, &grants)),
-            ["core.accounts.ssn", "*.salary", "core.staff.pay"]
+            ["*.salary", "*.a.b", "core.accounts.ssn"]
         );
     }
 }
