@@ -80,8 +80,31 @@ pub(crate) async fn load(
         return Ok(Listed::TooMany);
     }
 
-    let mut tables: BTreeMap<String, CatalogTable> = BTreeMap::new();
-    for row in &table_rows {
+    let mut tables = table_entries(&table_rows, database);
+    let indexes = IndexRows::read(&index_rows);
+    add_columns(&mut tables, &column_rows, &indexes.key_positions);
+    for ((table, name), (unique, columns)) in indexes.grouped {
+        if let Some(entry) = tables.get_mut(&table) {
+            entry.indexes.push(CatalogIndex {
+                name,
+                columns,
+                unique,
+            });
+        }
+    }
+    add_foreign_keys(&mut tables, &key_rows, database);
+    for row in &trigger_rows {
+        if let Some(entry) = tables.get_mut(&text(row, 0)) {
+            entry.triggers.push(text(row, 1));
+        }
+    }
+    Ok(Listed::Complete(tables.into_values().collect()))
+}
+
+/// One entry per table or view, without its parts.
+fn table_entries(rows: &[Row], database: &str) -> BTreeMap<String, CatalogTable> {
+    let mut tables = BTreeMap::new();
+    for row in rows {
         let name = text(row, 0);
         let view = text(row, 1) == "VIEW";
         let comment = opt_text(row, 3).filter(|c| !c.is_empty() && !view);
@@ -104,33 +127,55 @@ pub(crate) async fn load(
             },
         );
     }
+    tables
+}
 
-    // Position of each column in the primary key, from the index rows.
-    let mut key_positions: BTreeMap<(String, String), u32> = BTreeMap::new();
-    let mut grouped: BTreeMap<(String, String), (bool, Vec<String>)> = BTreeMap::new();
-    for row in &index_rows {
-        let table = text(row, 0);
-        let index = text(row, 1);
-        let position = opt_uint(row, 2)
-            .and_then(|p| u32::try_from(p).ok())
-            .unwrap_or(0);
-        let column = match (opt_text(row, 3), opt_text(row, 4)) {
-            (Some(column), _) => column,
-            (None, Some(expression)) => format!("({expression})"),
-            (None, None) => String::new(),
-        };
-        if index == "PRIMARY" {
-            key_positions.insert((table.clone(), column.clone()), position);
+/// The index rows, grouped by index, and the place of each column in the primary key.
+struct IndexRows {
+    /// Position of each column in the primary key, by table and column.
+    key_positions: BTreeMap<(String, String), u32>,
+    /// Whether the index is unique and its columns, by table and index.
+    grouped: BTreeMap<(String, String), (bool, Vec<String>)>,
+}
+
+impl IndexRows {
+    fn read(rows: &[Row]) -> Self {
+        let mut key_positions = BTreeMap::new();
+        let mut grouped: BTreeMap<(String, String), (bool, Vec<String>)> = BTreeMap::new();
+        for row in rows {
+            let table = text(row, 0);
+            let index = text(row, 1);
+            let position = opt_uint(row, 2)
+                .and_then(|p| u32::try_from(p).ok())
+                .unwrap_or(0);
+            let column = match (opt_text(row, 3), opt_text(row, 4)) {
+                (Some(column), _) => column,
+                (None, Some(expression)) => format!("({expression})"),
+                (None, None) => String::new(),
+            };
+            if index == "PRIMARY" {
+                key_positions.insert((table.clone(), column.clone()), position);
+            }
+            let unique = opt_uint(row, 5) == Some(0);
+            grouped
+                .entry((table, index))
+                .or_insert_with(|| (unique, Vec::new()))
+                .1
+                .push(column);
         }
-        let unique = opt_uint(row, 5) == Some(0);
-        grouped
-            .entry((table, index))
-            .or_insert_with(|| (unique, Vec::new()))
-            .1
-            .push(column);
+        Self {
+            key_positions,
+            grouped,
+        }
     }
+}
 
-    for row in &column_rows {
+fn add_columns(
+    tables: &mut BTreeMap<String, CatalogTable>,
+    rows: &[Row],
+    key_positions: &BTreeMap<(String, String), u32>,
+) {
+    for row in rows {
         let table = text(row, 0);
         let Some(entry) = tables.get_mut(&table) else {
             continue;
@@ -147,19 +192,11 @@ pub(crate) async fn load(
             comment: opt_text(row, 5).filter(|c| !c.is_empty()),
         });
     }
+}
 
-    for ((table, name), (unique, columns)) in grouped {
-        if let Some(entry) = tables.get_mut(&table) {
-            entry.indexes.push(CatalogIndex {
-                name,
-                columns,
-                unique,
-            });
-        }
-    }
-
+fn add_foreign_keys(tables: &mut BTreeMap<String, CatalogTable>, rows: &[Row], database: &str) {
     let mut keys: BTreeMap<(String, String), CatalogForeignKey> = BTreeMap::new();
-    for row in &key_rows {
+    for row in rows {
         let table = text(row, 0);
         let constraint = text(row, 1);
         let referenced_schema = text(row, 3);
@@ -183,11 +220,4 @@ pub(crate) async fn load(
             entry.foreign_keys.push(key);
         }
     }
-
-    for row in &trigger_rows {
-        if let Some(entry) = tables.get_mut(&text(row, 0)) {
-            entry.triggers.push(text(row, 1));
-        }
-    }
-    Ok(Listed::Complete(tables.into_values().collect()))
 }
