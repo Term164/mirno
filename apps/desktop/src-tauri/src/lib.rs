@@ -1,6 +1,7 @@
 //! The native shell. It owns the window and the service and exposes two commands to the webview.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 
+mod closing;
 mod confirm;
 mod host;
 mod logging;
@@ -9,14 +10,16 @@ mod setup;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use mirno_bridge::sample_config;
 use mirno_contracts::{ErrorCode, ServiceError};
 use mirno_core::{Service, SetupConfig};
 use mirno_store::KeyringStore;
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, Window, WindowEvent};
 
+use crate::closing::{CloseDesk, Step};
 use crate::confirm::NativeConfirmation;
 use crate::host::{Host, HostControl, SHUTDOWN_GRACE};
 use crate::setup::NativeSetupHost;
@@ -41,10 +44,14 @@ pub fn run() {
             focus_main(app)
         }))
         .manage(host)
+        .manage(CloseDesk::default())
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             host::request,
             host::subscribe,
-            host::setup_request
+            host::setup_request,
+            host::watch_close,
+            host::answer_close
         ])
         .setup({
             let control = control.clone();
@@ -65,7 +72,17 @@ pub fn run() {
     };
 
     app.run(move |handle, event| match event {
-        RunEvent::ExitRequested { api, .. } => {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // Quitting asks the windows first, by the same path as their close buttons. When the
+            // last window has gone the request comes again, with nothing left to ask.
+            if code.is_none()
+                && !exiting.load(Ordering::SeqCst)
+                && handle.get_webview_window(MAIN_WINDOW).is_some()
+            {
+                api.prevent_exit();
+                request_close(handle, MAIN_WINDOW);
+                return;
+            }
             // The first request pauses the exit while the service stops; the second is ours.
             if exiting.swap(true, Ordering::SeqCst) {
                 return;
@@ -85,6 +102,73 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+fn is_ours(label: &str) -> bool {
+    label == MAIN_WINDOW || label == SETUP_WINDOW
+}
+
+/// The host holds every close, asks the page, and closes the window only when the page says so,
+/// has not answered in time, or cannot be asked.
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    let label = window.label();
+    if !is_ours(label) {
+        return;
+    }
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            request_close(window.app_handle(), label);
+        }
+        WindowEvent::Destroyed => {
+            // Closing the main window waited for the setup window. Now it can go on.
+            if let Some(next) = window.state::<CloseDesk>().gone(label) {
+                request_close(window.app_handle(), &next);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Starts the close of one window. The setup window belongs to the main window, so closing the
+/// main window asks the setup window first, which may hold input nobody saved.
+pub(crate) fn request_close(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let desk = app.state::<CloseDesk>();
+    if label == MAIN_WINDOW && app.get_webview_window(SETUP_WINDOW).is_some() {
+        desk.close_after(SETUP_WINDOW, MAIN_WINDOW);
+        request_close(app, SETUP_WINDOW);
+        return;
+    }
+    match desk.requested(label) {
+        Step::CloseNow => {
+            let _ = window.destroy();
+        }
+        Step::Asking => bring_forward(&window),
+        Step::Wait(id) => {
+            // The person is asked something, so they have to see the window.
+            bring_forward(&window);
+            let limit = Duration::from_millis(mirno_contracts::defaults().windows.close_answer_ms);
+            let (app, label) = (app.clone(), label.to_owned());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(limit).await;
+                if app.state::<CloseDesk>().expired(&label, id) {
+                    tracing::warn!(label, "the page did not answer in time; closing the window");
+                    if let Some(window) = app.get_webview_window(&label) {
+                        let _ = window.destroy();
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn bring_forward(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 fn focus_main(app: &AppHandle) {

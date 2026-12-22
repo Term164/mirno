@@ -30,6 +30,7 @@ mirno-core.workspace = true
 # The desktop is the one build that links the operating system credential store.
 mirno-store = { workspace = true, features = ["os-keyring"] }
 async-trait.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = [] }
 rfd = { version = "0.18", default-features = false, features = ["gtk3", "common-controls-v6"] }

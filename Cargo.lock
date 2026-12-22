@@ -2830,6 +2830,7 @@ dependencies = [
  "mirno-core",
  "mirno-store",
  "rfd",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",

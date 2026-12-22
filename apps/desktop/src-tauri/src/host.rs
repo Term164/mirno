@@ -8,9 +8,14 @@
 //! - `setup_request(envelope)` returns the service's `SetupResponseEnvelope`. This is the only
 //!   place a secret can arrive, and the answer never holds one.
 //!
-//! The two windows do not share commands. What a window may do is decided by which commands its
-//! capability grants, and each command checks the window label again, so a mistake in one
-//! capability file does not open the other surface. [`may_call`] is that rule in one place.
+//! Commands for both windows, which only ever concern the window that calls them:
+//! - `watch_close(channel)` lets the page be asked when its window is asked to close.
+//! - `answer_close(decision)` ends the window ("close") or keeps it ("stay"). See `closing.rs`.
+//!
+//! The two windows do not share service commands. What a window may do is decided by which
+//! commands its capability grants, and each command checks the window label again, so a mistake
+//! in one capability file does not open the other surface. [`may_call`] is that rule in one
+//! place.
 //!
 //! When the host cannot serve (startup failed or is shutting down) the command promise rejects
 //! with a `ServiceError` whose code is `APP_NOT_RUNNING`. A resolved promise is always an answer
@@ -29,6 +34,7 @@ use tauri::ipc::Channel;
 use tauri::{State, Window};
 use tokio::sync::{Mutex, mpsc, watch};
 
+use crate::closing::{CloseAsk, CloseDesk, Decision};
 use crate::{MAIN_WINDOW, SETUP_WINDOW};
 
 /// How long a clean shutdown may take before the app exits anyway.
@@ -137,8 +143,12 @@ impl Host {
 
 /// The commands each window label may call. The capability files grant the same sets; a test
 /// keeps the two in step.
-pub const MAIN_COMMANDS: &[&str] = &["request", "subscribe"];
-pub const SETUP_COMMANDS: &[&str] = &["setup_request"];
+pub const MAIN_COMMANDS: &[&str] = &["request", "subscribe", "watch_close", "answer_close"];
+pub const SETUP_COMMANDS: &[&str] = &["setup_request", "watch_close", "answer_close"];
+/// Commands both windows have. They act on the window that calls them and on no other. A test
+/// keeps this list equal to what the two lists above share.
+#[cfg(test)]
+const WINDOW_COMMANDS: &[&str] = &["watch_close", "answer_close"];
 
 /// Whether the window with `label` may call `command`. Unknown labels may call nothing.
 pub fn may_call(label: &str, command: &str) -> bool {
@@ -163,6 +173,40 @@ fn require(window: &Window, command: &str) -> Result<(), ServiceError> {
             "This window cannot use the service.",
         ))
     }
+}
+
+/// The page opens the channel the host asks on when the person asks to close its window.
+#[tauri::command]
+pub fn watch_close(
+    window: Window,
+    desk: State<'_, CloseDesk>,
+    channel: Channel<CloseAsk>,
+) -> Result<(), ServiceError> {
+    require(&window, "watch_close")?;
+    desk.watch(
+        window.label(),
+        Arc::new(move || channel.send(CloseAsk {}).is_ok()),
+    );
+    Ok(())
+}
+
+/// The page's answer. "Close" ends the window that calls, whether or not it was asked. "Stay"
+/// ends the question and keeps the window.
+#[tauri::command]
+pub fn answer_close(
+    window: Window,
+    desk: State<'_, CloseDesk>,
+    decision: Decision,
+) -> Result<(), ServiceError> {
+    require(&window, "answer_close")?;
+    desk.answered(window.label(), decision);
+    if decision == Decision::Close {
+        window.destroy().map_err(|error| {
+            tracing::error!(%error, "a window could not be closed");
+            ServiceError::new(ErrorCode::Internal, "The window could not be closed.")
+        })?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -278,16 +322,37 @@ mod tests {
     fn each_window_may_call_only_its_own_commands() {
         for command in MAIN_COMMANDS {
             assert!(may_call(MAIN_WINDOW, command));
-            assert!(!may_call(SETUP_WINDOW, command), "{command}");
+            let shared = WINDOW_COMMANDS.contains(command);
+            assert_eq!(may_call(SETUP_WINDOW, command), shared, "{command}");
         }
         for command in SETUP_COMMANDS {
             assert!(may_call(SETUP_WINDOW, command));
-            assert!(!may_call(MAIN_WINDOW, command), "{command}");
+            let shared = WINDOW_COMMANDS.contains(command);
+            assert_eq!(may_call(MAIN_WINDOW, command), shared, "{command}");
         }
         for label in ["", "review", "main ", "SETUP", "setup2"] {
             for command in MAIN_COMMANDS.iter().chain(SETUP_COMMANDS) {
                 assert!(!may_call(label, command), "{label} {command}");
             }
+        }
+    }
+
+    #[test]
+    fn what_the_windows_share_is_only_what_concerns_their_own_window() {
+        let shared: Vec<&str> = MAIN_COMMANDS
+            .iter()
+            .copied()
+            .filter(|command| SETUP_COMMANDS.contains(command))
+            .collect();
+        assert_eq!(shared, WINDOW_COMMANDS);
+        // Neither shared command takes a label, so a page cannot name another window.
+        let source = include_str!("host.rs");
+        for command in WINDOW_COMMANDS {
+            let start = source
+                .find(&format!("pub fn {command}("))
+                .expect("the command is defined");
+            let signature = &source[start..start + source[start..].find(')').expect("a signature")];
+            assert!(!signature.contains("label"), "{command}");
         }
     }
 
