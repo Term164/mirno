@@ -839,6 +839,7 @@
     outline-offset: 1px;
   }
   .grid {
+    display: grid;
     position: relative;
     flex: 1;
     min-height: 0;

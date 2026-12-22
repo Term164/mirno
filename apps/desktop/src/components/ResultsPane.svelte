@@ -458,6 +458,7 @@
     flex: none;
   }
   .grid {
+    display: grid;
     flex: 1;
     min-height: 0;
     margin: 0 8px;

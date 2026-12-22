@@ -27,12 +27,10 @@
   "devDependencies": {
     "@sveltejs/ts-content-mapper": "0.2.1",
     "@sveltejs/vite-plugin-svelte": "7.3.3",
-    "@tailwindcss/vite": "4.3.5",
     "@vitest/browser-playwright": "5.1.2",
     "playwright": "1.66.1",
     "svelte": "5.63.0",
     "svelte-check": "4.8.1",
-    "tailwindcss": "4.3.5",
     "typescript": "7.1.2",
     "vite": "8.4.5",
     "vitest": "5.1.2",
