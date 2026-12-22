@@ -6,28 +6,28 @@ All data is fictional and generated from a fixed seed. The fixture clock is **20
 
 IDs are fixed so tests can name them.
 
-| Project | Connection ID | Name | Environment |
-|---|---|---|---|
-| Lumen `prj_lumen` | `con_lumen_local` | Local | local (project default) |
-| | `con_lumen_sandbox` | Sandbox | sandbox |
-| | `con_lumen_dump` | Production dump | productionDump, snapshot 2026-12-18T02:00:00Z |
-| | `con_lumen_production` | Production | production |
-| Harbor `prj_harbor` | `con_harbor_local` | Local | local (project default) |
-| | `con_harbor_unknown` | Warehouse replica | unclassified |
+| Project             | Connection ID          | Name              | Environment                                   |
+| ------------------- | ---------------------- | ----------------- | --------------------------------------------- |
+| Lumen `prj_lumen`   | `con_lumen_local`      | Local             | local (project default)                       |
+|                     | `con_lumen_sandbox`    | Sandbox           | sandbox                                       |
+|                     | `con_lumen_dump`       | Production dump   | productionDump, snapshot 2026-12-18T02:00:00Z |
+|                     | `con_lumen_production` | Production        | production                                    |
+| Harbor `prj_harbor` | `con_harbor_local`     | Local             | local (project default)                       |
+|                     | `con_harbor_unknown`   | Warehouse replica | unclassified                                  |
 
 Each connection is a separate file or database with different contents. Lumen's logical schema is `core` (SQLite exposes it as `main`).
 
 ## Lumen tables
 
-| Table | Purpose |
-|---|---|
-| `accounts` | `id` integer key, `email`, `display_name`, `country`, `status` (`active`/`inactive`), `is_test`, `created_at` (UTC text in SQLite), `deleted_at`, `recovery_code` (restricted). |
-| `events` | `id`, `account_id` → accounts, `kind`, `occurred_at`, `payload` JSON. |
-| `ledger_entries` | `id` near the 64-bit limit, `amount` DECIMAL(38,18) at extreme precision, `memo` nullable, `attachment` binary. |
-| `memberships` | Composite key (`team_id`, `account_id`), `role`. |
-| `import_log` | No key. |
-| `audited_settings` | Has a trigger that writes `settings_audit`. |
-| `activity_samples` | At least 1,000,000 rows. Created on demand because it is slow to build. |
+| Table              | Purpose                                                                                                                                                                         |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accounts`         | `id` integer key, `email`, `display_name`, `country`, `status` (`active`/`inactive`), `is_test`, `created_at` (UTC text in SQLite), `deleted_at`, `recovery_code` (restricted). |
+| `events`           | `id`, `account_id` → accounts, `kind`, `occurred_at`, `payload` JSON.                                                                                                           |
+| `ledger_entries`   | `id` near the 64-bit limit, `amount` DECIMAL(38,18) at extreme precision, `memo` nullable, `attachment` binary.                                                                 |
+| `memberships`      | Composite key (`team_id`, `account_id`), `role`.                                                                                                                                |
+| `import_log`       | No key.                                                                                                                                                                         |
+| `audited_settings` | Has a trigger that writes `settings_audit`.                                                                                                                                     |
+| `activity_samples` | At least 1,000,000 rows. Created on demand because it is slow to build.                                                                                                         |
 
 - Display names repeat, include Slovenian, Japanese, Arabic and emoji text, and one is an empty string while another is NULL.
 - Some accounts are soft-deleted. Signup counts exclude deleted and test accounts, and the agent says so.
@@ -38,11 +38,11 @@ Each connection is a separate file or database with different contents. Lumen's 
 
 Signups in **Production**, excluding deleted and test accounts:
 
-| Country | 7–13 Dec | 14–20 Dec | Change |
-|---|---|---|---|
-| Slovenia | 48 | 67 | +19 |
-| Italy | 36 | 41 | +5 |
-| Austria | 24 | 21 | −3 |
+| Country  | 7–13 Dec | 14–20 Dec | Change |
+| -------- | -------- | --------- | ------ |
+| Slovenia | 48       | 67        | +19    |
+| Italy    | 36       | 41        | +5     |
+| Austria  | 24       | 21        | −3     |
 
 The eight complete weeks start on Monday 26 October 2026. The week of 16 November has no signups in any country and must appear as zero. The other weeks are in `crates/fixtures` as `PRODUCTION_WEEKLY_SIGNUPS`.
 
