@@ -23,6 +23,7 @@ import {
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
+import { openSetupPage, type SetupAddressTarget } from "../setup/open";
 import { prefs } from "../prefs.svelte";
 import { locateStatements, statementAt } from "../statements";
 import { AccessCards, Conversation } from "./conversation.svelte";
@@ -99,6 +100,8 @@ export class AppState {
   now = $state(Date.now());
 
   readonly runs: QueryRuns;
+  /** Shows the setup window once the service agreed. Replaced in tests. */
+  setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
   #unsubscribe: (() => void) | null = null;
   #analysisSeq = new WeakMap<QueryTab, number>();
   #draftTimers = new WeakMap<QueryTab, ReturnType<typeof setTimeout>>();
@@ -293,7 +296,13 @@ export class AppState {
         this.#agent(event.event);
         break;
       case "connection":
-        this.connections = upsert(this.connections, event.connection, (a, b) => a.id === b.id);
+        this.#connectionChanged(event.connection);
+        break;
+      case "project":
+        this.projects = upsert(this.projects, event.project, (a, b) => a.id === b.id);
+        break;
+      case "connectionRemoved":
+        this.#connectionRemoved(event.connection_id);
         break;
       case "artifact":
         // A result from the agent opens by itself only when nothing else is open. It never takes
@@ -315,6 +324,83 @@ export class AppState {
         this.receipts = upsert(this.receipts, event.receipt, (a, b) => a.id === b.id);
         break;
     }
+  }
+
+  /** A connection was added, edited or reconnected. A new local one connects like the others do. */
+  #connectionChanged(connection: Connection): void {
+    const before = this.connection(connection.id);
+    this.connections = upsert(this.connections, connection, (a, b) => a.id === b.id);
+    const isNew = before === null || before.revision !== connection.revision;
+    if (
+      isNew &&
+      connection.projectId === this.projectId &&
+      connection.environment === "local" &&
+      connection.status.kind === "disconnected"
+    ) {
+      void this.connect(connection.id);
+    }
+    // A new revision may have other tables behind it, so the cached definitions go.
+    if (before && before.revision !== connection.revision) this.catalogs.delete(connection.id);
+  }
+
+  /**
+   * The person removed a connection in the setup window. Threads and results stay readable, so
+   * tabs that used it stay open with their SQL and say why they cannot run. Nothing on it can run.
+   */
+  #connectionRemoved(id: ConnectionId): void {
+    const gone = this.connection(id);
+    this.connections = this.connections.filter((c) => c.id !== id);
+    this.catalogs.delete(id);
+    if (!gone) return;
+    const attached: ArtifactId[] = [];
+    for (const tab of this.tabs.tabs) {
+      if (tab.kind === "schema" && tab.connectionId === id) {
+        this.tabs.close(tab.id);
+      } else if (tab.kind === "query" && tab.connectionId === id) {
+        tab.removed = { name: gone.name, dialect: gone.dialect };
+        attached.push(tab.artifactId);
+      }
+    }
+    this.composerAttachments = this.composerAttachments.filter((a) => !attached.includes(a));
+    for (const card of this.access.cards) {
+      if (card.request.target.connectionId === id && card.decision === "pending") {
+        this.access.fail(card.request.id, {
+          code: "NOT_FOUND",
+          message: `${gone.name} was removed, so there is nothing to allow.`,
+        });
+      }
+    }
+    announcer.say(
+      `${gone.name} was removed. Tabs that used it stay open to read, and nothing can run on it.`,
+    );
+  }
+
+  /** Asks the service to open the setup window. On the desktop the host opens it. */
+  async openSetup(
+    target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},
+  ): Promise<void> {
+    const address: SetupAddressTarget = {
+      projectId: target.projectId ?? null,
+      connectionId: target.connectionId ?? null,
+    };
+    try {
+      await this.client.request({ kind: "openSetup", ...address });
+    } catch (error) {
+      this.railError = toServiceError(error);
+      return;
+    }
+    if (!this.setupOpener(address)) {
+      this.railError = {
+        code: "CAPABILITY_DISABLED",
+        message: "Your browser blocked the setup tab. Allow pop-ups for this page and try again.",
+      };
+    }
+  }
+
+  /** Where "Add a connection" starts: the project in front, unless it is a sample that takes none. */
+  get addTarget(): ProjectId | null {
+    const project = this.project;
+    return project && !project.sampleData ? project.id : null;
   }
 
   #agent(event: import("@mirno/contracts").AgentEvent): void {
@@ -716,6 +802,9 @@ export class AppState {
 
   runBlockReason(tab: QueryTab): string | null {
     const connection = this.connection(tab.connectionId);
+    if (!connection && tab.removed) {
+      return `${tab.removed.name} was removed. Copy the query to another connection to run it.`;
+    }
     if (!connection) return "This tab's connection is no longer in the project.";
     if (connection.status.kind === "disconnected") return `${connection.name} is disconnected.`;
     if (connection.status.kind === "connecting") return `${connection.name} is connecting.`;

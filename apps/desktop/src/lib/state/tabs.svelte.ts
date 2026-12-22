@@ -4,6 +4,7 @@ import type {
   ArtifactVersion,
   Connection,
   ConnectionId,
+  Dialect,
   ExplainPlan,
   ProposalId,
   QueryId,
@@ -48,6 +49,8 @@ export class QueryTab {
   selectionTo = $state(0);
   /** Bumped to move focus into the editor. */
   focusRequest = $state(0);
+  /** Set when the person removed the connection this tab used. The SQL stays, nothing can run. */
+  removed = $state.raw<{ name: string; dialect: Dialect } | null>(null);
 
   constructor(artifact: Artifact) {
     this.id = artifact.id;
