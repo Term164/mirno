@@ -52,6 +52,7 @@ pub(super) async fn check(
     client: &Client,
     schema: &str,
     names: Option<&[String]>,
+    budget: Duration,
 ) -> Result<(), DriverError> {
     let Some(names) = names else {
         return Err(refused(
@@ -59,12 +60,21 @@ pub(super) async fn check(
         ));
     };
     let asked = tokio::time::timeout(
-        Duration::from_millis(limits::CHECK_TIMEOUT_MS),
+        budget.min(Duration::from_millis(limits::CHECK_TIMEOUT_MS)),
         client.query_one(question().as_str(), &[&names, &schema]),
     )
     .await;
-    let Ok(Ok(row)) = asked else {
-        return Err(unreadable());
+    let row = match asked {
+        Ok(Ok(row)) => row,
+        // A server that does not answer is a lost session, as it is for the statement itself.
+        Err(_) => {
+            return Err(DriverError::new(
+                ErrorCode::TimedOut,
+                "The server did not answer in time.",
+            )
+            .session_lost());
+        }
+        Ok(Err(_)) => return Err(unreadable()),
     };
     let name: Option<String> = row.try_get(0).map_err(|_| unreadable())?;
     let code: Option<bool> = row.try_get(1).map_err(|_| unreadable())?;
