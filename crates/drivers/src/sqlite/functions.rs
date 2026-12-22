@@ -29,6 +29,12 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Longest member of a trim set. A real character is at most four bytes; a longer member can only
+/// be a lead byte followed by a run of stray continuation bytes. Each length that occurs in the
+/// set is looked up at each position of the text, so allowing any length would make the work grow
+/// with the product of the text and the set.
+const MAX_TRIM_MEMBER_BYTES: usize = 4;
+
 /// Longest character set `trim`, `ltrim` and `rtrim` accept.
 const MAX_TRIM_SET_BYTES: usize = 4096;
 
@@ -178,11 +184,14 @@ struct TrimSet<'a> {
 }
 
 impl<'a> TrimSet<'a> {
-    fn new(set: &'a [u8]) -> Self {
+    fn new(set: &'a [u8]) -> Result<Self> {
         let mut order = HashMap::new();
         let mut rest = set;
         while !rest.is_empty() {
             let len = character_len(rest);
+            if len > MAX_TRIM_MEMBER_BYTES {
+                return Err(too_big());
+            }
             let next = order.len();
             order.entry(&rest[..len]).or_insert(next);
             rest = &rest[len..];
@@ -190,7 +199,7 @@ impl<'a> TrimSet<'a> {
         let mut lengths: Vec<usize> = order.keys().map(|c| c.len()).collect();
         lengths.sort_unstable();
         lengths.dedup();
-        Self { order, lengths }
+        Ok(Self { order, lengths })
     }
 
     /// The length of the member that `candidates` yields first, for each length that exists.
@@ -219,7 +228,7 @@ fn trim(numbers: &Numbers, ctx: &Context<'_>, side: Side) -> Result<Out> {
     } else {
         Cow::Borrowed(&b" "[..])
     };
-    let set = TrimSet::new(&set_bytes);
+    let set = TrimSet::new(&set_bytes)?;
     let (mut start, mut end) = (0, x.len());
     if matches!(side, Side::Left | Side::Both) {
         while start < end {
@@ -371,7 +380,7 @@ mod tests {
     }
 
     /// A value of one of the five storage classes, as an SQL expression.
-    fn value(rng: &mut Rng) -> String {
+    fn value(rng: &mut Rng) -> (String, Vec<u8>) {
         const NUMBERS: &[&str] = &[
             "0",
             "1",
@@ -404,18 +413,19 @@ mod tests {
             "1234567890123456789.0",
         ];
         match rng.below(8) {
-            0 => "NULL".to_owned(),
-            1 | 2 => NUMBERS[rng.below(NUMBERS.len())].to_owned(),
+            0 => ("NULL".to_owned(), Vec::new()),
+            1 | 2 => (NUMBERS[rng.below(NUMBERS.len())].to_owned(), Vec::new()),
             kind => {
                 let mut bytes = Vec::new();
                 for _ in 0..rng.below(7) {
                     bytes.extend_from_slice(PIECES[rng.below(PIECES.len())]);
                 }
-                if kind == 3 {
+                let sql = if kind == 3 {
                     format!("x'{}'", hex(&bytes))
                 } else {
                     format!("CAST(x'{}' AS TEXT)", hex(&bytes))
-                }
+                };
+                (sql, bytes)
             }
         }
     }
@@ -435,8 +445,16 @@ mod tests {
         let ours = Connection::open_in_memory().expect("memory");
         install(&ours).expect("install");
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut refusals = 0;
         for round in 0..20_000 {
-            let (a, b, c) = (value(&mut rng), value(&mut rng), value(&mut rng));
+            let ((a, _), (b, set), (c, _)) = (value(&mut rng), value(&mut rng), value(&mut rng));
+            let mut long_member = false;
+            let mut rest = set.as_slice();
+            while !rest.is_empty() {
+                let len = character_len(rest);
+                long_member |= len > MAX_TRIM_MEMBER_BYTES;
+                rest = &rest[len..];
+            }
             for call in [
                 format!("instr({a}, {b})"),
                 format!("replace({a}, {b}, {c})"),
@@ -447,6 +465,16 @@ mod tests {
                 format!("ltrim({a}, {b})"),
                 format!("rtrim({a}, {b})"),
             ] {
+                if long_member
+                    && call.contains(&format!("({a}, {b})"))
+                    && !call.starts_with("instr")
+                    && !call.starts_with("replace")
+                    && outcome(&ours, &call).is_err()
+                {
+                    // The one place the replacements refuse what the built-ins answer.
+                    refusals += 1;
+                    continue;
+                }
                 assert_eq!(
                     outcome(&ours, &call),
                     outcome(&built_in, &call),
@@ -454,6 +482,7 @@ mod tests {
                 );
             }
         }
+        assert!(refusals > 0, "the long-member refusal was never exercised");
     }
 
     #[test]
@@ -498,5 +527,57 @@ mod tests {
             .expect("instr");
         assert_eq!(found, 0);
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_set_of_malformed_characters_cannot_make_trim_slow() {
+        // Members of every length from 1 up: a lead byte and a growing run of continuation bytes.
+        // Text that ends in a run of them keeps every length in play at every position.
+        let db = Connection::open_in_memory().expect("memory");
+        install(&db).expect("install");
+        let mut set = Vec::new();
+        let mut run = 0;
+        while set.len() + run + 1 <= MAX_TRIM_SET_BYTES {
+            set.push(0xC3);
+            set.extend(std::iter::repeat_n(0x80, run));
+            run += 1;
+        }
+        let started = std::time::Instant::now();
+        let result = db.query_row(
+            &format!(
+                "SELECT length(trim(replace(hex(zeroblob(4000000)), '0', CAST(x'C3' AS TEXT)), CAST(x'{}' AS TEXT)))",
+                hex(&set)
+            ),
+            [],
+            |row| row.get::<_, i64>(0),
+        );
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_full_set_of_real_characters_stays_fast() {
+        let db = Connection::open_in_memory().expect("memory");
+        install(&db).expect("install");
+        let set: String = ('\u{80}'..).take(1300).collect();
+        assert!(set.len() <= MAX_TRIM_SET_BYTES);
+        let started = std::time::Instant::now();
+        let length: i64 = db
+            .query_row(
+                "SELECT length(trim(replace(hex(zeroblob(2000000)), '0', 'é'), ?1))",
+                [&set],
+                |row| row.get(0),
+            )
+            .expect("trim");
+        assert_eq!(length, 0);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "took {:?}",
+            started.elapsed()
+        );
     }
 }

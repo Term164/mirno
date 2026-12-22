@@ -228,15 +228,8 @@ async fn values_keep_their_meaning() {
         }
     );
     assert_eq!(cell(&all, 4, "loose"), Cell::Bytes { size: 1 });
-    // Invalid UTF-8 is replaced, never a panic.
-    assert_eq!(
-        cell(&all, 4, "txt"),
-        Cell::Text {
-            v: "a\u{fffd}b".to_owned(),
-            truncated: false,
-            bytes: 3
-        }
-    );
+    // Invalid UTF-8 is shown as bytes with their size, never as damaged text.
+    assert_eq!(cell(&all, 4, "txt"), Cell::Bytes { size: 3 });
     // Long text is cut on a character boundary and reports its full size.
     match cell(&all, 5, "txt") {
         Cell::Text {
