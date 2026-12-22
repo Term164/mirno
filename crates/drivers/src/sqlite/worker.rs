@@ -55,6 +55,14 @@ pub(crate) enum Job {
     Verify {
         reply: oneshot::Sender<Result<(), DriverError>>,
     },
+    /// Occupies the thread without ever checking for a stop, like one long engine call.
+    #[cfg(test)]
+    Stall {
+        id: u64,
+        duration: Duration,
+        panics: bool,
+        reply: oneshot::Sender<Result<(), DriverError>>,
+    },
 }
 
 pub(crate) struct Started {
@@ -224,8 +232,33 @@ impl Worker {
                 Job::Verify { reply } => {
                     let _ = reply.send(identity::verify(&self.configured, &self.fingerprint));
                 }
+                #[cfg(test)]
+                Job::Stall {
+                    id,
+                    duration,
+                    panics,
+                    reply,
+                } => {
+                    self.ctx.control.begin(id);
+                    std::thread::sleep(duration);
+                    assert!(!panics, "a worker that fails while given up");
+                    self.ctx.control.end();
+                    let _ = reply.send(Ok(()));
+                }
+            }
+            // A session that was given up must not wait for its sender to be dropped.
+            if self.ctx.control.stopped() == Some(Stop::Shutdown) {
+                break;
             }
         }
+    }
+}
+
+/// Runs when the thread ends for any reason, a panic included, so a given-up worker never stays
+/// counted after it is gone.
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.ctx.control.finished();
     }
 }
 
@@ -342,6 +375,10 @@ impl Ctx {
                     "The database file could not be read.",
                 )
                 .session_lost(),
+                Sq::OutOfMemory => DriverError::new(
+                    ErrorCode::DatabaseError,
+                    "The query needed more memory than one query may use.",
+                ),
                 Sq::TooBig => DriverError::new(
                     ErrorCode::DatabaseError,
                     "A value is larger than this connection reads or builds.",

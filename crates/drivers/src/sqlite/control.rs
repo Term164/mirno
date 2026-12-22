@@ -4,10 +4,26 @@ use rusqlite::InterruptHandle;
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicU8, AtomicU64, Ordering},
+        atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
+use tokio::sync::Notify;
+
+/// Worker threads that were given up on and have not returned yet. A thread inside one long
+/// engine call cannot be stopped, so these are counted and new work is refused past a bound.
+static STUCK: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn stuck_threads() -> usize {
+    STUCK.load(Ordering::SeqCst)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Life {
+    Running,
+    Abandoned,
+    Finished,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -35,6 +51,9 @@ pub(crate) struct Control {
     stop: AtomicU8,
     next_id: AtomicU64,
     interrupt: InterruptHandle,
+    life: Mutex<Life>,
+    /// Wakes the caller waiting on a job when that job is cancelled.
+    cancelled: Notify,
 }
 
 impl Control {
@@ -44,6 +63,35 @@ impl Control {
             stop: AtomicU8::new(0),
             next_id: AtomicU64::new(1),
             interrupt,
+            life: Mutex::new(Life::Running),
+            cancelled: Notify::new(),
+        }
+    }
+
+    /// Completes when a cancel reaches the running job.
+    pub async fn cancel_requested(&self) {
+        self.cancelled.notified().await;
+    }
+
+    /// The caller stops waiting for a worker that has not answered. The thread is told to end as
+    /// soon as it returns, and is counted until it does.
+    pub fn abandon(&self) {
+        if let Ok(mut life) = self.life.lock()
+            && *life == Life::Running
+        {
+            *life = Life::Abandoned;
+            STUCK.fetch_add(1, Ordering::SeqCst);
+        }
+        self.shutdown();
+    }
+
+    /// Called by the worker thread as it exits.
+    pub fn finished(&self) {
+        if let Ok(mut life) = self.life.lock() {
+            if *life == Life::Abandoned {
+                STUCK.fetch_sub(1, Ordering::SeqCst);
+            }
+            *life = Life::Finished;
         }
     }
 
@@ -90,6 +138,7 @@ impl Control {
                     Ordering::SeqCst,
                 );
                 self.interrupt.interrupt();
+                self.cancelled.notify_one();
                 true
             }
             _ => false,

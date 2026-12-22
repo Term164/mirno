@@ -36,6 +36,19 @@ pub(crate) mod engine {
     /// fails with a clear error instead of a partial result.
     pub const LENGTH: i32 = 8 * 1024 * 1024;
     pub const BUSY_TIMEOUT_MS: u64 = 1_500;
+    /// Ceiling for everything SQLite allocates in this process. SQLite keeps one count for all
+    /// connections, so this bounds every query together, and it is never raised over a lower
+    /// limit another part of the process set. Allocations past it fail with "out of memory".
+    pub const HEAP_HARD_LIMIT_BYTES: i64 = 512 * 1024 * 1024;
+    /// Past this, SQLite frees its caches before it asks for more memory.
+    pub const HEAP_SOFT_LIMIT_BYTES: i64 = 256 * 1024 * 1024;
+    /// How long a caller waits after a deadline or a cancel for the engine to stop. SQLite checks
+    /// for a stop between instructions, never inside one function call, so a single call can run on.
+    /// After this the caller gets its answer and the connection is given up.
+    pub const STOP_GRACE_MS: u64 = 1_000;
+    /// Worker threads that may still be inside one long call after being given up. Past this, new
+    /// work is refused until some return.
+    pub const MAX_STUCK_THREADS: usize = 4;
 }
 
 /// What the authorizer currently permits beyond plain reads.
@@ -145,7 +158,6 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "printf",
     "quote",
     "random",
-    "randomblob",
     "replace",
     "round",
     "rtrim",
@@ -163,7 +175,6 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "unistr_quote",
     "unlikely",
     "upper",
-    "zeroblob",
     // aggregates
     "avg",
     "count",
@@ -226,8 +237,12 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "tan",
     "tanh",
     "trunc",
-    // json
+    // json, including the -> and ->> operators, which the engine reports as functions
+    "->",
+    "->>",
     "json",
+    "json_patch",
+    "jsonb_patch",
     "json_array",
     "json_array_length",
     "json_error_position",
@@ -257,6 +272,8 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "jsonb_group_object",
     "jsonb_each",
     "jsonb_tree",
+    // `x MATCH y` on a full-text table is a call to match; elsewhere it only raises an error
+    "match",
     // full-text helpers
     "bm25",
     "highlight",
@@ -274,6 +291,8 @@ const SETUP_PRAGMAS: &[&str] = &[
     "trusted_schema",
     "mmap_size",
     "cell_size_check",
+    "hard_heap_limit",
+    "soft_heap_limit",
 ];
 const INTERNAL_PRAGMAS: &[&str] = &[
     "table_xinfo",
@@ -380,6 +399,21 @@ pub(crate) fn harden(db: &mut Connection, guard: &Arc<Guard>) -> Result<(), Driv
         "PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;",
     )
     .map_err(failed)?;
+    for (pragma, wanted) in [
+        ("hard_heap_limit", engine::HEAP_HARD_LIMIT_BYTES),
+        ("soft_heap_limit", engine::HEAP_SOFT_LIMIT_BYTES),
+    ] {
+        // 0 means no limit yet. A lower limit set elsewhere in the process stays.
+        let current: i64 = db
+            .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
+            .map_err(failed)?;
+        if current <= 0 || current > wanted {
+            db.query_row(&format!("PRAGMA {pragma} = {wanted}"), [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .map_err(failed)?;
+        }
+    }
     let query_only: i64 = db
         .query_row("PRAGMA query_only", [], |row| row.get(0))
         .map_err(failed)?;

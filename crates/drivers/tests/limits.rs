@@ -10,7 +10,7 @@ use common::*;
 use mirno_contracts::{Cell, ErrorCode};
 use std::time::{Duration, Instant};
 
-const BIG: &str = "WITH big(h) AS MATERIALIZED (SELECT hex(zeroblob(4000000)))";
+const BIG: &str = "WITH big(h) AS MATERIALIZED (SELECT printf('%.*c', 8000000, '0'))";
 
 /// Statements built to make one function call as slow as possible on the largest strings the
 /// connection allows. Each must finish, or be refused, well inside the budget.
@@ -24,8 +24,8 @@ fn worst_cases() -> Vec<String> {
         "SELECT length(replace(h, '0', '00')) FROM big".to_owned(),
         "SELECT length(replace(h, '00', '')) FROM big".to_owned(),
         "SELECT length(trim(h, substr(h, 1, 3999999) || '1')) FROM big".to_owned(),
-        "SELECT length(ltrim(h, hex(zeroblob(1000000)) || '1')) FROM big".to_owned(),
-        "SELECT length(rtrim(h, hex(zeroblob(1000000)) || '1')) FROM big".to_owned(),
+        "SELECT length(ltrim(h, printf('%.*c', 2000000, '0') || '1')) FROM big".to_owned(),
+        "SELECT length(rtrim(h, printf('%.*c', 2000000, '0') || '1')) FROM big".to_owned(),
         format!("SELECT h LIKE '{like}' FROM big"),
         format!("SELECT h GLOB '{glob}' FROM big"),
         "SELECT h LIKE '%' || substr(h, 1, 60) || '1' FROM big".to_owned(),
@@ -36,10 +36,10 @@ fn worst_cases() -> Vec<String> {
         "SELECT soundex(h) FROM big".to_owned(),
         "SELECT json_valid(json_array(h)) FROM big".to_owned(),
         "SELECT length(json_quote(h)) FROM big".to_owned(),
-        "SELECT length(hex(randomblob(4000000)))".to_owned(),
+        "SELECT length(printf('%.*c', 8000000, 'a'))".to_owned(),
         "SELECT length(printf('%*d', 8000000, 1))".to_owned(),
         "SELECT length(h || h || h) FROM big".to_owned(),
-        "SELECT count(*) FROM json_each('[' || replace(hex(zeroblob(1000000)), '00', '1,') || '1]')".to_owned(),
+        "SELECT count(*) FROM json_each('[' || replace(printf('%.*c', 2000000, '0'), '00', '1,') || '1]')".to_owned(),
         "SELECT json_patch('{}', '{}')".to_owned(),
     ]
     .into_iter()
@@ -141,9 +141,12 @@ async fn a_stored_value_above_the_limit_is_a_clear_error_not_a_wrong_result() {
         Cell::int(100_000)
     );
     // Building a value over the limit fails the same way.
-    let error = run(session.as_mut(), "SELECT length(zeroblob(9000000))")
-        .await
-        .expect_err("zeroblob");
+    let error = run(
+        session.as_mut(),
+        "SELECT length(printf('%.*c', 9000000, 'a'))",
+    )
+    .await
+    .expect_err("zeroblob");
     assert_eq!(
         error.message,
         "A value is larger than this connection reads or builds."

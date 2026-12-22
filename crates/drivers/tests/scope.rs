@@ -241,7 +241,7 @@ async fn differential_denied_values_never_change_any_output() {
         "SELECT t.id FROM t, u WHERE t.id = u.tid",
         "SELECT id FROM t EXCEPT SELECT tid FROM u",
         "SELECT typeof(gen2), id FROM t",
-        "SELECT hex(zeroblob(2)), id FROM t",
+        "SELECT hex(x'0000'), id FROM t",
     ];
     let mut compared = 0;
     for sql in REFUSED.iter().chain(ALLOWED).chain(&extra) {
