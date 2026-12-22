@@ -6,7 +6,7 @@ use crate::{
     setup::{
         script::{ScriptInput, access_script},
         secrets::resolve_secrets,
-        validate::{ValidDraft, to_endpoint, transport_problem, validate_draft},
+        validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
     },
     util::Guard,
 };
@@ -15,7 +15,7 @@ use mirno_contracts::{
     CheckStepKind, ConnectionDraft, DraftSecrets, DraftTls, ErrorCode, HostKeyFinding,
     IdentityFinding, ServerFacts, ServiceError, StepStatus,
 };
-use mirno_drivers::{Credentials, DriverError, Endpoint, Session, SessionRole};
+use mirno_drivers::{Credentials, DriverError, FailureCategory, Session, SessionRole};
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
@@ -66,28 +66,15 @@ fn begin(shared: &Shared, step: CheckStepKind) {
     shared.guard().current = step;
 }
 
-/// The drivers report a failed connection with one code and a message. Until they classify
-/// failures themselves, this reads the message for the two causes people can fix: the
-/// certificate and the login. Anything else is a plain connection failure.
+/// Which step a failed connection belongs to. The drivers say it themselves; nothing here reads
+/// message text.
 pub(crate) fn classify_connect_failure(error: &DriverError) -> CheckStepKind {
-    let message = error.message.to_lowercase();
-    let has = |words: &[&str]| words.iter().any(|word| message.contains(word));
-    if has(&["certificate", "tls", "ssl", "handshake", "host name"]) {
-        CheckStepKind::Tls
-    } else if error.code == ErrorCode::PermissionDenied
-        || has(&[
-            "password",
-            "authentication",
-            "access denied",
-            "login",
-            "credentials",
-            "sign in",
-            "not allowed to connect",
-        ])
-    {
-        CheckStepKind::Login
-    } else {
-        CheckStepKind::Connect
+    match error.category {
+        FailureCategory::Ssh => CheckStepKind::Ssh,
+        FailureCategory::Tls => CheckStepKind::Tls,
+        FailureCategory::Login => CheckStepKind::Login,
+        FailureCategory::Database => CheckStepKind::Database,
+        FailureCategory::Transport | FailureCategory::Other => CheckStepKind::Connect,
     }
 }
 
@@ -250,14 +237,8 @@ impl Service {
                 return;
             }
         };
-        self.after_connect(
-            valid,
-            &endpoint,
-            existing.as_deref(),
-            session.as_mut(),
-            &shared,
-        )
-        .await;
+        self.after_connect(valid, existing.as_deref(), session.as_mut(), &shared)
+            .await;
     }
 
     async fn check_file(&self, path: &str, shared: &Shared) -> bool {
@@ -389,7 +370,6 @@ impl Service {
     async fn after_connect(
         &self,
         valid: &ValidDraft,
-        endpoint: &Endpoint,
         existing: Option<&ConnRuntime>,
         session: &mut dyn Session,
         shared: &Shared,
@@ -453,7 +433,7 @@ impl Service {
             ),
         }
         begin(shared, CheckStepKind::Identity);
-        self.compare_identity(valid, endpoint, existing, &identity.fingerprint, shared);
+        self.compare_identity(valid, existing, &identity.fingerprint, shared);
         begin(shared, CheckStepKind::AgentAccess);
         match session.capabilities().safe_reads {
             Capability::Available => {
@@ -486,16 +466,15 @@ impl Service {
     fn compare_identity(
         &self,
         valid: &ValidDraft,
-        endpoint: &Endpoint,
         existing: Option<&ConnRuntime>,
         fingerprint: &str,
         shared: &Shared,
     ) {
         let known = existing
             .filter(|rt| {
-                rt.seed.endpoint == *endpoint
-                    && rt.seed.database == valid.database()
-                    && rt.seed.schema == valid.schema()
+                rt.user
+                    .as_ref()
+                    .is_some_and(|user| !endpoint_changed(&user.endpoint, &valid.endpoint))
             })
             .and_then(|rt| rt.expected_identity.guard().clone());
         let (finding, status, message) = match known {
@@ -524,33 +503,24 @@ impl Service {
 mod tests {
     use super::*;
 
-    fn failure(code: ErrorCode, message: &str) -> DriverError {
-        DriverError::new(code, message)
+    fn failure(category: FailureCategory) -> DriverError {
+        DriverError::new(ErrorCode::ConnectionFailed, "Failed.").in_category(category)
     }
 
     #[test]
-    fn failures_are_told_apart_by_what_people_can_fix() {
-        assert_eq!(
-            classify_connect_failure(&failure(
-                ErrorCode::ConnectionFailed,
-                "The server's certificate is not valid for this host name."
-            )),
-            CheckStepKind::Tls
-        );
-        assert_eq!(
-            classify_connect_failure(&failure(
-                ErrorCode::ConnectionFailed,
-                "Password authentication failed."
-            )),
-            CheckStepKind::Login
-        );
-        assert_eq!(
-            classify_connect_failure(&failure(ErrorCode::PermissionDenied, "Refused.")),
-            CheckStepKind::Login
-        );
-        assert_eq!(
-            classify_connect_failure(&failure(ErrorCode::ConnectionFailed, "Connection refused.")),
-            CheckStepKind::Connect
-        );
+    fn failures_are_told_apart_by_the_category_the_driver_set() {
+        for (category, step) in [
+            (FailureCategory::Ssh, CheckStepKind::Ssh),
+            (FailureCategory::Tls, CheckStepKind::Tls),
+            (FailureCategory::Login, CheckStepKind::Login),
+            (FailureCategory::Database, CheckStepKind::Database),
+            (FailureCategory::Transport, CheckStepKind::Connect),
+            (FailureCategory::Other, CheckStepKind::Connect),
+        ] {
+            assert_eq!(classify_connect_failure(&failure(category)), step);
+        }
+        // Words in the message no longer decide anything.
+        let worded = DriverError::new(ErrorCode::ConnectionFailed, "password certificate");
+        assert_eq!(classify_connect_failure(&worded), CheckStepKind::Connect);
     }
 }

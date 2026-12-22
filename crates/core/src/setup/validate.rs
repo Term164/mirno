@@ -456,3 +456,28 @@ pub(crate) fn require_pinned_host_key(draft: &ValidDraft) -> Result<(), ServiceE
     }
     Ok(())
 }
+
+/// Whether `new` points at another server than `old`: another file, engine, host, port, database
+/// or schema, or another SSH route to it. A different user, TLS policy or secret is the same
+/// server, so what Mirno learned about its identity still applies.
+pub(crate) fn endpoint_changed(old: &DraftEndpoint, new: &DraftEndpoint) -> bool {
+    fn place(endpoint: &DraftEndpoint) -> Vec<String> {
+        let (kind, server) = match endpoint {
+            DraftEndpoint::Sqlite { path } => return vec!["sqlite".to_owned(), path.clone()],
+            DraftEndpoint::Postgres { server } => ("postgres", server),
+            DraftEndpoint::Mysql { server } => ("mysql", server),
+        };
+        let mut parts = vec![
+            kind.to_owned(),
+            server.host.to_lowercase(),
+            server.port.to_string(),
+            server.database.clone(),
+            server.schema.clone().unwrap_or_default(),
+        ];
+        if let Some(ssh) = &server.ssh {
+            parts.extend([ssh.host.to_lowercase(), ssh.port.to_string()]);
+        }
+        parts
+    }
+    place(old) != place(new)
+}

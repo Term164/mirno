@@ -17,7 +17,7 @@ pub use records::{
 };
 #[cfg(feature = "os-keyring")]
 pub use secrets::KeyringStore;
-pub use secrets::{MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore};
+pub use secrets::{MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal};
 
 use rusqlite::Connection;
 use std::{

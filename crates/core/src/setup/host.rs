@@ -103,17 +103,17 @@ pub trait HostKeyProbe: Send + Sync {
     async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError>;
 }
 
-/// The one place that reaches the real SSH probe. It lives in the driver crate as
-/// `mirno_drivers::probe_host_key(host, port)`; until that function exists in this build the
-/// check reports that SSH host keys cannot be read, and the capability stays disabled.
+/// Reads a host's key with the driver crate's `probe_host_key`. This is the only place setup
+/// reaches the real SSH probe.
 pub struct DriverHostKeyProbe;
 
 #[async_trait]
 impl HostKeyProbe for DriverHostKeyProbe {
-    async fn probe(&self, _host: &str, _port: u16) -> Result<ObservedHostKey, DriverError> {
-        Err(DriverError::new(
-            ErrorCode::CapabilityDisabled,
-            "This build cannot read SSH host keys yet, so connections through SSH cannot be checked.",
-        ))
+    async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError> {
+        let key = mirno_drivers::probe_host_key(host, port).await?;
+        Ok(ObservedHostKey {
+            algorithm: key.algorithm,
+            fingerprint: key.fingerprint,
+        })
     }
 }

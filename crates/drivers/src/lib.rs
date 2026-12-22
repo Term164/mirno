@@ -9,6 +9,6 @@ mod session;
 mod sqlite;
 
 pub use endpoint::*;
-pub use error::DriverError;
+pub use error::{DriverError, FailureCategory};
 pub use net::{HostKey, probe_host_key};
 pub use session::*;

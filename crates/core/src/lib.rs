@@ -20,7 +20,9 @@ pub use config::{
     AccessPrompt, ConnectionSeed, Connector, DriverConnector, LoweringPrompt, RemovalPrompt,
     ServiceConfig, ServiceOptions, TrustedConfirmation,
 };
-pub use mirno_store::{AuditEvent, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore};
+pub use mirno_store::{
+    AuditEvent, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal,
+};
 pub use service::{ClientSession, POLICY_VERSION, Service};
 pub use setup::{
     AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,

@@ -177,6 +177,9 @@ contract! {
         /// Expected but not found, for example after a restart for a session-only secret. The
         /// connection cannot log in until the person enters it again.
         Missing,
+        /// Expected, but the credential store could not be read, for example because it is
+        /// locked. The secret may be fine. Unlock the store and try again.
+        Unavailable,
     }
 }
 
@@ -220,9 +223,13 @@ contract! {
         /// The loopback rule for unencrypted connections.
         Transport,
         SshHostKey,
+        /// Reaching or signing in to the SSH host, after its key was accepted.
+        Ssh,
         Tls,
         Login,
-        /// A connection failure that is neither TLS nor login, or one the driver does not classify.
+        /// The server answered, but the database or schema is not available to the account.
+        Database,
+        /// The network or the server's port: name, route, refusal, timeout.
         Connect,
         Catalog,
         Identity,
@@ -383,6 +390,10 @@ contract! {
             secrets: SecretStates,
             /// False for a rename: nothing was interrupted.
             revision_changed: bool,
+            /// `same` when the database Mirno already knows stays the expected one. `willBeLearned`
+            /// when the endpoint changed or the person accepted a different database, so the next
+            /// connection decides which database this is.
+            identity: IdentityFinding,
         },
         RemoveConnection { connection_id: ConnectionId },
         CreateProject { project: Project },

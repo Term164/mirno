@@ -216,24 +216,29 @@ impl ConnRuntime {
     /// A readable error when a password or passphrase the person configured is not available,
     /// for example a session-only secret after a restart.
     pub(crate) fn missing_secret(&self) -> Option<ServiceError> {
+        use mirno_contracts::SecretState::{Missing, Unavailable};
         let user = self.user.as_ref()?;
-        let missing = |state| state == mirno_contracts::SecretState::Missing;
-        let what = if missing(user.secrets.password) {
-            "password"
-        } else if missing(user.secrets.ssh_passphrase) {
-            "SSH key passphrase"
+        let (what, state) = if matches!(user.secrets.password, Missing | Unavailable) {
+            ("password", user.secrets.password)
+        } else if matches!(user.secrets.ssh_passphrase, Missing | Unavailable) {
+            ("SSH key passphrase", user.secrets.ssh_passphrase)
         } else {
             return None;
         };
-        Some(
-            ServiceError::new(
-                ErrorCode::ConnectionFailed,
-                format!(
-                    "The {what} for {} is not stored. Enter it again in the connection settings.",
-                    self.name()
-                ),
+        let message = if state == Unavailable {
+            format!(
+                "The credential store could not be read, so the {what} for {} is not available. Unlock it, then save this connection again.",
+                self.name()
             )
-            .with_action(NextAction::OpenConnectionSettings),
+        } else {
+            format!(
+                "The {what} for {} is not stored. Enter it again in the connection settings.",
+                self.name()
+            )
+        };
+        Some(
+            ServiceError::new(ErrorCode::ConnectionFailed, message)
+                .with_action(NextAction::OpenConnectionSettings),
         )
     }
 

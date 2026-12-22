@@ -145,6 +145,16 @@ impl<'a> Db<'a> {
         &self,
         incoming: &ConnectionRecord,
     ) -> Result<ConnectionUpsert, StoreError> {
+        self.upsert_connection_keeping(incoming, false)
+    }
+
+    /// Like [`Self::upsert_connection`]. With `keep_identity` a revision bump still moves the
+    /// recorded identity along, for changes that do not point the connection at another server.
+    pub fn upsert_connection_keeping(
+        &self,
+        incoming: &ConnectionRecord,
+        keep_identity: bool,
+    ) -> Result<ConnectionUpsert, StoreError> {
         let existing = self.get_connection(&incoming.id)?;
         let mut record = incoming.clone();
         let mut bumped = false;
@@ -155,7 +165,9 @@ impl<'a> Db<'a> {
                 || old.policy_version != incoming.policy_version
             {
                 record.revision = old.revision + 1;
-                record.identity_fingerprint = None;
+                if !keep_identity {
+                    record.identity_fingerprint = None;
+                }
                 bumped = true;
             }
         } else if record.revision == 0 {

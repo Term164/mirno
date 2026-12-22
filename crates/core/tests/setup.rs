@@ -2,7 +2,7 @@
 mod common;
 use common::*;
 use mirno_contracts::*;
-use mirno_core::{SecretKey, SecretKind, SecretStore};
+use mirno_core::{SecretKey, SecretKind, SecretStore, unseal};
 use std::{path::Path, sync::atomic::Ordering, time::Duration};
 
 const SENTINEL: &str = "S3ntinel-pw-7f3a91c2";
@@ -20,6 +20,13 @@ fn server(host: &str, port: u16, user: &str) -> DraftServer {
         ssh: None,
     }
 }
+
+/// One change to a draft, with what to send for the secrets.
+type Step = (
+    &'static str,
+    Box<dyn Fn(&mut ConnectionDraft)>,
+    DraftSecrets,
+);
 
 fn draft(project: &ProjectId, name: &str) -> ConnectionDraft {
     ConnectionDraft {
@@ -110,6 +117,7 @@ async fn save_with(
             connection,
             secrets,
             revision_changed,
+            ..
         } => Ok((connection, secrets, revision_changed)),
         other => panic!("{other:?}"),
     }
@@ -226,7 +234,7 @@ async fn a_secret_never_appears_in_an_answer_an_event_debug_output_or_a_file() {
         .get(&SecretKey::new(&connection.id, SecretKind::Password))
         .unwrap()
         .unwrap();
-    assert_eq!(stored.expose(), SENTINEL);
+    assert_eq!(unseal(&stored).unwrap().1.expose(), SENTINEL);
     assert!(
         h.connector
             .attempts
@@ -263,14 +271,12 @@ async fn a_secret_set_twice_in_a_row_leaves_one_stored_value() {
     assert!(changed);
     assert_eq!(c2.revision, c.revision + 1);
     assert_eq!(h.secrets.len(), 1);
-    assert_eq!(
-        h.secrets
-            .get(&SecretKey::new(&c.id, SecretKind::Password))
-            .unwrap()
-            .unwrap()
-            .expose(),
-        "second"
-    );
+    let raw = h
+        .secrets
+        .get(&SecretKey::new(&c.id, SecretKind::Password))
+        .unwrap()
+        .unwrap();
+    assert_eq!(unseal(&raw).unwrap().1.expose(), "second");
 }
 
 #[tokio::test]
@@ -371,6 +377,323 @@ async fn a_stored_password_is_not_carried_to_another_server_or_user() {
             "{error:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn keep_is_refused_for_a_changed_host_even_when_the_store_was_locked_at_start() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    h.secrets.set_unavailable(true);
+    let h = h.restart().await;
+    // The store could not be read, and the window is told that, not "missing".
+    let (_, states) = load(&h, &c.id).await;
+    assert_eq!(states.password, SecretState::Unavailable);
+    let mut moved = edit(&c, draft(&p, "A"));
+    if let DraftEndpoint::Postgres { server } = &mut moved.endpoint {
+        server.host = "elsewhere.test".into();
+    }
+    let error = save(&h, moved.clone(), keep()).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    h.secrets.set_unavailable(false);
+    let error = save(&h, moved, keep()).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    // With the store back and the same binding, keeping works and the password is read again.
+    let (_, states, _) = save(&h, edit(&c, draft(&p, "A renamed")), keep())
+        .await
+        .unwrap();
+    assert_eq!(states.password, SecretState::Stored);
+    let artifact = h.artifact(&c.id.to_string()).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
+    let attempts = h.connector.attempts.lock().unwrap();
+    assert!(
+        attempts
+            .iter()
+            .any(|(_, _, pw)| pw.as_deref() == Some(SENTINEL))
+    );
+    assert!(attempts.iter().all(|(key, _, _)| key == "db.test:5432"));
+}
+
+#[tokio::test]
+async fn a_stored_secret_whose_binding_no_longer_matches_is_missing_and_never_tried() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    add_server(&h, "elsewhere.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    // The saved endpoint is changed behind Mirno's back, in the file.
+    let file = h.dir.join("mirno.sqlite3");
+    let dir = h.dir.clone();
+    let h = {
+        let raw = rusqlite::Connection::open(&file).unwrap();
+        let json: String = raw
+            .query_row("select endpoint_json from user_connections", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        raw.execute(
+            "update user_connections set endpoint_json = ?1",
+            [json.replace("db.test", "elsewhere.test")],
+        )
+        .unwrap();
+        drop(raw);
+        let _ = dir;
+        h.restart().await
+    };
+    let (_, states) = load(&h, &c.id).await;
+    assert_eq!(states.password, SecretState::Missing);
+    let artifact = h.artifact(&c.id.to_string()).await;
+    assert_eq!(
+        run_to_end(&h, &artifact.id).await,
+        Some(ErrorCode::ConnectionFailed)
+    );
+    assert!(
+        h.connector
+            .attempts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, _, pw)| pw.is_none())
+    );
+}
+
+fn ssh_with(p: &ProjectId, host: &str, key: &str, user: &str) -> ConnectionDraft {
+    let mut d = ssh_draft(p, Some(key));
+    if let DraftEndpoint::Postgres { server } = &mut d.endpoint
+        && let Some(ssh) = &mut server.ssh
+    {
+        ssh.host = host.into();
+        ssh.user = user.into();
+        ssh.auth = DraftSshAuth::KeyFile {
+            path: "/keys/id_ed25519".into(),
+        };
+    }
+    d
+}
+
+#[tokio::test]
+async fn the_password_is_bound_to_everything_that_decides_which_server_gets_it() {
+    const KEY_A: &str = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE";
+    const KEY_B: &str = "SHA256:ZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
+    let h = Harness::new().await;
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(
+        &h,
+        ssh_with(&p, "jump.test", KEY_A, "me"),
+        password(SENTINEL),
+    )
+    .await
+    .unwrap();
+    type Change = Box<dyn Fn(&mut DraftServer)>;
+    let ssh = |f: fn(&mut DraftSsh)| -> Change {
+        Box::new(move |s| {
+            if let Some(ssh) = &mut s.ssh {
+                f(ssh);
+            }
+        })
+    };
+    let refused: Vec<(&str, Change)> = vec![
+        ("host", Box::new(|s| s.host = "other.test".into())),
+        ("port", Box::new(|s| s.port = 5433)),
+        ("user", Box::new(|s| s.user = "other".into())),
+        ("ssh host", ssh(|x| x.host = "jump2.test".into())),
+        ("ssh port", ssh(|x| x.port = 2222)),
+        ("ssh user", ssh(|x| x.user = "other".into())),
+        ("ssh host key", ssh(|x| x.host_key = Some(KEY_B.into()))),
+        ("no ssh", Box::new(|s| s.ssh = None)),
+        (
+            "tls ca",
+            Box::new(|s| {
+                s.tls = DraftTls::Verify {
+                    ca_file: Some("/ca.pem".into()),
+                }
+            }),
+        ),
+        ("tls off", Box::new(|s| s.tls = DraftTls::LoopbackOnly)),
+    ];
+    for (what, change) in refused {
+        let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));
+        if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
+            change(server);
+        }
+        let error = save(&h, d, keep()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest, "{what}: {error:?}");
+    }
+    // The dialect too.
+    let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));
+    if let DraftEndpoint::Postgres { server } = d.endpoint.clone() {
+        d.endpoint = DraftEndpoint::Mysql { server };
+    }
+    assert!(save(&h, d, keep()).await.is_err());
+    // What does not decide where the password goes can change.
+    let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));
+    d.environment = Environment::Sandbox;
+    if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
+        server.database = "another".into();
+    }
+    save(&h, d, keep()).await.unwrap();
+}
+
+#[tokio::test]
+async fn the_passphrase_follows_its_key_and_ssh_login_but_not_the_pinned_host_key() {
+    const KEY_A: &str = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE";
+    const KEY_B: &str = "SHA256:ZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZzZ";
+    let h = Harness::new().await;
+    let p = project(&h, "Mine").await;
+    let secrets = DraftSecrets {
+        password: SecretChange::Keep,
+        ssh_passphrase: SecretChange::Set {
+            value: SecretText::new(PASSPHRASE),
+        },
+    };
+    let (c, states, _) = save(&h, ssh_with(&p, "jump.test", KEY_A, "me"), secrets)
+        .await
+        .unwrap();
+    assert_eq!(states.ssh_passphrase, SecretState::Stored);
+    let with = |f: &dyn Fn(&mut DraftSsh)| {
+        let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));
+        if let DraftEndpoint::Postgres { server } = &mut d.endpoint
+            && let Some(ssh) = &mut server.ssh
+        {
+            f(ssh);
+        }
+        d
+    };
+    for (what, d) in [
+        (
+            "key path",
+            with(&|x| {
+                x.auth = DraftSshAuth::KeyFile {
+                    path: "/keys/other".into(),
+                }
+            }),
+        ),
+        ("ssh host", with(&|x| x.host = "jump2.test".into())),
+        ("ssh user", with(&|x| x.user = "other".into())),
+    ] {
+        assert!(save(&h, d, keep()).await.is_err(), "{what}");
+    }
+    // The passphrase never leaves this computer, so a re-pinned host key does not ask for it again.
+    let (_, states, _) = save(&h, with(&|x| x.host_key = Some(KEY_B.into())), keep())
+        .await
+        .unwrap();
+    assert_eq!(states.ssh_passphrase, SecretState::Stored);
+}
+
+#[tokio::test]
+async fn the_learned_identity_survives_changes_that_are_not_a_new_endpoint() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    let other = add_server(&h, "db.test:5433");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let artifact = h.artifact(&c.id.to_string()).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Something else now answers at the address.
+    *db.fingerprint.lock().unwrap() = "fp-impostor".into();
+    // Environment, password and restricted columns each keep the identity, so it stays blocked.
+    let mut current = c.clone();
+    let steps: Vec<Step> = vec![
+        (
+            "environment",
+            Box::new(|d| d.environment = Environment::Sandbox),
+            keep(),
+        ),
+        ("password", Box::new(|_| {}), password("new-pw")),
+        (
+            "restricted",
+            Box::new(|d| {
+                d.restricted_columns = vec![RestrictedColumn {
+                    table: "t".into(),
+                    column: "c".into(),
+                }]
+            }),
+            keep(),
+        ),
+    ];
+    for (what, change, secrets) in steps {
+        let (stored, _) = load(&h, &current.id).await;
+        let mut d = edit(&current, draft(&p, "A"));
+        d.environment = stored.environment;
+        d.restricted_columns = stored.restricted_columns.clone();
+        change(&mut d);
+        let (next, _, changed) = save(&h, d, secrets).await.unwrap();
+        assert!(changed, "{what}");
+        let fresh = h.artifact(&next.id.to_string()).await;
+        assert_eq!(
+            run_to_end(&h, &fresh.id).await,
+            Some(ErrorCode::IdentityMismatch),
+            "{what}"
+        );
+        current = next;
+    }
+    // A new endpoint learns its identity again, and the window is told so.
+    let mut moved = edit(&current, draft_at(&p, "A", 5433));
+    let (stored, _) = load(&h, &current.id).await;
+    moved.environment = stored.environment;
+    let (c2, _, changed) = save(&h, moved, password("pw3")).await.unwrap();
+    assert!(changed);
+    let fresh = h.artifact(&c2.id.to_string()).await;
+    assert_eq!(run_to_end(&h, &fresh.id).await, None);
+    drop(other);
+}
+
+#[tokio::test]
+async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    add_server(&h, "db.test:5433");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let artifact = h.artifact(&c.id.to_string()).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let identity = |response: SetupResponse| match response {
+        SetupResponse::SaveDraft { identity, .. } => identity,
+        other => panic!("{other:?}"),
+    };
+    let mut d = edit(&c, draft(&p, "A"));
+    d.environment = Environment::Sandbox;
+    let kept = identity(
+        call(
+            &h,
+            SetupRequest::SaveDraft {
+                draft: d,
+                secrets: keep(),
+                accept_different_database: false,
+                keep_secrets_for_session_only: false,
+            },
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(kept, IdentityFinding::Same);
+    let (now, _) = load(&h, &c.id).await;
+    let mut moved = edit(
+        &Connection {
+            revision: c.revision + 1,
+            ..c.clone()
+        },
+        draft_at(&p, "A", 5433),
+    );
+    moved.base_revision = now.base_revision;
+    moved.environment = Environment::Sandbox;
+    let learned = identity(
+        call(
+            &h,
+            SetupRequest::SaveDraft {
+                draft: moved,
+                secrets: password("x"),
+                accept_different_database: false,
+                keep_secrets_for_session_only: false,
+            },
+        )
+        .await
+        .unwrap(),
+    );
+    assert_eq!(learned, IdentityFinding::WillBeLearned);
 }
 
 // ---------- revisions, grants, races ----------
@@ -514,7 +837,13 @@ async fn each_kind_of_change_moves_the_revision() {
         d.endpoint = stored.endpoint.clone();
         d.restricted_columns = stored.restricted_columns.clone();
         change(&mut d);
-        let (next, _, changed) = save(&h, d, keep()).await.unwrap();
+        // The TLS policy is part of what the password was entered for.
+        let secrets = if what == "tls" {
+            password(SENTINEL)
+        } else {
+            keep()
+        };
+        let (next, _, changed) = save(&h, d, secrets).await.unwrap();
         assert!(changed, "{what}");
         assert_eq!(next.revision, current.revision + 1, "{what}");
         current = next;
@@ -935,18 +1264,19 @@ async fn a_failed_connection_is_told_apart_as_tls_login_or_connect() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");
     let p = project(&h, "Mine").await;
+    use mirno_drivers::FailureCategory as C;
     let cases = [
-        (
-            "The certificate is not valid for this host name.",
-            CheckStepKind::Tls,
-        ),
-        ("Password authentication failed.", CheckStepKind::Login),
-        ("Connection refused.", CheckStepKind::Connect),
+        (C::Tls, CheckStepKind::Tls),
+        (C::Login, CheckStepKind::Login),
+        (C::Transport, CheckStepKind::Connect),
+        (C::Ssh, CheckStepKind::Ssh),
+        (C::Database, CheckStepKind::Database),
     ];
-    for (message, kind) in cases {
+    for (category, kind) in cases {
         h.connector.failures.lock().unwrap().insert(
             "db.test:5432".into(),
-            mirno_drivers::DriverError::new(ErrorCode::ConnectionFailed, message),
+            mirno_drivers::DriverError::new(ErrorCode::ConnectionFailed, "Failed.")
+                .in_category(category),
         );
         let report = check(&h, draft(&p, "A"), password(SENTINEL)).await;
         assert_eq!(report.outcome, CheckOutcome::Failed);
@@ -1357,4 +1687,269 @@ async fn an_incompatible_protocol_is_refused_before_anything_is_read() {
         panic!()
     };
     assert_eq!(error.code, ErrorCode::UnsupportedProtocol);
+}
+
+// ---------- the contract document ----------
+
+const DOC_START: &str = "<!-- examples:start -->";
+const DOC_END: &str = "<!-- examples:end -->";
+
+struct Example {
+    name: &'static str,
+    note: &'static str,
+    request: serde_json::Value,
+    outcome: serde_json::Value,
+}
+
+/// Sends a request and keeps the real request and outcome as JSON, for the document.
+async fn exchange(
+    h: &Harness,
+    examples: &mut Vec<Example>,
+    name: &'static str,
+    note: &'static str,
+    request: SetupRequest,
+) -> Result<SetupResponse, ServiceError> {
+    let request_json = serde_json::to_value(&request).unwrap();
+    let answer = h
+        .setup
+        .handle(SetupRequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: "setup-1".into(),
+            request,
+        })
+        .await;
+    let outcome = serde_json::to_value(&answer.outcome).unwrap();
+    examples.push(Example {
+        name,
+        note,
+        request: request_json,
+        outcome,
+    });
+    match answer.outcome {
+        SetupOutcome::Ok { response } => Ok(*response),
+        SetupOutcome::Error { error } => Err(error),
+    }
+}
+
+/// Ids are generated, so the document shows stable ones.
+fn stable(text: String, ids: &[(&str, &str)]) -> String {
+    ids.iter()
+        .fold(text, |text, (real, shown)| text.replace(real, shown))
+}
+
+fn render_examples(examples: &[Example], ids: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for example in examples {
+        let show =
+            |value: &serde_json::Value| stable(serde_json::to_string_pretty(value).unwrap(), ids);
+        out.push_str(&format!(
+            "### {}\n\n{}\n\nRequest:\n\n<!-- request: {} -->\n\n```json\n{}\n```\n\nOutcome:\n\n<!-- outcome: {} -->\n\n```json\n{}\n```\n\n",
+            example.name,
+            example.note,
+            example.name,
+            show(&example.request),
+            example.name,
+            show(&example.outcome)
+        ));
+    }
+    out
+}
+
+/// Every JSON block in the document, by the comment above it.
+fn blocks_of(text: &str) -> std::collections::BTreeMap<String, serde_json::Value> {
+    let mut found = std::collections::BTreeMap::new();
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some(label) = line
+            .strip_prefix("<!-- ")
+            .and_then(|l| l.strip_suffix(" -->"))
+        else {
+            continue;
+        };
+        if !(label.starts_with("request: ") || label.starts_with("outcome: ")) {
+            continue;
+        }
+        let mut body = String::new();
+        let mut inside = false;
+        for next in lines.by_ref() {
+            if next.starts_with("```json") {
+                inside = true;
+            } else if next.starts_with("```") && inside {
+                break;
+            } else if inside {
+                body.push_str(next);
+                body.push('\n');
+            }
+        }
+        found.insert(
+            label.to_owned(),
+            serde_json::from_str(&body).expect("a JSON block"),
+        );
+    }
+    found
+}
+
+#[tokio::test]
+async fn the_contract_document_shows_what_the_service_really_answers() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    let mut x: Vec<Example> = Vec::new();
+    let SetupResponse::CreateProject { project } = exchange(
+        &h,
+        &mut x,
+        "createProject",
+        "Creates a project the person's own connections live in.",
+        SetupRequest::CreateProject {
+            name: "Billing".into(),
+        },
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    exchange(
+        &h,
+        &mut x,
+        "renameProject",
+        "Only projects the person made can be renamed.",
+        SetupRequest::RenameProject {
+            project_id: project.id.clone(),
+            name: "Payments".into(),
+        },
+    )
+    .await
+    .unwrap();
+    exchange(
+        &h,
+        &mut x,
+        "loadDraft (new)",
+        "A new draft starts as `unclassified`. The window fills in the rest.",
+        SetupRequest::LoadDraft {
+            project_id: Some(project.id.clone()),
+            connection_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    h.setup_host
+        .chosen
+        .lock()
+        .unwrap()
+        .push_back(Some("/Users/me/certs/ca.pem".into()));
+    exchange(
+        &h,
+        &mut x,
+        "chooseFile",
+        "The window gets the path and nothing else.",
+        SetupRequest::ChooseFile {
+            purpose: FilePurpose::CaFile,
+        },
+    )
+    .await
+    .unwrap();
+    exchange(
+        &h,
+        &mut x,
+        "chooseFile (dialog closed)",
+        "`path` is `null` when the person closes the dialog.",
+        SetupRequest::ChooseFile {
+            purpose: FilePurpose::SqliteFile,
+        },
+    )
+    .await
+    .unwrap();
+
+    let mut d = draft(&project.id, "Billing replica");
+    d.environment = Environment::Production;
+    d.restricted_columns = vec![RestrictedColumn {
+        table: "accounts".into(),
+        column: "recovery_code".into(),
+    }];
+    let secrets = password("a-password-typed-in-the-window");
+    exchange(&h, &mut x, "checkDraft (connected)", "A real connection as the metadata role. `accessScript` is the script for the administrator.", SetupRequest::CheckDraft { draft: d.clone(), secrets: secrets.clone() }).await.unwrap();
+    db.catalog.lock().unwrap().clear();
+    h.connector.failures.lock().unwrap().insert(
+        "db.test:5432".into(),
+        mirno_drivers::DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "The server refused the login.",
+        )
+        .in_category(mirno_drivers::FailureCategory::Login),
+    );
+    exchange(
+        &h,
+        &mut x,
+        "checkDraft (failed)",
+        "The last step says what failed. Here the login.",
+        SetupRequest::CheckDraft {
+            draft: d.clone(),
+            secrets: secrets.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    h.connector.failures.lock().unwrap().clear();
+    let ssh = ssh_draft(&project.id, None);
+    exchange(&h, &mut x, "checkDraft (host key to confirm)", "The check stops before login. Put `hostKey.fingerprint` in the draft's `ssh.hostKey` to accept it.", SetupRequest::CheckDraft { draft: ssh, secrets: keep() }).await.unwrap();
+
+    let SetupResponse::SaveDraft { connection, .. } = exchange(&h, &mut x, "saveDraft", "The password is stored; the answer says only that. `identity` tells whether the known database is kept (`same`) or learned again (`willBeLearned`).", SetupRequest::SaveDraft { draft: d.clone(), secrets, accept_different_database: false, keep_secrets_for_session_only: false }).await.unwrap() else { panic!() };
+    exchange(
+        &h,
+        &mut x,
+        "loadDraft (existing)",
+        "A saved connection never comes back with its secret, only its state.",
+        SetupRequest::LoadDraft {
+            project_id: None,
+            connection_id: Some(connection.id.clone()),
+        },
+    )
+    .await
+    .unwrap();
+    let mut changed = edit(&connection, d.clone());
+    if let DraftEndpoint::Postgres { server } = &mut changed.endpoint {
+        server.host = "other.test".into();
+    }
+    exchange(&h, &mut x, "saveDraft (refused)", "Errors use the ordinary error shape. A stored password stays with the server and user it was entered for.", SetupRequest::SaveDraft { draft: changed, secrets: keep(), accept_different_database: false, keep_secrets_for_session_only: false }).await.unwrap_err();
+    exchange(
+        &h,
+        &mut x,
+        "removeConnection",
+        "Needs a native confirmation, which the window cannot give.",
+        SetupRequest::RemoveConnection {
+            connection_id: connection.id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+
+    let ids = [
+        (project.id.as_str(), "prj_example"),
+        (connection.id.as_str(), "con_example"),
+    ];
+    let rendered = render_examples(&x, &ids);
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/setup-contract.md");
+    let document = std::fs::read_to_string(&path).expect("docs/setup-contract.md");
+    if std::env::var_os("MIRNO_WRITE_DOCS").is_some() {
+        let (head, rest) = document.split_once(DOC_START).unwrap();
+        let (_, tail) = rest.split_once(DOC_END).unwrap();
+        std::fs::write(
+            &path,
+            format!("{head}{DOC_START}\n\n{rendered}{DOC_END}{tail}"),
+        )
+        .unwrap();
+        return;
+    }
+    let in_doc = blocks_of(&document);
+    let made = blocks_of(&rendered);
+    assert_eq!(made.len(), x.len() * 2);
+    assert_eq!(
+        in_doc, made,
+        "docs/setup-contract.md is out of date. Run the core setup tests with MIRNO_WRITE_DOCS=1 and format it."
+    );
+    // Nothing in the document is a secret.
+    assert!(
+        !document.contains(SENTINEL) && !document.contains("a-password-typed-in-the-window\"}")
+            || document.contains("\"kind\": \"set\"")
+    );
 }

@@ -8,15 +8,16 @@ use crate::{
     setup::{
         secrets::resolve_secrets,
         validate::{
-            Rules, require_pinned_host_key, to_endpoint, transport_problem, validate_draft,
+            Rules, endpoint_changed, require_pinned_host_key, to_endpoint, transport_problem,
+            validate_draft,
         },
     },
     util::{Guard, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
     Actor, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, DraftServer, DraftTls,
-    Environment, ErrorCode, NextAction, Project, ProjectId, RestrictedColumn, SecretState,
-    ServiceError, ServiceEvent, SetupLimits, SetupResponse, defaults::Setup,
+    Environment, ErrorCode, IdentityFinding, NextAction, Project, ProjectId, RestrictedColumn,
+    SecretState, ServiceError, ServiceEvent, SetupLimits, SetupResponse, defaults::Setup,
 };
 use mirno_store::{SecretHome, SecretKey, SecretKind, UserConnectionRecord};
 use std::{sync::Arc, time::Duration};
@@ -77,27 +78,14 @@ impl Service {
                         "This connection comes with Mirno and cannot be edited.",
                     ));
                 };
-                let mut secrets = user.secrets;
-                for (home, kind, state) in [
-                    (
-                        user.password_home,
-                        SecretKind::Password,
-                        &mut secrets.password,
-                    ),
-                    (
-                        user.ssh_passphrase_home,
-                        SecretKind::SshPassphrase,
-                        &mut secrets.ssh_passphrase,
-                    ),
-                ] {
-                    // A stored secret may have been removed outside Mirno since it was loaded.
-                    if home == SecretHome::Keychain
-                        && *state == SecretState::Stored
-                        && matches!(self.secret_get(SecretKey::new(&id, kind)).await, Ok(None))
-                    {
-                        *state = SecretState::Missing;
-                    }
-                }
+                // Read again, so a secret removed or a store locked since start shows as it is now.
+                let (_, secrets) = self
+                    .load_secrets(
+                        &id,
+                        (user.password_home, user.ssh_passphrase_home),
+                        &user.endpoint,
+                    )
+                    .await;
                 let draft = ConnectionDraft {
                     connection_id: Some(id),
                     project_id: Some(rt.seed.project_id.clone()),
@@ -261,6 +249,7 @@ impl Service {
             limits.entry_max_chars,
         )?;
         self.require_storage_for(&plan).await?;
+        let mut plan = plan;
 
         if let Some(rt) = &existing
             && is_lowering(rt.seed.environment, valid.environment)
@@ -297,6 +286,14 @@ impl Service {
         let had_identity = existing
             .as_ref()
             .is_some_and(|rt| rt.expected_identity.guard().is_some());
+        // The database Mirno learned stays the expected one unless the connection now points at
+        // another server, or the person says another database answers.
+        let new_endpoint = existing
+            .as_ref()
+            .and_then(|rt| rt.user.as_ref())
+            .is_none_or(|user| endpoint_changed(&user.endpoint, &valid.endpoint));
+        let keep_identity = existing.is_some() && !new_endpoint && !accept_different_database;
+        let reloaded = self.reload_unloaded(&id, &mut plan).await;
         let epoch =
             old_epoch + u32::from(plan.changed() || (accept_different_database && had_identity));
 
@@ -333,7 +330,7 @@ impl Service {
             .store
             .call(move |db| {
                 db.transaction(|db| {
-                    let upsert = db.upsert_connection(&record)?;
+                    let upsert = db.upsert_connection_keeping(&record, keep_identity)?;
                     db.put_user_connection(&user_record)?;
                     if set_default {
                         db.replace_default_connection(&project_for_tx, Some(&id_for_tx))?;
@@ -359,7 +356,7 @@ impl Service {
             ssh_passphrase_home: plan.ssh_passphrase.home,
         };
         let (rt, revision_changed) = match (existing, upsert.revision_bumped) {
-            (Some(rt), false) => {
+            (Some(rt), false) if !reloaded => {
                 rt.rename(&valid.name);
                 (rt, false)
             }
@@ -400,6 +397,11 @@ impl Service {
             connection: rt.view(),
             secrets: plan.states(),
             revision_changed,
+            identity: if keep_identity && had_identity {
+                IdentityFinding::Same
+            } else {
+                IdentityFinding::WillBeLearned
+            },
         })
     }
 

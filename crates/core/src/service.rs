@@ -358,7 +358,7 @@ impl Service {
                 continue;
             }
             let (credentials, secrets) = self
-                .load_secrets(&id, user.password, user.ssh_passphrase)
+                .load_secrets(&id, (user.password, user.ssh_passphrase), &user.endpoint)
                 .await;
             let seed = ConnectionSeed {
                 connection_id: id.clone(),

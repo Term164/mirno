@@ -3,6 +3,7 @@ import type { CheckReport } from "./CheckReport";
 import type { Connection } from "./Connection";
 import type { ConnectionDraft } from "./ConnectionDraft";
 import type { ConnectionId } from "./ConnectionId";
+import type { IdentityFinding } from "./IdentityFinding";
 import type { Project } from "./Project";
 import type { SecretStates } from "./SecretStates";
 import type { SecureStorage } from "./SecureStorage";
@@ -29,6 +30,12 @@ export type SetupResponse =
        * False for a rename: nothing was interrupted.
        */
       revisionChanged: boolean;
+      /**
+       * `same` when the database Mirno already knows stays the expected one. `willBeLearned`
+       * when the endpoint changed or the person accepted a different database, so the next
+       * connection decides which database this is.
+       */
+      identity: IdentityFinding;
     }
   | { kind: "removeConnection"; connectionId: ConnectionId }
   | { kind: "createProject"; project: Project }

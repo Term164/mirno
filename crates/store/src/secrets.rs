@@ -133,6 +133,27 @@ impl MemorySecrets {
     }
 }
 
+const SEAL_TAG: &str = "mirno-secret-v1";
+
+/// What goes into the credential store: the secret together with the binding it was entered for.
+/// The binding never contains a newline, and the secret is last, so it may.
+#[must_use]
+pub fn seal(binding: &str, secret: &SecretText) -> SecretText {
+    SecretText::new(format!("{SEAL_TAG}\n{binding}\n{}", secret.expose()))
+}
+
+/// Splits what [`seal`] made into its binding and secret. `None` for anything else, which the
+/// caller treats as missing.
+#[must_use]
+pub fn unseal(sealed: &SecretText) -> Option<(String, SecretText)> {
+    let mut parts = sealed.expose().splitn(3, '\n');
+    if parts.next()? != SEAL_TAG {
+        return None;
+    }
+    let binding = parts.next()?.to_owned();
+    Some((binding, SecretText::new(parts.next()?)))
+}
+
 const UNAVAILABLE: &str = "The system's credential store is not available.";
 
 impl SecretStore for MemorySecrets {

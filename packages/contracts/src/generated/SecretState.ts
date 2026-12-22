@@ -3,4 +3,4 @@
 /**
  * Whether a secret is held, never the secret.
  */
-export type SecretState = "notSet" | "stored" | "sessionOnly" | "missing";
+export type SecretState = "notSet" | "stored" | "sessionOnly" | "missing" | "unavailable";

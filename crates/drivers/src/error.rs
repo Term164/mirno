@@ -1,5 +1,24 @@
 use mirno_contracts::{ErrorCode, NextAction, ServiceError};
 
+/// What kind of thing failed when a connection could not be made. Set where the error is made,
+/// so no caller has to read message text to tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FailureCategory {
+    /// Not told apart, or not about making a connection.
+    #[default]
+    Other,
+    /// The network or the server's port: name, route, refusal, timeout.
+    Transport,
+    /// The SSH host: its key, its login, the route through it.
+    Ssh,
+    /// The certificate, the certificate authority file or the secure handshake.
+    Tls,
+    /// The database server refused the account or its password.
+    Login,
+    /// The server answered but the database or schema asked for is not available to the account.
+    Database,
+}
+
 /// Driver failures, already stripped of endpoints, credentials and row values.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriverError {
@@ -7,6 +26,7 @@ pub struct DriverError {
     pub message: String,
     /// True when the session may hold unknown state and must be discarded.
     pub session_lost: bool,
+    pub category: FailureCategory,
 }
 
 impl DriverError {
@@ -16,7 +36,14 @@ impl DriverError {
             code,
             message: message.into(),
             session_lost: false,
+            category: FailureCategory::Other,
         }
+    }
+
+    #[must_use]
+    pub fn in_category(mut self, category: FailureCategory) -> Self {
+        self.category = category;
+        self
     }
 
     #[must_use]
