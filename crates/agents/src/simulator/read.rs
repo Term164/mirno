@@ -11,7 +11,7 @@ pub struct ResultData<'a> {
     pub rows: &'a [Vec<Cell>],
 }
 
-impl ResultData<'_> {
+impl<'a> ResultData<'a> {
     /// True when every row of the result is in hand.
     #[must_use]
     pub fn complete(&self) -> bool {
@@ -19,7 +19,7 @@ impl ResultData<'_> {
     }
 
     #[must_use]
-    pub fn column(&self, name: &str) -> Option<(usize, &ResultColumn)> {
+    pub fn column(&self, name: &str) -> Option<(usize, &'a ResultColumn)> {
         self.summary
             .columns
             .iter()
