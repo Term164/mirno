@@ -308,7 +308,11 @@ async fn text_that_is_not_utf8_in_a_sql_ascii_database_is_refused_not_damaged() 
          GRANT SELECT ON app.t TO {reader};",
     )
     .await;
-    let mut session = db.agent("app").await;
+    // Agents are not given such a database, so this is a person's console.
+    let mut session = db
+        .open("app", mirno_drivers::SessionRole::Console)
+        .await
+        .expect("console");
     for column in ["s", "c", "arr::text"] {
         let error = run(
             &mut *session,
