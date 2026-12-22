@@ -65,3 +65,16 @@ describe("resizing", () => {
     expect(resizePane(saved, "rail", 20, 1440, computeLayout(1440, saved)).railPx).toBe(200);
   });
 });
+
+describe("layout ranges", () => {
+  it("come from the shared defaults", async () => {
+    const { defaults } = await import("@mirno/contracts");
+    const { RAIL_RANGE, AGENT_RANGE, SPLIT_RANGE } = await import("./layout");
+    expect(RAIL_RANGE).toEqual({ min: defaults.layout.railMinPx, max: defaults.layout.railMaxPx });
+    expect(AGENT_RANGE).toEqual({
+      min: defaults.layout.agentMinPx,
+      max: defaults.layout.agentMaxPx,
+    });
+    expect(SPLIT_RANGE.max).toBe(defaults.layout.editorSplitMax);
+  });
+});

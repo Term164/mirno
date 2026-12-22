@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dialectLabel, environmentLabel, formatCount, formatDuration } from "@mirno/views";
   import { useApp } from "../context";
+  import { statusBarConnection } from "../lib/status";
 
   const app = useApp();
   const tab = $derived(app.tabs.activeQuery);
@@ -19,24 +20,10 @@
       void app.now;
       return formatDuration(Math.max(0, performance.now() - result.startedAtMs));
     }
-    return result.summary ? formatDuration(result.summary.elapsedMs) : null;
+    return null;
   });
 
-  const connectionText = $derived.by(() => {
-    if (!connection) return "No connection";
-    switch (connection.status.kind) {
-      case "connected":
-        return "Connected";
-      case "connecting":
-        return "Connecting";
-      case "indexing":
-        return "Indexing";
-      case "disconnected":
-        return "Disconnected";
-      case "failed":
-        return "Connection failed";
-    }
-  });
+  const shown = $derived(statusBarConnection(app.link, connection?.status.kind ?? null));
 
   const queryText = $derived.by(() => {
     if (!result) return null;
@@ -45,10 +32,9 @@
         return `Running · ${formatCount(result.rows.loadedCount)} rows fetched`;
       case "loading":
         return `Loading rows · ${formatCount(result.rows.loadedCount)} of ${formatCount(result.rows.rowCount)}`;
-      case "ready": {
-        const rows = result.summary?.rows ?? result.rows.rowCount;
-        return `${formatCount(rows)} ${rows === 1 ? "row" : "rows"}${result.summary?.truncated ? " · truncated" : ""}`;
-      }
+      case "ready":
+        // The results pane already gives the row count and the time of a finished result.
+        return result.summary?.truncated ? "Truncated" : null;
       case "cancelled":
         return result.cancelConfirmed ? "Cancelled" : "Cancel requested, not confirmed";
       case "failed":
@@ -65,18 +51,10 @@
     <span class="sep" aria-hidden="true">/</span>
     <span class="item">{environmentLabel(connection.environment)}</span>
     <span class="sep" aria-hidden="true">/</span>
-    <span class="item" data-state={connection.status.kind}>{connectionText}</span>
-  {:else}
-    <span class="item">No connection</span>
   {/if}
-  {#if app.link !== "connected"}
-    <span class="sep" aria-hidden="true">/</span>
-    <span class="item warn">
-      {app.link === "connecting"
-        ? "Reaching the service"
-        : "Service not reachable. Manual work stays open."}
-    </span>
-  {/if}
+  <span class={["item", shown.warn && "warn"]} data-state={connection?.status.kind}>
+    {shown.text}
+  </span>
   <span class="spacer"></span>
   {#if queryText}<span class="item">{queryText}</span>{/if}
   {#if elapsed}<span class="sep" aria-hidden="true">/</span><span class="item">{elapsed}</span>{/if}

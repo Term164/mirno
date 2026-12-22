@@ -51,15 +51,27 @@ export const mirnoEditorTheme: Extension = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--mirno-font-mono)", lineHeight: "var(--mirno-leading-code)" },
   ".cm-content": { caretColor: "var(--mirno-ink)", padding: "4px 0" },
   ".cm-line": { padding: "0 12px 0 8px" },
+  // The gutter stays in place while a long line scrolls sideways, so it needs a solid ground.
   ".cm-gutters": {
-    backgroundColor: "transparent",
+    backgroundColor: "var(--mirno-surface)",
     color: "var(--mirno-muted)",
     border: "none",
+    borderRight: "1px solid var(--mirno-rule)",
     paddingLeft: "8px",
+    zIndex: "2",
   },
   ".cm-activeLine": { backgroundColor: "var(--mirno-hover)" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--mirno-ink)" },
-  "&.cm-focused": { outline: "var(--mirno-ring) solid var(--mirno-focus)", outlineOffset: "-2px" },
+  "&.cm-focused": { outline: "none" },
+  // Drawn above the content, because the gutter's solid ground would cover part of an outline.
+  "&.cm-focused::after": {
+    content: '""',
+    position: "absolute",
+    inset: "0",
+    zIndex: "300",
+    border: "var(--mirno-ring) solid var(--mirno-focus)",
+    pointerEvents: "none",
+  },
   ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
     {
       backgroundColor: "var(--mirno-selected)",

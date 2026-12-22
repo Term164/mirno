@@ -13,8 +13,13 @@ export function suggestChart(columns: readonly ResultColumn[]): ChartSpec | null
   const label = columns.find((c) => c !== measure && (c.type === "text" || c.type === "bool"));
   const x = time ?? label;
   if (!x) return null;
+  // A line over time with a text column left over draws one line for each value in it.
+  const series = time
+    ? columns.find((c) => c !== measure && c !== time && (c.type === "text" || c.type === "bool"))
+    : undefined;
   return {
     chart: time ? "line" : "bar",
+    ...(series ? { seriesColumnId: series.id } : {}),
     xColumnId: x.id,
     yColumnId: measure.id,
     title: `${measure.name} by ${x.name}`,

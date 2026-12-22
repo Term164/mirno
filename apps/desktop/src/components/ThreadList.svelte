@@ -61,7 +61,7 @@
   </label>
 
   {#snippet row(thread: ThreadSummary)}
-    <li class="item" class:selected={thread.id === app.activeThreadId}>
+    <li class={["item", thread.id === app.activeThreadId && "selected"]}>
       {#if renaming === thread.id}
         <input
           id="rename-{thread.id}"

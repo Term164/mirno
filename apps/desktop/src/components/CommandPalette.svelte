@@ -175,7 +175,7 @@
             role="option"
             aria-selected={index === active}
             aria-disabled={command.disabled ? "true" : undefined}
-            class:active={index === active}
+            class={index === active ? "active" : undefined}
             onpointermove={() => (active = index)}
             onclick={() => void execute(command)}
             onkeydown={() => undefined}

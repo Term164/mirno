@@ -11,6 +11,7 @@ pub struct Defaults {
     pub simulator: Simulator,
     pub changes: Changes,
     pub grants: Grants,
+    pub layout: Layout,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,6 +82,29 @@ pub struct Grants {
     pub maximum_ttl_seconds: i64,
     /// How long an agent waits for a person to answer an access request.
     pub access_request_timeout_seconds: u64,
+}
+
+/// Pane sizes and the ranges a person can drag them through. The desktop app reads the same file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Layout {
+    pub rail_px: u32,
+    pub agent_px: u32,
+    pub top_bar_px: u32,
+    pub status_bar_px: u32,
+    pub center_min_px: u32,
+    pub collapse_agent_below_px: u32,
+    pub collapse_rail_below_px: u32,
+    pub rail_min_px: u32,
+    pub rail_max_px: u32,
+    pub agent_min_px: u32,
+    pub agent_max_px: u32,
+    /// The editor never gets shorter than this, so a few lines of SQL stay readable.
+    pub editor_min_px: u32,
+    /// Share of the centre column the editor gets above the results at first.
+    pub editor_split: f64,
+    pub editor_split_min: f64,
+    pub editor_split_max: f64,
 }
 
 static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| {

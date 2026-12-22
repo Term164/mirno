@@ -76,8 +76,7 @@
         </select>
         <input
           id="param-{index}"
-          class="value"
-          class:invalid={errors[index] || (missingPrompt && param.value === null)}
+          class={["value", (errors[index] || (missingPrompt && param.value === null)) && "invalid"]}
           disabled={param.value?.t === "null"}
           placeholder={param.value?.t === "null" ? "NULL" : "Value"}
           value={param.value?.t === "null" ? "" : shown(index, param)}

@@ -60,7 +60,7 @@
   </header>
   {#if body.note}<p class="note">{body.note}</p>{/if}
   {#if body.text !== ""}
-    <pre tabindex="0" aria-label="Value">{body.text}</pre>
+    <textarea readonly aria-label="Value" rows="6" value={body.text}></textarea>
   {/if}
 </aside>
 
@@ -110,7 +110,7 @@
     color: var(--mirno-ink);
   }
   .close:focus-visible,
-  pre:focus-visible {
+  textarea:focus-visible {
     outline: var(--mirno-ring) solid var(--mirno-focus);
     outline-offset: 1px;
   }
@@ -119,7 +119,15 @@
     padding: 0 var(--mirno-space-3) var(--mirno-space-2);
     color: var(--mirno-muted);
   }
-  pre {
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 0;
+    flex: 1;
+    resize: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
     margin: 0;
     padding: var(--mirno-space-2) var(--mirno-space-3) var(--mirno-space-3);
     overflow: auto;

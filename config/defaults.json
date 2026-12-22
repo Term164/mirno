@@ -44,7 +44,15 @@
     "statusBarPx": 24,
     "centerMinPx": 560,
     "collapseAgentBelowPx": 1160,
-    "collapseRailBelowPx": 820
+    "collapseRailBelowPx": 820,
+    "railMinPx": 200,
+    "railMaxPx": 420,
+    "agentMinPx": 300,
+    "agentMaxPx": 600,
+    "editorMinPx": 96,
+    "editorSplit": 0.34,
+    "editorSplitMin": 0.15,
+    "editorSplitMax": 0.8
   },
   "shortcuts": {
     "commandPalette": "Mod-k",

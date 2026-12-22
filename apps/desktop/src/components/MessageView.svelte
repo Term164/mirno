@@ -2,6 +2,7 @@
   import { FileText, Table2 } from "@lucide/svelte";
   import { StateNotice } from "@mirno/views";
   import { useApp } from "../context";
+  import { humanizeTimestamps } from "../lib/text";
   import type { UiMessage, UiPart } from "../lib/state/conversation.svelte";
   import AccessCard from "./AccessCard.svelte";
   import AgentText from "./AgentText.svelte";
@@ -44,7 +45,7 @@
       {:else if group.part.kind === "text"}
         <AgentText text={group.part.text} />
       {:else if group.part.kind === "artifact"}
-        {@const part = group.part}
+        {const part = $derived(group.part)}
         <button
           type="button"
           class="link"
@@ -54,16 +55,21 @@
           {part.title}{part.version !== null ? ` · version ${part.version}` : ""}
         </button>
       {:else if group.part.kind === "proposal"}
-        {@const part = group.part}
+        {const part = $derived(group.part)}
         <button type="button" class="link" onclick={() => void app.openProposal(part.proposalId)}>
           <FileText size={14} aria-hidden="true" />
           {part.title} · change proposal
         </button>
       {:else if group.part.kind === "access"}
-        {@const card = app.access.get(group.part.request.id)}
+        {const card = $derived(app.access.get(group.part.request.id))}
         {#if card}<AccessCard {card} />{/if}
       {:else if group.part.kind === "notice"}
-        <StateNotice tone="neutral" compact title={group.part.text} live="none" />
+        <StateNotice
+          tone="neutral"
+          compact
+          title={humanizeTimestamps(group.part.text)}
+          live="none"
+        />
       {/if}
     {/each}
     {#if message.streaming && message.parts.length === 0}<p class="working" role="status">

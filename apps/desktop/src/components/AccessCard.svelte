@@ -3,6 +3,7 @@
   import type { GrantAction } from "@mirno/contracts";
   import { TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
+  import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/conversation.svelte";
 
   let { card }: { card: AccessCardState } = $props();
@@ -54,7 +55,7 @@
     <ShieldQuestion size={18} aria-hidden="true" />
     <h3>{request.actor.kind === "agent" ? "An agent" : "A client"} is asking for access</h3>
   </header>
-  <p class="reason">{request.reason}</p>
+  <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
     <TargetBadge
       environment={connection.environment}
@@ -190,7 +191,8 @@
   }
   ul {
     margin: 0;
-    padding-left: 16px;
+    padding: 0;
+    list-style: none;
   }
   .inline {
     display: flex;

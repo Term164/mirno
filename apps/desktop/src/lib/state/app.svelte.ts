@@ -7,6 +7,7 @@ import {
   type Catalog,
   type Connection,
   type ConnectionId,
+  type Environment,
   type Grant,
   type Project,
   type ProjectId,
@@ -49,6 +50,20 @@ const upsert = <T>(list: readonly T[], item: T, same: (a: T, b: T) => boolean): 
   next[at] = item;
   return next;
 };
+
+/** From the safest target to the most serious. */
+const ENVIRONMENT_ORDER: readonly Environment[] = [
+  "local",
+  "sandbox",
+  "productionDump",
+  "production",
+  "unclassified",
+];
+
+function environmentRank(environment: Environment): number {
+  const index = ENVIRONMENT_ORDER.indexOf(environment);
+  return index < 0 ? ENVIRONMENT_ORDER.length : index;
+}
 
 /** Everything the window shows. All service traffic goes through `client`. */
 export class AppState {
@@ -104,8 +119,17 @@ export class AppState {
     return this.projects.find((p) => p.id === this.projectId) ?? null;
   }
 
+  /** The project's connections from the safest target to the most serious, then in the service's order. */
   get projectConnections(): Connection[] {
-    return this.connections.filter((c) => c.projectId === this.projectId);
+    return this.connections
+      .filter((c) => c.projectId === this.projectId)
+      .map((connection, order) => ({ connection, order }))
+      .sort(
+        (a, b) =>
+          environmentRank(a.connection.environment) - environmentRank(b.connection.environment) ||
+          a.order - b.order,
+      )
+      .map((entry) => entry.connection);
   }
 
   get defaultConnection(): Connection | null {
@@ -272,7 +296,9 @@ export class AppState {
         this.connections = upsert(this.connections, event.connection, (a, b) => a.id === b.id);
         break;
       case "artifact":
-        this.openArtifact(event.artifact, false);
+        // A result from the agent opens by itself only when nothing else is open. It never takes
+        // focus from a tab the person is using.
+        this.openArtifact(event.artifact, this.tabs.active === null);
         break;
       case "thread":
         if (event.thread.projectId === this.projectId) {

@@ -1,6 +1,7 @@
 import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { buildChartModel } from "../src/chart/model";
+import { lineEndLabels, niceBounds } from "../src/chart/option";
 
 const columns: ResultColumn[] = [
   { id: "c", name: "country", type: "text", databaseType: "text" },
@@ -73,6 +74,32 @@ describe("buildChartModel", () => {
     expect(built.model.categories).toEqual(["2026-11-30", "2026-12-07", "2026-12-14"]);
   });
 
+  it("describes the highest and lowest value across every series, largest line first", () => {
+    const line: ChartSpec = {
+      chart: "line",
+      xColumnId: "w",
+      yColumnId: "p",
+      seriesColumnId: "c",
+      title: "Signups",
+      measure: "Signups per week",
+    };
+    const data = [
+      [t("Austria"), i("26"), i("0"), d("2026-12-07")],
+      [t("Slovenia"), i("48"), i("0"), d("2026-12-07")],
+      [t("Austria"), i("21"), i("0"), d("2026-12-14")],
+      [t("Slovenia"), i("67"), i("0"), d("2026-12-14")],
+    ];
+    const built = buildChartModel(line, columns, data);
+    if (built.kind !== "ok") throw new Error(built.reason);
+    expect(built.model.summary).toContain("Highest 2026-12-14, Slovenia, 67.");
+    expect(built.model.summary).toContain("Lowest 2026-12-14, Austria, 21.");
+    expect(built.model.series.map((s) => s.name)).toEqual(["Slovenia", "Austria"]);
+
+    const bars = buildChartModel({ ...line, chart: "bar" }, columns, data);
+    if (bars.kind !== "ok") throw new Error(bars.reason);
+    expect(bars.model.summary).toContain("Highest 2026-12-14, Slovenia, 67.");
+  });
+
   it("refuses with a sentence instead of guessing", () => {
     const refusal = (spec: ChartSpec, data = rows) => {
       const built = buildChartModel(spec, columns, data);
@@ -95,7 +122,17 @@ describe("buildChartModel", () => {
     expect(refusal(bar, many)).toMatch(/up to 30 categories/);
   });
 
-  it("limits to three series", () => {
+  it("draws up to six lines and tells more apart in the message", () => {
+    const line = { ...bar, chart: "line", seriesColumnId: "c", xColumnId: "w" } as const;
+    const make = (count: number) =>
+      Array.from({ length: count }, (_, n) => [t(`s${n}`), i("1"), i(String(n)), d("2026-12-01")]);
+    expect(buildChartModel(line, columns, make(6)).kind).toBe("ok");
+    const refused = buildChartModel(line, columns, make(7));
+    expect(refused.kind).toBe("refused");
+    if (refused.kind === "refused") expect(refused.reason).toMatch(/Line charts show up to 6/);
+  });
+
+  it("limits bars to three series", () => {
     const withSeries = { ...bar, seriesColumnId: "c", xColumnId: "w" };
     const data = ["a", "b", "c", "d"].map((s, n) => [
       t(s),
@@ -130,5 +167,54 @@ describe("computed columns without a declared type", () => {
       [text("B"), text("x")],
     ]);
     expect(result.kind).toBe("refused");
+  });
+});
+
+describe("rounded axis ends", () => {
+  it("ends on a rounded number, never an odd one such as 19", () => {
+    expect(niceBounds(0, 19)).toEqual({ min: 0, max: 20 });
+    expect(niceBounds(3, 47)).toEqual({ min: 0, max: 50 });
+    expect(niceBounds(0, 1234)).toEqual({ min: 0, max: 1250 });
+    expect(niceBounds(0, 0.37).max).toBe(0.4);
+  });
+
+  it("keeps zero in range and rounds a negative end too", () => {
+    expect(niceBounds(-3, 19)).toEqual({ min: -5, max: 20 });
+    const padded = niceBounds(-3, 19, 0.14);
+    expect(padded.min).toBeLessThanOrEqual(-5);
+    expect(Number.isInteger(padded.min / 5)).toBe(true);
+  });
+
+  it("copes with an empty or flat range", () => {
+    expect(niceBounds(0, 0)).toEqual({ min: 0, max: 1 });
+    expect(niceBounds(7, 7).max).toBeGreaterThanOrEqual(7);
+  });
+});
+
+describe("line end labels", () => {
+  const model = (values: number[][]) =>
+    ({
+      series: values.map((points, n) => ({
+        name: `s${n}`,
+        points: points.map((value) => ({ x: "x", value, label: String(value) })),
+      })),
+    }) as unknown as Parameters<typeof lineEndLabels>[0];
+
+  it("names lines that end on the same value once", () => {
+    const labels = lineEndLabels(
+      model([
+        [1, 0],
+        [2, 0],
+        [3, 5],
+      ]),
+      true,
+    );
+    expect(labels.get(0)).toBe("s0, s1 0");
+    expect(labels.get(1)).toBeNull();
+    expect(labels.get(2)).toBe("s2 5");
+  });
+
+  it("prints only the value for a single line", () => {
+    expect(lineEndLabels(model([[1, 4]]), false).get(0)).toBe("4");
   });
 });

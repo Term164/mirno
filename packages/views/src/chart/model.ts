@@ -1,8 +1,11 @@
 import type { Cell, ChartSpec, ColumnType, ResultColumn } from "@mirno/contracts";
 import { displayCell, formatCount, isNumericType, signedNumber } from "../format/cell";
+import { ColumnTypeScanner } from "../format/infer";
 import { compareDecimalStrings } from "../grid/model";
 
+/** Bars are told apart by colour and pattern, so three. Lines add markers, dashes and end labels. */
 export const MAX_SERIES = 3;
+export const MAX_LINE_SERIES = 6;
 export const DEFAULT_MAX_CATEGORIES = 30;
 
 export interface ChartPoint {
@@ -63,28 +66,6 @@ function compareX(a: Cell | undefined, b: Cell | undefined): number {
   return cellKey(a).localeCompare(cellKey(b));
 }
 
-/**
- * A computed column has no declared type in some databases, so its type is read from its values:
- * a column whose every non-null cell is a number is a number. Anything mixed stays unknown.
- */
-function withObservedType(
-  column: ResultColumn,
-  index: number,
-  rows: readonly (readonly Cell[])[],
-): ResultColumn {
-  if (column.type !== "unknown") return column;
-  let seen: ResultColumn["type"] | null = null;
-  for (const row of rows) {
-    const cell = row[index];
-    if (!cell || cell.t === "null") continue;
-    if (cell.t !== "int" && cell.t !== "decimal" && cell.t !== "float" && cell.t !== "text")
-      return column;
-    if (seen !== null && seen !== cell.t) return column;
-    seen = cell.t;
-  }
-  return seen === null ? column : { ...column, type: seen };
-}
-
 export function buildChartModel(
   spec: ChartSpec,
   columns: readonly ResultColumn[],
@@ -97,8 +78,11 @@ export function buildChartModel(
   const seriesIndex = spec.seriesColumnId
     ? columns.findIndex((c) => c.id === spec.seriesColumnId)
     : -1;
-  const xColumn = columns[xIndex] && withObservedType(columns[xIndex], xIndex, rows);
-  const yColumn = columns[yIndex] && withObservedType(columns[yIndex], yIndex, rows);
+  const scanner = new ColumnTypeScanner(columns);
+  scanner.update({ loadedCount: rows.length, rowAt: (i) => rows[i] });
+  const effective = scanner.columns();
+  const xColumn = effective[xIndex];
+  const yColumn = effective[yIndex];
   if (!xColumn || !yColumn || (spec.seriesColumnId && seriesIndex < 0)) {
     return refuse(
       "This chart refers to a column that is not in the result, so it cannot be drawn. Run the query again or pick other columns.",
@@ -165,9 +149,10 @@ export function buildChartModel(
 
   if (byKey.size === 0)
     return refuse("None of the rows has a number in the measure, so there is nothing to draw.");
-  if (seriesNames.length > MAX_SERIES) {
+  const seriesLimit = spec.chart === "line" ? MAX_LINE_SERIES : MAX_SERIES;
+  if (seriesNames.length > seriesLimit) {
     return refuse(
-      `Charts show up to ${MAX_SERIES} series. This result has ${seriesNames.length}. Narrow it in the query.`,
+      `${spec.chart === "line" ? "Line charts" : "Bar charts"} show up to ${seriesLimit} series. This result has ${seriesNames.length}. Narrow it in the query.`,
     );
   }
   if (spec.chart === "bar" && byKey.size > maxCategories) {
@@ -211,17 +196,28 @@ export function buildChartModel(
     }),
   }));
 
-  const first = series[0];
-  const described = first?.points.filter((p) => !Number.isNaN(p.value)) ?? [];
-  const high = described.reduce((a, b) => (b.value > a.value ? b : a), described[0] as ChartPoint);
-  const low = described.reduce((a, b) => (b.value < a.value ? b : a), described[0] as ChartPoint);
+  // The largest line comes first, so the most distinct colours go to the lines people compare.
+  if (spec.chart === "line") {
+    const total = (one: ChartSeries) =>
+      one.points.reduce((sum, p) => sum + (Number.isNaN(p.value) ? 0 : p.value), 0);
+    series.sort((one, two) => total(two) - total(one));
+  }
+
+  const drawn = series.flatMap(({ name, points }) =>
+    points.filter((p) => !Number.isNaN(p.value)).map((p) => ({ ...p, name })),
+  );
+  const high = drawn.reduce((one, two) => (two.value > one.value ? two : one));
+  const low = drawn.reduce((one, two) => (two.value < one.value ? two : one));
+  const describe = (p: (typeof drawn)[number]) =>
+    [p.x, ...(series.length > 1 ? [p.name] : []), p.label].join(", ");
+  const extremes = `Highest ${describe(high)}. Lowest ${describe(low)}.${hasNegative ? " Some values are negative." : ""}`;
   const measure = spec.measure.trim() === "" ? yName : spec.measure;
   const summary =
     spec.chart === "bar"
       ? `Bar chart. ${measure}, by ${xColumn.name}. ${categories.length} ${categories.length === 1 ? "category" : "categories"}${seriesNames.length > 1 ? `, ${seriesNames.length} series` : ""}. ${
           temporalBar ? `From ${categories[0]} to ${categories[categories.length - 1]}. ` : ""
-        }Highest ${high.x}, ${high.label}. Lowest ${low.x}, ${low.label}.${hasNegative ? " Some values are negative." : ""}`
-      : `Line chart. ${measure}, over ${xColumn.name}. ${categories.length} points from ${categories[0]} to ${categories[categories.length - 1]}${seriesNames.length > 1 ? `, ${seriesNames.length} series` : ""}. Highest ${high.x}, ${high.label}. Lowest ${low.x}, ${low.label}.${hasNegative ? " Some values are negative." : ""}`;
+        }${extremes}`
+      : `Line chart. ${measure}, over ${xColumn.name}. ${categories.length} points from ${categories[0]} to ${categories[categories.length - 1]}${seriesNames.length > 1 ? `, ${seriesNames.length} series` : ""}. ${extremes}`;
 
   const table = {
     headers: [xColumn.name, ...series.map((s) => (seriesIndex >= 0 ? s.name : yName))],

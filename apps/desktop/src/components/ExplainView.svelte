@@ -62,7 +62,7 @@
       actions={[{ label: "Try again", onclick: () => void app.explain(tab) }]}
     />
   {:else}
-    {@const plan = tab.explain.plan}
+    {const plan = $derived(tab.explain.plan)}
     <h3>Plan for the statement</h3>
     {@render branch(plan.nodes)}
     {#each plan.caveats as caveat (caveat)}<p class="caveat">{caveat}</p>{/each}

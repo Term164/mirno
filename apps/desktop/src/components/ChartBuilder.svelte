@@ -9,10 +9,11 @@
 
   let { columns, initial, onApply }: Props = $props();
 
-  let chart = $state<ChartType>(initial?.chart ?? "bar");
-  let x = $state(initial?.xColumnId ?? columns[0]?.id ?? "");
-  let y = $state(initial?.yColumnId ?? columns[1]?.id ?? columns[0]?.id ?? "");
-  let measure = $state(initial?.measure ?? "");
+  // Each field starts from the suggestion and follows it when it changes. The person can overwrite it.
+  let chart = $derived<ChartType>(initial?.chart ?? "bar");
+  let x = $derived(initial?.xColumnId ?? columns[0]?.id ?? "");
+  let y = $derived(initial?.yColumnId ?? columns[1]?.id ?? columns[0]?.id ?? "");
+  let measure = $derived(initial?.measure ?? "");
 
   const xName = $derived(columns.find((c) => c.id === x)?.name ?? "");
   const yName = $derived(columns.find((c) => c.id === y)?.name ?? "");

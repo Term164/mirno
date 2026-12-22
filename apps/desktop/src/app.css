@@ -27,6 +27,12 @@ body,
   margin: 0;
 }
 
+/* Scrollbars use the palette, so a track never picks up a system tint in dark mode. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mirno-edge) transparent;
+}
+
 body {
   background: var(--mirno-canvas);
   color: var(--mirno-ink);

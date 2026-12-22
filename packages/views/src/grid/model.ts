@@ -210,6 +210,8 @@ export interface CopyResult {
   cols: number;
   /** Some values were previews or placeholders rather than the stored value. */
   incomplete: boolean;
+  /** Some text, JSON or header starts with = + - @, a tab or a carriage return. */
+  formulaRisk: boolean;
 }
 
 export function selectionToTsv(
@@ -217,14 +219,19 @@ export function selectionToTsv(
   columns: readonly ResultColumn[],
   source: RowSource,
   view: ViewRows,
-  options: { headers: boolean },
+  options: { headers: boolean; spreadsheet?: boolean },
 ): CopyResult {
   const lines: string[] = [];
   let incomplete = false;
+  let formulaRisk = false;
+  const spreadsheet = options.spreadsheet === true;
   if (options.headers) {
     const names: string[] = [];
-    for (let c = bounds.left; c <= bounds.right; c += 1)
-      names.push(tsvHeader(columns[c]?.name ?? ""));
+    for (let c = bounds.left; c <= bounds.right; c += 1) {
+      const header = tsvHeader(columns[c]?.name ?? "", { spreadsheet });
+      if (header.risky) formulaRisk = true;
+      names.push(header.text);
+    }
     lines.push(names.join("\t"));
   }
   for (let r = bounds.top; r <= bounds.bottom; r += 1) {
@@ -237,8 +244,9 @@ export function selectionToTsv(
         fields.push("");
         continue;
       }
-      const field = tsvField(cell);
+      const field = tsvField(cell, { spreadsheet });
       if (field.incomplete) incomplete = true;
+      if (field.risky) formulaRisk = true;
       fields.push(field.text);
     }
     lines.push(fields.join("\t"));
@@ -248,6 +256,7 @@ export function selectionToTsv(
     rows: bounds.bottom - bounds.top + 1,
     cols: bounds.right - bounds.left + 1,
     incomplete,
+    formulaRisk,
   };
 }
 

@@ -36,7 +36,7 @@
             <button
               type="button"
               aria-current={selected === table ? "true" : undefined}
-              class:active={selected === table}
+              class={selected === table ? "active" : undefined}
               onclick={() => (tab.selectedTable = `${table.schema}.${table.name}`)}
             >
               {table.schema}.{table.name}

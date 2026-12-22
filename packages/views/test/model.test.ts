@@ -157,3 +157,71 @@ describe("prettyJson", () => {
     expect(prettyJson('{"a": [1,')).toBe('{"a": [1,');
   });
 });
+
+describe("copy and spreadsheet formulas", () => {
+  const columns = [col("a", "text", "=Name"), col("b", "int", "Gain"), col("c", "json", "Payload")];
+  const rows: Cell[][] = [
+    [text("=SUM(A1)"), int("-3"), { t: "json", v: "-1" }],
+    [text("+1 555"), int("19"), { t: "json", v: '{"a":1}' }],
+    [text("@home"), int("+7"), { t: "json", v: "[1]" }],
+    [text("\tindent"), int("0"), { t: "json", v: "null" }],
+    [text("-dash"), int("5"), { t: "json", v: "{}" }],
+    [text("\rreturn"), int("6"), { t: "json", v: "{}" }],
+    [text("plain"), int("1"), { t: "json", v: "{}" }],
+  ];
+  const source = new GeneratedRows(rows.length, (i) => rows[i] as Cell[]);
+  const view = buildView(source, null, null);
+  const all = boundsOf({ anchor: { row: 0, col: 0 }, focus: { row: rows.length - 1, col: 2 } });
+
+  it("keeps normal copy exact and reports the formula risk", () => {
+    const result = selectionToTsv(all, columns, source, view, { headers: false });
+    expect(result.text.split("\n")[0]).toBe("=SUM(A1)\t-3\t-1");
+    expect(result.text).toContain("@home\t+7");
+    expect(result.formulaRisk).toBe(true);
+  });
+
+  it("reports no risk when only typed numbers are negative", () => {
+    const numbers = boundsOf({ anchor: { row: 0, col: 1 }, focus: { row: 2, col: 1 } });
+    const result = selectionToTsv(numbers, columns, source, view, { headers: false });
+    expect(result.text).toBe("-3\n19\n+7");
+    expect(result.formulaRisk).toBe(false);
+  });
+
+  it("counts a risky header only when headers are copied", () => {
+    const first = boundsOf({ anchor: { row: 6, col: 0 }, focus: { row: 6, col: 0 } });
+    expect(selectionToTsv(first, columns, source, view, { headers: false }).formulaRisk).toBe(
+      false,
+    );
+    expect(selectionToTsv(first, columns, source, view, { headers: true }).formulaRisk).toBe(true);
+  });
+
+  it("prefixes text, JSON and header fields for spreadsheets and leaves typed numbers alone", () => {
+    const result = selectionToTsv(all, columns, source, view, { headers: true, spreadsheet: true });
+    const lines = result.text.split("\n");
+    expect(lines[0]).toBe("'=Name\tGain\tPayload");
+    expect(lines[1]).toBe("'=SUM(A1)\t-3\t'-1");
+    expect(lines[2]).toBe('\'+1 555\t19\t"{""a"":1}"');
+    expect(lines[3]).toBe("'@home\t+7\t[1]");
+    expect(result.text).toContain('"\'\tindent"\t0\tnull');
+    expect(result.text).toContain('"\'\rreturn"\t6');
+    expect(result.text).toContain("'-dash\t5\t{}");
+    expect(result.text).toContain("plain\t1\t{}");
+  });
+
+  it("does not prefix NULL or the empty string marker", () => {
+    const edge: Cell[][] = [[{ t: "null" }, text("")]];
+    const one = new GeneratedRows(1, (i) => edge[i] as Cell[]);
+    const bounds = boundsOf({ anchor: { row: 0, col: 0 }, focus: { row: 0, col: 1 } });
+    const result = selectionToTsv(
+      bounds,
+      [col("a", "text", "a"), col("b", "text", "b")],
+      one,
+      buildView(one, null, null),
+      {
+        headers: false,
+        spreadsheet: true,
+      },
+    );
+    expect(result.text).toBe('\t""');
+  });
+});

@@ -10,10 +10,20 @@ export interface LayoutConfig {
 
 export const layoutConfig: LayoutConfig = defaults.layout;
 
-export const RAIL_RANGE = { min: 200, max: 420 } as const;
-export const AGENT_RANGE = { min: 300, max: 600 } as const;
+export const RAIL_RANGE = {
+  min: defaults.layout.railMinPx,
+  max: defaults.layout.railMaxPx,
+} as const;
+export const AGENT_RANGE = {
+  min: defaults.layout.agentMinPx,
+  max: defaults.layout.agentMaxPx,
+} as const;
+export const EDITOR_MIN_PX = defaults.layout.editorMinPx;
 /** Fraction of the centre column given to the editor above the results. */
-export const SPLIT_RANGE = { min: 0.15, max: 0.8 } as const;
+export const SPLIT_RANGE = {
+  min: defaults.layout.editorSplitMin,
+  max: defaults.layout.editorSplitMax,
+} as const;
 
 export interface SavedLayout {
   railPx: number;
@@ -30,7 +40,7 @@ export function defaultLayout(config: LayoutConfig = layoutConfig): SavedLayout 
     agentPx: config.agentPx,
     railOpen: null,
     agentOpen: null,
-    editorSplit: 0.4,
+    editorSplit: defaults.layout.editorSplit,
   };
 }
 

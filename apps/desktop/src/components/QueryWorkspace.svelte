@@ -4,7 +4,7 @@
   import {
     StateNotice,
     dialectLabel,
-    environmentLabel,
+    TargetBadge,
     formatCount,
     formatDuration,
     formatUtc,
@@ -12,7 +12,7 @@
   import { useApp } from "../context";
   import { completionSchema } from "../lib/sql";
   import { prefs } from "../lib/prefs.svelte";
-  import { SPLIT_RANGE } from "../lib/layout";
+  import { EDITOR_MIN_PX, SPLIT_RANGE } from "../lib/layout";
   import { shortcutLabel } from "../lib/shortcuts";
   import { runLabel, type QueryTab } from "../lib/state/tabs.svelte";
   import ParamsPanel from "./ParamsPanel.svelte";
@@ -75,7 +75,12 @@
 </script>
 
 <div class="work" bind:this={host} bind:clientHeight={hostHeight}>
-  <section class="editor-pane" style:height="{split * 100}%" aria-label="SQL">
+  <section
+    class="editor-pane"
+    style:height="{split * 100}%"
+    style:--editor-min="{EDITOR_MIN_PX}px"
+    aria-label="SQL"
+  >
     {#if tab.isCopy}
       <div class="banner">
         <StateNotice
@@ -102,6 +107,7 @@
           defaultSchema={completion.defaultSchema}
           label="SQL for {tab.title} on {connection.name}"
           focusRequest={tab.focusRequest}
+          running={tab.running}
           onChange={(text) => app.setSql(tab, text)}
           onSelection={(from, to, head) => {
             tab.selectionFrom = from;
@@ -183,7 +189,13 @@
                     onSelect={() => void app.copyTabTo(tab, other.id)}
                   >
                     Copy to {other.name}
-                    <span class="vmeta">{environmentLabel(other.environment)}</span>
+                    <span class="vmeta">
+                      <TargetBadge
+                        environment={other.environment}
+                        permission={other.permission}
+                        snapshotAt={other.snapshotAt ?? null}
+                      />
+                    </span>
                   </DropdownMenu.Item>
                 {/each}
                 {#if sameRevisionStale && connection}
@@ -251,10 +263,9 @@
     </div>
   </section>
 
-  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="hsplit"
-    role="separator"
+    role="slider"
     aria-orientation="horizontal"
     aria-label="Resize editor and results"
     aria-valuenow={Math.round(split * 100)}
@@ -277,10 +288,11 @@
     height: 100%;
     min-height: 0;
   }
+  /* The pane is never shorter than its parts: banner, editor at its minimum, parameters and the bar. */
   .editor-pane {
     display: flex;
     flex-direction: column;
-    min-height: 0;
+    min-height: min-content;
     flex: none;
   }
   .banner {
@@ -295,7 +307,8 @@
   }
   .cm {
     flex: 1;
-    min-height: 0;
+    contain: size;
+    min-height: var(--editor-min);
   }
   .bar {
     display: flex;

@@ -29,6 +29,8 @@ export class QueryTab {
   sql = $state("");
   params = $state.raw<QueryParam[]>([]);
   view = $state<ResultView>("table");
+  /** Set once the person picks a view, so a newer version never overrides it. */
+  #viewChosen = false;
   activeVersion = $state<number | null>(null);
   readonly results = new SvelteMap<number, ResultSet>();
   runningQueryId = $state<QueryId | null>(null);
@@ -53,6 +55,7 @@ export class QueryTab {
     this.sql = artifact.draftSql;
     this.params = artifact.draftParams;
     this.activeVersion = artifact.versions.at(-1)?.version ?? null;
+    if (this.active?.chart) this.view = "chart";
   }
 
   get artifactId(): ArtifactId {
@@ -90,6 +93,7 @@ export class QueryTab {
 
   /** Replaces the stored artifact. The text being edited is never overwritten. */
   update(artifact: Artifact): void {
+    const hadChart = this.active?.chart != null;
     this.artifact = artifact;
     if (
       this.activeVersion === null ||
@@ -97,6 +101,13 @@ export class QueryTab {
     ) {
       this.activeVersion = artifact.versions.at(-1)?.version ?? null;
     }
+    // A result that arrives with a chart opens on it, unless the person already chose a view.
+    if (!this.#viewChosen && !hadChart && this.active?.chart != null) this.view = "chart";
+  }
+
+  chooseView(view: ResultView): void {
+    this.#viewChosen = true;
+    this.view = view;
   }
 }
 

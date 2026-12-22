@@ -30,14 +30,67 @@ const PATTERNS = [
   },
 ] as const;
 
-const MARKERS = ["circle", "diamond", "triangle"] as const;
-const DASHES = ["solid", "dashed", "dotted"] as const;
+const MARKERS = ["circle", "diamond", "triangle", "rect", "roundRect", "pin"] as const;
+const DASHES = ["solid", "dashed", "dotted", [8, 4, 2, 4], [2, 3], [12, 4]] as const;
 
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
 
 function axisNumber(value: number): string {
   const text = numberFormat.format(value);
   return text.startsWith("-") ? `−${text.slice(1)}` : text;
+}
+
+/**
+ * The text at the end of each line. Lines that end on the same value would print on top of each
+ * other, so the first of them names all of them and the others print nothing.
+ */
+export function lineEndLabels(model: ChartModel, multi: boolean): Map<number, string | null> {
+  const labels = new Map<number, string | null>();
+  const leaders = new Map<string, number[]>();
+  model.series.forEach((series, index) => {
+    const last = [...series.points].reverse().find((p) => !Number.isNaN(p.value));
+    const text = last?.label ?? "";
+    if (!multi) {
+      labels.set(index, text);
+      return;
+    }
+    const group = leaders.get(text) ?? [];
+    group.push(index);
+    leaders.set(text, group);
+  });
+  for (const [text, group] of leaders) {
+    const names = group.map((i) => model.series[i]?.name ?? "").join(", ");
+    group.forEach((index, n) => labels.set(index, n === 0 ? `${names} ${text}` : null));
+  }
+  return labels;
+}
+
+const TARGET_TICKS = 5;
+
+/** A step of 1, 2, 2.5 or 5 times a power of ten that gives roughly the wanted tick count. */
+function niceStep(range: number): number {
+  const rough = range / TARGET_TICKS;
+  const power = Math.pow(10, Math.floor(Math.log10(rough)));
+  const fraction = rough / power;
+  const factor =
+    fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
+  return factor * power;
+}
+
+/**
+ * Axis ends that land on a rounded tick, so a value axis never stops at an odd number such as 19.
+ * Zero is always inside the range. `padBelow` leaves room under negative bars for their labels.
+ */
+export function niceBounds(min: number, max: number, padBelow = 0): { min: number; max: number } {
+  const low = Math.min(0, min);
+  const high = Math.max(0, max);
+  if (high === low) return { min: low, max: low + 1 };
+  const step = niceStep(high - low);
+  const rounded = (value: number) => Number(value.toFixed(10));
+  const floor = (value: number) => rounded(Math.floor(value / step) * step);
+  const ceil = (value: number) => rounded(Math.ceil(value / step) * step);
+  const padded = low < 0 ? low - (high - low) * padBelow : low;
+  return { min: floor(padded), max: ceil(high) };
 }
 
 export function chartHeight(model: ChartModel): number {
@@ -51,7 +104,15 @@ export function buildOption(
   palette: ChartPalette,
   animate: boolean,
 ): EChartsCoreOption {
-  const colours = [palette.accent, palette.info, palette.review];
+  // Past the third line, colours repeat. The marker, the dash and the label at the line end tell them apart.
+  const colours = [
+    palette.accent,
+    palette.info,
+    palette.review,
+    palette.ink,
+    palette.accent,
+    palette.info,
+  ];
   const multi = model.series.length > 1;
   const textStyle = { color: palette.ink, fontFamily: palette.fontFamily, fontSize: 12 };
   const animation = animate;
@@ -78,9 +139,8 @@ export function buildOption(
       xAxis: {
         type: "value",
         // Room for the sign and value printed beyond a negative bar, so it never meets the names.
-        min: (v: { min: number; max: number }) =>
-          v.min < 0 ? v.min - (Math.max(0, v.max) - v.min) * 0.14 : 0,
-        max: (v: { max: number }) => Math.max(0, v.max),
+        min: (v: { min: number; max: number }) => niceBounds(v.min, v.max, 0.14).min,
+        max: (v: { min: number; max: number }) => niceBounds(v.min, v.max, 0.14).max,
         axisLabel: { color: palette.muted, formatter: axisNumber, showMinLabel: !padded },
         splitLine: { lineStyle: { color: palette.rule } },
       },
@@ -129,9 +189,11 @@ export function buildOption(
     };
   }
 
+  const endLabels = lineEndLabels(model, multi);
+
   return {
     ...base,
-    grid: { left: 8, right: multi ? 120 : 72, top: 24, bottom: 8, containLabel: true },
+    grid: { left: 8, right: multi ? 176 : 72, top: 24, bottom: 8, containLabel: true },
     xAxis: {
       type: "category",
       data: model.categories,
@@ -141,8 +203,8 @@ export function buildOption(
     },
     yAxis: {
       type: "value",
-      min: (v: { min: number }) => Math.min(0, v.min),
-      max: (v: { max: number }) => Math.max(0, v.max),
+      min: (v: { min: number; max: number }) => niceBounds(v.min, v.max).min,
+      max: (v: { min: number; max: number }) => niceBounds(v.min, v.max).max,
       axisLabel: { color: palette.muted, formatter: axisNumber },
       splitLine: { lineStyle: { color: palette.rule } },
     },
@@ -155,14 +217,13 @@ export function buildOption(
       lineStyle: { width: 2.5, color: colours[index], type: DASHES[index] },
       itemStyle: { color: colours[index] },
       endLabel: {
-        show: true,
+        show: endLabels.get(index) !== null,
         color: palette.ink,
         fontFamily: palette.fontFamily,
         fontWeight: 600,
-        formatter: () => {
-          const last = [...series.points].reverse().find((p) => !Number.isNaN(p.value));
-          return multi ? `${series.name} ${last?.label ?? ""}` : (last?.label ?? "");
-        },
+        width: 160,
+        overflow: "break",
+        formatter: () => endLabels.get(index) ?? "",
       },
       data: series.points.map((p) => (Number.isNaN(p.value) ? "-" : p.value)),
       ...(index === 0

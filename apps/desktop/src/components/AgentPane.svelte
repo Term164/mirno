@@ -66,6 +66,7 @@
       <label class="mirno-sr-only" for="provider-select">Provider</label>
       <select
         id="provider-select"
+        title={provider?.name}
         value={provider?.id ?? ""}
         onchange={(e) => setProvider(e.currentTarget.value)}
         disabled={app.providers.length === 0}
@@ -82,7 +83,7 @@
           {#each provider.models as model (model)}<option value={model}>{model}</option>{/each}
         </select>
       {/if}
-      <span class="status" class:online>
+      <span class={["status", online && "online"]}>
         <span class="dot" aria-hidden="true"></span>{statusText}
       </span>
     </div>
@@ -95,7 +96,7 @@
   </header>
 
   {#if provider}
-    <p class="disclosure" class:leaves={provider.leavesDevice}>
+    <p class={["disclosure", provider.leavesDevice && "leaves"]}>
       {#if provider.leavesDevice}
         <strong>Data you allow is sent to {provider.name}, which runs off this device.</strong>
       {:else}
@@ -199,9 +200,11 @@
     min-width: 0;
   }
   select {
+    flex: 0 1 auto;
+    min-width: 0;
     min-height: 28px;
-    max-width: 130px;
     padding: 0 4px;
+    text-overflow: ellipsis;
     border: 1px solid transparent;
     border-radius: var(--mirno-radius-control);
     background: none;
@@ -215,6 +218,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex: none;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     white-space: nowrap;

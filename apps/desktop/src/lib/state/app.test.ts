@@ -159,3 +159,64 @@ describe("access requests", () => {
     expect(card().confirming).toBe(false);
   });
 });
+
+describe("agent results", () => {
+  const ask = async (app: AppState) => {
+    app.composerText = "Which country gained the most signups last week?";
+    await app.send();
+  };
+
+  it("opens the first result by itself when no tab is open, on its chart", async () => {
+    const { app } = await open("fresh");
+    expect(app.tabs.tabs).toHaveLength(0);
+    await ask(app);
+    await until(() => app.tabs.activeQuery?.active?.chart != null);
+    const tab = app.tabs.activeQuery!;
+    expect(tab.versions.length).toBeGreaterThan(0);
+    expect(tab.view).toBe("chart");
+  });
+
+  it("never takes focus from the tab the person is using", async () => {
+    const { app } = await open("fresh");
+    const mine = (await app.newQueryTab({ title: "Mine" }))!;
+    expect(app.tabs.activeId).toBe(mine.id);
+    await ask(app);
+    await until(() => app.tabs.queryTabs().length > 1);
+    expect(app.tabs.activeId).toBe(mine.id);
+    expect(app.tabs.active).toBe(mine);
+  });
+
+  it("keeps the view the person chose when a newer version arrives", async () => {
+    const { app } = await open("investigation");
+    const tab = app.tabs.activeQuery!;
+    tab.chooseView("explain");
+    tab.update({
+      ...tab.artifact,
+      versions: [
+        ...tab.artifact.versions,
+        {
+          ...tab.artifact.versions.at(-1)!,
+          version: 99,
+          chart: {
+            chart: "bar",
+            xColumnId: "country",
+            yColumnId: "gain",
+            title: "t",
+            measure: "m",
+          },
+        },
+      ],
+    });
+    expect(tab.view).toBe("explain");
+  });
+});
+
+describe("connection order", () => {
+  it("lists safer targets first and keeps the service order within a kind", async () => {
+    const { app } = await open("investigation");
+    const order = ["local", "sandbox", "productionDump", "production", "unclassified"];
+    const ranks = app.projectConnections.map((c) => order.indexOf(c.environment));
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(app.projectConnections.at(-1)?.environment).toBe("production");
+  });
+});

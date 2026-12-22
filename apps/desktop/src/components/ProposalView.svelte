@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { ChangeReviewCard, ReceiptCard, SqlView, StateNotice, formatUtc } from "@mirno/views";
+  import {
+    ChangeReviewCard,
+    ReceiptCard,
+    SqlView,
+    StateNotice,
+    TargetBadge,
+    formatUtc,
+  } from "@mirno/views";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -133,6 +140,11 @@
         {#each others as other (other.id)}
           <button type="button" onclick={() => void app.copyProposal(proposal.id, other.id)}>
             Copy to {other.name}
+            <TargetBadge
+              environment={other.environment}
+              permission={other.permission}
+              snapshotAt={other.snapshotAt ?? null}
+            />
           </button>
         {/each}
         <span class="hint">A copy is a new draft. Nothing runs.</span>

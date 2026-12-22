@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { MirnoClient, Transport } from "@mirno/contracts";
   import { Wordmark } from "@mirno/views";
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   import Shell from "./components/Shell.svelte";
   import StartupFailure from "./components/StartupFailure.svelte";
   import { provideApp } from "./context";
@@ -18,9 +18,8 @@
 
   let { client, transport, startupError, initial }: Props = $props();
 
-  // The client never changes for the life of the window.
-  // svelte-ignore state_referenced_locally
-  const app = client ? new AppState(client) : null;
+  // The client never changes for the life of the window, so the state is made once.
+  const app = untrack(() => (client ? new AppState(client) : null));
   if (app) provideApp(app);
 
   let stopObserving: (() => void) | undefined;

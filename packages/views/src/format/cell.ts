@@ -147,19 +147,40 @@ export function copyText(cell: Cell): { text: string; incomplete: boolean } {
   }
 }
 
+/** A spreadsheet reads text that starts with one of these as a formula. */
+const FORMULA_START = /^[=+\-@\t\r]/;
+
+export function startsLikeFormula(text: string): boolean {
+  return FORMULA_START.test(text);
+}
+
+function quoteTsv(text: string): string {
+  return /[\t\r\n"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
 /**
  * One TSV field. A tab, line break or quote forces quoting, and an empty string is written as
  * two quotes so it can be told apart from NULL, which stays blank.
+ *
+ * `risky` is set for text and JSON that a spreadsheet would run as a formula. With
+ * `spreadsheet`, those fields get an apostrophe in front. Typed numbers are never touched.
  */
-export function tsvField(cell: Cell): { text: string; incomplete: boolean } {
+export function tsvField(
+  cell: Cell,
+  options: { spreadsheet?: boolean } = {},
+): { text: string; incomplete: boolean; risky: boolean } {
   const { text, incomplete } = copyText(cell);
-  if (cell.t === "text" && text === "") return { text: '""', incomplete };
-  if (/[\t\r\n"]/.test(text)) return { text: `"${text.replace(/"/g, '""')}"`, incomplete };
-  return { text, incomplete };
+  if (cell.t === "text" && text === "") return { text: '""', incomplete, risky: false };
+  const risky = (cell.t === "text" || cell.t === "json") && startsLikeFormula(text);
+  return { text: quoteTsv(risky && options.spreadsheet ? `'${text}` : text), incomplete, risky };
 }
 
-export function tsvHeader(name: string): string {
-  return /[\t\r\n"]/.test(name) ? `"${name.replace(/"/g, '""')}"` : name;
+export function tsvHeader(
+  name: string,
+  options: { spreadsheet?: boolean } = {},
+): { text: string; risky: boolean } {
+  const risky = startsLikeFormula(name);
+  return { text: quoteTsv(risky && options.spreadsheet ? `'${name}` : name), risky };
 }
 
 /** A true minus sign and an explicit plus, for changes and negative values. */

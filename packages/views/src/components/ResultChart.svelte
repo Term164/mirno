@@ -103,7 +103,7 @@
     live="status"
   />
 {:else}
-  {@const model = built.model}
+  {const model = $derived(built.model)}
   <figure class="figure">
     <figcaption>
       <span class="title">{model.title}</span>
@@ -124,7 +124,10 @@
         <caption class="mirno-sr-only">{model.title}. {model.measure}</caption>
         <thead>
           <tr>
-            {#each model.table.headers as header, i (i)}<th scope="col" class:num={i > 0}>
+            {#each model.table.headers as header, i (i)}<th
+                scope="col"
+                class={i > 0 ? "num" : undefined}
+              >
                 {header}
               </th>{/each}
           </tr>

@@ -117,7 +117,7 @@
     </div>
   {/if}
 
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Rows this change would touch">
+  <div class="table-wrap">
     <table class="rows">
       <thead>
         <tr>
@@ -130,9 +130,9 @@
         {#each plan.rows as row, index (index)}
           <tr>
             {#each columns as column (column.id)}
-              {@const cell = reviewCell(row, column)}
-              {@const shown = cell ? displayCell(cell) : null}
-              <td class={column.role} class:null={shown?.kind === "null"}>{shown?.text ?? ""}</td>
+              {const cell = $derived(reviewCell(row, column))}
+              {const shown = $derived(cell ? displayCell(cell) : null)}
+              <td class={[column.role, shown?.kind === "null" && "null"]}>{shown?.text ?? ""}</td>
             {/each}
           </tr>
         {/each}
@@ -298,11 +298,12 @@
     text-align: left;
   }
   .table-wrap {
-    overflow-x: auto;
     border-radius: var(--mirno-radius-control);
   }
   .rows {
     width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
     border-collapse: collapse;
   }
   .rows th {

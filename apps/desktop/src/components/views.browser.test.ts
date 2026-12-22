@@ -31,6 +31,81 @@ describe("TargetBadge", () => {
   });
 });
 
+describe("ResultGrid clipboard", () => {
+  const sheetColumns: ResultColumn[] = [
+    { id: "name", name: "name", type: "text", databaseType: "TEXT" },
+    { id: "gain", name: "gain", type: "int", databaseType: "INTEGER" },
+  ];
+  const sheetRow = (text: string, gain: string): Cell[] => [
+    { t: "text", v: text, truncated: false, bytes: text.length },
+    { t: "int", v: gain },
+  ];
+
+  async function copied(rows: Cell[][]): Promise<{ text: string; notice: string }> {
+    const screen = await render(ResultGrid, {
+      columns: sheetColumns,
+      source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
+      label: "Sheet rows",
+    });
+    const grid = screen.getByRole("grid");
+    await grid.click();
+    await userEvent.keyboard("{Control>}a{/Control}");
+    const data = new DataTransfer();
+    grid
+      .element()
+      .dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const notice = [...document.querySelectorAll("[role=status]")]
+      .map((n) => n.textContent)
+      .join(" ");
+    return { text: data.getData("text/plain"), notice };
+  }
+
+  it("copies exact text and says so when a spreadsheet could run it as a formula", async () => {
+    const result = await copied([sheetRow("=1+1", "-3"), sheetRow("plain", "5")]);
+    expect(result.text).toBe("=1+1\t-3\nplain\t5");
+    expect(result.notice).toMatch(/spreadsheet may run it as a formula/);
+    expect(result.notice).toMatch(/Copy for spreadsheets/);
+  });
+
+  it("stays quiet when only typed numbers are negative", async () => {
+    const result = await copied([sheetRow("plain", "-3"), sheetRow("other", "5")]);
+    expect(result.text).toBe("plain\t-3\nother\t5");
+    expect(result.notice).not.toMatch(/formula/);
+  });
+
+  it("offers a separate action that prefixes risky text and leaves numbers alone", async () => {
+    const written: string[] = [];
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (text: string) => void written.push(text),
+    });
+    try {
+      const rows = [sheetRow("=1+1", "-3"), sheetRow("@home", "5")];
+      const screen = await render(ResultGrid, {
+        columns: sheetColumns,
+        source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
+        label: "Sheet rows",
+      });
+      const button = screen.getByRole("button", { name: "Copy for spreadsheets" });
+      await expect.element(button).toBeDisabled();
+      await screen.getByRole("grid").click();
+      await userEvent.keyboard("{Control>}a{/Control}");
+      await button.click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(written).toEqual(["name\tgain\n'=1+1\t-3\n'@home\t5"]);
+    } finally {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+});
+
 describe("ResultGrid", () => {
   it("exposes the full row and column counts to assistive technology and renders only a window", async () => {
     const screen = await render(ResultGrid, {

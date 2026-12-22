@@ -29,8 +29,7 @@
 </script>
 
 <section
-  class="notice"
-  class:compact
+  class={["notice", compact && "compact"]}
   data-tone={tone}
   role={live === "none" ? undefined : live}
   aria-label={live === "none" ? title : undefined}

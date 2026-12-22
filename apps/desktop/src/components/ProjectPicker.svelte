@@ -1,11 +1,12 @@
 <script lang="ts">
   import { Check, ChevronDown } from "@lucide/svelte";
   import { DropdownMenu } from "bits-ui";
-  import { environmentLabel } from "@mirno/views";
+  import { presentTarget, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
 
   const app = useApp();
   const defaultConnection = $derived(app.defaultConnection);
+  const defaultTone = $derived(defaultConnection ? presentTarget(defaultConnection).tone : null);
 </script>
 
 <div class="picker">
@@ -41,6 +42,7 @@
   <DropdownMenu.Root>
     <DropdownMenu.Trigger
       class="newtabs-btn"
+      data-tone={defaultTone}
       disabled={app.projectConnections.length === 0}
       aria-label="New tabs use {defaultConnection?.name ??
         'no connection'}. Change the connection for new tabs"
@@ -65,7 +67,13 @@
                   />{/if}
               </span>
               {connection.name}
-              <span class="meta">{environmentLabel(connection.environment)}</span>
+              <span class="meta">
+                <TargetBadge
+                  environment={connection.environment}
+                  permission={connection.permission}
+                  snapshotAt={connection.snapshotAt ?? null}
+                />
+              </span>
             </DropdownMenu.Item>
           {/each}
         </DropdownMenu.Group>
@@ -109,6 +117,15 @@
     background: none;
     color: var(--mirno-accent);
     font-weight: 500;
+  }
+  :global(.newtabs-btn[data-tone="info"]) {
+    color: var(--mirno-info);
+  }
+  :global(.newtabs-btn[data-tone="review"]) {
+    color: var(--mirno-review);
+  }
+  :global(.newtabs-btn[data-tone="production"]) {
+    color: var(--mirno-production);
   }
   :global(.newtabs-btn:hover:not(:disabled)) {
     background: var(--mirno-hover);

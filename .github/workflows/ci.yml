@@ -41,6 +41,8 @@ jobs:
           git diff --exit-code -- packages/contracts
       - run: pnpm format:check
       - run: pnpm check
+      - name: Browser for component tests
+        run: pnpm --filter @mirno/desktop exec playwright install --with-deps chromium
       - run: pnpm test
       - name: Bundled MCP view is current
         run: pnpm --filter @mirno/mcp-view check:fresh

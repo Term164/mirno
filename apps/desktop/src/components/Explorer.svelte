@@ -1,5 +1,7 @@
 <script lang="ts">
+  import { DropdownMenu } from "bits-ui";
   import {
+    Check,
     ChevronDown,
     ChevronRight,
     Key,
@@ -187,16 +189,38 @@
     <p class="empty">This project has no connections, so there is nothing to explore yet.</p>
   {:else}
     <div class="which">
-      <label class="mirno-sr-only" for="explorer-connection">Connection to explore</label>
-      <select
-        id="explorer-connection"
-        value={connection?.id}
-        onchange={(e) => (ui.explorerConnectionId = e.currentTarget.value)}
-      >
-        {#each app.projectConnections as c (c.id)}
-          <option value={c.id}>{c.name}</option>
-        {/each}
-      </select>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger class="explorer-pick" aria-label="Connection to explore">
+          <span class="pick-name">{connection?.name}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
+            <DropdownMenu.RadioGroup
+              value={connection?.id ?? ""}
+              onValueChange={(id) => (ui.explorerConnectionId = id)}
+            >
+              {#each app.projectConnections as c (c.id)}
+                <DropdownMenu.RadioItem class="mirno-menu-item" value={c.id}>
+                  {#snippet children({ checked })}
+                    <span class="pick-check">
+                      {#if checked}<Check size={14} aria-hidden="true" />{/if}
+                    </span>
+                    {c.name}
+                    <span class="pick-badge">
+                      <TargetBadge
+                        environment={c.environment}
+                        permission={c.permission}
+                        snapshotAt={c.snapshotAt ?? null}
+                      />
+                    </span>
+                  {/snippet}
+                </DropdownMenu.RadioItem>
+              {/each}
+            </DropdownMenu.RadioGroup>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
       <IconButton
         icon={RefreshCw}
         label="Refresh the index for {connection?.name ?? 'this connection'}"
@@ -242,8 +266,7 @@
         {#each nodes as node, index (node.id)}
           <div
             id="node-{node.id}"
-            class="node"
-            class:selected={focused === node.id}
+            class={["node", focused === node.id && "selected"]}
             role="treeitem"
             aria-level={node.level}
             aria-selected={focused === node.id}
@@ -305,14 +328,32 @@
     align-items: center;
     gap: 4px;
   }
-  select {
+  :global(.explorer-pick) {
+    display: flex;
     flex: 1;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     min-height: 28px;
     min-width: 0;
     padding: 0 8px;
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-control);
     background: var(--mirno-surface);
+    color: var(--mirno-ink);
+  }
+  .pick-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .pick-check {
+    display: inline-flex;
+    width: 14px;
+    color: var(--mirno-accent);
+  }
+  .pick-badge {
+    margin-left: auto;
   }
   .target {
     padding: 4px 0;

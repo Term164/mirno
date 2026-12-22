@@ -46,7 +46,7 @@
 
 <div
   class="splitter"
-  role="separator"
+  role="slider"
   aria-orientation="vertical"
   aria-label={label}
   aria-valuenow={Math.round(value)}

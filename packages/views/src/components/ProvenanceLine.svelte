@@ -39,30 +39,26 @@
 </script>
 
 <div class="line" role="group" aria-label="Where this result came from">
-  <span class="item">Version {version}</span>
-  <span class="sep" aria-hidden="true">/</span>
-  <span class="item">{targetName}, revision {revision}</span>
-  <span class="sep" aria-hidden="true">/</span>
-  <time class="item" datetime={generatedAt}>{formatUtc(generatedAt)}</time>
+  <span class="part">Version {version}</span>
+  <span class="part">{targetName}, revision {revision}</span>
+  <time class="part" datetime={generatedAt}>{formatUtc(generatedAt)}</time>
   {#if elapsedMs !== null}
-    <span class="sep" aria-hidden="true">/</span>
-    <span class="item">{formatDuration(elapsedMs)}</span>
+    <span class="part">{formatDuration(elapsedMs)}</span>
   {/if}
   {#if rows !== null}
-    <span class="sep" aria-hidden="true">/</span>
-    <span class="item">{formatCount(rows)} {rows === 1 ? "row" : "rows"}</span>
+    <span class="part">{formatCount(rows)} {rows === 1 ? "row" : "rows"}</span>
   {/if}
   {#if origin}
-    <span class="sep" aria-hidden="true">/</span>
     {#if onOpenMessage}
-      <button type="button" class="link" onclick={onOpenMessage}>Asked by {origin}</button>
+      <span class="part">
+        <button type="button" class="link" onclick={onOpenMessage}>Asked by {origin}</button>
+      </span>
     {:else}
-      <span class="item">{origin}</span>
+      <span class="part">{origin}</span>
     {/if}
   {/if}
   {#if note}
-    <span class="sep" aria-hidden="true">/</span>
-    <span class="item">{note}</span>
+    <span class="part">{note}</span>
   {/if}
   {#if onToggleSql}
     <button type="button" class="link sql" aria-expanded={sqlOpen} onclick={onToggleSql}>
@@ -84,7 +80,10 @@
     color: var(--mirno-muted);
     min-height: var(--mirno-hit);
   }
-  .sep {
+  /* The slash belongs to the part after it, so a line never ends on one. It is not read aloud. */
+  .part:not(:first-child)::before {
+    content: "/" / "";
+    margin-right: 8px;
     opacity: 0.7;
   }
   .link {

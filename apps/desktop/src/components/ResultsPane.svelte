@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { showsGrid } from "../lib/grid-visibility";
   import { TriangleAlert } from "@lucide/svelte";
   import type { Cell, ChartSpec, NextAction, ResultView, ServiceError } from "@mirno/contracts";
   import {
@@ -7,6 +8,7 @@
     ResultChart,
     ResultGrid,
     SqlView,
+    ColumnTypeScanner,
     StateNotice,
     formatCount,
     formatDuration,
@@ -35,6 +37,12 @@
   const version = $derived(tab.active);
   const result = $derived(tab.activeResult);
   const connected = $derived(connection?.status.kind === "connected");
+  // The editor already shows this version's SQL, so it is shown once: View SQL goes to the editor.
+  const sameSql = $derived(version !== null && version.sql === tab.sql);
+  function toggleSql(): void {
+    if (sameSql) tab.focusRequest += 1;
+    else tab.sqlOpen = !tab.sqlOpen;
+  }
   const stale = $derived(result !== null && result.status === "ready" && !connected);
   const rowHeight = $derived(prefs.density === "comfortable" ? 32 : 28);
 
@@ -51,7 +59,7 @@
     event.preventDefault();
     const target = views[(next + views.length) % views.length];
     if (target) {
-      tab.view = target.id;
+      tab.chooseView(target.id);
       queueMicrotask(() => document.getElementById(`view-${tab.id}-${target.id}`)?.focus());
     }
   }
@@ -113,6 +121,16 @@
     return `${formatCount(summary.rows)} ${summary.rows === 1 ? "row" : "rows"}`;
   });
 
+  // Computed columns have no declared type, so the suggestion reads what the loaded values are.
+  const effectiveColumns = $derived.by(() => {
+    if (!result) return [];
+    void result.rows.revision;
+    void result.rows.rowCount;
+    const scanner = new ColumnTypeScanner(result.columns);
+    scanner.update(result.rows);
+    return scanner.columns();
+  });
+
   const truncation = $derived(result?.summary?.truncated ?? null);
 
   function origin(): string {
@@ -145,7 +163,7 @@
           aria-selected={tab.view === view.id}
           aria-controls="view-panel-{tab.id}"
           tabindex={tab.view === view.id ? 0 : -1}
-          onclick={() => (tab.view = view.id)}
+          onclick={() => tab.chooseView(view.id)}
           onkeydown={(e) => onTabKey(e, index)}
         >
           {view.label}
@@ -293,15 +311,17 @@
             />
           </div>
         {/if}
-        <div class="grid">
-          <ResultGrid
-            columns={result.columns}
-            source={result.rows}
-            label="{tab.title}, version {version.version}"
-            truncated={truncation}
-            {rowHeight}
-          />
-        </div>
+        {#if showsGrid(result)}
+          <div class="grid">
+            <ResultGrid
+              columns={result.columns}
+              source={result.rows}
+              label="{tab.title}, version {version.version}"
+              truncated={truncation}
+              {rowHeight}
+            />
+          </div>
+        {/if}
       {:else if chartSpec}
         <div class="chart">
           <ResultChart chart={chartSpec} columns={result.columns} rows={chartRows} />
@@ -323,7 +343,7 @@
           />
           <ChartBuilder
             columns={result.columns}
-            initial={suggestChart(result.columns)}
+            initial={suggestChart(effectiveColumns)}
             onApply={(spec) => void app.setChart(tab, version.version, spec)}
           />
         </div>
@@ -338,28 +358,24 @@
         {targetName}
         revision={result?.summary?.target.revision ?? tab.artifact.target.revision}
         generatedAt={result?.summary?.executedAt ?? version.createdAt}
-        elapsedMs={result?.summary?.elapsedMs ?? null}
-        rows={result?.summary?.rows ?? null}
         origin={version.messageId ? origin() : null}
         note={version.note}
-        sqlOpen={tab.sqlOpen}
-        onToggleSql={() => (tab.sqlOpen = !tab.sqlOpen)}
+        sqlOpen={tab.sqlOpen && !sameSql}
+        onToggleSql={toggleSql}
         onOpenMessage={version.messageId && tab.artifact.threadId
           ? () => void openSource()
           : undefined}
       />
-      {#if tab.sqlOpen && connection}
+      {#if tab.sqlOpen && !sameSql && connection}
         <div class="sqlbox">
           <SqlView
             sql={version.sql}
             dialect={connection.dialect}
             label="SQL for version {version.version}"
           />
-          {#if version.sql !== tab.sql}
-            <button type="button" class="load" onclick={() => app.setSql(tab, version.sql)}>
-              Load this SQL into the editor
-            </button>
-          {/if}
+          <button type="button" class="load" onclick={() => app.setSql(tab, version.sql)}>
+            Load this SQL into the editor
+          </button>
         </div>
       {/if}
     </div>

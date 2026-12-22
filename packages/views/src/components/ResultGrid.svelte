@@ -3,6 +3,7 @@
   import type { ResultColumn, TruncationReason } from "@mirno/contracts";
   import { untrack } from "svelte";
   import { alignmentFor, displayCell, formatCount, isIdentifierColumn } from "../format/cell";
+  import { ColumnTypeScanner } from "../format/infer";
   import {
     boundsOf,
     buildView,
@@ -104,9 +105,21 @@
   const focusCell = $derived(selection?.focus ?? null);
   const activeId = $derived(focusCell ? cellId(focusCell.row, focusCell.col) : undefined);
   const loadedAll = $derived(source.loadedCount >= source.rowCount);
-  const aligns = $derived(columns.map((c) => alignmentFor(c, identifierColumns)));
+  // Computed columns have no declared type, so what they hold is read from the loaded values.
+  const scanner = $derived(new ColumnTypeScanner(columns));
+  const effective = $derived.by(() => {
+    void source.revision;
+    void source.rowCount;
+    scanner.update(source);
+    return scanner.columns();
+  });
+  const demoted = $derived.by(() => {
+    void effective;
+    return scanner.demoted();
+  });
+  const aligns = $derived(effective.map((c) => alignmentFor(c, identifierColumns)));
   const mono = $derived(
-    columns.map(
+    effective.map(
       (c) =>
         isIdentifierColumn(c, identifierColumns) ||
         c.type === "uuid" ||
@@ -247,15 +260,34 @@
     userSized = true;
   }
 
-  function copySelection(withHeaders: boolean): { text: string; message: string } | null {
+  function copySelection(
+    withHeaders: boolean,
+    spreadsheet = false,
+  ): { text: string; message: string } | null {
     if (!bounds) return null;
-    const result = selectionToTsv(bounds, columns, source, view, { headers: withHeaders });
+    const result = selectionToTsv(bounds, columns, source, view, {
+      headers: withHeaders,
+      spreadsheet,
+    });
     const rowsText = `${result.rows} ${result.rows === 1 ? "row" : "rows"}`;
     const colsText = `${result.cols} ${result.cols === 1 ? "column" : "columns"}`;
     return {
       text: result.text,
-      message: `Copied ${rowsText}, ${colsText}${withHeaders ? " with headers" : ""}.${result.incomplete ? " Some values were previews or placeholders, not the full stored value." : ""}`,
+      message: `Copied ${rowsText}, ${colsText}${withHeaders ? " with headers" : ""}${spreadsheet ? " for a spreadsheet" : ""}.${result.incomplete ? " Some values were previews or placeholders, not the full stored value." : ""}${result.formulaRisk && !spreadsheet ? " Some text starts with = + - or @ and a spreadsheet may run it as a formula. Use Copy for spreadsheets." : ""}`,
     };
+  }
+
+  async function writeClipboard(copied: { text: string; message: string } | null): Promise<void> {
+    if (!copied) {
+      announcement = "Select cells first.";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(copied.text);
+      announcement = copied.message;
+    } catch {
+      announcement = "The browser did not allow copying.";
+    }
   }
 
   function onCopy(event: ClipboardEvent): void {
@@ -306,13 +338,12 @@
     }
     if (mod && event.shiftKey && event.key.toLowerCase() === "c") {
       event.preventDefault();
-      const copied = copySelection(true);
-      if (copied) {
-        void navigator.clipboard.writeText(copied.text).then(
-          () => (announcement = copied.message),
-          () => (announcement = "The browser did not allow copying."),
-        );
-      }
+      void writeClipboard(copySelection(true));
+      return;
+    }
+    if (mod && event.altKey && event.code === "KeyC") {
+      event.preventDefault();
+      void writeClipboard(copySelection(true, true));
       return;
     }
     if (event.key === " " && (event.shiftKey || mod)) {
@@ -417,6 +448,18 @@
     else select({ row, col: 0 }, full);
   }
 
+  /** One listener on the body finds the cell or row header under the pointer. */
+  function onBodyPointerDown(event: PointerEvent): void {
+    if (!(event.target instanceof Element)) return;
+    const cell = event.target.closest<HTMLElement>("[data-cell]");
+    if (cell) {
+      onPointerDownCell(event, Number(cell.dataset["r"]), Number(cell.dataset["c"]));
+      return;
+    }
+    const header = event.target.closest<HTMLElement>("[data-rowhead]");
+    if (header) onPointerDownRowHeader(event, Number(header.dataset["r"]));
+  }
+
   function startResize(event: PointerEvent, col: number): void {
     event.preventDefault();
     event.stopPropagation();
@@ -511,16 +554,26 @@
           <span class="mirno-sr-only">Clear sort</span>
         </button>
       {/if}
+      <button
+        type="button"
+        class="copy-sheet"
+        disabled={!bounds}
+        title="Copies the selection with headers. Text that starts with = + - or @ gets an apostrophe so a spreadsheet cannot run it as a formula."
+        onclick={() => void writeClipboard(copySelection(true, true))}
+      >
+        Copy for spreadsheets
+      </button>
       <span class="scope" title={scope}>{scope}</span>
-      <span class="counts">
-        {formatCount(view.count)}
-        {view.count === 1 ? "row" : "rows"} · {columns.length}
-        {columns.length === 1 ? "column" : "columns"}
-      </span>
+      {#if demoted.length > 0}
+        <span class="scope" role="status">
+          {demoted.join(", ")}
+          {demoted.length === 1 ? "is" : "are"} no longer read as numbers or dates, because a later row
+          is not.
+        </span>
+      {/if}
     </div>
   {/if}
 
-  <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
   <div
     bind:this={gridElement}
     class="grid"
@@ -532,16 +585,16 @@
     aria-multiselectable="true"
     aria-activedescendant={activeId}
     aria-describedby="{uid}-help"
-    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Control+C"
+    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Control+C Control+Alt+C"
     onkeydown={onKeyDown}
     oncopy={onCopy}
     onfocus={onFocusGrid}
   >
     <p id="{uid}-help" class="mirno-sr-only">
       {formatCount(view.count)} rows and {columns.length} columns. Arrow keys move between cells. Shift
-      extends the selection. Control or Command with C copies as tab separated values. Alt with up or
-      down arrow sorts the loaded rows by the current column. Alt with left or right arrow resizes the
-      column. Enter inspects the value.
+      extends the selection. Control or Command with C copies exact tab separated values. Adding Alt copies
+      for a spreadsheet. Alt with up or down arrow sorts the loaded rows by the current column. Alt with
+      left or right arrow resizes the column. Enter inspects the value.
     </p>
     <div class="scroller" bind:this={scroller} onscroll={onScroll}>
       <div
@@ -556,12 +609,11 @@
             </div>
             <div class="header-cells" role="presentation" style:left="{GUTTER}px">
               {#each { length: cols.end - cols.first } as _, k (k)}
-                {@const c = cols.first + k}
-                {@const column = columns[c]}
+                {const c = $derived(cols.first + k)}
+                {const column = $derived(columns[c])}
                 {#if column}
                   <div
-                    class="hcell"
-                    class:end={aligns[c] === "end"}
+                    class={["hcell", aligns[c] === "end" && "end"]}
                     role="columnheader"
                     aria-colindex={c + 1}
                     aria-sort={sort?.col === c
@@ -587,7 +639,6 @@
                           />{:else}<ArrowDown size={14} aria-hidden="true" />{/if}
                       {/if}
                     </button>
-                    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
                     <div
                       class="resize"
                       role="separator"
@@ -605,10 +656,16 @@
             </div>
           </div>
 
-          <div class="body" role="presentation" style:top="{headerH}px" style:height="{bodyH}px">
+          <div
+            class="body"
+            role="presentation"
+            onpointerdown={onBodyPointerDown}
+            style:top="{headerH}px"
+            style:height="{bodyH}px"
+          >
             {#each { length: rows.end - rows.first } as _, i (rows.first + i)}
-              {@const r = rows.first + i}
-              {@const data = source.rowAt(viewRow(view, r))}
+              {const r = $derived(rows.first + i)}
+              {const data = $derived(source.rowAt(viewRow(view, r)))}
               <div
                 class="row"
                 role="row"
@@ -620,30 +677,36 @@
                   class="gutter row-gutter"
                   role="rowheader"
                   style:width="{GUTTER}px"
-                  onpointerdown={(e) => onPointerDownRowHeader(e, r)}
+                  data-rowhead=""
+                  data-r={r}
                 >
                   {formatCount(viewRow(view, r) + 1)}
                 </div>
                 <div class="cells" role="presentation" style:left="{GUTTER}px">
                   {#each { length: cols.end - cols.first } as _, k (k)}
-                    {@const c = cols.first + k}
+                    {const c = $derived(cols.first + k)}
                     {#if columns[c]}
-                      {@const cell = data?.[c]}
-                      {@const shown = cell ? displayCell(cell) : null}
+                      {const cell = $derived(data?.[c])}
+                      {const shown = $derived(cell ? displayCell(cell) : null)}
                       <div
                         id={cellId(r, c)}
-                        class="cell {shown?.kind ?? 'loading'}"
-                        class:end={aligns[c] === "end"}
-                        class:mono={mono[c] && shown?.kind !== "null" && shown?.kind !== "empty"}
-                        class:selected={isSelected(bounds, r, c)}
-                        class:active={focusCell?.row === r && focusCell?.col === c}
+                        class={[
+                          "cell",
+                          shown?.kind ?? "loading",
+                          aligns[c] === "end" && "end",
+                          mono[c] && shown?.kind !== "null" && shown?.kind !== "empty" && "mono",
+                          isSelected(bounds, r, c) && "selected",
+                          focusCell?.row === r && focusCell?.col === c && "active",
+                        ]}
                         role="gridcell"
                         aria-colindex={c + 1}
                         aria-selected={isSelected(bounds, r, c)}
                         title={shown?.description ?? undefined}
                         style:left="{(starts[c] ?? 0) - scrollLeft}px"
                         style:width="{widths[c] ?? 120}px"
-                        onpointerdown={(e) => onPointerDownCell(e, r, c)}
+                        data-cell=""
+                        data-r={r}
+                        data-c={c}
                       >
                         {#if shown}
                           <span class="text">{shown.text}</span>
@@ -660,10 +723,8 @@
                 </div>
               </div>
             {/each}
-            {#if view.count === 0}
-              <p class="empty">
-                {filterApplied.trim() !== "" ? "No loaded rows match this filter." : "No rows."}
-              </p>
+            {#if view.count === 0 && filterApplied.trim() !== ""}
+              <p class="empty">No loaded rows match this filter.</p>
             {/if}
           </div>
         </div>
@@ -672,8 +733,8 @@
   </div>
 
   {#if inspecting && focusCell}
-    {@const col = columns[focusCell.col]}
-    {@const cell = source.rowAt(viewRow(view, focusCell.row))?.[focusCell.col]}
+    {const col = $derived(columns[focusCell.col])}
+    {const cell = $derived(source.rowAt(viewRow(view, focusCell.row))?.[focusCell.col])}
     {#if col}
       <CellInspector
         column={col}
@@ -714,10 +775,24 @@
     border-bottom: 1px solid var(--mirno-rule);
     min-height: 32px;
     flex: none;
+    flex-wrap: wrap;
   }
   .scope-label {
     font-weight: 600;
     white-space: nowrap;
+  }
+  .copy-sheet {
+    min-height: var(--mirno-hit);
+    padding: 0 var(--mirno-space-2);
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-surface);
+    color: var(--mirno-ink);
+    white-space: nowrap;
+  }
+  .copy-sheet:disabled {
+    color: var(--mirno-muted);
+    cursor: not-allowed;
   }
   .filter,
   .filter-col {
@@ -750,19 +825,10 @@
     white-space: nowrap;
   }
   .scope {
-    flex: 1;
+    flex: 1 1 16ch;
     min-width: 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .counts {
-    color: var(--mirno-muted);
-    font-family: var(--mirno-font-mono);
-    font-size: var(--mirno-text-meta);
-    white-space: nowrap;
   }
   input:focus-visible,
   select:focus-visible,

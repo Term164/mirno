@@ -795,6 +795,8 @@ async fn disable_reads_then_proposes_one_update_and_says_nothing_changed() {
         "{text}"
     );
     assert!(text.contains("Nothing has changed."), "{text}");
+    assert!(text.contains("It cannot be reviewed yet."), "{text}");
+    assert!(!text.contains("Open the review"), "{text}");
     assert!(!text.contains("You asked for three"));
     let (read_sql, _) = run_query(&host).unwrap_or_else(|| panic!("no query"));
     assert!(read_sql.starts_with("SELECT id, status"), "{read_sql}");

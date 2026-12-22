@@ -26,6 +26,13 @@
     return app.connection(id ?? null)?.name ?? "";
   }
 
+  // The tab in use stays in view when there are more tabs than fit.
+  $effect(() => {
+    const id = app.tabs.activeId;
+    if (id)
+      document.getElementById(`tab-${id}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+
   function onKey(event: KeyboardEvent, index: number): void {
     const tabs = app.tabs.tabs;
     let target: Tab | undefined;
@@ -66,10 +73,9 @@
 <div class="strip">
   <div class="tabs" role="tablist" aria-label="Open tabs">
     {#each app.tabs.tabs as tab, index (tab.id)}
-      {@const active = tab.id === app.tabs.activeId}
+      {const active = $derived(tab.id === app.tabs.activeId)}
       <div
-        class="tab"
-        class:active
+        class={["tab", active && "active"]}
         data-env={tab.kind !== "proposal"
           ? app.connection(tab.kind === "query" || tab.kind === "schema" ? tab.connectionId : null)
               ?.environment
@@ -132,7 +138,7 @@
     align-items: center;
     gap: 4px;
     flex: none;
-    min-height: 32px;
+    min-height: 36px;
     padding: 0 8px 0 12px;
     border-bottom: 1px solid var(--mirno-rule);
     background: var(--mirno-rail);
@@ -141,13 +147,17 @@
     display: flex;
     min-width: 0;
     overflow-x: auto;
+    overflow-y: hidden;
     flex: 1;
+    align-self: stretch;
+    align-items: stretch;
   }
   .tab {
     display: flex;
     align-items: center;
-    flex: none;
-    max-width: 240px;
+    flex: 0 1 auto;
+    max-width: 320px;
+    min-width: 170px;
     border-bottom: 2px solid transparent;
   }
   .tab.active {
@@ -159,9 +169,10 @@
   }
   .label {
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 6px;
-    min-height: 30px;
+    min-height: 34px;
+    line-height: 20px;
     padding: 0 4px 0 10px;
     border: 0;
     background: none;
@@ -173,11 +184,15 @@
     font-weight: 600;
   }
   .text {
+    flex: 0 1 auto;
+    min-width: 6ch;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .env {
+    flex: none;
+    white-space: nowrap;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     font-weight: 400;

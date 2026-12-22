@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { autocompletion, closeBrackets, completionKeymap } from "@codemirror/autocomplete";
+  import {
+    autocompletion,
+    closeBrackets,
+    closeCompletion,
+    completionKeymap,
+  } from "@codemirror/autocomplete";
   import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
   import { sql as sqlSupport } from "@codemirror/lang-sql";
   import { bracketMatching, indentOnInput } from "@codemirror/language";
@@ -12,7 +17,13 @@
     placeholder,
   } from "@codemirror/view";
   import type { Dialect } from "@mirno/contracts";
-  import { attachEditorHost, mirnoEditorTheme, mirnoHighlighting, sqlDialect } from "@mirno/views";
+  import {
+    attachEditorHost,
+    mirnoEditorTheme,
+    mirnoHighlighting,
+    sqlCompletion,
+    sqlDialect,
+  } from "@mirno/views";
   import { onMount } from "svelte";
   import { shortcut } from "../lib/shortcuts";
 
@@ -23,6 +34,8 @@
     defaultSchema?: string | undefined;
     label: string;
     focusRequest: number;
+    /** A statement is running. Suggestions close when it starts or stops. */
+    running?: boolean;
     onChange: (value: string) => void;
     onSelection: (from: number, to: number, head: number) => void;
     onRunStatement: () => void;
@@ -36,6 +49,7 @@
     defaultSchema,
     label,
     focusRequest,
+    running = false,
     onChange,
     onSelection,
     onRunStatement,
@@ -46,6 +60,14 @@
   let view: EditorView | undefined;
   const language = new Compartment();
   const describe = new Compartment();
+  const suggestions = new Compartment();
+
+  function suggestionExtension() {
+    return autocompletion({
+      activateOnTyping: true,
+      override: [sqlCompletion(dialect, schema, defaultSchema)],
+    });
+  }
 
   function languageExtension() {
     return sqlSupport({
@@ -58,6 +80,7 @@
 
   onMount(() => {
     const run = (action: () => void) => () => {
+      if (view) closeCompletion(view);
       action();
       return true;
     };
@@ -74,7 +97,7 @@
           bracketMatching(),
           closeBrackets(),
           highlightActiveLine(),
-          autocompletion({ activateOnTyping: true }),
+          suggestions.of(suggestionExtension()),
           language.of(languageExtension()),
           describe.of(
             EditorView.contentAttributes.of({ "aria-label": label, "aria-multiline": "true" }),
@@ -94,6 +117,11 @@
             ]),
           ),
           keymap.of([...completionKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+          EditorView.domEventHandlers({
+            blur: (_event, target) => {
+              closeCompletion(target);
+            },
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChange(update.state.doc.toString());
             if (update.selectionSet || update.docChanged) {
@@ -121,7 +149,17 @@
     void dialect;
     void schema;
     void defaultSchema;
-    view?.dispatch({ effects: language.reconfigure(languageExtension()) });
+    view?.dispatch({
+      effects: [
+        language.reconfigure(languageExtension()),
+        suggestions.reconfigure(suggestionExtension()),
+      ],
+    });
+  });
+
+  $effect(() => {
+    void running;
+    if (view) closeCompletion(view);
   });
 
   $effect(() => {

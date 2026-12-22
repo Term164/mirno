@@ -61,7 +61,7 @@
               id="settings-nav-{section.id}"
               type="button"
               aria-current={ui.settingsSection === section.id ? "page" : undefined}
-              class:active={ui.settingsSection === section.id}
+              class={ui.settingsSection === section.id ? "active" : undefined}
               onclick={() => (ui.settingsSection = section.id)}
               onkeydown={(e) => onNav(e, index)}
             >
