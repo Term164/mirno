@@ -19,13 +19,18 @@ impl Names {
         }
     }
 
+    /// The one spelling that stands for every name of the same object on this server.
+    pub fn canonical(self, name: &str) -> String {
+        if self.ignore_case {
+            fold(name)
+        } else {
+            name.to_owned()
+        }
+    }
+
     /// Two names that refer to the same object on this server.
     pub fn same(self, a: &str, b: &str) -> bool {
-        if self.ignore_case {
-            fold(a) == fold(b)
-        } else {
-            a == b
-        }
+        self.canonical(a) == self.canonical(b)
     }
 }
 

@@ -576,11 +576,7 @@ impl Worker {
             shared,
             role,
             database: established.identity.database,
-            expected_uuid: established
-                .identity
-                .fingerprint
-                .trim_start_matches("mysql:")
-                .to_owned(),
+            expected_uuid: established.server_uuid,
             names: established.names,
             lock_list_ok: established.lock_list_ok,
             probe: established.probe,

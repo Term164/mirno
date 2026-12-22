@@ -28,6 +28,10 @@ async fn the_fixture_reader_connects_and_the_weekly_signups_match_the_known_tota
     let mut session = fixture("lumen_production").await;
     let identity = session.identity().clone();
     assert!(identity.fingerprint.starts_with("mysql:"));
+    // Another database on the same server is another database.
+    let other = fixture("harbor_local").await;
+    assert_ne!(identity.fingerprint, other.identity().fingerprint);
+    drop(other);
     assert_eq!(identity.database, "lumen_production");
     assert!(identity.server_version.starts_with("MySQL 8."));
     let caps = session.capabilities();

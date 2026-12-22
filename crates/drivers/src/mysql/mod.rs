@@ -138,11 +138,7 @@ pub(crate) async fn connect(
         server.clone(),
         credentials.clone(),
         (control, control_route),
-        established
-            .identity
-            .fingerprint
-            .trim_start_matches("mysql:")
-            .to_owned(),
+        established.server_uuid.clone(),
     );
     let (jobs, inbox) = mpsc::unbounded_channel();
     let capabilities = established.capabilities.clone();
@@ -159,6 +155,8 @@ pub(crate) async fn connect(
 }
 
 pub(crate) struct Established {
+    /// The server itself. The identity a person sees also names the database.
+    server_uuid: String,
     pub identity: ServerIdentity,
     pub names: names::Names,
     pub capabilities: Capabilities,
@@ -218,10 +216,15 @@ async fn establish(
     };
     Ok(Established {
         identity: ServerIdentity {
-            fingerprint: format!("mysql:{}", facts.uuid),
+            fingerprint: format!(
+                "mysql:{}:{}",
+                facts.uuid,
+                facts.names.canonical(&facts.database)
+            ),
             server_version: format!("MySQL {}", facts.version),
             database: facts.database,
         },
+        server_uuid: facts.uuid,
         names: facts.names,
         capabilities,
         lock_list_ok,
