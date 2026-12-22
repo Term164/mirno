@@ -1,6 +1,6 @@
 # Setup contract
 
-What the setup window sends and receives. The types are in `crates/contracts/src/setup.rs`, with generated TypeScript in `packages/contracts/src/generated`. The examples below are real: a test in `crates/core/tests/setup.rs` sends each request to the service and fails if this file differs from what the service answers.
+What the setup window sends and receives. The types are in `crates/contracts/src/setup.rs`, with generated TypeScript in `packages/contracts/src/generated`. The examples below are real: a test in `crates/core/tests/setup/contract_document.rs` sends each request to the service and fails if this file differs from what the service answers.
 
 To refresh them after a change, run `MIRNO_WRITE_DOCS=1 cargo test -p mirno-core --test setup the_contract_document`, then `pnpm exec prettier --write docs/setup-contract.md`.
 
