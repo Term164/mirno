@@ -328,9 +328,23 @@ impl Service {
         }
     }
 
+    /// How long a record waits for memory: as long as the longest query may hold it.
+    pub(crate) fn record_patience(&self) -> Duration {
+        Duration::from_millis(
+            self.limits
+                .manual
+                .timeout_ms
+                .max(self.limits.agent.timeout_ms),
+        )
+    }
+
     pub(crate) async fn audit(&self, event: AuditEvent) {
-        if let Err(error) = self.store.call(move |db| db.insert_audit(&event)).await {
-            tracing::warn!(error = %error, "audit event could not be stored");
+        let stored = self
+            .store
+            .call_patiently(self.record_patience(), move |db| db.insert_audit(&event))
+            .await;
+        if let Err(error) = stored {
+            tracing::error!(error = %error, "audit event could not be stored");
         }
     }
 

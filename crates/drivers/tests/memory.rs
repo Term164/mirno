@@ -1,6 +1,7 @@
 //! Memory for one query is bounded. This file holds a single test so that nothing else in the
-//! process moves the resident size while it is measured.
+//! process moves the resident size while it is measured. It reads the size with `ps`.
 
+#![cfg(unix)]
 #![allow(
     clippy::expect_used,
     clippy::unwrap_used,

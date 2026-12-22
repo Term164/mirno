@@ -413,7 +413,9 @@ impl Service {
                     let (a, v, s) = (artifact.clone(), *version, summary.clone());
                     if let Err(error) = self
                         .store
-                        .call(move |db| db.set_version_result(&a, v, &s))
+                        .call_patiently(self.record_patience(), move |db| {
+                            db.set_version_result(&a, v, &s)
+                        })
                         .await
                     {
                         tracing::warn!(error = %error, "result summary could not be stored");

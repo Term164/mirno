@@ -241,8 +241,6 @@ const ALLOWED_FUNCTIONS: &[&str] = &[
     "->",
     "->>",
     "json",
-    "json_patch",
-    "jsonb_patch",
     "json_array",
     "json_array_length",
     "json_error_position",

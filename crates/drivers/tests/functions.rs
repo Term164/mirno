@@ -24,10 +24,6 @@ async fn json_reads_work_including_the_arrow_operators() {
         ("SELECT '{\"a\":\"x\"}' ->> '$.a'", Cell::text("x")),
         ("SELECT '{\"a\":7}' ->> 'a'", Cell::int(7)),
         ("SELECT json_extract('{\"a\":7}', '$.a')", Cell::int(7)),
-        (
-            "SELECT json_patch('{\"a\":1}', '{\"b\":2}')",
-            Cell::text("{\"a\":1,\"b\":2}"),
-        ),
         ("SELECT json_array_length('[1,2]')", Cell::int(2)),
     ] {
         let rows = run(session.as_mut(), sql)
@@ -53,6 +49,9 @@ async fn allocation_builders_and_functions_that_can_write_are_not_approved() {
     for sql in [
         "SELECT zeroblob(10)",
         "SELECT randomblob(10)",
+        // Quadratic in the number of keys, and it cannot be interrupted.
+        "SELECT json_patch('{}', '{}')",
+        "SELECT jsonb_patch('{}', '{}')",
         "SELECT load_extension('x')",
         "SELECT readfile('/etc/passwd')",
         "SELECT writefile('/tmp/x', 'y')",

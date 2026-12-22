@@ -1,6 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 use mirno_contracts::*;
 use mirno_store::*;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
 
 fn project() -> Project {
     Project {
@@ -245,4 +252,54 @@ fn the_creator_is_stored_and_unknown_artifacts_have_none() {
             .unwrap(),
         None
     );
+}
+
+fn out_of_memory() -> StoreError {
+    StoreError::Sqlite(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_NOMEM),
+        None,
+    ))
+}
+
+#[tokio::test]
+async fn a_record_is_kept_when_memory_is_short_for_a_moment() {
+    let store = Store::open_in_memory().unwrap();
+    let tries = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&tries);
+    let saved = store
+        .call_patiently(Duration::from_secs(5), move |_| {
+            if counted.fetch_add(1, Ordering::SeqCst) < 2 {
+                Err(out_of_memory())
+            } else {
+                Ok("saved")
+            }
+        })
+        .await;
+    assert_eq!(saved.unwrap(), "saved");
+    assert_eq!(tries.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
+async fn waiting_for_memory_ends_and_other_errors_are_not_retried() {
+    let store = Store::open_in_memory().unwrap();
+    let error = store
+        .call_patiently(
+            Duration::from_millis(120),
+            |_| Err::<(), _>(out_of_memory()),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.is_out_of_memory());
+
+    let tries = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&tries);
+    let error = store
+        .call_patiently(Duration::from_secs(5), move |_| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Err::<(), _>(StoreError::NotFound)
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StoreError::NotFound));
+    assert_eq!(tries.load(Ordering::SeqCst), 1);
 }

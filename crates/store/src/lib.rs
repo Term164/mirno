@@ -17,7 +17,11 @@ use rusqlite::Connection;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
+    time::Duration,
 };
+
+/// Pause between attempts when the engine has no memory left.
+const MEMORY_RETRY: Duration = Duration::from_millis(50);
 
 /// Handle to the metadata file. Cheap to clone.
 #[derive(Clone)]
@@ -64,6 +68,30 @@ impl Store {
         })
         .await
         .map_err(|_| StoreError::Poisoned)?
+    }
+
+    /// Like [`Store::call`], for records that must not be lost. SQLite's memory limit is shared by
+    /// the whole process, so a heavy query elsewhere can make a write fail for a moment. The
+    /// write is tried again until it succeeds or `patience` runs out.
+    pub async fn call_patiently<T, F>(&self, patience: Duration, f: F) -> Result<T, StoreError>
+    where
+        T: Send + 'static,
+        F: Fn(&Db<'_>) -> Result<T, StoreError> + Send + Sync + 'static,
+    {
+        let f = Arc::new(f);
+        let give_up = tokio::time::Instant::now() + patience;
+        loop {
+            let attempt = Arc::clone(&f);
+            match self.call(move |db| attempt(db)).await {
+                Err(error)
+                    if error.is_out_of_memory()
+                        && tokio::time::Instant::now() + MEMORY_RETRY < give_up =>
+                {
+                    tokio::time::sleep(MEMORY_RETRY).await;
+                }
+                outcome => return outcome,
+            }
+        }
     }
 
     /// Synchronous access for tests and start-up code that is not on an async thread.

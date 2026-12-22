@@ -15,3 +15,14 @@ pub enum StoreError {
     #[error("The metadata store stopped unexpectedly.")]
     Poisoned,
 }
+
+impl StoreError {
+    /// The engine had no memory left. The same write can succeed a moment later.
+    pub fn is_out_of_memory(&self) -> bool {
+        matches!(
+            self,
+            Self::Sqlite(error)
+                if error.sqlite_error_code() == Some(rusqlite::ErrorCode::OutOfMemory)
+        )
+    }
+}
