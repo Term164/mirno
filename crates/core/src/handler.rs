@@ -126,6 +126,7 @@ impl Service {
                     .await
                     .map_err(store_error)?;
                 let summary = summary.ok_or_else(|| not_found("thread"))?;
+                let messages = self.settle_stored_requests(messages);
                 Ok(Response::GetThread {
                     thread: Thread {
                         summary,

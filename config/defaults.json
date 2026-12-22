@@ -35,7 +35,8 @@
   "grants": {
     "defaultTtlSeconds": 3600,
     "maximumTtlSeconds": 86400,
-    "accessRequestTimeoutSeconds": 300
+    "accessRequestTimeoutSeconds": 300,
+    "tablesPerRequestMax": 24
   },
   "setup": {
     "nameMaxChars": 80,
@@ -63,11 +64,13 @@
       "template1"
     ],
     "postgresReservedPrefix": "pg_",
+    "scriptUser": "mirno_reader",
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
     "scriptHostPlaceholder": "<CLIENT_HOST>"
   },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
-  "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "chartMaxRows": 10000 },
+  "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
+  "charts": { "maxRows": 10000 },
   "layout": {
     "railPx": 240,
     "agentPx": 360,

@@ -56,6 +56,39 @@ describe("buildChartModel", () => {
     expect(built.model.series[0]?.points.find((p) => p.x === "a")?.value).toBe(0);
   });
 
+  it("orders decimal positions by value, not as text", () => {
+    const f = (v: string): Cell => ({ t: "float", v });
+    const positions: ResultColumn[] = [
+      { id: "x", name: "x", type: "float", databaseType: "real" },
+      { id: "y", name: "y", type: "int", databaseType: "integer" },
+    ];
+    const line: ChartSpec = {
+      chart: "line",
+      xColumnId: "x",
+      yColumnId: "y",
+      title: "Curve",
+      measure: "y",
+    };
+    const data = ["10.5", "-2", "1e2", "9.25", "-0.5"].map((x) => [f(x), i("1")]);
+    const built = buildChartModel(line, positions, data);
+    if (built.kind !== "ok") throw new Error(built.reason);
+    expect(built.model.table.rows.map(([x]) => Number(x?.replace("\u2212", "-")))).toEqual([
+      -2, -0.5, 9.25, 10.5, 100,
+    ]);
+  });
+
+  it("says when it does not draw every row", () => {
+    const some = [[t("Austria"), i("24"), i("3"), d("2026-12-14")]];
+    const notes = (options: Parameters<typeof buildChartModel>[3]) => {
+      const built = buildChartModel(bar, columns, some, options);
+      if (built.kind !== "ok") throw new Error(built.reason);
+      return built.model.notes;
+    };
+    expect(notes({ totalRows: 1 })).toEqual([]);
+    expect(notes({ totalRows: 12000 })).toEqual(["Only the first 1 of 12,000 rows are drawn."]);
+    expect(notes({ truncated: true })).toHaveLength(1);
+  });
+
   it("orders a line by time", () => {
     const line: ChartSpec = {
       chart: "line",

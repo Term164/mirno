@@ -194,7 +194,7 @@ async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_
         .req(Request::ResolveAccess {
             access_request_id: request.id.clone(),
             allow: true,
-            denied_columns: vec!["x; drop table".into()],
+            denied_columns: vec!["a\u{202E}b".into()],
         })
         .await
         .unwrap_err();
@@ -210,7 +210,7 @@ async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_
             request: Request::ResolveAccess {
                 access_request_id: id,
                 allow: true,
-                denied_columns: vec!["email".into()],
+                denied_columns: vec!["email".into(), "first name".into(), "a.b".into()],
             },
         };
         session.handle(envelope).await
@@ -232,11 +232,9 @@ async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_
     let Response::ResolveAccess { grant: Some(grant) } = *response else {
         panic!()
     };
-    assert_eq!(grant.denied_columns, vec!["email".to_owned()]);
-    assert_eq!(
-        h.confirm.prompts.lock().unwrap()[0].denied_columns,
-        vec!["email".to_owned()]
-    );
+    let hidden = ["email", "first name", "a.b"].map(str::to_owned).to_vec();
+    assert_eq!(grant.denied_columns, hidden);
+    assert_eq!(h.confirm.prompts.lock().unwrap()[0].denied_columns, hidden);
     call.await.unwrap().unwrap();
 }
 
@@ -583,4 +581,84 @@ async fn unknown_relations_are_refused_for_agents() {
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(error.message.contains("nonexistent_table"));
+}
+
+#[tokio::test]
+async fn a_request_for_more_tables_than_the_dialog_can_show_is_refused_without_asking() {
+    let h = Harness::new().await;
+    let most = defaults().grants.tables_per_request_max;
+    let events = h.db(PROD).catalog.lock().unwrap()[0].clone();
+    *h.db(PROD).catalog.lock().unwrap() = (0..=most)
+        .map(|i| CatalogTable {
+            name: format!("t{i}"),
+            ..events.clone()
+        })
+        .collect();
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let sql = (0..=most)
+        .map(|i| format!("select 1 from t{i}"))
+        .collect::<Vec<_>>()
+        .join(" union all ");
+    let refused = host.call(run_call(PROD, &sql)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    assert!(
+        refused.message.contains(&format!("at most {most}")),
+        "{}",
+        refused.message
+    );
+    assert_eq!(h.confirm.prompt_count(), 0);
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+async fn stored_decision(h: &Harness, thread: &ThreadId) -> AccessDecision {
+    let Response::GetThread { thread } = h
+        .req(Request::GetThread {
+            thread_id: thread.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    thread
+        .messages
+        .iter()
+        .flat_map(|m| &m.parts)
+        .find_map(|part| match part {
+            MessagePart::Access { decision, .. } => Some(*decision),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_request_left_open_by_a_crash_is_shown_as_expired() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = asking_script();
+    let thread = h.thread().await;
+    prompt(&h, &thread).await;
+    let request = next_access_request(&mut h.rx).await;
+    assert_eq!(stored_decision(&h, &thread).await, AccessDecision::Pending);
+    // The files as a crash would leave them, while the request is still open.
+    let copy = tempfile::tempdir().unwrap();
+    copy_folder(&h.dir, copy.path());
+    let after = Harness::build(Some(copy.path().to_path_buf()), |_| {}, false).await;
+    assert_eq!(
+        stored_decision(&after, &thread).await,
+        AccessDecision::Expired
+    );
+    resolve(&h, &request, false).await.unwrap();
 }

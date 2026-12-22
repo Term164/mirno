@@ -180,7 +180,7 @@ impl Service {
             dialect: valid.dialect(),
             database: &valid.database(),
             schema: &schema,
-            user: &user,
+            checked_user: &user,
             restricted: &valid.restricted,
             catalog: progress.catalog.as_deref(),
             limits: &self.setup.limits,
@@ -365,11 +365,14 @@ impl Service {
             }
             pinned => {
                 // A draft without a key is not a first meeting when the saved connection has one.
-                let known = pinned
+                let on_file = pinned
                     .clone()
-                    .or_else(|| saved_host_key(existing, &ssh.host, ssh.port))
-                    .filter(|known| *known != seen.fingerprint);
-                let message = if known.is_some() {
+                    .or_else(|| saved_host_key(existing, &ssh.host, ssh.port));
+                let same = on_file.as_ref() == Some(&seen.fingerprint);
+                let known = on_file.filter(|_| !same);
+                let message = if same {
+                    "The SSH server presents the key this connection was saved with. Accept it to keep using it."
+                } else if known.is_some() {
                     "The SSH server presents a different key than the one on file. Accept it only if your administrator changed the key."
                 } else {
                     "This is the first time Mirno sees this SSH server. Compare its fingerprint with the one your administrator gave you, then accept it."

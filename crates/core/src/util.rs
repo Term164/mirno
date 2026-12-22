@@ -110,6 +110,32 @@ pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
+/// Characters that can reorder text, hide it or break a line. Names with them are refused where a
+/// person types them, and dropped where they reach a native dialog.
+#[must_use]
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'                  // soft hyphen
+            | '\u{034F}'                // combining grapheme joiner
+            | '\u{061C}'                // Arabic letter mark
+            | '\u{115F}'..='\u{1160}'   // Hangul fillers
+            | '\u{17B4}'..='\u{17B5}'   // Khmer inherent vowels
+            | '\u{180B}'..='\u{180F}'   // Mongolian separators
+            | '\u{200B}'..='\u{200F}'   // zero width and direction marks
+            | '\u{2028}'..='\u{202E}'   // line and paragraph separators, embeddings, overrides
+            | '\u{2060}'..='\u{206F}'   // word joiner, invisibles, isolates
+            | '\u{2800}'                // blank braille pattern
+            | '\u{3164}'                // Hangul filler
+            | '\u{FE00}'..='\u{FE0F}'   // variation selectors
+            | '\u{FEFF}'                // byte order mark
+            | '\u{FFA0}'                // half width Hangul filler
+            | '\u{FFF9}'..='\u{FFFB}'   // interlinear annotation
+            | '\u{E0000}'..='\u{E0FFF}' // tag characters and more variation selectors
+        )
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

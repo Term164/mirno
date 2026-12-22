@@ -1,22 +1,9 @@
 //! Text that comes from a database or an agent is untrusted. Before it appears in a native dialog
 //! it loses everything that could reorder, hide or fake lines of that dialog.
 
-const ELLIPSIS: char = '\u{2026}';
+use mirno_core::is_unsafe_char;
 
-/// True for characters that can reorder text, hide it or break a line.
-fn is_unsafe(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'                  // Arabic letter mark
-            | '\u{200B}'..='\u{200F}'   // zero width and direction marks
-            | '\u{2028}'..='\u{202E}'   // line and paragraph separators, embeddings, overrides
-            | '\u{2060}'..='\u{2069}'   // word joiner, invisibles, isolates
-            | '\u{FEFF}'                // byte order mark
-            | '\u{FFF9}'..='\u{FFFB}'   // interlinear annotation
-            | '\u{E0000}'..='\u{E007F}' // tag characters
-        )
-}
+const ELLIPSIS: char = '\u{2026}';
 
 /// One line, no control or bidirectional characters, runs of space collapsed, at most `max_chars`
 /// characters. Never empty: an empty result becomes `(blank)`.
@@ -28,7 +15,7 @@ pub fn single_line(input: &str, max_chars: usize) -> String {
     for c in input.chars() {
         // Newlines and tabs are separators; every other unsafe character is dropped.
         let separator = c.is_whitespace() || matches!(c, '\n' | '\r' | '\t');
-        if is_unsafe(c) && !separator {
+        if is_unsafe_char(c) && !separator {
             continue;
         }
         if separator {

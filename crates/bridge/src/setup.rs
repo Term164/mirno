@@ -48,9 +48,16 @@ impl FixtureEndpoints {
         {
             return false;
         }
-        // The file may not exist yet, so resolve the folder it is in.
-        let resolved = match path.parent().map(std::fs::canonicalize) {
-            Some(Ok(parent)) => parent.join(path.file_name().unwrap_or_default()),
+        // A link is followed to where it points. A file that does not exist yet is judged by its
+        // folder, and a link to nowhere is refused.
+        let resolved = match (std::fs::canonicalize(path), path.parent()) {
+            (Ok(target), _) => target,
+            (Err(_), Some(parent)) if std::fs::symlink_metadata(path).is_err() => {
+                match std::fs::canonicalize(parent) {
+                    Ok(parent) => parent.join(path.file_name().unwrap_or_default()),
+                    Err(_) => return false,
+                }
+            }
             _ => return false,
         };
         resolved.starts_with(&self.data_dir)

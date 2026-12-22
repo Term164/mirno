@@ -292,7 +292,7 @@ export class AppState {
     if (artifacts.status === "fulfilled") {
       const latest = [...artifacts.value.artifacts]
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .slice(0, 12)
+        .slice(0, defaults.editor.restoredTabsMax)
         .reverse();
       for (const artifact of latest) this.openArtifact(artifact, false);
       const newest = latest.at(-1);

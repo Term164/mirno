@@ -83,6 +83,8 @@ pub struct Grants {
     pub maximum_ttl_seconds: i64,
     /// How long an agent waits for a person to answer an access request.
     pub access_request_timeout_seconds: u64,
+    /// Most tables one access request may name. The native dialog lists all of them.
+    pub tables_per_request_max: usize,
 }
 
 /// Limits and fixed words for adding, checking and saving connections. Both the service and the
@@ -111,6 +113,8 @@ pub struct Setup {
     pub system_names: Vec<String>,
     /// PostgreSQL reserves this prefix for its own schemas.
     pub postgres_reserved_prefix: String,
+    /// The account the script creates. Never the one that was checked, which exists already.
+    pub script_user: String,
     /// Written into the account script where the password belongs. Not valid SQL, so the script
     /// fails until the administrator replaces it.
     pub script_password_placeholder: String,

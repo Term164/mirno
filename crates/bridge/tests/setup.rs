@@ -242,7 +242,30 @@ fn server_endpoint(host: &str, port: u16, tls: TlsPolicy) -> ServerEndpoint {
     }
 }
 
+#[cfg(unix)]
 #[test]
+fn a_link_that_leaves_the_data_folder_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let real = outside.path().join("real.sqlite");
+    std::fs::write(&real, b"").unwrap();
+    std::fs::write(data.path().join("inside.sqlite"), b"").unwrap();
+    let link = |name: &str, to: &std::path::Path| {
+        let path = data.path().join(name);
+        std::os::unix::fs::symlink(to, &path).unwrap();
+        path
+    };
+    let policy = FixtureEndpoints::new(data.path(), None);
+    let allowed = |path: std::path::PathBuf| policy.permit(&Endpoint::Sqlite { path }).is_ok();
+    assert!(allowed(data.path().join("inside.sqlite")));
+    assert!(allowed(data.path().join("not-yet.sqlite")));
+    assert!(allowed(link("near", &data.path().join("inside.sqlite"))));
+    assert!(!allowed(link("far", &real)));
+    assert!(!allowed(link("nowhere", &outside.path().join("missing"))));
+}
+
+#[test]
+#[ignore = "needs a server"]
 fn the_policy_allows_exactly_the_running_fixture_servers() {
     let servers = Servers::from_env().unwrap();
     let dir = tempfile::tempdir().unwrap();

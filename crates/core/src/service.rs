@@ -20,7 +20,7 @@ use mirno_store::{AuditEvent, ConnectionRecord, Store};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -265,7 +265,7 @@ impl Service {
             upsert.record,
             self.limits.concurrent_queries_per_target,
         ));
-        self.install_runtime(Arc::clone(&rt)).await?;
+        self.install_runtime(Arc::clone(&rt)).await;
         self.publish_connection(&rt).await;
         Ok(())
     }
@@ -273,22 +273,26 @@ impl Service {
     /// Makes `rt` the runtime for its connection. The one it replaces is retired under the same
     /// lock that hands out runtimes, so nobody can be given the old one afterwards, and then
     /// everything that was accepted for it is stopped.
-    pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) -> Result<(), ServiceError> {
+    ///
+    /// Nothing here can undo what is already stored, so nothing here fails. A grant whose end could
+    /// not be written is refused all the same, because it names an older revision.
+    pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) {
         let current = rt.revision();
         let old = {
             let mut map = self
                 .connections
                 .write()
-                .map_err(|_| internal("connections", &"lock poisoned"))?;
+                .unwrap_or_else(PoisonError::into_inner);
             let old = map.insert(rt.id().clone(), rt);
             if let Some(old) = &old {
                 old.retire();
             }
             old
         };
-        match old {
-            Some(old) => self.finish_retire(&old, current).await,
-            None => Ok(()),
+        if let Some(old) = old
+            && let Err(error) = self.finish_retire(&old, current).await
+        {
+            tracing::error!(code = ?error.code, "grants of a changed connection could not be marked as ended");
         }
     }
 
