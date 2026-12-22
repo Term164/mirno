@@ -9,8 +9,8 @@ use mirno_contracts::{Dialect, ErrorCode, ServiceError, TableRef};
 use sqlparser::ast::{
     ArrayElemTypeDef, BinaryOperator, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
     FunctionArguments, Ident, InTarget, JoinConstraint, JoinOperator, ObjectName, OrderByExpr,
-    OrderBySort, Query, Select, SelectItem, SetExpr, TableAlias, TableFactor, TableWithJoins,
-    Value, ValueWithSpan, Visit, Visitor,
+    OrderByKind, OrderBySort, Query, Select, SelectItem, SetExpr, TableAlias, TableFactor,
+    TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
 };
 
 use crate::builders;
@@ -115,6 +115,8 @@ pub(crate) struct Walker {
     /// Addresses of the relation names that are table functions, not tables. Each marks one exact
     /// name, because the walk can visit other relations before it.
     function_names: HashSet<usize>,
+    /// Addresses of `ORDER BY` terms that name an output of their own query.
+    outputs: HashSet<usize>,
     /// Lower-cased names and aliases of every relation in the statement, for whole-row references.
     relations: HashSet<String>,
     tables: Ordered<TableRef>,
@@ -198,6 +200,7 @@ impl Walker {
             scopes: Vec::new(),
             pending: HashMap::new(),
             function_names: HashSet::new(),
+            outputs: HashSet::new(),
             relations: HashSet::new(),
             tables: Ordered::new(),
             columns: Ordered::new(),
@@ -488,6 +491,31 @@ impl Walker {
         }
     }
 
+    /// Finds sort terms that stand for an output and not for a column. All three servers look at
+    /// output names first when a term is nothing but a name, and what the output is made of is
+    /// checked where it is written. The spelling has to be the same, because `u` is not `"U"`.
+    fn sorted_outputs(&mut self, query: &Query) {
+        let (SetExpr::Select(select), Some(order)) = (query.body.as_ref(), &query.order_by) else {
+            return;
+        };
+        let OrderByKind::Expressions(terms) = &order.kind else {
+            return;
+        };
+        for term in terms {
+            let Expr::Identifier(name) = &term.expr else {
+                continue;
+            };
+            let wanted = ident_name(self.dialect, name);
+            let names_it = |item: &SelectItem| {
+                matches!(item, SelectItem::ExprWithAlias { alias, .. }
+                    if ident_name(self.dialect, alias) == wanted)
+            };
+            if select.projection.iter().any(names_it) {
+                self.outputs.insert(std::ptr::from_ref(&term.expr) as usize);
+            }
+        }
+    }
+
     /// Operators that call a function of the same name run that function, so it is checked and
     /// reported like any other call.
     fn operator_function(&mut self, name: &str) -> Flow {
@@ -547,6 +575,7 @@ impl Visitor for Walker {
             ));
         }
         Self::set_expr(&query.body)?;
+        self.sorted_outputs(query);
         let current = match &query.with {
             None => base,
             Some(with) => {
@@ -686,7 +715,15 @@ impl Visitor for Walker {
 
     fn pre_visit_expr(&mut self, expr: &Expr) -> Flow {
         match expr {
-            Expr::Identifier(ident) => return self.column(std::slice::from_ref(ident)),
+            Expr::Identifier(ident) => {
+                let is_output = self.outputs.contains(&(std::ptr::from_ref(expr) as usize));
+                let name = ident.value.to_lowercase();
+                let is_word = ident.quote_style.is_none() && reveals_session(self.dialect, &name);
+                if is_output && !is_word {
+                    return ControlFlow::Continue(());
+                }
+                return self.column(std::slice::from_ref(ident));
+            }
             Expr::CompoundIdentifier(parts) => return self.column(parts),
             Expr::In {
                 target: InTarget::Table { name, args },

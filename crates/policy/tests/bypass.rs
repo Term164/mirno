@@ -37,6 +37,35 @@ fn whole_row_references_expose_every_column_on_postgres() {
 }
 
 #[test]
+fn sorting_by_an_output_is_not_a_whole_row() {
+    for sql in [
+        "SELECT country, count(*) AS t FROM t GROUP BY country ORDER BY t DESC, country",
+        "SELECT count(id) AS u FROM t u ORDER BY u",
+        "SELECT count(*) AS \"t\" FROM t ORDER BY t",
+    ] {
+        for dialect in [Postgres, Sqlite] {
+            assert!(!star(dialect, sql), "{dialect:?} {sql}");
+        }
+    }
+    for sql in [
+        // The name is a different one, or the term is more than a name.
+        "SELECT count(*) AS \"U\" FROM t u ORDER BY u",
+        "SELECT count(*) AS n FROM t ORDER BY t",
+        "SELECT id AS t FROM t ORDER BY (t)",
+        "SELECT id AS t FROM t ORDER BY to_jsonb(t)",
+        "SELECT id AS t FROM t ORDER BY t::text",
+        // Only the query's own sorting looks at its outputs.
+        "SELECT id AS t FROM t WHERE t IS NOT NULL ORDER BY t",
+        "SELECT id AS t FROM t GROUP BY t ORDER BY t",
+        "SELECT id AS t, (SELECT 1 FROM x ORDER BY t) FROM t",
+        "SELECT t AS t FROM t ORDER BY t",
+        "SELECT id AS t FROM t UNION SELECT id FROM x ORDER BY t",
+    ] {
+        assert!(star(Postgres, sql), "{sql}");
+    }
+}
+
+#[test]
 fn unnamed_column_sources_expose_every_column() {
     assert!(star(Postgres, "SELECT a FROM t AS u(a, b)"));
     assert!(star(Mysql, "SELECT a FROM t AS u(a, b)"));
