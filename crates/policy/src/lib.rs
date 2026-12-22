@@ -50,6 +50,19 @@ pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, Servi
     read::classify_read(dialect, sql)
 }
 
+/// Every function name approved for the dialect, in sorted order. Each is a function the engine
+/// has built in, or one of the names in [`grammar_functions`]; a test per engine checks that.
+#[must_use]
+pub fn approved_functions(dialect: Dialect) -> Vec<&'static str> {
+    functions::approved_names(dialect)
+}
+
+/// Approved names that the engine's grammar reads, so the engine has no function of that name.
+#[must_use]
+pub fn grammar_functions(dialect: Dialect) -> &'static [&'static str] {
+    functions::grammar_names(dialect)
+}
+
 /// Splits a script for the editor. Offsets are UTF-8 bytes into `sql`.
 #[must_use]
 pub fn analyze(dialect: Dialect, sql: &str) -> Vec<StatementSpan> {
