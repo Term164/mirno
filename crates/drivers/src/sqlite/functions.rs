@@ -541,7 +541,7 @@ mod tests {
         install(&db).expect("install");
         let mut set = Vec::new();
         let mut run = 0;
-        while set.len() + run + 1 <= MAX_TRIM_SET_BYTES {
+        while set.len() + run < MAX_TRIM_SET_BYTES {
             set.push(0xC3);
             set.extend(std::iter::repeat_n(0x80, run));
             run += 1;

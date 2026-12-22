@@ -101,6 +101,7 @@ async fn connect_address(address: SocketAddr) -> io::Result<TcpStream> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
 
