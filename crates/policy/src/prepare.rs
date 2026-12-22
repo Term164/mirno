@@ -99,11 +99,10 @@ fn placeholder_index(text: &str) -> Option<u32> {
     digits.parse().ok()
 }
 
-pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError> {
+/// Refuses text whose length or lexical form already rules out a reliable reading.
+fn refuse_unreliable_text(dialect: Dialect, sql: &str) -> Result<(), ServiceError> {
     if sql.len() > MAX_STATEMENT_BYTES {
-        return Err(not_understood(
-            "The statement is too long to check, so it was refused.",
-        ));
+        return Err(too_long());
     }
     if sql.contains('\0') {
         return Err(not_understood(
@@ -117,125 +116,153 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
         )));
     }
     if scanned.executable_comment {
-        return Err(not_understood(
-            "A comment that the server would run as SQL (/*! or /*+) was found, so the statement was refused.",
-        ));
+        return Err(server_runs_comment());
     }
-    let tokenizer_dialect = sql_dialect(dialect);
-    let tokens = Tokenizer::new(tokenizer_dialect.as_ref(), sql)
+    Ok(())
+}
+
+fn too_long() -> ServiceError {
+    not_understood("The statement is too long to check, so it was refused.")
+}
+
+fn server_runs_comment() -> ServiceError {
+    not_understood(
+        "A comment that the server would run as SQL (/*! or /*+) was found, so the statement was refused.",
+    )
+}
+
+fn tokenize(dialect: Dialect, sql: &str) -> Result<Vec<Token>, ServiceError> {
+    let tokens = Tokenizer::new(sql_dialect(dialect).as_ref(), sql)
         .tokenize()
         .map_err(|_| not_understood("The SQL has an unfinished string, comment or quoted name."))?;
-    if tokens
+    let significant = tokens
         .iter()
         .filter(|t| !matches!(t, Token::Whitespace(_)))
-        .count()
-        > MAX_TOKENS
-    {
-        return Err(not_understood(
-            "The statement is too long to check, so it was refused.",
-        ));
+        .count();
+    if significant > MAX_TOKENS {
+        return Err(too_long());
+    }
+    Ok(tokens)
+}
+
+/// Reads the statement token by token, remembering the few words that came just before.
+struct TokenReader {
+    dialect: Dialect,
+    review: Review,
+    lead_found: bool,
+    previous_colon: bool,
+    /// The last two unquoted words, the latest one second.
+    recent: [String; 2],
+}
+
+impl TokenReader {
+    fn read(&mut self, token: &Token) -> Result<(), ServiceError> {
+        match token {
+            Token::Whitespace(Whitespace::MultiLineComment(comment))
+                if self.dialect == Dialect::Mysql
+                    && (comment.starts_with(['!', '+']) || comment.starts_with("M!")) =>
+            {
+                return Err(server_runs_comment());
+            }
+            Token::Whitespace(_) | Token::LParen => return Ok(()),
+            Token::Word(word) if word.quote_style.is_none() => self.word(&word.value),
+            Token::Assignment => self.review.assigns = true,
+            Token::Placeholder(text) => self.placeholder(text),
+            _ => {}
+        }
+        if self.dialect == Dialect::Sqlite {
+            self.sqlite_parameter_name(token);
+        }
+        self.lead_found = true;
+        Ok(())
     }
 
+    fn word(&mut self, word: &str) {
+        let upper = word.to_ascii_uppercase();
+        let writes_out = match upper.as_str() {
+            "INTO" => Some("INTO"),
+            "OUTFILE" => Some("INTO OUTFILE"),
+            "DUMPFILE" => Some("INTO DUMPFILE"),
+            _ => None,
+        };
+        self.review.writes_out = self.review.writes_out.or(writes_out);
+
+        // FOR UPDATE, FOR SHARE, FOR NO KEY UPDATE, FOR KEY SHARE and LOCK IN SHARE MODE.
+        let [before, last] = &self.recent;
+        let locks = match upper.as_str() {
+            "UPDATE" | "SHARE" | "NO" | "KEY" => last == "FOR",
+            "MODE" => before == "IN" && last == "SHARE",
+            _ => false,
+        };
+        self.review.locks |= locks;
+
+        if !self.lead_found {
+            self.review.lead.clone_from(&upper);
+        }
+        self.recent = [std::mem::take(&mut self.recent[1]), upper];
+    }
+
+    fn placeholder(&mut self, text: &str) {
+        let count = &mut self.review.parameters;
+        let index = placeholder_index(text);
+        match (self.dialect, text, index) {
+            // In PostgreSQL a single `?` is an operator, not a parameter.
+            (Dialect::Postgres, "?", _) => {}
+            (Dialect::Sqlite | Dialect::Mysql, "?", _) => *count = count.saturating_add(1),
+            (Dialect::Postgres, _, Some(index)) if text.starts_with('$') => {
+                *count = (*count).max(index);
+            }
+            (Dialect::Sqlite, _, Some(index)) if text.starts_with('?') => {
+                *count = (*count).max(index);
+            }
+            _ => self.review.named_parameter = true,
+        }
+    }
+
+    /// SQLite also names parameters with `:name` and `@name`.
+    fn sqlite_parameter_name(&mut self, token: &Token) {
+        let after_colon =
+            self.previous_colon && matches!(token, Token::Word(_) | Token::Number(_, _));
+        if after_colon || matches!(token, Token::AtSign) {
+            self.review.named_parameter = true;
+        }
+        self.previous_colon = matches!(token, Token::Colon);
+    }
+}
+
+pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError> {
+    refuse_unreliable_text(dialect, sql)?;
+    let tokens = tokenize(dialect, sql)?;
     let (identifiers, after_dot) = if dialect == Dialect::Postgres {
         postgres_names(&tokens)?
     } else {
         (Vec::new(), Vec::new())
     };
-    let mut review = Review {
-        parameters: 0,
-        lead: String::new(),
-        writes_out: None,
-        locks: false,
-        assigns: false,
-        named_parameter: false,
-        identifiers,
-        after_dot,
+    let mut reader = TokenReader {
+        dialect,
+        review: Review {
+            parameters: 0,
+            lead: String::new(),
+            writes_out: None,
+            locks: false,
+            assigns: false,
+            named_parameter: false,
+            identifiers,
+            after_dot,
+        },
+        lead_found: false,
+        previous_colon: false,
+        recent: [String::new(), String::new()],
     };
-    let mut lead_found = false;
-    let mut previous_colon = false;
-    let mut recent: [String; 2] = [String::new(), String::new()];
     for token in &tokens {
-        match token {
-            Token::Whitespace(Whitespace::MultiLineComment(comment))
-                if dialect == Dialect::Mysql =>
-            {
-                if comment.starts_with(['!', '+']) || comment.starts_with("M!") {
-                    return Err(not_understood(
-                        "A comment that the server would run as SQL (/*! or /*+) was found, so the statement was refused.",
-                    ));
-                }
-                continue;
-            }
-            Token::Whitespace(_) => continue,
-            Token::LParen => continue,
-            Token::Word(word) if word.quote_style.is_none() => {
-                let upper = word.value.to_ascii_uppercase();
-                match upper.as_str() {
-                    "INTO" => review.writes_out = review.writes_out.or(Some("INTO")),
-                    "OUTFILE" => review.writes_out = review.writes_out.or(Some("INTO OUTFILE")),
-                    "DUMPFILE" => review.writes_out = review.writes_out.or(Some("INTO DUMPFILE")),
-                    _ => {}
-                }
-                if matches!(upper.as_str(), "UPDATE" | "SHARE" | "NO" | "KEY") && recent[1] == "FOR"
-                {
-                    review.locks = true;
-                }
-                if upper == "MODE" && recent[0] == "IN" && recent[1] == "SHARE" {
-                    review.locks = true;
-                }
-                if !lead_found {
-                    review.lead = upper.clone();
-                }
-                recent = [std::mem::take(&mut recent[1]), upper];
-            }
-            Token::Assignment => review.assigns = true,
-            Token::Placeholder(text) => match dialect {
-                Dialect::Postgres => match placeholder_index(text) {
-                    Some(index) if text.starts_with('$') => {
-                        review.parameters = review.parameters.max(index)
-                    }
-                    _ if text == "?" => {}
-                    _ => review.named_parameter = true,
-                },
-                Dialect::Sqlite => {
-                    if text == "?" {
-                        review.parameters = review.parameters.saturating_add(1);
-                    } else if let (Some(index), true) =
-                        (placeholder_index(text), text.starts_with('?'))
-                    {
-                        review.parameters = review.parameters.max(index);
-                    } else {
-                        review.named_parameter = true;
-                    }
-                }
-                Dialect::Mysql => {
-                    if text == "?" {
-                        review.parameters = review.parameters.saturating_add(1);
-                    } else {
-                        review.named_parameter = true;
-                    }
-                }
-            },
-            _ => {}
-        }
-        if dialect == Dialect::Sqlite {
-            // SQLite names parameters with `:name` and `@name`.
-            let colon_name =
-                previous_colon && matches!(token, Token::Word(_) | Token::Number(_, _));
-            if colon_name || matches!(token, Token::AtSign) {
-                review.named_parameter = true;
-            }
-            previous_colon = matches!(token, Token::Colon);
-        }
-        lead_found = true;
+        reader.read(token)?;
     }
-    if review.parameters > MAX_PARAMETERS {
+    if reader.review.parameters > MAX_PARAMETERS {
         return Err(not_understood(
             "The statement uses more parameters than are supported.",
         ));
     }
-
-    Ok(review)
+    Ok(reader.review)
 }
 
 /// Longest identifier PostgreSQL keeps. It cuts longer names to this many bytes, back to the

@@ -76,7 +76,6 @@ const NOT_A_READ: &[&str] = &[
     "RESTORE",
     "SECURITY",
     "ABORT",
-    "TRUNCATE",
     "SHUTDOWN",
 ];
 
