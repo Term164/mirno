@@ -62,7 +62,7 @@ fn denied(pairs: &[(&str, &str)]) -> Vec<DeniedColumn> {
     pairs
         .iter()
         .map(|(table, column)| DeniedColumn {
-            table: t(table),
+            table: Some(t(table)),
             column: (*column).to_owned(),
         })
         .collect()

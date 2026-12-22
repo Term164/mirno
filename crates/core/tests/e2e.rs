@@ -397,7 +397,8 @@ async fn the_engine_alone_refuses_a_restricted_column_with_the_scope_core_builds
         scope
             .denied_columns
             .iter()
-            .any(|d| d.table.name == "accounts" && d.column == "recovery_code"),
+            .any(|d| d.column == "recovery_code"
+                && d.table.as_ref().is_some_and(|t| t.name == "accounts")),
         "{scope:?}"
     );
 

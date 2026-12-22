@@ -623,7 +623,8 @@ async fn definitions_and_plan(dialect: Dialect) {
     assert_eq!(link.referenced_columns, ["id"]);
     assert!(table("accounts").indexes.iter().any(|i| i.unique));
     assert!(table("activity_samples").approximate_rows.unwrap() > 900_000);
-    let sql = format!("SELECT id FROM {} WHERE id = 1", rig.table("accounts"));
+    // A range, because MySQL looks a single key up while planning and then names no table.
+    let sql = format!("SELECT id FROM {} WHERE id > 1", rig.table("accounts"));
     let tab = rig.tab(&sql).await;
     let Response::ExplainArtifact { plan } = rig
         .ask(Request::ExplainArtifact {

@@ -114,6 +114,10 @@ impl FakeDb {
     pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
         *self.behavior.lock().unwrap() = Box::new(f);
     }
+    /// Leaves a table out of the definitions, as an engine does when the account may not read it.
+    pub fn hide_table(&self, name: &str) {
+        self.catalog.lock().unwrap().retain(|t| t.name != name);
+    }
     pub fn executed(&self) -> Vec<String> {
         self.executed.lock().unwrap().clone()
     }

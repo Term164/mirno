@@ -42,7 +42,12 @@ pub struct ReadScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeniedColumn {
-    pub table: TableRef,
+    /// `None` denies the column in every table that has one of that name.
+    ///
+    /// Neither the table nor the column has to exist or be visible to the account. An engine that
+    /// cannot tell whether a table has the column must treat it as if it does, because a view can
+    /// show what the account itself cannot see.
+    pub table: Option<TableRef>,
     pub column: String,
 }
 
