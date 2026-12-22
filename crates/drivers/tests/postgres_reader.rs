@@ -59,10 +59,34 @@ fn cases() -> Vec<Case> {
     let owns = Some("owns objects");
     vec![
         case("plain reader", "", "", "", None),
-        case("sequence read", "", "GRANT SELECT ON SEQUENCE app.s TO {role}", "", None),
-        case("function it may run", "", "GRANT EXECUTE ON FUNCTION app.plain() TO {role}", "", None),
-        case("pg_read_all_data", "", "GRANT pg_read_all_data TO {role}", "", None),
-        case("column select", "", "GRANT SELECT (id) ON app.t TO {role}", "", None),
+        case(
+            "sequence read",
+            "",
+            "GRANT SELECT ON SEQUENCE app.s TO {role}",
+            "",
+            None,
+        ),
+        case(
+            "function it may run",
+            "",
+            "GRANT EXECUTE ON FUNCTION app.plain() TO {role}",
+            "",
+            None,
+        ),
+        case(
+            "pg_read_all_data",
+            "",
+            "GRANT pg_read_all_data TO {role}",
+            "",
+            None,
+        ),
+        case(
+            "column select",
+            "",
+            "GRANT SELECT (id) ON app.t TO {role}",
+            "",
+            None,
+        ),
         case(
             "superuser",
             "SUPERUSER",
@@ -302,7 +326,9 @@ async fn verdict(db: &TestDb, login: &mirno_fixtures::Login) -> Option<String> {
             None
         }
         Capability::Disabled { reason } => {
-            let error = agent.err().expect("an unverified account is refused for agents");
+            let error = agent
+                .err()
+                .expect("an unverified account is refused for agents");
             assert_eq!(error.code, ErrorCode::CapabilityDisabled);
             assert!(error.message.contains(&reason), "{error:?} / {reason}");
             assert!(!reason.is_empty());
@@ -363,7 +389,13 @@ async fn rights_borrowed_from_a_role_count_even_when_not_inherited() {
     let mut db = TestDb::new(SETUP).await;
     let admin = db.admin().await;
     for (name, group_options, group_grant, membership, reason) in [
-        ("inherited writer", "", "GRANT INSERT ON app.t TO {group}", "", "belongs to can change data"),
+        (
+            "inherited writer",
+            "",
+            "GRANT INSERT ON app.t TO {group}",
+            "",
+            "belongs to can change data",
+        ),
         (
             "writer without inheritance",
             "",
@@ -378,7 +410,13 @@ async fn rights_borrowed_from_a_role_count_even_when_not_inherited() {
             "WITH INHERIT FALSE",
             "belongs to has administrative",
         ),
-        ("owner group", "", "ALTER TABLE app.t OWNER TO {group}", "", "A role this account belongs to"),
+        (
+            "owner group",
+            "",
+            "ALTER TABLE app.t OWNER TO {group}",
+            "",
+            "A role this account belongs to",
+        ),
         (
             "membership that can be passed on",
             "",
@@ -410,7 +448,10 @@ async fn rights_borrowed_from_a_role_count_even_when_not_inherited() {
         assert!(found.contains(reason), "{name}: {found}");
         // The group's tables are returned to the administrator for the next case.
         admin
-            .batch_execute(&format!("ALTER TABLE app.t OWNER TO {}", server().admin.user))
+            .batch_execute(&format!(
+                "ALTER TABLE app.t OWNER TO {}",
+                server().admin.user
+            ))
             .await
             .expect("owner");
         admin
@@ -430,12 +471,24 @@ async fn a_right_granted_to_public_counts_for_everyone() {
         .batch_execute("GRANT INSERT ON app.t TO PUBLIC")
         .await
         .expect("grant");
-    assert!(verdict(&db, &db.reader).await.expect("refused").contains("can change data"));
+    assert!(
+        verdict(&db, &db.reader)
+            .await
+            .expect("refused")
+            .contains("can change data")
+    );
     admin
-        .batch_execute("REVOKE INSERT ON app.t FROM PUBLIC; GRANT EXECUTE ON FUNCTION app.definer() TO PUBLIC")
+        .batch_execute(
+            "REVOKE INSERT ON app.t FROM PUBLIC; GRANT EXECUTE ON FUNCTION app.definer() TO PUBLIC",
+        )
         .await
         .expect("definer");
-    assert!(verdict(&db, &db.reader).await.expect("refused").contains("another account"));
+    assert!(
+        verdict(&db, &db.reader)
+            .await
+            .expect("refused")
+            .contains("another account")
+    );
 }
 
 #[tokio::test]

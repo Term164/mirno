@@ -155,7 +155,11 @@ impl TestDb {
         name
     }
 
-    pub async fn open(&self, schema: &str, role: SessionRole) -> Result<Box<dyn Session>, DriverError> {
+    pub async fn open(
+        &self,
+        schema: &str,
+        role: SessionRole,
+    ) -> Result<Box<dyn Session>, DriverError> {
         open_as(&self.name, Some(schema), &self.reader, role).await
     }
 

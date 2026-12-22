@@ -121,13 +121,29 @@ fn position(db: &DbError) -> Option<u32> {
 
 /// The sentence and code for a SQLSTATE, and whether the session survives it.
 fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
-    use ErrorCode::{Disconnected, DatabaseError, PermissionDenied, SqlNotReadOnly};
+    use ErrorCode::{DatabaseError, Disconnected, PermissionDenied, SqlNotReadOnly};
     match code {
-        "25006" => (SqlNotReadOnly, "Only reads are allowed on this connection.", false),
-        "42501" => (PermissionDenied, "This account is not allowed to read that.", false),
+        "25006" => (
+            SqlNotReadOnly,
+            "Only reads are allowed on this connection.",
+            false,
+        ),
+        "42501" => (
+            PermissionDenied,
+            "This account is not allowed to read that.",
+            false,
+        ),
         "42601" => (DatabaseError, "The statement has a syntax error.", false),
-        "42P01" => (DatabaseError, "A table or view in the statement does not exist.", false),
-        "42703" => (DatabaseError, "A column in the statement does not exist.", false),
+        "42P01" => (
+            DatabaseError,
+            "A table or view in the statement does not exist.",
+            false,
+        ),
+        "42703" => (
+            DatabaseError,
+            "A column in the statement does not exist.",
+            false,
+        ),
         "42883" => (
             DatabaseError,
             "A function or operator does not exist for those argument types.",
@@ -138,25 +154,45 @@ fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
             "A value has a type that does not fit where it is used.",
             false,
         ),
-        "42P02" => (DatabaseError, "The statement uses a parameter that was not given.", false),
+        "42P02" => (
+            DatabaseError,
+            "The statement uses a parameter that was not given.",
+            false,
+        ),
         "42P18" | "42P08" => (
             DatabaseError,
             "The type of a parameter could not be worked out. Add a cast.",
             false,
         ),
-        "42702" | "42725" | "42P09" => (DatabaseError, "A name in the statement is ambiguous.", false),
+        "42702" | "42725" | "42P09" => (
+            DatabaseError,
+            "A name in the statement is ambiguous.",
+            false,
+        ),
         "42809" => (
             DatabaseError,
             "An object is not the kind of object the statement expects.",
             false,
         ),
         c if c.starts_with("42") => (DatabaseError, "The statement is not valid.", false),
-        "22P02" => (DatabaseError, "A value has the wrong format for its type.", false),
-        "22003" => (DatabaseError, "A number is out of range for its type.", false),
+        "22P02" => (
+            DatabaseError,
+            "A value has the wrong format for its type.",
+            false,
+        ),
+        "22003" => (
+            DatabaseError,
+            "A number is out of range for its type.",
+            false,
+        ),
         "22012" => (DatabaseError, "Division by zero.", false),
         "22P01" => (DatabaseError, "A calculation overflowed.", false),
         "22007" | "22008" | "22009" => (DatabaseError, "A date or time value is not valid.", false),
-        "22001" => (DatabaseError, "A text value is too long for its type.", false),
+        "22001" => (
+            DatabaseError,
+            "A text value is too long for its type.",
+            false,
+        ),
         "22021" | "22P05" => (
             DatabaseError,
             "A text value has bytes that are not valid text.",
@@ -173,13 +209,21 @@ fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
             "A JSON function received text that is not valid JSON or not a valid path.",
             false,
         ),
-        c if c.starts_with("22") => (DatabaseError, "A value is not valid for the operation.", false),
+        c if c.starts_with("22") => (
+            DatabaseError,
+            "A value is not valid for the operation.",
+            false,
+        ),
         "40001" | "40P01" => (
             DatabaseError,
             "The server stopped the statement because of a conflict. Try again.",
             false,
         ),
-        "53200" => (DatabaseError, "The server ran out of memory for that statement.", false),
+        "53200" => (
+            DatabaseError,
+            "The server ran out of memory for that statement.",
+            false,
+        ),
         "53100" => (DatabaseError, "The server ran out of disk space.", false),
         "53300" => (DatabaseError, "The server has no free connections.", false),
         c if c.starts_with("53") => (
@@ -197,7 +241,11 @@ fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
             "A table is locked by another session. Try again.",
             false,
         ),
-        "P0001" => (DatabaseError, "A function stopped the statement with an error.", false),
+        "P0001" => (
+            DatabaseError,
+            "A function stopped the statement with an error.",
+            false,
+        ),
         "0A000" => (DatabaseError, "The server does not support that.", false),
         "XX000" | "XX001" | "XX002" => (
             DatabaseError,
@@ -211,7 +259,11 @@ fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
             true,
         ),
         "57P01" | "57P02" | "57P03" => (Disconnected, "The server stopped or restarted.", true),
-        _ => (DatabaseError, "The server could not run that statement.", false),
+        _ => (
+            DatabaseError,
+            "The server could not run that statement.",
+            false,
+        ),
     }
 }
 
@@ -239,7 +291,9 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
     let code = db.code().code();
     if code == "57014" {
         return match cause.stop {
-            Some(Stop::Cancel) => DriverError::new(ErrorCode::Cancelled, "The query was cancelled."),
+            Some(Stop::Cancel) => {
+                DriverError::new(ErrorCode::Cancelled, "The query was cancelled.")
+            }
             Some(Stop::ReceiverGone) => {
                 DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
             }
@@ -275,7 +329,11 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
         message.push_str(&format!(" Code {code}."));
     }
     let error = DriverError::new(kind, message);
-    if session_lost { error.session_lost() } else { error }
+    if session_lost {
+        error.session_lost()
+    } else {
+        error
+    }
 }
 
 #[cfg(test)]
@@ -300,7 +358,10 @@ mod tests {
     #[test]
     fn labels_are_cleaned_and_capped() {
         assert_eq!(label("a\nb\u{7}c"), "abc");
-        assert_eq!(label(&"x".repeat(500)).chars().count(), limits::MAX_LABEL_CHARS);
+        assert_eq!(
+            label(&"x".repeat(500)).chars().count(),
+            limits::MAX_LABEL_CHARS
+        );
     }
 }
 

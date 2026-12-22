@@ -339,7 +339,12 @@ pub(super) fn column_type(ty: &Type) -> ColumnType {
     match ty.kind() {
         Kind::Simple => match *ty {
             Type::BOOL => ColumnType::Bool,
-            Type::INT2 | Type::INT4 | Type::INT8 | Type::OID | Type::XID | Type::CID
+            Type::INT2
+            | Type::INT4
+            | Type::INT8
+            | Type::OID
+            | Type::XID
+            | Type::CID
             | Type::XID8 => ColumnType::Int,
             Type::NUMERIC => ColumnType::Decimal,
             Type::FLOAT4 | Type::FLOAT8 => ColumnType::Float,
@@ -473,7 +478,10 @@ fn scalar(ty: &Type, raw: &[u8], preview_bytes: usize) -> Decoded {
         },
         Type::FLOAT4 => match <[u8; 4]>::try_from(raw) {
             Ok(b) => Cell::Float {
-                v: float_text(f64::from(f32::from_be_bytes(b)), Some(f32::from_be_bytes(b))),
+                v: float_text(
+                    f64::from(f32::from_be_bytes(b)),
+                    Some(f32::from_be_bytes(b)),
+                ),
             },
             Err(_) => return Decoded::ServerText,
         },
@@ -696,7 +704,9 @@ fn date(raw: &[u8]) -> Option<String> {
 
 fn time(raw: &[u8]) -> Option<String> {
     let micros = i64::from_be_bytes(raw.try_into().ok()?);
-    (0..=MICROS_PER_DAY).contains(&micros).then(|| clock(micros))
+    (0..=MICROS_PER_DAY)
+        .contains(&micros)
+        .then(|| clock(micros))
 }
 
 fn timetz(raw: &[u8]) -> Option<String> {
@@ -843,7 +853,13 @@ fn bit_string(raw: &[u8]) -> Option<String> {
     }
     Some(
         (0..bits)
-            .map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' })
+            .map(|i| {
+                if data[i / 8] >> (7 - i % 8) & 1 == 1 {
+                    '1'
+                } else {
+                    '0'
+                }
+            })
             .collect(),
     )
 }
@@ -919,7 +935,12 @@ fn leaf_text(ty: &Type, raw: &[u8]) -> Option<String> {
             Type::TIMETZ => timetz(raw),
             Type::TIMESTAMP => timestamp(raw, false),
             Type::TIMESTAMPTZ => timestamp(raw, true),
-            Type::INT2 | Type::INT4 | Type::INT8 | Type::OID | Type::XID | Type::CID
+            Type::INT2
+            | Type::INT4
+            | Type::INT8
+            | Type::OID
+            | Type::XID
+            | Type::CID
             | Type::XID8 => integer(ty, raw),
             _ => small_text(ty, raw),
         },
@@ -977,7 +998,10 @@ fn render(ty: &Type, raw: &[u8], out: &mut Out, depth: usize) -> Option<()> {
             (at == raw.len()).then_some(())
         }
         Kind::Composite(fields) => {
-            let types: Vec<&Type> = fields.iter().map(tokio_postgres::types::Field::type_).collect();
+            let types: Vec<&Type> = fields
+                .iter()
+                .map(tokio_postgres::types::Field::type_)
+                .collect();
             render_record(Some(&types), raw, out, depth)
         }
         _ => None,
@@ -1158,7 +1182,8 @@ mod tests {
 
     #[test]
     fn numerics_keep_every_digit() {
-        let n = |w, s, d, digits: &[u16]| numeric(&numeric_bytes(w, s, d, digits)).expect("numeric");
+        let n =
+            |w, s, d, digits: &[u16]| numeric(&numeric_bytes(w, s, d, digits)).expect("numeric");
         assert_eq!(n(0, 0, 0, &[]), "0");
         assert_eq!(n(0, 0, 2, &[]), "0.00");
         assert_eq!(n(1, 0, 0, &[1, 2345]), "12345");
@@ -1167,7 +1192,10 @@ mod tests {
         assert_eq!(n(0, 0x4000, 3, &[12, 3400]), "-12.340");
         assert_eq!(n(-1, 0, 4, &[5]), "0.0005");
         assert_eq!(n(-2, 0, 8, &[5]), "0.00000005");
-        assert_eq!(n(-1, 0, 18, &[1234, 5678, 9012, 3456, 7800]), "0.123456789012345678");
+        assert_eq!(
+            n(-1, 0, 18, &[1234, 5678, 9012, 3456, 7800]),
+            "0.123456789012345678"
+        );
         assert_eq!(
             n(4, 0, 12, &[12, 3456, 7890, 1234, 5678, 9012, 3456, 7800]),
             "123456789012345678.901234567800"
@@ -1211,13 +1239,22 @@ mod tests {
             ts(-730_120 * MICROS_PER_DAY + 3_600_000_000, true),
             "0001-12-31 01:00:00+00 BC"
         );
-        assert_eq!(ts(2_921_940 * MICROS_PER_DAY, false), "10000-01-01 00:00:00");
+        assert_eq!(
+            ts(2_921_940 * MICROS_PER_DAY, false),
+            "10000-01-01 00:00:00"
+        );
     }
 
     #[test]
     fn times_and_intervals() {
-        assert_eq!(time(&45_296_123_456_i64.to_be_bytes()).as_deref(), Some("12:34:56.123456"));
-        assert_eq!(time(&MICROS_PER_DAY.to_be_bytes()).as_deref(), Some("24:00:00"));
+        assert_eq!(
+            time(&45_296_123_456_i64.to_be_bytes()).as_deref(),
+            Some("12:34:56.123456")
+        );
+        assert_eq!(
+            time(&MICROS_PER_DAY.to_be_bytes()).as_deref(),
+            Some("24:00:00")
+        );
         assert!(time(&(-1_i64).to_be_bytes()).is_none());
         let mut tz = 3_600_000_000_i64.to_be_bytes().to_vec();
         tz.extend_from_slice(&(-19_800_i32).to_be_bytes());
@@ -1242,26 +1279,45 @@ mod tests {
 
     #[test]
     fn floats_use_the_shortest_text_of_their_own_width() {
-        assert_eq!(cell(&Type::FLOAT4, &0.1_f32.to_be_bytes()), Cell::Float { v: "0.1".into() });
+        assert_eq!(
+            cell(&Type::FLOAT4, &0.1_f32.to_be_bytes()),
+            Cell::Float { v: "0.1".into() }
+        );
         assert_eq!(
             cell(&Type::FLOAT8, &(0.1_f64 + 0.2).to_be_bytes()),
-            Cell::Float { v: "0.30000000000000004".into() }
+            Cell::Float {
+                v: "0.30000000000000004".into()
+            }
         );
-        assert_eq!(cell(&Type::FLOAT8, &f64::NAN.to_be_bytes()), Cell::Float { v: "NaN".into() });
+        assert_eq!(
+            cell(&Type::FLOAT8, &f64::NAN.to_be_bytes()),
+            Cell::Float { v: "NaN".into() }
+        );
         assert_eq!(
             cell(&Type::FLOAT4, &f32::NEG_INFINITY.to_be_bytes()),
-            Cell::Float { v: "-Infinity".into() }
+            Cell::Float {
+                v: "-Infinity".into()
+            }
         );
-        assert_eq!(cell(&Type::FLOAT8, &(-0.0_f64).to_be_bytes()), Cell::Float { v: "-0.0".into() });
-        assert_eq!(cell(&Type::FLOAT8, &5e-324_f64.to_be_bytes()), Cell::Float { v: "5e-324".into() });
+        assert_eq!(
+            cell(&Type::FLOAT8, &(-0.0_f64).to_be_bytes()),
+            Cell::Float { v: "-0.0".into() }
+        );
+        assert_eq!(
+            cell(&Type::FLOAT8, &5e-324_f64.to_be_bytes()),
+            Cell::Float { v: "5e-324".into() }
+        );
     }
 
     #[test]
     fn text_is_cut_on_a_character_boundary_and_reports_its_full_size() {
         let text = "aé名🚀".repeat(10);
         for max in 0..=text.len() {
-            let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
-                decode(&Type::TEXT, Some(text.as_bytes()), max)
+            let Decoded::Cell(Cell::Text {
+                v,
+                truncated,
+                bytes,
+            }) = decode(&Type::TEXT, Some(text.as_bytes()), max)
             else {
                 panic!("text");
             };
@@ -1270,7 +1326,8 @@ mod tests {
             assert_eq!(truncated, max < text.len());
             assert_eq!(bytes, text.len() as u64);
         }
-        let Decoded::Cell(Cell::Text { v, .. }) = decode(&Type::TEXT, Some(b"ab\xffcd"), 100) else {
+        let Decoded::Cell(Cell::Text { v, .. }) = decode(&Type::TEXT, Some(b"ab\xffcd"), 100)
+        else {
             panic!("text");
         };
         assert_eq!(v, "ab\u{fffd}cd");
@@ -1280,19 +1337,25 @@ mod tests {
     fn json_that_does_not_fit_the_preview_becomes_text() {
         assert_eq!(
             cell(&Type::JSON, br#"{"a":1}"#),
-            Cell::Json { v: r#"{"a":1}"#.into() }
+            Cell::Json {
+                v: r#"{"a":1}"#.into()
+            }
         );
         let mut jsonb = vec![1];
         jsonb.extend_from_slice(br#"[1,2]"#);
         assert_eq!(cell(&Type::JSONB, &jsonb), Cell::Json { v: "[1,2]".into() });
-        let Decoded::Cell(Cell::Text { truncated, bytes, .. }) =
-            decode(&Type::JSON, Some(br#"{"a":1234567}"#), 4)
+        let Decoded::Cell(Cell::Text {
+            truncated, bytes, ..
+        }) = decode(&Type::JSON, Some(br#"{"a":1234567}"#), 4)
         else {
             panic!("text");
         };
         assert!(truncated);
         assert_eq!(bytes, 13);
-        assert_eq!(decode(&Type::JSONB, Some(&[9, b'1']), 100), Decoded::ServerText);
+        assert_eq!(
+            decode(&Type::JSONB, Some(&[9, b'1']), 100),
+            Decoded::ServerText
+        );
     }
 
     fn array(elem: u32, dims: &[(i32, i32)], items: &[Option<&[u8]>]) -> Vec<u8> {
@@ -1322,7 +1385,11 @@ mod tests {
         let two = 2_i32.to_be_bytes();
         let raw = array(Type::INT4.oid(), &[(3, 1)], &[Some(&one), None, Some(&two)]);
         assert_eq!(cell(&Type::INT4_ARRAY, &raw), Cell::text("{1,NULL,2}"));
-        let raw = array(Type::INT4.oid(), &[(2, 1), (2, 1)], &[Some(&one), Some(&two), Some(&two), Some(&one)]);
+        let raw = array(
+            Type::INT4.oid(),
+            &[(2, 1), (2, 1)],
+            &[Some(&one), Some(&two), Some(&two), Some(&one)],
+        );
         assert_eq!(cell(&Type::INT4_ARRAY, &raw), Cell::text("{{1,2},{2,1}}"));
         let raw = array(Type::INT4.oid(), &[(2, 0)], &[Some(&one), Some(&two)]);
         assert_eq!(cell(&Type::INT4_ARRAY, &raw), Cell::text("[0:1]={1,2}"));
@@ -1331,19 +1398,46 @@ mod tests {
         let raw = array(
             Type::TEXT.oid(),
             &[(6, 1)],
-            &[Some(b"a b"), Some(b""), Some(b"NULL"), Some(b"q\"u\\o"), Some(b"x,y"), Some(b"plain")],
+            &[
+                Some(b"a b"),
+                Some(b""),
+                Some(b"NULL"),
+                Some(b"q\"u\\o"),
+                Some(b"x,y"),
+                Some(b"plain"),
+            ],
         );
         assert_eq!(
             cell(&Type::TEXT_ARRAY, &raw),
             Cell::text(r#"{"a b","","NULL","q\"u\\o","x,y",plain}"#)
         );
         // A mismatched element type, a short body or an absurd count is handed to the server.
-        assert_eq!(decode(&Type::TEXT_ARRAY, Some(&array(Type::INT4.oid(), &[(1, 1)], &[Some(&one)])), 99), Decoded::ServerText);
-        assert_eq!(decode(&Type::INT4_ARRAY, Some(&array(Type::INT4.oid(), &[(1_000_000, 1)], &[Some(&one)])), 99), Decoded::ServerText);
-        assert_eq!(decode(&Type::INT4_ARRAY, Some(&[0, 0]), 99), Decoded::ServerText);
+        assert_eq!(
+            decode(
+                &Type::TEXT_ARRAY,
+                Some(&array(Type::INT4.oid(), &[(1, 1)], &[Some(&one)])),
+                99
+            ),
+            Decoded::ServerText
+        );
+        assert_eq!(
+            decode(
+                &Type::INT4_ARRAY,
+                Some(&array(Type::INT4.oid(), &[(1_000_000, 1)], &[Some(&one)])),
+                99
+            ),
+            Decoded::ServerText
+        );
+        assert_eq!(
+            decode(&Type::INT4_ARRAY, Some(&[0, 0]), 99),
+            Decoded::ServerText
+        );
         let mut deep = array(Type::INT4.oid(), &[(1, 1)], &[Some(&one)]);
         deep[0..4].copy_from_slice(&99_i32.to_be_bytes());
-        assert_eq!(decode(&Type::INT4_ARRAY, Some(&deep), 99), Decoded::ServerText);
+        assert_eq!(
+            decode(&Type::INT4_ARRAY, Some(&deep), 99),
+            Decoded::ServerText
+        );
     }
 
     #[test]
@@ -1366,8 +1460,14 @@ mod tests {
             multi.extend_from_slice(&(body.len() as i32).to_be_bytes());
             multi.extend_from_slice(body);
         }
-        assert_eq!(cell(&Type::INT4MULTI_RANGE, &multi), Cell::text("{[1,10),empty}"));
-        assert_eq!(decode(&Type::INT4_RANGE, Some(&[0x02, 0, 0]), 9), Decoded::ServerText);
+        assert_eq!(
+            cell(&Type::INT4MULTI_RANGE, &multi),
+            Cell::text("{[1,10),empty}")
+        );
+        assert_eq!(
+            decode(&Type::INT4_RANGE, Some(&[0x02, 0, 0]), 9),
+            Decoded::ServerText
+        );
     }
 
     #[test]
@@ -1392,29 +1492,73 @@ mod tests {
 
     #[test]
     fn network_bit_and_small_types() {
-        assert_eq!(cell(&Type::INET, &[2, 32, 0, 4, 10, 0, 0, 1]), Cell::text("10.0.0.1"));
-        assert_eq!(cell(&Type::INET, &[2, 24, 0, 4, 10, 0, 0, 1]), Cell::text("10.0.0.1/24"));
-        assert_eq!(cell(&Type::CIDR, &[2, 8, 1, 4, 10, 0, 0, 0]), Cell::text("10.0.0.0/8"));
+        assert_eq!(
+            cell(&Type::INET, &[2, 32, 0, 4, 10, 0, 0, 1]),
+            Cell::text("10.0.0.1")
+        );
+        assert_eq!(
+            cell(&Type::INET, &[2, 24, 0, 4, 10, 0, 0, 1]),
+            Cell::text("10.0.0.1/24")
+        );
+        assert_eq!(
+            cell(&Type::CIDR, &[2, 8, 1, 4, 10, 0, 0, 0]),
+            Cell::text("10.0.0.0/8")
+        );
         let mut v6 = vec![3, 128, 0, 16];
         v6.extend_from_slice(&[0; 15]);
         v6.push(1);
         assert_eq!(cell(&Type::INET, &v6), Cell::text("::1"));
-        assert_eq!(cell(&Type::MACADDR, &[8, 0, 0x2b, 1, 2, 3]), Cell::text("08:00:2b:01:02:03"));
-        assert_eq!(cell(&Type::VARBIT, &[0, 0, 0, 5, 0b1011_0000]), Cell::text("10110"));
-        assert_eq!(cell(&Type::UUID, &[0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14, 0x17, 0x40, 0]),
-            Cell::Uuid { v: "123e4567-e89b-12d3-a456-426614174000".into() });
-        assert_eq!(cell(&Type::PG_LSN, &0x16B3_74D8_u64.to_be_bytes()), Cell::text("0/16B374D8"));
+        assert_eq!(
+            cell(&Type::MACADDR, &[8, 0, 0x2b, 1, 2, 3]),
+            Cell::text("08:00:2b:01:02:03")
+        );
+        assert_eq!(
+            cell(&Type::VARBIT, &[0, 0, 0, 5, 0b1011_0000]),
+            Cell::text("10110")
+        );
+        assert_eq!(
+            cell(
+                &Type::UUID,
+                &[
+                    0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14,
+                    0x17, 0x40, 0
+                ]
+            ),
+            Cell::Uuid {
+                v: "123e4567-e89b-12d3-a456-426614174000".into()
+            }
+        );
+        assert_eq!(
+            cell(&Type::PG_LSN, &0x16B3_74D8_u64.to_be_bytes()),
+            Cell::text("0/16B374D8")
+        );
         assert_eq!(cell(&Type::TID, &[0, 0, 0, 5, 0, 3]), Cell::text("(5,3)"));
         assert_eq!(cell(&Type::CHAR, b"x"), Cell::text("x"));
         assert_eq!(cell(&Type::CHAR, &[0xE9]), Cell::text("\\351"));
         assert_eq!(cell(&Type::BYTEA, &[1, 2, 3]), Cell::Bytes { size: 3 });
-        assert_eq!(cell(&Type::INT8, &i64::MIN.to_be_bytes()), Cell::int(i64::MIN));
-        assert_eq!(cell(&Type::OID, &u32::MAX.to_be_bytes()), Cell::Int { v: "4294967295".into() });
-        assert_eq!(cell(&Type::XID8, &u64::MAX.to_be_bytes()), Cell::Int { v: u64::MAX.to_string() });
+        assert_eq!(
+            cell(&Type::INT8, &i64::MIN.to_be_bytes()),
+            Cell::int(i64::MIN)
+        );
+        assert_eq!(
+            cell(&Type::OID, &u32::MAX.to_be_bytes()),
+            Cell::Int {
+                v: "4294967295".into()
+            }
+        );
+        assert_eq!(
+            cell(&Type::XID8, &u64::MAX.to_be_bytes()),
+            Cell::Int {
+                v: u64::MAX.to_string()
+            }
+        );
         assert_eq!(cell(&Type::BOOL, &[1]), Cell::Bool { v: true });
         assert_eq!(decode(&Type::INT4, Some(&[1, 2]), 9), Decoded::ServerText);
         assert_eq!(decode(&Type::INT4, None, 9), Decoded::Cell(Cell::Null));
-        assert_eq!(decode(&Type::TS_VECTOR, Some(&[0; 4]), 9), Decoded::ServerText);
+        assert_eq!(
+            decode(&Type::TS_VECTOR, Some(&[0; 4]), 9),
+            Decoded::ServerText
+        );
     }
 
     #[test]
@@ -1460,15 +1604,24 @@ mod tests {
         for depth in 1..=6 {
             let raw = nested_record(depth, leaf.as_bytes());
             let expected = reference_nested(depth, leaf);
-            let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
-                decode(&Type::RECORD, Some(&raw), usize::MAX)
+            let Decoded::Cell(Cell::Text {
+                v,
+                truncated,
+                bytes,
+            }) = decode(&Type::RECORD, Some(&raw), usize::MAX)
             else {
                 panic!("text expected");
             };
-            assert_eq!((v, truncated, bytes), (expected.clone(), false, expected.len() as u64));
+            assert_eq!(
+                (v, truncated, bytes),
+                (expected.clone(), false, expected.len() as u64)
+            );
             // A preview cuts the same text short and still reports the whole size.
-            let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
-                decode(&Type::RECORD, Some(&raw), 9)
+            let Decoded::Cell(Cell::Text {
+                v,
+                truncated,
+                bytes,
+            }) = decode(&Type::RECORD, Some(&raw), 9)
             else {
                 panic!("text expected");
             };
@@ -1484,8 +1637,11 @@ mod tests {
         let raw = nested_record(depth, leaf.as_bytes());
         let meter = std::rc::Rc::new(Meter::default());
         let preview = 256;
-        let Decoded::Cell(Cell::Text { v, truncated, bytes }) =
-            decode_metered(&Type::RECORD, Some(&raw), preview, &meter)
+        let Decoded::Cell(Cell::Text {
+            v,
+            truncated,
+            bytes,
+        }) = decode_metered(&Type::RECORD, Some(&raw), preview, &meter)
         else {
             panic!("text expected");
         };
@@ -1500,7 +1656,10 @@ mod tests {
             "held {} bytes, bound {bound}, full text {reference}",
             meter.peak()
         );
-        assert!(reference > 50 * bound, "the test is only meaningful when the full text is large");
+        assert!(
+            reference > 50 * bound,
+            "the test is only meaningful when the full text is large"
+        );
     }
 
     #[test]

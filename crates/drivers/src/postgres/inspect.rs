@@ -145,7 +145,10 @@ pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failu
         if !open {
             return Err(unavailable());
         }
-        let Some(oid) = row.try_get::<_, Option<i64>>(1).map_err(|_| unavailable())? else {
+        let Some(oid) = row
+            .try_get::<_, Option<i64>>(1)
+            .map_err(|_| unavailable())?
+        else {
             // The transaction is open and has locked no relation.
             continue;
         };
@@ -431,11 +434,7 @@ fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
 }
 
 /// Checks the denied columns against what exists and what the account may read.
-async fn check_denied(
-    client: &Client,
-    locks: &Locks,
-    scope: &ReadScope,
-) -> Result<(), Failure> {
+async fn check_denied(client: &Client, locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
     let wanted = candidates(locks, scope);
     let mut present = Vec::new();
     if !wanted.is_empty() {
@@ -564,7 +563,10 @@ mod tests {
         assert!(refused(&world(&[9]), &only).is_none());
         let narrow = scope(Some(&["accounts"]));
         let (message, only) = refused(&world(&[1, 9]), &narrow).expect("refused");
-        assert_eq!(message, "Reading table core.metrics_2026 is not allowed here.");
+        assert_eq!(
+            message,
+            "Reading table core.metrics_2026 is not allowed here."
+        );
         assert!(!only);
         let (message, _) = refused(&world(&[5]), &narrow).expect("refused");
         assert!(message.contains("core.events"));
@@ -626,7 +628,10 @@ mod tests {
             named(Some("accounts"), "recovery_code"),
             named(Some("metrics"), "secret"),
         ]);
-        assert_eq!(candidates(&world(&[1, 2]), &denied), [pair(1, "recovery_code")]);
+        assert_eq!(
+            candidates(&world(&[1, 2]), &denied),
+            [pair(1, "recovery_code")]
+        );
         // A partition read on its own carries the denial of the table it belongs to.
         assert_eq!(candidates(&world(&[9]), &denied), [pair(9, "secret")]);
         assert!(candidates(&world(&[5]), &denied).is_empty());
@@ -727,13 +732,22 @@ mod server_tests {
         let (inspector, _) = reader().await;
         let (_idle, idle_pid) = reader().await;
         let outcome = read_locks(&inspector, idle_pid).await;
-        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        assert!(
+            matches!(outcome, Err(Failure::Unavailable(_))),
+            "{outcome:?}"
+        );
         // A pid that belongs to nobody is the same.
         let outcome = read_locks(&inspector, 2_000_000_000).await;
-        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        assert!(
+            matches!(outcome, Err(Failure::Unavailable(_))),
+            "{outcome:?}"
+        );
         // The full check refuses to pass it, whatever the scope.
         let outcome = check(&inspector, idle_pid, &ReadScope::default()).await;
-        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        assert!(
+            matches!(outcome, Err(Failure::Unavailable(_))),
+            "{outcome:?}"
+        );
     }
 
     #[tokio::test]
@@ -742,7 +756,9 @@ mod server_tests {
         let (inspector, _) = reader().await;
         let (busy, pid) = reader().await;
         busy.batch_execute("BEGIN READ ONLY").await.expect("begin");
-        let empty = read_locks(&inspector, pid).await.expect("open, nothing locked");
+        let empty = read_locks(&inspector, pid)
+            .await
+            .expect("open, nothing locked");
         assert!(empty.locked.is_empty());
         busy.batch_execute("SELECT id FROM core.accounts LIMIT 1")
             .await
@@ -758,6 +774,9 @@ mod server_tests {
         );
         busy.batch_execute("ROLLBACK").await.expect("rollback");
         let outcome = read_locks(&inspector, pid).await;
-        assert!(matches!(outcome, Err(Failure::Unavailable(_))), "{outcome:?}");
+        assert!(
+            matches!(outcome, Err(Failure::Unavailable(_))),
+            "{outcome:?}"
+        );
     }
 }

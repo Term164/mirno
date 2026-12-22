@@ -12,9 +12,7 @@ use super::{
     error::{Failed, unexpected},
     limits,
 };
-use mirno_contracts::{
-    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind,
-};
+use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
 use std::collections::HashMap;
 use tokio_postgres::{Row, Transaction, types::ToSql};
 
@@ -41,7 +39,7 @@ fn columns() -> String {
     format!(
         "SELECT a.attrelid::int8, a.attname::text, pg_catalog.format_type(a.atttypid, a.atttypmod),
                 a.attnotnull, a.attgenerated::text,
-                (SELECT pg_catalog.array_position(i.indkey::int2[], a.attnum)
+                (SELECT pg_catalog.array_position(pg_catalog.string_to_array(i.indkey::pg_catalog.text, ' ')::pg_catalog.int2[], a.attnum)
                  FROM pg_catalog.pg_index i WHERE i.indrelid = a.attrelid AND i.indisprimary),
                 d.description
          FROM pg_catalog.pg_attribute a
@@ -121,8 +119,13 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
     let row_limit = i64::try_from(limits::MAX_CATALOG_ROWS + 1).unwrap_or(i64::MAX);
     let relation_params: [&(dyn ToSql + Sync); 1] = [&relation_limit];
     let row_params: [&(dyn ToSql + Sync); 1] = [&row_limit];
-    let (relations_sql, columns_sql, indexes_sql, keys_sql, triggers_sql) =
-        (relations(), columns(), indexes(), foreign_keys(), triggers());
+    let (relations_sql, columns_sql, indexes_sql, keys_sql, triggers_sql) = (
+        relations(),
+        columns(),
+        indexes(),
+        foreign_keys(),
+        triggers(),
+    );
     let (relations, columns, indexes, keys, triggers) = tokio::try_join!(
         tx.query(relations_sql.as_str(), &relation_params),
         tx.query(columns_sql.as_str(), &row_params),
@@ -189,7 +192,11 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
         let same = owners.get(&owner).is_some_and(|own| *own == schema);
         key_map.entry(owner).or_default().push(CatalogForeignKey {
             columns: get(row, 3)?,
-            referenced_table: if same { name } else { format!("{schema}.{name}") },
+            referenced_table: if same {
+                name
+            } else {
+                format!("{schema}.{name}")
+            },
             referenced_columns: get(row, 4)?,
         });
     }
@@ -213,8 +220,14 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
                 Vec::new()
             },
             triggers: trigger_map.remove(&oid).unwrap_or_default(),
-            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "reltuples is a non-negative estimate")]
-            approximate_rows: rows.filter(|r| r.is_finite() && *r >= 0.0).map(|r| r.round() as u64),
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "reltuples is a non-negative estimate"
+            )]
+            approximate_rows: rows
+                .filter(|r| r.is_finite() && *r >= 0.0)
+                .map(|r| r.round() as u64),
             comment: get(row, 5)?,
         });
     }

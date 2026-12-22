@@ -19,9 +19,7 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::{
-    io::{AsyncRead, AsyncWrite, ReadBuf},
-};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_postgres::{
     CancelToken, Client, Config, Connection,
     config::SslMode,
@@ -299,12 +297,10 @@ impl Dial {
                 .await
                 .map_err(|error| super::error::connect_error(&error))
         };
-        let (client, connection) = tokio::time::timeout(
-            Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
-            attempt,
-        )
-        .await
-        .map_err(|_| refused("The server did not answer in time."))??;
+        let (client, connection) =
+            tokio::time::timeout(Duration::from_millis(limits::CONNECT_TIMEOUT_MS), attempt)
+                .await
+                .map_err(|_| refused("The server did not answer in time."))??;
         Ok((client, drive(connection)))
     }
 
@@ -312,10 +308,7 @@ impl Dial {
     pub(super) async fn cancel(&self, token: &CancelToken) -> bool {
         let attempt = async {
             let stream = self.stream().await.ok()?;
-            token
-                .cancel_query_raw(stream, self.make_tls())
-                .await
-                .ok()
+            token.cancel_query_raw(stream, self.make_tls()).await.ok()
         };
         matches!(
             tokio::time::timeout(Duration::from_millis(limits::CANCEL_TIMEOUT_MS), attempt).await,

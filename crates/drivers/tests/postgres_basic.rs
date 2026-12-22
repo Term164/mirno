@@ -102,9 +102,12 @@ async fn known_totals_and_weekly_signups_match_the_published_numbers() {
             row.country
         );
     }
-    let big = run_query(&mut *session, scoped("SELECT count(*) FROM activity_samples"))
-        .await
-        .expect("samples");
+    let big = run_query(
+        &mut *session,
+        scoped("SELECT count(*) FROM activity_samples"),
+    )
+    .await
+    .expect("samples");
     assert_eq!(big.rows[0][0], Cell::int(1_000_000));
 }
 
@@ -138,7 +141,10 @@ async fn identity_is_stable_per_database_and_checked() {
     let mut b = fixture("lumen_local").await;
     let mut other = fixture("lumen_sandbox").await;
     let identity = a.identity().clone();
-    assert!(identity.fingerprint.starts_with("postgres:"), "{identity:?}");
+    assert!(
+        identity.fingerprint.starts_with("postgres:"),
+        "{identity:?}"
+    );
     assert!(identity.fingerprint.ends_with(":primary"));
     assert_eq!(identity.database, "lumen_local");
     assert!(identity.server_version.starts_with("PostgreSQL 1"));
@@ -172,7 +178,10 @@ async fn connection_choices_that_cannot_be_enforced_are_refused_with_a_reason() 
     ] {
         let error = open("lumen_local", Some(schema)).await.err().expect(schema);
         assert_eq!(error.code, ErrorCode::ConnectionFailed, "{schema}");
-        assert!(error.message.contains("system schema"), "{schema}: {error:?}");
+        assert!(
+            error.message.contains("system schema"),
+            "{schema}: {error:?}"
+        );
     }
     for database in ["template0", "template1"] {
         let error = open(database, None).await.err().expect(database);
@@ -475,7 +484,13 @@ async fn statements_that_return_nothing_and_errors_that_echo_nothing() {
         let error = run(&mut *session, sql).await.expect_err(sql);
         assert_eq!(error.code, ErrorCode::DatabaseError, "{sql}: {error:?}");
         let shown = format!("{error:?} {error}");
-        for secret in ["SENTINEL", "sentinel", user.as_str(), "localhost", "lumen_local"] {
+        for secret in [
+            "SENTINEL",
+            "sentinel",
+            user.as_str(),
+            "localhost",
+            "lumen_local",
+        ] {
             assert!(!shown.contains(secret), "{sql}: {shown}");
         }
         assert!(

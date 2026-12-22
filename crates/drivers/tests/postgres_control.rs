@@ -64,10 +64,19 @@ async fn the_time_limit_is_enforced_by_the_server_and_the_session_survives() {
     let mut query = read_query("SELECT pg_sleep(30) -- timeout-case");
     query.timeout = Duration::from_millis(700);
     let started = Instant::now();
-    let error = run_query(&mut *session, query).await.expect_err("timed out");
+    let error = run_query(&mut *session, query)
+        .await
+        .expect_err("timed out");
     assert_eq!(error.code, ErrorCode::TimedOut);
-    assert!(!error.session_lost, "the server answered, so the session is fine");
-    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert!(
+        !error.session_lost,
+        "the server answered, so the session is fine"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        started.elapsed()
+    );
     assert_eq!(running(&admin, &db.reader.user, "timeout-case").await, 0);
     still_usable(&mut *session).await;
 }
@@ -79,7 +88,10 @@ async fn cancel_stops_the_work_on_the_server() {
     let admin = db.admin().await;
     let mut session = db.agent("app").await;
     let handle = session.cancel_handle();
-    assert!(!handle.cancel().await, "nothing runs, so there is nothing to cancel");
+    assert!(
+        !handle.cancel().await,
+        "nothing runs, so there is nothing to cancel"
+    );
     let user = db.reader.user.clone();
     let canceller = async {
         wait_until_running(&admin, &user, "cancel-case").await;
@@ -95,7 +107,11 @@ async fn cancel_stops_the_work_on_the_server() {
     let error = result.expect_err("cancelled");
     assert_eq!(error.code, ErrorCode::Cancelled);
     assert!(!error.session_lost);
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
     still_usable(&mut *session).await;
     // A cancel that arrives after the work ended must not hit the next statement.
     assert!(!handle.cancel().await);
@@ -109,7 +125,8 @@ async fn a_dropped_receiver_stops_the_server() {
     let admin = db.admin().await;
     let mut session = db.agent("app").await;
     let (tx, mut rx) = mpsc::channel(1);
-    let mut query = read_query("SELECT g, pg_sleep(0.01) FROM generate_series(1, 100000) g -- receiver-case");
+    let mut query =
+        read_query("SELECT g, pg_sleep(0.01) FROM generate_series(1, 100000) g -- receiver-case");
     query.batch_rows = 5;
     query.max_rows = 100_000;
     query.max_bytes = usize::MAX;
@@ -130,7 +147,11 @@ async fn a_dropped_receiver_stops_the_server() {
     let error = result.expect_err("nobody is listening");
     assert_eq!(error.code, ErrorCode::Cancelled);
     assert!(!error.session_lost);
-    assert!(started.elapsed() < Duration::from_secs(8), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
     wait_until_stopped(&admin, &db.reader.user, "receiver-case").await;
     still_usable(&mut *session).await;
 }
@@ -173,15 +194,26 @@ async fn a_killed_backend_is_reported_as_a_lost_session() {
         }
     };
     // While a statement runs.
-    let (result, ()) = tokio::join!(run(&mut *session, "SELECT pg_sleep(30) -- kill-case"), async {
-        wait_until_running(&admin, &db.reader.user, "kill-case").await;
-        kill("kill-case").await;
-    });
+    let (result, ()) = tokio::join!(
+        run(&mut *session, "SELECT pg_sleep(30) -- kill-case"),
+        async {
+            wait_until_running(&admin, &db.reader.user, "kill-case").await;
+            kill("kill-case").await;
+        }
+    );
     let error = result.expect_err("killed");
     assert!(error.session_lost, "{error:?}");
-    let next = run(&mut *session, "SELECT 1").await.expect_err("no connection");
+    let next = run(&mut *session, "SELECT 1")
+        .await
+        .expect_err("no connection");
     assert!(next.session_lost, "{next:?}");
-    assert!(session.verify_identity().await.expect_err("lost").session_lost);
+    assert!(
+        session
+            .verify_identity()
+            .await
+            .expect_err("lost")
+            .session_lost
+    );
 
     // While nothing runs: the next call finds out.
     let mut other = db.agent("app").await;
@@ -271,10 +303,16 @@ async fn a_server_that_stops_answering_ends_the_call_in_bounded_time() {
     let mut query = read_query("SELECT 1");
     query.timeout = Duration::from_millis(800);
     let started = Instant::now();
-    let error = run_query(&mut *session, query).await.expect_err("silent server");
+    let error = run_query(&mut *session, query)
+        .await
+        .expect_err("silent server");
     assert_eq!(error.code, ErrorCode::TimedOut);
     assert!(error.session_lost, "{error:?}");
-    assert!(started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        started.elapsed()
+    );
     let next = run(&mut *session, "SELECT 1").await.expect_err("gone");
     assert!(next.session_lost);
 }

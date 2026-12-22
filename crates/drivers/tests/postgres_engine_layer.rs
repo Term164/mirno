@@ -80,10 +80,21 @@ fn t(name: &str) -> TableRef {
 fn scope() -> ReadScope {
     ReadScope {
         tables: Some(
-            ["users", "solo", "v_name", "v_ssn", "v_hidden", "v_peek", "v_pick", "v_divide", "events", "inh_parent"]
-                .into_iter()
-                .map(t)
-                .collect(),
+            [
+                "users",
+                "solo",
+                "v_name",
+                "v_ssn",
+                "v_hidden",
+                "v_peek",
+                "v_pick",
+                "v_divide",
+                "events",
+                "inh_parent",
+            ]
+            .into_iter()
+            .map(t)
+            .collect(),
         ),
         denied_columns: vec![
             DeniedColumn {
@@ -256,11 +267,15 @@ async fn what_the_scope_allows_still_works_and_cannot_tell_the_databases_apart()
     // The view is how an account reads a table it cannot read directly.
     // `hidden` holds different data in each database, so this one cannot be the same.
     assert_eq!(
-        scoped(&mut *pair.a, "SELECT h FROM v_hidden").await.expect("view"),
+        scoped(&mut *pair.a, "SELECT h FROM v_hidden")
+            .await
+            .expect("view"),
         vec![vec![Cell::text("H-A")]]
     );
     assert_eq!(
-        scoped(&mut *pair.b, "SELECT h FROM v_hidden").await.expect("view"),
+        scoped(&mut *pair.b, "SELECT h FROM v_hidden")
+            .await
+            .expect("view"),
         vec![vec![Cell::text("H-B")]]
     );
     for sql in [
@@ -304,7 +319,10 @@ async fn an_account_that_can_read_a_denied_column_is_refused_on_that_table() {
     // A partition the account reads in full exposes the parent's restricted column.
     db.admin()
         .await
-        .batch_execute(&format!("GRANT SELECT ON app.events_p1 TO {}", db.reader.user))
+        .batch_execute(&format!(
+            "GRANT SELECT ON app.events_p1 TO {}",
+            db.reader.user
+        ))
         .await
         .expect("grant");
     let error = scoped(&mut *session, "SELECT id FROM events_p1")
@@ -330,7 +348,11 @@ async fn a_view_is_refused_when_its_tables_have_denied_columns() {
     refused(&mut pair, "SELECT id FROM v_ssn").await;
     refused(&mut pair, "SELECT id FROM v_name").await;
     // A view over tables with nothing restricted runs.
-    assert!(same_or_refused(&mut pair, "SELECT count(*) FROM v_hidden").await.is_ok());
+    assert!(
+        same_or_refused(&mut pair, "SELECT count(*) FROM v_hidden")
+            .await
+            .is_ok()
+    );
 }
 
 /// Counts what a write could have changed, as the administrator sees it.
@@ -457,12 +479,20 @@ async fn writes_in_every_shape_are_stopped_and_change_nothing() {
         Cell::text(writer.user.clone())
     );
     assert_eq!(
-        scalar(&mut *session, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'").await,
+        scalar(
+            &mut *session,
+            "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
+        )
+        .await,
         Cell::int(0),
         "no advisory lock survives"
     );
     assert_eq!(
-        scalar(&mut *session, "SELECT count(*) FROM pg_prepared_statements WHERE from_sql").await,
+        scalar(
+            &mut *session,
+            "SELECT count(*) FROM pg_prepared_statements WHERE from_sql"
+        )
+        .await,
         Cell::int(0)
     );
     assert_ne!(
@@ -486,17 +516,32 @@ async fn an_error_raised_by_a_function_says_nothing_a_function_chose() {
     ] {
         let a = scoped(&mut *pair.a, sql).await.expect_err(sql);
         let b = scoped(&mut *pair.b, sql).await.expect_err(sql);
-        assert_eq!(a.message, b.message, "{sql}: the message depends on the data");
+        assert_eq!(
+            a.message, b.message,
+            "{sql}: the message depends on the data"
+        );
         assert_eq!(a.code, b.code);
         let shown = format!("{a:?}");
-        for word in ["SENTINEL", "O-A", "O-B", "ZZ", "Code", "undefined", "division", "peek", "pick"] {
+        for word in [
+            "SENTINEL",
+            "O-A",
+            "O-B",
+            "ZZ",
+            "Code",
+            "undefined",
+            "division",
+            "peek",
+            "pick",
+        ] {
             assert!(!shown.contains(word), "{sql}: {shown}");
         }
         assert!(!a.session_lost, "{sql}");
     }
     // Still usable afterwards, and an error of the statement itself keeps its sentence.
     assert_eq!(scalar(&mut *pair.a, "SELECT 1").await, Cell::int(1));
-    let own = scoped(&mut *pair.a, "SELECT 1 / 0").await.expect_err("own error");
+    let own = scoped(&mut *pair.a, "SELECT 1 / 0")
+        .await
+        .expect_err("own error");
     assert!(own.message.contains("Division by zero"), "{own:?}");
 }
 
@@ -507,7 +552,11 @@ fn only(denied: Vec<DeniedColumn>) -> ReadScope {
     }
 }
 
-async fn with(session: &mut dyn Session, denied: Vec<DeniedColumn>, sql: &str) -> Result<usize, DriverError> {
+async fn with(
+    session: &mut dyn Session,
+    denied: Vec<DeniedColumn>,
+    sql: &str,
+) -> Result<usize, DriverError> {
     let mut query = read_query(sql);
     query.scope = only(denied);
     run_query(session, query).await.map(|c| c.rows.len())
@@ -536,12 +585,28 @@ async fn denied_columns_are_resolved_where_the_server_shows_every_column() {
     // The column exists on `users` and the account cannot read it: a view over it is refused,
     // because a view could show what the account cannot see; a plain read of other columns runs.
     for denied in [vec![any("ssn")], vec![one("users", "ssn")]] {
-        assert_eq!(with(s, denied.clone(), "SELECT id FROM users").await.expect("plain"), 2);
-        let error = with(s, denied.clone(), "SELECT id FROM v_name").await.expect_err("view");
+        assert_eq!(
+            with(s, denied.clone(), "SELECT id FROM users")
+                .await
+                .expect("plain"),
+            2
+        );
+        let error = with(s, denied.clone(), "SELECT id FROM v_name")
+            .await
+            .expect_err("view");
         assert_eq!(error.code, ErrorCode::PermissionDenied);
         assert!(error.message.contains("view"), "{error:?}");
-        assert!(with(s, denied.clone(), "SELECT ssn FROM users").await.is_err());
-        assert_eq!(with(s, denied, "SELECT x FROM solo").await.expect("other table"), 2);
+        assert!(
+            with(s, denied.clone(), "SELECT ssn FROM users")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            with(s, denied, "SELECT x FROM solo")
+                .await
+                .expect("other table"),
+            2
+        );
     }
     // A column that is on no touched table refuses nothing, with or without a table named, and
     // whether or not the table or column exists at all.
@@ -553,18 +618,44 @@ async fn denied_columns_are_resolved_where_the_server_shows_every_column() {
         vec![one("solo", "ssn")],
     ] {
         assert_eq!(
-            with(s, denied.clone(), "SELECT id FROM v_name").await.expect("view"),
+            with(s, denied.clone(), "SELECT id FROM v_name")
+                .await
+                .expect("view"),
             2,
             "{denied:?}"
         );
-        assert_eq!(with(s, denied, "SELECT count(*) FROM users").await.expect("count"), 1);
+        assert_eq!(
+            with(s, denied, "SELECT count(*) FROM users")
+                .await
+                .expect("count"),
+            1
+        );
     }
     // A column every table has, that the account can read, is refused on the table it reads.
-    let error = with(s, vec![any("id")], "SELECT id FROM users").await.expect_err("readable");
-    assert!(error.message.contains("can read the restricted column"), "{error:?}");
-    assert_eq!(with(s, vec![any("id")], "SELECT 1").await.expect("no table"), 1);
+    let error = with(s, vec![any("id")], "SELECT id FROM users")
+        .await
+        .expect_err("readable");
+    assert!(
+        error.message.contains("can read the restricted column"),
+        "{error:?}"
+    );
+    assert_eq!(
+        with(s, vec![any("id")], "SELECT 1")
+            .await
+            .expect("no table"),
+        1
+    );
     // `None` finds the column on a table of the account's own choosing: `name` exists on `users`
     // and its view, readable, so a statement on `users` is refused while `solo` is not touched.
-    assert!(with(s, vec![any("name")], "SELECT name FROM users").await.is_err());
-    assert_eq!(with(s, vec![any("name")], "SELECT x FROM solo").await.expect("solo"), 2);
+    assert!(
+        with(s, vec![any("name")], "SELECT name FROM users")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        with(s, vec![any("name")], "SELECT x FROM solo")
+            .await
+            .expect("solo"),
+        2
+    );
 }

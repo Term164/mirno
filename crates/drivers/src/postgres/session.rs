@@ -12,9 +12,7 @@ use crate::{
     ServerEndpoint, ServerIdentity, Session, SessionRole,
 };
 use async_trait::async_trait;
-use mirno_contracts::{
-    Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam,
-};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
 use std::{
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
@@ -65,8 +63,10 @@ fn effective_schema(server: &ServerEndpoint) -> Result<String, DriverError> {
             "That schema is a system schema and cannot be the default for a connection.",
         ));
     }
-    if matches!(server.database.to_ascii_lowercase().as_str(), "template0" | "template1")
-        || server.database.contains('\0')
+    if matches!(
+        server.database.to_ascii_lowercase().as_str(),
+        "template0" | "template1"
+    ) || server.database.contains('\0')
     {
         return Err(refuse(
             "That database is a template and cannot be used for a connection.",
@@ -137,10 +137,9 @@ pub(crate) async fn connect(
         &[],
     ))
     .await?;
-    let (version, banner, version_text): (i32, String, String) = (|| {
-        Ok::<_, tokio_postgres::Error>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
-    })()
-    .map_err(|_| error::unexpected())?;
+    let (version, banner, version_text): (i32, String, String) =
+        (|| Ok::<_, tokio_postgres::Error>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))()
+            .map_err(|_| error::unexpected())?;
     if !banner.starts_with("PostgreSQL ") {
         return Err(refuse("This server is not PostgreSQL."));
     }
@@ -157,10 +156,9 @@ pub(crate) async fn connect(
         &[&schema],
     ))
     .await?;
-    let (schema_exists, session_user, current_user): (bool, String, String) = (|| {
-        Ok::<_, tokio_postgres::Error>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?))
-    })()
-    .map_err(|_| error::unexpected())?;
+    let (schema_exists, session_user, current_user): (bool, String, String) =
+        (|| Ok::<_, tokio_postgres::Error>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))()
+            .map_err(|_| error::unexpected())?;
     if !schema_exists {
         return Err(refuse("The schema was not found in this database."));
     }
@@ -183,7 +181,11 @@ pub(crate) async fn connect(
         Some(reason) => Capability::disabled(reason),
     };
     let reviewed_changes = "Reviewed changes are not available in this build.";
-    let shared = Shared::new(main.client.cancel_token(), Arc::clone(&dial), main.oversize());
+    let shared = Shared::new(
+        main.client.cancel_token(),
+        Arc::clone(&dial),
+        main.oversize(),
+    );
     Ok(Box::new(PgSession {
         identity: ServerIdentity {
             fingerprint: identity.fingerprint,
@@ -279,7 +281,11 @@ impl PgSession {
 
     /// Opens the second connection if it is not open, and checks it reaches the same server.
     async fn ensure_inspector(&mut self) -> Result<(), DriverError> {
-        if self.inspector.as_ref().is_some_and(|l| !l.client.is_closed()) {
+        if self
+            .inspector
+            .as_ref()
+            .is_some_and(|l| !l.client.is_closed())
+        {
             return Ok(());
         }
         self.inspector = None;

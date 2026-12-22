@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope};
 use mirno_contracts::{
-    Cell, CatalogTable, ErrorCode, ExplainNode, QueryParam, ResultColumn, TruncationReason,
+    CatalogTable, Cell, ErrorCode, ExplainNode, QueryParam, ResultColumn, TruncationReason,
 };
 use std::{
     collections::HashMap,
@@ -145,9 +145,7 @@ impl Env<'_> {
         };
         let outcome = self
             .sup
-            .run(async {
-                Ok::<_, DriverError>(inspect::check(client, self.pid, self.scope).await)
-            })
+            .run(async { Ok::<_, DriverError>(inspect::check(client, self.pid, self.scope).await) })
             .await
             .map_err(Check::Broken)?;
         match outcome {
@@ -179,11 +177,7 @@ fn needs_type_lookup(statement: &Statement) -> bool {
 }
 
 /// Prepares `sql` and runs the checks that need only the statement itself.
-async fn prepare(
-    env: &Env<'_>,
-    tx: &Transaction<'_>,
-    sql: &str,
-) -> Result<Statement, DriverError> {
+async fn prepare(env: &Env<'_>, tx: &Transaction<'_>, sql: &str) -> Result<Statement, DriverError> {
     let statement = env.sup.run(tx.prepare(sql)).await?;
     if statement.columns().is_empty() {
         return Err(DriverError::new(
@@ -250,8 +244,7 @@ impl Fallback {
         ty: &Type,
         raw: &[u8],
     ) -> Result<Option<String>, DriverError> {
-        if self.used >= limits::MAX_SERVER_TEXT_CELLS || raw.len() > limits::MAX_SERVER_TEXT_BYTES
-        {
+        if self.used >= limits::MAX_SERVER_TEXT_CELLS || raw.len() > limits::MAX_SERVER_TEXT_BYTES {
             return Ok(None);
         }
         self.used += 1;
@@ -312,7 +305,10 @@ async fn convert(
 }
 
 fn set_timeout(remaining: Duration) -> String {
-    format!("SET LOCAL statement_timeout = {}", remaining.as_millis().max(1))
+    format!(
+        "SET LOCAL statement_timeout = {}",
+        remaining.as_millis().max(1)
+    )
 }
 
 async fn stream(
@@ -327,7 +323,11 @@ async fn stream(
     let portal = env.sup.run(tx.bind(statement, &refs)).await?;
     env.check().await.map_err(refusal)?;
 
-    let types: Vec<Type> = statement.columns().iter().map(|c| c.type_().clone()).collect();
+    let types: Vec<Type> = statement
+        .columns()
+        .iter()
+        .map(|c| c.type_().clone())
+        .collect();
     let columns: Vec<ResultColumn> = statement
         .columns()
         .iter()
@@ -341,7 +341,9 @@ async fn stream(
         .collect();
     env.sup.deliver(DriverEvent::Columns(columns)).await?;
 
-    let batch_rows = usize::try_from(query.batch_rows).unwrap_or(usize::MAX).max(1);
+    let batch_rows = usize::try_from(query.batch_rows)
+        .unwrap_or(usize::MAX)
+        .max(1);
     let max_rows = u64::from(query.max_rows);
     let mut chunk_rows = if types.iter().all(value::is_bounded) {
         batch_rows
@@ -547,7 +549,11 @@ mod server_tests {
             enforce: false,
             timeout: Duration::from_secs(10),
         };
-        let wrong = env(pid + 1).open(&mut client, false).await.err().expect("refused");
+        let wrong = env(pid + 1)
+            .open(&mut client, false)
+            .await
+            .err()
+            .expect("refused");
         assert_eq!(wrong.code, ErrorCode::IdentityMismatch);
         assert!(wrong.session_lost);
         drop(wrong);

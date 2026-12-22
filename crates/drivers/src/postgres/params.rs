@@ -9,7 +9,7 @@ use crate::DriverError;
 use mirno_contracts::{Cell, ErrorCode, QueryParam};
 use std::error::Error;
 use tokio_postgres::types::{
-    FromSql, Format, IsNull, ToSql, Type, private::BytesMut, to_sql_checked,
+    Format, FromSql, IsNull, ToSql, Type, private::BytesMut, to_sql_checked,
 };
 
 type Failure = Box<dyn Error + Sync + Send>;
