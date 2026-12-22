@@ -1,0 +1,318 @@
+//! Asking a person for access, and what comes of the answer.
+
+use super::Wanted;
+use crate::{
+    AccessPrompt, Service,
+    runtime::ConnRuntime,
+    state::AccessAnswer,
+    util::{invalid, not_found},
+};
+use mirno_contracts::{
+    AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
+    GrantAction, Message, MessagePart, ServiceError, TableRef,
+};
+use std::{sync::Arc, time::Duration};
+use tokio::sync::oneshot;
+
+fn describe_tables(tables: &[TableRef]) -> String {
+    if tables.is_empty() {
+        "the tables it can see".to_owned()
+    } else {
+        tables
+            .iter()
+            .map(|t| t.name.clone())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+impl Service {
+    /// Asks a person for `base` access to `tables` (empty means every table) once.
+    pub(crate) async fn ask_access(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        base: &[GrantAction],
+        tables: &[TableRef],
+        purpose: &str,
+    ) -> Result<(), ServiceError> {
+        let wanted = Wanted {
+            actor,
+            rt,
+            actions: &self.required_actions(actor, base),
+            tables,
+            columns: &[],
+        };
+        self.request_access(wanted, purpose).await
+    }
+
+    async fn project_scope_allows(
+        &self,
+        actor: &Actor,
+        rt: &ConnRuntime,
+    ) -> Result<(), ServiceError> {
+        if let Some(thread_id) = actor.thread_id() {
+            let id = thread_id.clone();
+            let thread = self.db(move |db| db.get_thread(&id)).await?;
+            match thread {
+                Some(t) if t.project_id == rt.seed.project_id => {}
+                _ => {
+                    return Err(ServiceError::new(
+                        ErrorCode::PermissionDenied,
+                        format!(
+                            "{} belongs to a different project than this conversation.",
+                            rt.name()
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Asks a person for what is wanted and waits for the answer.
+    pub(super) async fn request_access(
+        self: &Arc<Self>,
+        wanted: Wanted<'_>,
+        purpose: &str,
+    ) -> Result<(), ServiceError> {
+        let Wanted {
+            actor, rt, tables, ..
+        } = wanted;
+        self.project_scope_allows(actor, rt).await?;
+        // The dialog names every table. A list too long to show cannot be agreed to.
+        if tables.len() > self.grants.tables_per_request_max {
+            return Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "This needs access to {} tables. Mirno asks for at most {} at a time. Use fewer tables.",
+                    tables.len(),
+                    self.grants.tables_per_request_max
+                ),
+            ));
+        }
+        let (leaves_device, provider_name) = self.actor_provider(actor);
+        let request = AccessRequest {
+            id: AccessRequestId::generate(),
+            actor: actor.clone(),
+            target: rt.target(),
+            actions: wanted.actions.to_vec(),
+            tables: tables.to_vec(),
+            reason: format!("{purpose} on {}.", describe_tables(tables)),
+            provider_name: leaves_device.then_some(provider_name).flatten(),
+            leaves_device,
+        };
+        let turn = self.turn_for(actor);
+
+        if rt.rules().grants_local_agents && !leaves_device {
+            // A local database is one scope: the grant covers every table.
+            let local = AccessRequest {
+                tables: Vec::new(),
+                ..request.clone()
+            };
+            let grant = self
+                .create_grant(&local, rt, Vec::new(), "auto-local")
+                .await?;
+            if let Some(turn) = &turn {
+                self.push_part(
+                    turn,
+                    MessagePart::Notice {
+                        text: format!(
+                            "Allowed reads on {} automatically because it is a local database. The grant ends at {}.",
+                            rt.name(), grant.expires_at
+                        ),
+                    },
+                )
+                .await;
+            }
+            return Ok(());
+        }
+
+        let mut rx = self.pending_access.open(request.clone());
+        if let Some(turn) = &turn {
+            self.push_part(
+                turn,
+                MessagePart::Access {
+                    request: request.clone(),
+                    decision: AccessDecision::Pending,
+                },
+            )
+            .await;
+        }
+        self.publish_agent(AgentEvent::AccessRequested {
+            turn_id: turn.as_ref().map(|t| t.turn_id.clone()),
+            thread_id: turn.as_ref().map(|t| t.thread_id.clone()),
+            message_id: turn.as_ref().map(|t| t.message_id.clone()),
+            request: request.clone(),
+        })
+        .await;
+
+        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
+        let mut stop = turn.as_ref().map(|t| t.stop.subscribe());
+        let stopped = async {
+            match stop.as_mut() {
+                Some(rx) => {
+                    let _ = rx.wait_for(|s| *s).await;
+                }
+                None => std::future::pending().await,
+            }
+        };
+        let (answer, decision) = tokio::select! {
+            answer = &mut rx => match answer {
+                Ok(AccessAnswer::Allowed) => (Ok(()), AccessDecision::Allowed),
+                Ok(AccessAnswer::Denied(reason)) => (Err(reason), AccessDecision::Denied),
+                Err(_) => (Err("The request was withdrawn.".to_owned()), AccessDecision::Denied),
+            },
+            () = tokio::time::sleep(wait) => self.withdraw(&request.id, &mut rx, AccessDecision::Expired, "No one answered the access request in time.").await,
+            () = stopped => self.withdraw(&request.id, &mut rx, AccessDecision::Denied, "The turn was stopped before access was answered.").await,
+        };
+        if let Some(turn) = &turn {
+            self.set_access_decision(turn, &request.id, decision).await;
+        }
+        self.publish_agent(AgentEvent::AccessResolved {
+            request_id: request.id.clone(),
+            decision,
+        })
+        .await;
+        answer.map_err(|reason| ServiceError::new(ErrorCode::PermissionDenied, reason))
+    }
+
+    /// Takes the request off the table. If an answer was already on its way, that answer wins.
+    async fn withdraw(
+        &self,
+        id: &AccessRequestId,
+        rx: &mut oneshot::Receiver<AccessAnswer>,
+        decision: AccessDecision,
+        reason: &str,
+    ) -> (Result<(), String>, AccessDecision) {
+        if self.pending_access.take(id).is_some() {
+            return (Err(reason.to_owned()), decision);
+        }
+        match rx.await {
+            Ok(AccessAnswer::Allowed) => (Ok(()), AccessDecision::Allowed),
+            _ => (Err(reason.to_owned()), decision),
+        }
+    }
+
+    /// A stored request nobody waits for any more, for example because Mirno was closed while it
+    /// was open, has expired. Showing it as open would offer buttons that do nothing.
+    pub(crate) fn settle_stored_requests(&self, mut messages: Vec<Message>) -> Vec<Message> {
+        for part in messages.iter_mut().flat_map(|m| m.parts.iter_mut()) {
+            if let MessagePart::Access { request, decision } = part
+                && *decision == AccessDecision::Pending
+                && !self.pending_access.is_open(&request.id)
+            {
+                *decision = AccessDecision::Expired;
+            }
+        }
+        messages
+    }
+
+    pub(crate) fn validate_denied_columns(
+        &self,
+        columns: &[String],
+    ) -> Result<Vec<String>, ServiceError> {
+        if columns.len() > self.grants.denied_columns_max {
+            return Err(invalid("Too many columns were listed."));
+        }
+        let mut out: Vec<String> = Vec::with_capacity(columns.len());
+        for column in columns {
+            let ok = !column.is_empty()
+                && column.chars().count() <= self.setup.limits.identifier_max_chars
+                && !column.chars().any(crate::util::is_unsafe_char);
+            if !ok {
+                return Err(invalid(
+                    "A column name contained characters that are not allowed.",
+                ));
+            }
+            if !out.iter().any(|c| c.eq_ignore_ascii_case(column)) {
+                out.push(column.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// The renderer's answer to an access request.
+    pub(crate) async fn resolve_access(
+        self: &Arc<Self>,
+        id: &AccessRequestId,
+        allow: bool,
+        denied_columns: &[String],
+    ) -> Result<Option<Grant>, ServiceError> {
+        if !allow {
+            return if self.pending_access.deny(id, "The person denied access.") {
+                Ok(None)
+            } else {
+                Err(not_found("access request"))
+            };
+        }
+        let denied = self.validate_denied_columns(denied_columns)?;
+        let request = self
+            .pending_access
+            .request(id)
+            .ok_or_else(|| not_found("access request"))?;
+        let project_name = {
+            let project = request.target.project_id.clone();
+            self.db(move |db| db.get_project(&project))
+                .await?
+                .map_or_else(|| request.target.project_id.to_string(), |p| p.name)
+        };
+        // From here on every path takes the request off the table, so it cannot stay marked.
+        self.pending_access.begin_prompt(id)?;
+        let rt = self.runtime(&request.target.connection_id);
+        let (connection_name, environment) = match &rt {
+            Ok(rt) => (rt.name(), rt.seed.environment),
+            Err(_) => {
+                self.pending_access
+                    .deny(id, "The connection no longer exists.");
+                return Err(not_found("connection"));
+            }
+        };
+        let prompt = AccessPrompt {
+            request: request.clone(),
+            project_name,
+            connection_name,
+            environment,
+            denied_columns: denied.clone(),
+        };
+        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
+        let confirmed = tokio::time::timeout(wait, self.confirmation.confirm_access(prompt))
+            .await
+            .unwrap_or(false);
+
+        let Some(answer) = self.pending_access.take(id) else {
+            return Err(ServiceError::new(
+                ErrorCode::Conflict,
+                "That request is no longer open. Nothing was granted.",
+            ));
+        };
+        let rt = match self.runtime(&request.target.connection_id) {
+            Ok(rt) if confirmed && rt.revision() == request.target.revision => rt,
+            Ok(_) if confirmed => {
+                let _ = answer.send(AccessAnswer::Denied(
+                    "The connection changed while the request was open.".to_owned(),
+                ));
+                return Err(ServiceError::new(
+                    ErrorCode::TargetChanged,
+                    "The connection changed while the request was open. Nothing was granted.",
+                ));
+            }
+            _ => {
+                let _ = answer.send(AccessAnswer::Denied("The person denied access.".to_owned()));
+                return Ok(None);
+            }
+        };
+        match self.create_grant(&request, &rt, denied, "confirmed").await {
+            Ok(grant) => {
+                let _ = answer.send(AccessAnswer::Allowed);
+                Ok(Some(grant))
+            }
+            Err(error) => {
+                let _ = answer.send(AccessAnswer::Denied(
+                    "The grant could not be saved.".to_owned(),
+                ));
+                Err(error)
+            }
+        }
+    }
+}

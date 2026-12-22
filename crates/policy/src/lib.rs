@@ -6,6 +6,7 @@
 mod analyze;
 mod builders;
 mod classify;
+mod environment;
 mod functions;
 mod grants;
 mod limits;
@@ -15,9 +16,11 @@ mod read;
 mod scan;
 mod walk;
 
+pub use environment::EnvironmentRules;
+
 use mirno_contracts::{
-    Actor, Classification, Dialect, Environment, Grant, GrantAction, Permission, ServiceError,
-    StatementSpan, TableRef, Target,
+    Actor, Classification, Dialect, Grant, GrantAction, ServiceError, StatementSpan, TableRef,
+    Target,
 };
 
 /// What a statement was found to touch once it is known to be a read.
@@ -94,18 +97,6 @@ pub fn analyze(dialect: Dialect, sql: &str) -> Vec<StatementSpan> {
 #[must_use]
 pub fn classify(dialect: Dialect, sql: &str) -> Classification {
     classify::classify(dialect, sql)
-}
-
-/// Permission label for an environment while no writer exists.
-#[must_use]
-pub fn permission_for(environment: Environment) -> Permission {
-    match environment {
-        Environment::Local | Environment::Sandbox | Environment::ProductionDump => {
-            Permission::ReviewChanges
-        }
-        Environment::Production => Permission::ReadOnly,
-        Environment::Unclassified => Permission::Restricted,
-    }
 }
 
 /// Checks an actor against live grants. People reading in the desktop app do not need a grant.

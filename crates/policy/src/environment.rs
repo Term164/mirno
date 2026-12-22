@@ -1,0 +1,51 @@
+//! What each environment allows. Every rule that depends on the environment is read from here.
+
+use mirno_contracts::{Environment, Permission};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvironmentRules {
+    /// The label people see. No writer exists yet, so it only says what a writer may offer.
+    pub permission: Permission,
+    /// Bound values may stay on disk with the queries they belong to.
+    pub keeps_values: bool,
+    /// An agent that stays on this device may read without a person being asked.
+    pub grants_local_agents: bool,
+    /// The strictest production rules apply. Leaving them needs a trusted confirmation.
+    pub production_like: bool,
+}
+
+impl EnvironmentRules {
+    #[must_use]
+    pub fn of(environment: Environment) -> Self {
+        let open = Self {
+            permission: Permission::ReviewChanges,
+            keeps_values: true,
+            grants_local_agents: false,
+            production_like: false,
+        };
+        match environment {
+            Environment::Local => Self {
+                grants_local_agents: true,
+                ..open
+            },
+            Environment::Sandbox => open,
+            // The rows are production's, the server is not.
+            Environment::ProductionDump => Self {
+                keeps_values: false,
+                ..open
+            },
+            Environment::Production => Self {
+                permission: Permission::ReadOnly,
+                keeps_values: false,
+                grants_local_agents: false,
+                production_like: true,
+            },
+            Environment::Unclassified => Self {
+                permission: Permission::Restricted,
+                keeps_values: false,
+                grants_local_agents: false,
+                production_like: true,
+            },
+        }
+    }
+}

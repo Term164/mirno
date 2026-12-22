@@ -1,6 +1,7 @@
 use super::Done;
 use crate::{
     Service,
+    access::Wanted,
     artifacts::validate_chart,
     util::{invalid, not_found},
 };
@@ -30,7 +31,7 @@ impl Service {
             title: artifact.title.clone(),
             connection_name: rt.name(),
             environment: rt.seed.environment,
-            permission: mirno_policy::permission_for(rt.seed.environment),
+            permission: rt.rules().permission,
             sql: shown.sql.clone(),
             note: shown.note.clone(),
             first_page: self.first_page(&summary.result_id),
@@ -52,11 +53,13 @@ impl Service {
         let rt = self.runtime(&meta.target.connection_id)?;
         let auth = self
             .authorize_actor(
-                actor,
-                &rt,
-                &[GrantAction::RunQuery],
-                &meta.tables,
-                &[],
+                Wanted {
+                    actor,
+                    rt: &rt,
+                    actions: &[GrantAction::RunQuery],
+                    tables: &meta.tables,
+                    columns: &[],
+                },
                 "show a result",
             )
             .await?;

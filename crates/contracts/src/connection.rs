@@ -13,14 +13,6 @@ contract! {
     pub enum Environment { Local, Sandbox, ProductionDump, Production, Unclassified }
 }
 
-impl Environment {
-    /// True when the strictest production rules apply.
-    #[must_use]
-    pub fn is_production_like(self) -> bool {
-        matches!(self, Self::Production | Self::Unclassified)
-    }
-}
-
 contract! {
     /// Immutable reference carried by every tab, job, result, tool call and proposal.
     #[derive(Eq, Hash)]

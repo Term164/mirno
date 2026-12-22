@@ -224,7 +224,7 @@ impl Service {
                 name: rt.name(),
                 environment: rt.seed.environment,
                 dialect: rt.seed.dialect,
-                permission: mirno_policy::permission_for(rt.seed.environment),
+                permission: rt.rules().permission,
             })
             .collect();
         let mut text = String::from("Targets you can ask about:\n");

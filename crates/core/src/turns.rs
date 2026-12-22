@@ -2,6 +2,7 @@
 
 use crate::{
     Service,
+    access::{Coverage, Wanted},
     restricted::Lookup,
     service::WorkGuard,
     state::TurnCtx,
@@ -307,23 +308,23 @@ impl Service {
         if tables.is_empty() || tables.len() != statement.tables.len() {
             return Ok(false);
         }
-        let checked = match self.check_restricted(rt, &tables, &statement.columns).await {
-            Ok(()) => {
-                self.check_grants(
-                    actor,
-                    rt,
-                    &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
-                    &tables,
-                    &statement.columns,
-                )
-                .await
-            }
-            Err(error) => Err(error),
+        let refusal_or = |error: ServiceError| match error.code {
+            ErrorCode::PermissionDenied => Ok(false),
+            _ => Err(error),
         };
-        match checked {
-            Ok(granted) => Ok(granted.is_ok()),
-            Err(error) if error.code == ErrorCode::PermissionDenied => Ok(false),
-            Err(error) => Err(error),
+        if let Err(error) = self.check_restricted(rt, &tables, &statement.columns).await {
+            return refusal_or(error);
+        }
+        let wanted = Wanted {
+            actor,
+            rt,
+            actions: &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
+            tables: &tables,
+            columns: &statement.columns,
+        };
+        match self.check_grants(wanted).await {
+            Ok(coverage) => Ok(matches!(coverage, Coverage::Covered(_))),
+            Err(error) => refusal_or(error),
         }
     }
 

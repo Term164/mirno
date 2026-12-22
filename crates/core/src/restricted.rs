@@ -2,7 +2,7 @@
 
 use crate::{
     Service,
-    access::Authorization,
+    access::{Authorization, Wanted},
     runtime::ConnRuntime,
     util::{is_unsafe_char, same_ignoring_case},
 };
@@ -104,7 +104,16 @@ impl Service {
             Ok(())
         };
         let auth = self
-            .authorize_actor(actor, rt, base, &scope, &statement.columns, purpose)
+            .authorize_actor(
+                Wanted {
+                    actor,
+                    rt,
+                    actions: base,
+                    tables: &scope,
+                    columns: &statement.columns,
+                },
+                purpose,
+            )
             .await?;
         for entry in &looked {
             match entry {

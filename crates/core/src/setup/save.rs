@@ -20,6 +20,7 @@ use mirno_contracts::{
     Environment, ErrorCode, IdentityFinding, Project, ProjectId, RestrictedColumn, SecretState,
     ServiceError, ServiceEvent, SetupLimits, SetupResponse, defaults::Setup,
 };
+use mirno_policy::EnvironmentRules;
 use mirno_store::{SecretHome, SecretKind, UserConnectionRecord};
 use std::{sync::Arc, time::Duration};
 
@@ -38,7 +39,7 @@ fn limits_view(limits: &Setup) -> SetupLimits {
 
 /// Lowering means moving from a class that gets the strictest rules to one that does not.
 fn is_lowering(from: Environment, to: Environment) -> bool {
-    from.is_production_like() && !to.is_production_like()
+    EnvironmentRules::of(from).production_like && !EnvironmentRules::of(to).production_like
 }
 
 fn denied(message: &str) -> ServiceError {
