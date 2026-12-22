@@ -5,15 +5,8 @@ import type { MessageRole } from "./MessageRole";
 import type { Target } from "./Target";
 import type { ThreadId } from "./ThreadId";
 
-export type Message = {
-  id: MessageId;
-  threadId: ThreadId;
-  role: MessageRole;
-  /**
-   * Provider display name for agent messages.
-   */
-  author: string | null;
-  target: Target;
-  parts: Array<MessagePart>;
-  createdAt: string;
-};
+export type Message = { id: MessageId, threadId: ThreadId, role: MessageRole, 
+/**
+ * Provider display name for agent messages.
+ */
+author: string | null, target: Target, parts: Array<MessagePart>, createdAt: string, };

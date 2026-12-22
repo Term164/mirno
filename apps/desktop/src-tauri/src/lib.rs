@@ -19,7 +19,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, Window, WindowEvent};
 
 use crate::closing::{CloseDesk, Step};
-use crate::host::{Host, HostControl, SHUTDOWN_GRACE};
+use crate::host::{Host, HostControl};
 
 /// Label of the window defined in `tauri.conf.json`. Commands check it on every call.
 pub const MAIN_WINDOW: &str = "main";
@@ -243,10 +243,8 @@ async fn stop_service(handle: &AppHandle, control: &HostControl) {
             service.shutdown().await;
         }
     };
-    if tokio::time::timeout(SHUTDOWN_GRACE, shutdown)
-        .await
-        .is_err()
-    {
+    let limit = Duration::from_millis(mirno_contracts::defaults().limits.shutdown.total_ms);
+    if tokio::time::timeout(limit, shutdown).await.is_err() {
         tracing::warn!("the service did not stop in time; exiting anyway");
     }
 }

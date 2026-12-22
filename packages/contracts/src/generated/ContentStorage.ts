@@ -3,5 +3,4 @@
 /**
  * What happens to conversations and SQL when Mirno closes.
  */
-export type ContentStorage =
-  { kind: "kept" } | { kind: "sessionOnly"; reason: string } | { kind: "setAside"; file: string };
+export type ContentStorage = { "kind": "kept" } | { "kind": "sessionOnly", reason: string, } | { "kind": "setAside", file: string, };

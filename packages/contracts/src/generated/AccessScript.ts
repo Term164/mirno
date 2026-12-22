@@ -3,7 +3,4 @@
 /**
  * A script for the database administrator. Mirno never runs it.
  */
-export type AccessScript =
-  | { kind: "notNeeded" }
-  | { kind: "script"; sql: string; notes: Array<string> }
-  | { kind: "unavailable"; reason: string };
+export type AccessScript = { "kind": "notNeeded" } | { "kind": "script", sql: string, notes: Array<string>, } | { "kind": "unavailable", reason: string, };

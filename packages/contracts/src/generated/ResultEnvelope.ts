@@ -10,27 +10,16 @@ import type { ViewTarget } from "./ViewTarget";
  * Everything about a result except its values. Those travel apart from this, where a model
  * does not see them.
  */
-export type ResultEnvelope = {
-  schema: ResultSchema;
-  /**
-   * True for the synthetic data of the demo mode.
-   */
-  sample: boolean;
-  title: string;
-  target: ViewTarget;
-  sql: string;
-  params: Array<ViewParam>;
-  note: string | null;
-  executedAt: string;
-  columns: Array<ViewColumn>;
-  /**
-   * Rows the whole result holds, which may be more than were sent.
-   */
-  rowCount: number;
-  truncated: boolean;
-  chart: ChartSpec | null;
-  /**
-   * What to show first.
-   */
-  view: ViewChoice;
-};
+export type ResultEnvelope = { schema: ResultSchema, 
+/**
+ * True for the synthetic data of the demo mode.
+ */
+sample: boolean, title: string, target: ViewTarget, sql: string, params: Array<ViewParam>, note: string | null, executedAt: string, columns: Array<ViewColumn>, 
+/**
+ * Rows the whole result holds, which may be more than were sent.
+ */
+rowCount: number, truncated: boolean, chart: ChartSpec | null, 
+/**
+ * What to show first.
+ */
+view: ViewChoice, };

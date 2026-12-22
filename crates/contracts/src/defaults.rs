@@ -39,6 +39,27 @@ pub struct MetadataBudget {
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ShutdownBudget {
+    /// How long work in progress may take to stop.
+    pub work_ms: u64,
+    /// After this the app exits, whatever is left.
+    pub total_ms: u64,
+}
+
+/// How much of a name or list the native dialogs show.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogLimits {
+    /// Projects, connections, agents and endpoints.
+    pub name_max_chars: usize,
+    pub reason_max_chars: usize,
+    /// Tables and columns.
+    pub object_max_chars: usize,
+    pub denied_columns_shown: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Batch {
     pub max_rows: u32,
     pub max_bytes: usize,
@@ -52,6 +73,8 @@ pub struct Limits {
     pub agent: QueryBudget,
     pub manual: QueryBudget,
     pub metadata: MetadataBudget,
+    pub shutdown: ShutdownBudget,
+    pub dialogs: DialogLimits,
     pub batch: Batch,
     pub result_store_bytes: usize,
     pub cell_preview_bytes: usize,

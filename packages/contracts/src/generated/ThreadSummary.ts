@@ -2,10 +2,4 @@
 import type { ProjectId } from "./ProjectId";
 import type { ThreadId } from "./ThreadId";
 
-export type ThreadSummary = {
-  id: ThreadId;
-  projectId: ProjectId;
-  title: string;
-  pinned: boolean;
-  updatedAt: string;
-};
+export type ThreadSummary = { id: ThreadId, projectId: ProjectId, title: string, pinned: boolean, updatedAt: string, };

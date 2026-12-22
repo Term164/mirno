@@ -9,17 +9,8 @@ import type { ThreadId } from "./ThreadId";
 /**
  * A durable workspace tab. `target` is fixed for the life of the artifact.
  */
-export type Artifact = {
-  id: ArtifactId;
-  threadId: ThreadId | null;
-  title: string;
-  target: Target;
-  /**
-   * Set when this is an unexecuted copy of work from another connection.
-   */
-  copiedFrom: ConnectionId | null;
-  draftSql: string;
-  draftParams: Array<QueryParam>;
-  versions: Array<ArtifactVersion>;
-  updatedAt: string;
-};
+export type Artifact = { id: ArtifactId, threadId: ThreadId | null, title: string, target: Target, 
+/**
+ * Set when this is an unexecuted copy of work from another connection.
+ */
+copiedFrom: ConnectionId | null, draftSql: string, draftParams: Array<QueryParam>, versions: Array<ArtifactVersion>, updatedAt: string, };

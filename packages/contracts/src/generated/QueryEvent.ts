@@ -10,24 +10,8 @@ import type { Target } from "./Target";
 /**
  * Each query emits exactly one of `finished`, `cancelled` or `failed`.
  */
-export type QueryEvent =
-  | {
-      kind: "started";
-      queryId: QueryId;
-      artifactId: ArtifactId | null;
-      version: number | null;
-      target: Target;
-      columns: Array<ResultColumn>;
-      resultId: ResultId;
-    }
-  | { kind: "batch"; queryId: QueryId; sequence: number; pageId: string; rows: number }
-  | { kind: "finished"; queryId: QueryId; summary: ResultSummary }
-  | {
-      kind: "cancelled";
-      queryId: QueryId;
-      /**
-       *False when the server could not confirm that the work stopped.
-       */
-      confirmed: boolean;
-    }
-  | { kind: "failed"; queryId: QueryId; error: ServiceError };
+export type QueryEvent = { "kind": "started", queryId: QueryId, artifactId: ArtifactId | null, version: number | null, target: Target, columns: Array<ResultColumn>, resultId: ResultId, } | { "kind": "batch", queryId: QueryId, sequence: number, pageId: string, rows: number, } | { "kind": "finished", queryId: QueryId, summary: ResultSummary, } | { "kind": "cancelled", queryId: QueryId, 
+/**
+ *False when the server could not confirm that the work stopped.
+ */
+confirmed: boolean, } | { "kind": "failed", queryId: QueryId, error: ServiceError, };

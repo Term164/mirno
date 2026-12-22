@@ -10,21 +10,4 @@ import type { ResultPage } from "./ResultPage";
 import type { ResultSummary } from "./ResultSummary";
 import type { ToolTarget } from "./ToolTarget";
 
-export type ToolView =
-  | { kind: "targets"; targets: Array<ToolTarget> }
-  | { kind: "tables"; tables: Array<CatalogTable>; indexedAt: string }
-  | {
-      kind: "result";
-      artifactId: ArtifactId;
-      title: string;
-      connectionName: string;
-      environment: Environment;
-      permission: Permission;
-      sql: string;
-      note: string | null;
-      summary: ResultSummary;
-      firstPage: ResultPage | null;
-      chart: ChartSpec | null;
-    }
-  | { kind: "plan"; plan: ExplainPlan }
-  | { kind: "proposal"; proposalId: ProposalId; title: string };
+export type ToolView = { "kind": "targets", targets: Array<ToolTarget>, } | { "kind": "tables", tables: Array<CatalogTable>, indexedAt: string, } | { "kind": "result", artifactId: ArtifactId, title: string, connectionName: string, environment: Environment, permission: Permission, sql: string, note: string | null, summary: ResultSummary, firstPage: ResultPage | null, chart: ChartSpec | null, } | { "kind": "plan", plan: ExplainPlan, } | { "kind": "proposal", proposalId: ProposalId, title: string, };

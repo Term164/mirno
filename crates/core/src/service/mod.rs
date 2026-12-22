@@ -122,7 +122,7 @@ impl Service {
         }
         self.stop_everything();
         let mut rx = self.busy.subscribe();
-        let limit = Duration::from_millis(self.limits.metadata.timeout_ms.saturating_mul(2));
+        let limit = Duration::from_millis(self.limits.shutdown.work_ms);
         let _ = tokio::time::timeout(limit, rx.wait_for(|n| *n == 0)).await;
         self.providers.shutdown().await;
         for rt in self.connections.all() {

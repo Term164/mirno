@@ -2,4 +2,4 @@
 import type { Response } from "./Response";
 import type { ServiceError } from "./ServiceError";
 
-export type Outcome = { kind: "ok"; response: Response } | { kind: "error"; error: ServiceError };
+export type Outcome = { "kind": "ok", response: Response, } | { "kind": "error", error: ServiceError, };

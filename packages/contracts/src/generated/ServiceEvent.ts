@@ -13,14 +13,4 @@ import type { ThreadSummary } from "./ThreadSummary";
 /**
  * Pushed to a subscribed window.
  */
-export type ServiceEvent =
-  | { kind: "query"; event: QueryEvent }
-  | { kind: "agent"; event: AgentEvent }
-  | { kind: "connection"; connection: Connection }
-  | { kind: "artifact"; artifact: Artifact }
-  | { kind: "thread"; thread: ThreadSummary }
-  | { kind: "grant"; grant: Grant }
-  | { kind: "proposal"; proposal: Proposal }
-  | { kind: "receipt"; receipt: Receipt }
-  | { kind: "project"; project: Project }
-  | { kind: "connectionRemoved"; connection_id: ConnectionId };
+export type ServiceEvent = { "kind": "query", event: QueryEvent, } | { "kind": "agent", event: AgentEvent, } | { "kind": "connection", connection: Connection, } | { "kind": "artifact", artifact: Artifact, } | { "kind": "thread", thread: ThreadSummary, } | { "kind": "grant", grant: Grant, } | { "kind": "proposal", proposal: Proposal, } | { "kind": "receipt", receipt: Receipt, } | { "kind": "project", project: Project, } | { "kind": "connectionRemoved", connection_id: ConnectionId, };
