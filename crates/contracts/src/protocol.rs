@@ -218,6 +218,23 @@ contract! {
     }
 }
 
+impl ToolCall {
+    /// The name agents and clients call the tool by. A test keeps it equal to the wire format.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::ListTargets {} => "list_targets",
+            Self::SearchSchema { .. } => "search_schema",
+            Self::DescribeTable { .. } => "describe_table",
+            Self::RunReadQuery { .. } => "run_read_query",
+            Self::ExplainQuery { .. } => "explain_query",
+            Self::ShowResult { .. } => "show_result",
+            Self::OpenWorkspace { .. } => "open_workspace",
+            Self::ProposeChange { .. } => "propose_change",
+        }
+    }
+}
+
 contract! {
     #[derive(Eq)]
     pub struct ToolTarget { pub connection_id: ConnectionId, pub name: String, pub environment: crate::Environment, pub dialect: Dialect, pub permission: crate::Permission }

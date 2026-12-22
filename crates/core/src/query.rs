@@ -3,16 +3,18 @@
 use crate::{
     Service,
     access::Authorization,
+    audit::{Audit, AuditKind, Outcome, millis},
     results::{PageLookup, ResultMeta},
     runtime::ConnRuntime,
     runtime::Lease,
     service::WorkGuard,
+    state::ActiveQuery,
     util::{Guard, internal, stamp},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, CatalogTable, Cell, ConnectionId, ErrorCode, GrantId, NextAction,
-    QueryEvent, QueryId, QueryParam, ResultColumn, ResultId, ResultPage, ResultSummary,
-    ServiceError, ServiceEvent, TableRef, Target, ThreadId, defaults::QueryBudget,
+    Actor, ArtifactId, CatalogTable, ErrorCode, GrantAction, NextAction, QueryEvent, QueryId,
+    QueryParam, ResultColumn, ResultId, ResultPage, ResultSummary, ServiceError, TableRef, Target,
+    ThreadId, defaults::QueryBudget,
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
@@ -80,15 +82,6 @@ impl AckTracker {
     }
 }
 
-pub(crate) struct ActiveQuery {
-    pub connection: ConnectionId,
-    pub revision: u32,
-    pub cancel: watch::Sender<Option<CancelReason>>,
-    pub thread: Option<ThreadId>,
-    pub grants: Vec<GrantId>,
-    pub acks: Arc<AckTracker>,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) enum Terminal {
     Finished(ResultSummary),
@@ -102,8 +95,20 @@ pub(crate) struct QueryDone {
 
 pub(crate) struct QueryHandle {
     pub query_id: QueryId,
-    pub result_id: ResultId,
     pub done: oneshot::Receiver<QueryDone>,
+}
+
+/// A read somebody asks for, before any check.
+pub(crate) struct ReadRequest<'a> {
+    pub actor: &'a Actor,
+    pub rt: &'a Arc<ConnRuntime>,
+    /// The revision the tab belongs to. The read is refused at any other one.
+    pub pinned_revision: Option<u32>,
+    pub sql: &'a str,
+    pub params: &'a [QueryParam],
+    pub request_id: &'a str,
+    /// What a person is told when access has to be asked for.
+    pub purpose: &'a str,
 }
 
 /// A statement that passed every check before execution.
@@ -117,6 +122,14 @@ pub(crate) struct Prepared {
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
+}
+
+impl Prepared {
+    /// Whether the connection was replaced, removed or changed since the checks. A runtime that
+    /// was replaced keeps its old revision, so being retired counts too.
+    pub(crate) fn is_outdated(&self) -> bool {
+        self.rt.is_retired() || self.rt.revision() != self.target.revision
+    }
 }
 
 pub(crate) struct Launch {
@@ -147,7 +160,7 @@ struct Stop {
 }
 
 /// Waits until then, or for ever.
-async fn at(moment: Option<Instant>) {
+pub(crate) async fn at(moment: Option<Instant>) {
     match moment {
         Some(moment) => tokio::time::sleep_until(moment).await,
         None => std::future::pending().await,
@@ -268,64 +281,53 @@ fn denied_columns(
 
 impl Service {
     /// Everything that must hold before a read may start. Refusals are audited.
-    #[expect(clippy::too_many_arguments, reason = "one pipeline entry point")]
     pub(crate) async fn prepare_read(
         self: &Arc<Self>,
-        actor: &Actor,
-        rt: Arc<ConnRuntime>,
-        pinned_revision: Option<u32>,
-        sql: &str,
-        params: &[QueryParam],
-        request_id: &str,
-        purpose: &str,
+        request: ReadRequest<'_>,
     ) -> Result<Prepared, ServiceError> {
-        let result = self
-            .prepare_inner(actor, &rt, pinned_revision, sql, params, purpose)
-            .await;
-        match result {
+        let rt = request.rt;
+        match self.check_read(&request).await {
             Ok((auth, tables, names)) => Ok(Prepared {
                 target: rt.target(),
-                scope: if matches!(actor, Actor::Person) {
+                scope: if matches!(request.actor, Actor::Person) {
                     ReadScope::default()
                 } else {
-                    self.read_scope(&rt, &auth)
+                    self.read_scope(rt, &auth)
                 },
-                rt,
+                rt: Arc::clone(rt),
                 auth,
                 tables,
                 names,
             }),
             Err(error) => {
-                let event = self.audit_event(
-                    "refused",
-                    actor,
-                    Some(&rt),
-                    request_id,
-                    "none",
-                    0,
-                    None,
-                    &format!("refused:{:?}", error.code),
-                );
-                self.audit(event).await;
+                self.record(Audit {
+                    kind: AuditKind::Refused,
+                    actor: request.actor,
+                    rt: Some(rt),
+                    request_id: request.request_id,
+                    authorization: "none",
+                    elapsed: Duration::ZERO,
+                    rows: None,
+                    outcome: Outcome::Refused(error.code),
+                })
+                .await;
                 Err(error)
             }
         }
     }
 
-    async fn prepare_inner(
+    async fn check_read(
         self: &Arc<Self>,
-        actor: &Actor,
-        rt: &Arc<ConnRuntime>,
-        pinned_revision: Option<u32>,
-        sql: &str,
-        params: &[QueryParam],
-        purpose: &str,
+        request: &ReadRequest<'_>,
     ) -> Result<(Authorization, Vec<TableRef>, StatementNames), ServiceError> {
+        let ReadRequest {
+            actor, rt, params, ..
+        } = *request;
         self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
         }
-        if let Some(revision) = pinned_revision
+        if let Some(revision) = request.pinned_revision
             && revision != rt.revision()
         {
             return Err(ServiceError::new(
@@ -337,7 +339,7 @@ impl Service {
                 )
                 .with_action(NextAction::CopyToCurrentRevision));
         }
-        let statement = mirno_policy::classify_read(rt.seed.dialect, sql)?;
+        let statement = mirno_policy::classify_read(rt.seed.dialect, request.sql)?;
         if params.len() > statement.parameters as usize {
             return Err(crate::util::invalid(
                 "More values were supplied than the statement has placeholders.",
@@ -351,36 +353,23 @@ impl Service {
             )
             .with_action(NextAction::FillBindings));
         }
-        if matches!(actor, Actor::Person) {
-            return Ok((
-                Authorization::person(),
-                statement.tables.clone(),
-                StatementNames {
-                    all: statement.identifiers,
-                    after_dot: statement.after_dot,
-                },
-            ));
-        }
-        let (auth, tables) = self
-            .authorize_statement(
+        let (auth, tables) = if matches!(actor, Actor::Person) {
+            (Authorization::person(), statement.tables.clone())
+        } else {
+            self.authorize_statement(
                 actor,
                 rt,
                 &statement,
-                &[
-                    mirno_contracts::GrantAction::ReadMetadata,
-                    mirno_contracts::GrantAction::RunQuery,
-                ],
-                purpose,
+                &[GrantAction::ReadMetadata, GrantAction::RunQuery],
+                request.purpose,
             )
-            .await?;
-        Ok((
-            auth,
-            tables,
-            StatementNames {
-                all: statement.identifiers,
-                after_dot: statement.after_dot,
-            },
-        ))
+            .await?
+        };
+        let names = StatementNames {
+            all: statement.identifiers,
+            after_dot: statement.after_dot,
+        };
+        Ok((auth, tables, names))
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
@@ -402,61 +391,15 @@ impl Service {
         }
     }
 
-    pub(crate) fn cancel_queries_under(&self, grant: &GrantId) {
-        for query in self.queries.guard().values() {
-            if query.grants.contains(grant) {
-                let _ = query.cancel.send(Some(CancelReason::Revoked));
-            }
-        }
-    }
-
-    /// Stops every query that was accepted for this revision of the connection.
-    pub(crate) fn cancel_queries_on(
-        &self,
-        connection: &ConnectionId,
-        revision: u32,
-        reason: CancelReason,
-    ) {
-        for query in self.queries.guard().values() {
-            if query.connection == *connection && query.revision == revision {
-                let _ = query.cancel.send(Some(reason));
-            }
-        }
-    }
-
-    pub(crate) fn cancel_queries_for_thread(&self, thread: &ThreadId) {
-        for query in self.queries.guard().values() {
-            if query.thread.as_ref() == Some(thread) {
-                let _ = query.cancel.send(Some(CancelReason::User));
-            }
-        }
-    }
-
-    pub(crate) fn cancel_query(&self, id: &QueryId) -> bool {
-        match self.queries.guard().get(id) {
-            Some(query) => query.cancel.send(Some(CancelReason::User)).is_ok(),
-            None => false,
-        }
-    }
-
-    pub(crate) fn acknowledge(&self, id: &QueryId, sequence: u32) -> Result<(), ServiceError> {
-        let acks = self.queries.guard().get(id).map(|q| Arc::clone(&q.acks));
-        match acks {
-            Some(acks) => acks.acknowledge(sequence),
-            None => Ok(()),
-        }
-    }
-
     /// Starts the query and returns at once. Exactly one terminal event follows.
     pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> QueryHandle {
         let query_id = QueryId::generate();
-        let result_id = ResultId::generate();
         let (cancel_tx, cancel_rx) = watch::channel(None);
         let acks = Arc::new(AckTracker::new());
         let person = matches!(launch.actor, Actor::Person);
         let ctx = Arc::new(QueryCtx {
             query_id: query_id.clone(),
-            result_id: result_id.clone(),
+            result_id: ResultId::generate(),
             role: if person {
                 SessionRole::Console
             } else {
@@ -472,7 +415,7 @@ impl Service {
             cancel: cancel_rx,
             launch,
         });
-        self.queries.guard().insert(
+        self.queries.add(
             query_id.clone(),
             ActiveQuery {
                 connection: ctx.launch.prepared.rt.id().clone(),
@@ -492,7 +435,6 @@ impl Service {
         });
         QueryHandle {
             query_id,
-            result_id,
             done: done_rx,
         }
     }
@@ -515,52 +457,34 @@ impl Service {
                 ))
             }
         };
-        let elapsed = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        let elapsed = started.elapsed();
         let launch = &ctx.launch;
         let mut rows = None;
         let outcome = match &terminal {
             Terminal::Finished(summary) => {
                 rows = Some(summary.rows);
-                self.results.finish(&ctx.result_id, summary.clone());
-                if let Some((artifact, version)) = &launch.artifact {
-                    let (a, v, s) = (artifact.clone(), *version, summary.clone());
-                    if let Err(error) = self
-                        .store
-                        .call_patiently(self.record_patience(), move |db| {
-                            db.set_version_result(&a, v, &s)
-                        })
-                        .await
-                    {
-                        tracing::warn!(error = %error, "result summary could not be stored");
-                    }
-                }
-                if summary.truncated.is_some() {
-                    "finished_truncated".to_owned()
-                } else {
-                    "finished".to_owned()
+                self.keep_summary(&ctx, summary).await;
+                Outcome::Finished {
+                    truncated: summary.truncated.is_some(),
                 }
             }
-            Terminal::Cancelled { confirmed } => {
-                if *confirmed {
-                    "cancelled".to_owned()
-                } else {
-                    "cancelled_unconfirmed".to_owned()
-                }
-            }
-            Terminal::Failed(error) => format!("failed:{:?}", error.code),
+            Terminal::Cancelled { confirmed } => Outcome::Cancelled {
+                confirmed: *confirmed,
+            },
+            Terminal::Failed(error) => Outcome::Failed(error.code),
         };
-        let audit = self.audit_event(
-            "query",
-            &launch.actor,
-            Some(&launch.prepared.rt),
-            &launch.request_id,
-            &launch.prepared.auth.label,
+        self.record(Audit {
+            kind: AuditKind::Query,
+            actor: &launch.actor,
+            rt: Some(&launch.prepared.rt),
+            request_id: &launch.request_id,
+            authorization: &launch.prepared.auth.label,
             elapsed,
             rows,
-            &outcome,
-        );
-        self.audit(audit).await;
-        self.queries.guard().remove(&ctx.query_id);
+            outcome,
+        })
+        .await;
+        self.queries.remove(&ctx.query_id);
         let event = match &terminal {
             Terminal::Finished(summary) => QueryEvent::Finished {
                 query_id: ctx.query_id.clone(),
@@ -575,19 +499,30 @@ impl Service {
                 error: error.clone(),
             },
         };
-        self.hub.broadcast(ServiceEvent::Query { event }).await;
-        if let Some((artifact, _)) = &launch.artifact
-            && let Ok(view) = self.load_artifact(artifact).await
-        {
-            self.hub
-                .broadcast(ServiceEvent::Artifact { artifact: view })
-                .await;
+        self.publish_query(event).await;
+        if let Some((artifact, _)) = &launch.artifact {
+            // The query has ended either way. A tab that cannot be read shows it on the next load.
+            let _ = self.reload_artifact(artifact).await;
         }
         let _ = done.send(QueryDone { terminal });
     }
 
-    async fn emit_query(&self, event: QueryEvent) {
-        self.hub.broadcast(ServiceEvent::Query { event }).await;
+    /// Remembers what a finished query returned, in memory and with its tab.
+    async fn keep_summary(&self, ctx: &QueryCtx, summary: &ResultSummary) {
+        self.results.finish(&ctx.result_id, summary.clone());
+        let Some((artifact, version)) = ctx.launch.artifact.clone() else {
+            return;
+        };
+        let summary = summary.clone();
+        let stored = self
+            .store
+            .call_patiently(self.record_patience(), move |db| {
+                db.set_version_result(&artifact, version, &summary)
+            })
+            .await;
+        if let Err(error) = stored {
+            tracing::warn!(error = %error, "result summary could not be stored");
+        }
     }
 
     /// Waits for a place and a session, and checks once more that the query may still run on it.
@@ -604,19 +539,9 @@ impl Service {
         }
         .map_err(|_| Terminal::Failed(internal("permit", &"semaphore closed")))?;
 
-        // The wait for the permit can be long. Look again before touching the database. A runtime
-        // that was replaced keeps its old revision, so being retired is what ends the query.
-        if rt.is_retired() || rt.revision() != launch.prepared.target.revision {
-            return Err(Terminal::Failed(
-                ServiceError::new(
-                    ErrorCode::TargetChanged,
-                    format!(
-                        "{} was reconfigured before the query could start.",
-                        rt.name()
-                    ),
-                )
-                .with_action(NextAction::CopyToCurrentRevision),
-            ));
+        // The wait for the permit can be long. Look again before touching the database.
+        if launch.prepared.is_outdated() {
+            return Err(Terminal::Failed(rt.retired_error()));
         }
         if !matches!(launch.actor, Actor::Person) {
             self.grants_still_live(
@@ -672,7 +597,7 @@ impl Service {
                     pages: BTreeMap::new(),
                     summary: None,
                 });
-                self.emit_query(QueryEvent::Started {
+                self.publish_query(QueryEvent::Started {
                     query_id: ctx.query_id.clone(),
                     artifact_id: launch.artifact.as_ref().map(|(a, _)| a.clone()),
                     version: launch.artifact.as_ref().map(|(_, v)| *v),
@@ -691,7 +616,7 @@ impl Service {
                 ctx.acks.mark_sent();
                 sent.pages += 1;
                 sent.rows = sent.rows.saturating_add(count);
-                self.emit_query(QueryEvent::Batch {
+                self.publish_query(QueryEvent::Batch {
                     query_id: ctx.query_id.clone(),
                     sequence,
                     page_id: format!("{}:{sequence}", ctx.result_id),
@@ -723,7 +648,7 @@ impl Service {
     }
 
     /// When the access behind this query ends, by the wall clock or by its own deadline.
-    fn access_ends(&self, auth: &Authorization) -> Option<Instant> {
+    pub(crate) fn access_ends(&self, auth: &Authorization) -> Option<Instant> {
         let wall = auth.expires_at.map(|end| {
             Instant::now() + (end - self.clock.now()).to_std().unwrap_or(Duration::ZERO)
         });
@@ -832,7 +757,7 @@ impl Service {
                     columns: sent.columns,
                     rows: stats.rows,
                     pages: sent.pages,
-                    elapsed_ms: u32::try_from(stats.elapsed.as_millis()).unwrap_or(u32::MAX),
+                    elapsed_ms: millis(stats.elapsed),
                     truncated: stats.truncated,
                     executed_at: stamp(self.clock.now()),
                 })
@@ -903,10 +828,6 @@ impl Service {
             PageLookup::Found(page) => Some(page),
             _ => None,
         }
-    }
-
-    pub(crate) fn rows_of(page: &ResultPage, limit: usize) -> Vec<&Vec<Cell>> {
-        page.rows.iter().take(limit).collect()
     }
 }
 

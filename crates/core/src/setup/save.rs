@@ -2,6 +2,7 @@
 
 use crate::{
     ConnectionSeed, Service,
+    audit::{Audit, AuditKind, Outcome},
     config::{LoweringPrompt, RemovalPrompt},
     runtime::{ConnRuntime, UserMeta},
     service::{config_fingerprint, record_for},
@@ -51,11 +52,23 @@ impl Service {
 
     async fn project(&self, id: &ProjectId) -> Result<Project, ServiceError> {
         let id = id.clone();
-        self.store
-            .call(move |db| db.get_project(&id))
-            .await
-            .map_err(store_error)?
+        self.db(move |db| db.get_project(&id))
+            .await?
             .ok_or_else(|| not_found("project"))
+    }
+
+    async fn record_connection(&self, request_id: &str, rt: &ConnRuntime, outcome: Outcome) {
+        self.record(Audit {
+            kind: AuditKind::Connection,
+            actor: &Actor::Person,
+            rt: Some(rt),
+            request_id,
+            authorization: "person",
+            elapsed: Duration::ZERO,
+            rows: None,
+            outcome,
+        })
+        .await;
     }
 
     pub(crate) async fn load_draft(
@@ -63,11 +76,7 @@ impl Service {
         project_id: Option<ProjectId>,
         connection_id: Option<ConnectionId>,
     ) -> Result<SetupResponse, ServiceError> {
-        let projects = self
-            .store
-            .call(|db| db.list_projects())
-            .await
-            .map_err(store_error)?;
+        let projects = self.db(|db| db.list_projects()).await?;
         let secure_storage = self.secure_storage().await;
         let limits = limits_view(&self.setup.limits);
         let (draft, secrets) = match connection_id {
@@ -163,7 +172,7 @@ impl Service {
         own: Option<&ConnectionId>,
     ) -> Result<(), ServiceError> {
         let wanted = name.to_lowercase();
-        let taken = self.all_runtimes().iter().any(|rt| {
+        let taken = self.connections.all().iter().any(|rt| {
             rt.seed.project_id == *project
                 && Some(rt.id()) != own
                 && rt.name().trim().to_lowercase() == wanted
@@ -238,7 +247,8 @@ impl Service {
         self.ensure_name_free(&project.id, &valid.name, valid.connection_id.as_ref())?;
         if existing.is_none()
             && self
-                .all_runtimes()
+                .connections
+                .all()
                 .iter()
                 .filter(|rt| rt.user.is_some())
                 .count()
@@ -394,24 +404,14 @@ impl Service {
             }
         };
         let outcome = match (valid.connection_id.is_some(), revision_changed) {
-            (false, _) => "created",
-            (true, true) => "changed",
-            (true, false) => "renamed",
+            (false, _) => Outcome::ConnectionCreated,
+            (true, true) => Outcome::ConnectionChanged,
+            (true, false) => Outcome::ConnectionRenamed,
         };
-        let event = self.audit_event(
-            "connection",
-            &Actor::Person,
-            Some(&rt),
-            request_id,
-            "person",
-            0,
-            None,
-            outcome,
-        );
-        self.audit(event).await;
+        self.record_connection(request_id, &rt, outcome).await;
         self.publish_connection(&rt).await;
         if set_default {
-            self.publish_project(&project.id).await;
+            self.republish_project(&project.id).await;
         }
         Ok(SetupResponse::SaveDraft {
             connection: rt.view(),
@@ -475,7 +475,8 @@ impl Service {
         );
         let others: Vec<(String, ConnectionId)> = {
             let mut named: Vec<_> = self
-                .all_runtimes()
+                .connections
+                .all()
                 .iter()
                 .filter(|other| other.seed.project_id == project.id && *other.id() != id)
                 .map(|other| (other.name(), other.id().clone()))
@@ -483,12 +484,11 @@ impl Service {
             named.sort();
             named
         };
-        let stored_at = at.clone();
         let stored = self
             .store
             .call(move |db| {
                 db.transaction(|db| {
-                    db.mark_connection_removed(&connection, &stored_at)?;
+                    db.mark_connection_removed(&connection, &at)?;
                     if was_default {
                         db.replace_default_connection(
                             &project_id,
@@ -504,32 +504,24 @@ impl Service {
             return Err(store_error(error));
         }
         self.setup.mark_removed(&id);
-        self.remove_runtime(&id, &at).await?;
-        let event = self.audit_event(
-            "connection",
-            &Actor::Person,
-            Some(&rt),
-            request_id,
-            "person",
-            0,
-            None,
-            "removed",
-        );
-        self.audit(event).await;
+        self.remove_runtime(&id).await?;
+        self.record_connection(request_id, &rt, Outcome::ConnectionRemoved)
+            .await;
         self.hub
             .broadcast(ServiceEvent::ConnectionRemoved {
                 connection_id: id.clone(),
             })
             .await;
         if was_default {
-            self.publish_project(&project.id).await;
+            self.republish_project(&project.id).await;
         }
         Ok(SetupResponse::RemoveConnection { connection_id: id })
     }
 
-    pub(crate) async fn publish_project(&self, id: &ProjectId) {
+    /// Shows a project as it is stored now.
+    async fn republish_project(&self, id: &ProjectId) {
         if let Ok(project) = self.project(id).await {
-            self.hub.broadcast(ServiceEvent::Project { project }).await;
+            self.publish_project(&project).await;
         }
     }
 
@@ -550,11 +542,7 @@ impl Service {
     ) -> Result<SetupResponse, ServiceError> {
         let _serial = self.setup.lock.lock().await;
         let name = self.project_name(&name).await?;
-        let projects = self
-            .store
-            .call(|db| db.list_projects())
-            .await
-            .map_err(store_error)?;
+        let projects = self.db(|db| db.list_projects()).await?;
         if projects.len() >= self.setup.limits.projects_max {
             return Err(invalid(format!(
                 "Mirno holds at most {} projects. Remove one first.",
@@ -569,15 +557,8 @@ impl Service {
             sample_data: false,
         };
         let stored = project.clone();
-        self.store
-            .call(move |db| db.upsert_project(&stored))
-            .await
-            .map_err(store_error)?;
-        self.hub
-            .broadcast(ServiceEvent::Project {
-                project: project.clone(),
-            })
-            .await;
+        self.db(move |db| db.upsert_project(&stored)).await?;
+        self.publish_project(&project).await;
         Ok(SetupResponse::CreateProject { project })
     }
 
@@ -592,24 +573,14 @@ impl Service {
         if !self.is_user_project(&current) {
             return Err(denied("A sample project keeps its name."));
         }
-        let projects = self
-            .store
-            .call(|db| db.list_projects())
-            .await
-            .map_err(store_error)?;
+        let projects = self.db(|db| db.list_projects()).await?;
         ensure_project_name_free(&projects, &name, Some(&id))?;
         let (target, new_name) = (id.clone(), name);
         let project = self
-            .store
-            .call(move |db| db.rename_project(&target, &new_name))
-            .await
-            .map_err(store_error)?
+            .db(move |db| db.rename_project(&target, &new_name))
+            .await?
             .ok_or_else(|| not_found("project"))?;
-        self.hub
-            .broadcast(ServiceEvent::Project {
-                project: project.clone(),
-            })
-            .await;
+        self.publish_project(&project).await;
         Ok(SetupResponse::RenameProject { project })
     }
 }

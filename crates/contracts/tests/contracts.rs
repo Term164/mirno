@@ -319,3 +319,48 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     saveQuery deleteSavedQuery listProviders sendPrompt stopTurn resolveAccess \
     listGrants revokeGrant listProposals getProposal discardProposal copyProposal \
     openReview listReceipts openSetup";
+
+#[test]
+fn a_tool_is_called_by_its_name_on_the_wire() {
+    let calls = [
+        ToolCall::ListTargets {},
+        ToolCall::SearchSchema {
+            connection_id: "con".into(),
+            query: String::new(),
+        },
+        ToolCall::DescribeTable {
+            connection_id: "con".into(),
+            schema: None,
+            table: "t".into(),
+        },
+        ToolCall::RunReadQuery {
+            connection_id: "con".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+            title: String::new(),
+            note: None,
+        },
+        ToolCall::ExplainQuery {
+            connection_id: "con".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+        },
+        ToolCall::ShowResult {
+            result_id: "res".into(),
+            chart: None,
+        },
+        ToolCall::OpenWorkspace {
+            artifact_id: "art".into(),
+        },
+        ToolCall::ProposeChange {
+            connection_id: "con".into(),
+            title: String::new(),
+            intent: String::new(),
+            sql: String::new(),
+        },
+    ];
+    for call in calls {
+        let wire = serde_json::to_value(&call).unwrap();
+        assert_eq!(wire["tool"], call.name());
+    }
+}

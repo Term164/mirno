@@ -163,11 +163,7 @@ impl Service {
         }
         if let Some(id) = &project_id {
             let id = id.clone();
-            let found = self
-                .store
-                .call(move |db| db.get_project(&id))
-                .await
-                .map_err(crate::util::store_error)?;
+            let found = self.db(move |db| db.get_project(&id)).await?;
             if found.is_none() {
                 return Err(crate::util::not_found("project"));
             }

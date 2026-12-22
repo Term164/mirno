@@ -11,7 +11,7 @@ mod records;
 mod secrets;
 
 pub use content::ContentKey;
-pub use db::Db;
+pub use db::{Db, scrub_params};
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
 pub use records::{

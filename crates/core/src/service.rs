@@ -1,26 +1,26 @@
 use crate::{
     Clock, ConnectionSeed, ServiceConfig, ServiceOptions, TrustedConfirmation,
-    access::PendingAccess,
     config::Connector,
     events::Hub,
-    query::ActiveQuery,
+    query::CancelReason,
     results::ResultStore,
     runtime::{ConnRuntime, UserMeta},
     setup::SetupState,
-    turns::TurnCtx,
+    state::{
+        ActiveQueries, Connections, GrantDeadlines, PendingAccess, PrivateValues, Providers, Turns,
+    },
     util::{internal, stamp, store_error},
 };
-use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequestId, Actor, ArtifactId, ConnectionId, ErrorCode, GrantId, ProjectId, Provider,
-    QueryId, QueryParam, RequestEnvelope, ResponseEnvelope, ServiceError, ServiceEvent, ThreadId,
+    Actor, ConnectionId, ErrorCode, ProjectId, RequestEnvelope, ResponseEnvelope, ServiceError,
+    ServiceEvent,
     defaults::{Grants, Limits},
 };
-use mirno_store::{AuditEvent, ConnectionRecord, Store};
+use mirno_store::{ConnectionRecord, Db, Store, StoreError};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     sync::{
-        Arc, Mutex, PoisonError, RwLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -32,18 +32,13 @@ pub const POLICY_VERSION: u32 = 1;
 
 pub(crate) const DATABASE_FILE: &str = "mirno.sqlite3";
 
-/// An artifact's draft (`None`) or one of its versions.
-pub(crate) type EphemeralKey = (ArtifactId, Option<u32>);
-
 pub struct Service {
     pub(crate) store: Store,
     pub(crate) clock: Arc<dyn Clock>,
     /// Projects in the order the host configured them.
     pub(crate) project_order: Vec<ProjectId>,
     pub(crate) agent_clock: Arc<dyn Clock>,
-    /// Monotonic end of every grant made in this run. A grant without an entry has ended, and
-    /// setting the wall clock back never extends one.
-    pub(crate) grant_deadlines: Mutex<HashMap<GrantId, tokio::time::Instant>>,
+    pub(crate) grant_deadlines: GrantDeadlines,
     pub(crate) limits: Limits,
     pub(crate) grants: Grants,
     pub(crate) app_version: String,
@@ -52,14 +47,12 @@ pub struct Service {
     pub(crate) setup: SetupState,
     pub(crate) hub: Hub,
     pub(crate) results: ResultStore,
-    pub(crate) connections: RwLock<HashMap<ConnectionId, Arc<ConnRuntime>>>,
-    pub(crate) providers: Vec<Arc<dyn AgentProvider>>,
-    pub(crate) provider_info: RwLock<Vec<Provider>>,
-    pub(crate) queries: Mutex<HashMap<QueryId, ActiveQuery>>,
-    pub(crate) turns: Mutex<HashMap<ThreadId, Arc<TurnCtx>>>,
-    pub(crate) pending_access: Mutex<HashMap<AccessRequestId, PendingAccess>>,
-    /// Bound values on production-like targets live here for the life of the process only.
-    pub(crate) ephemeral: Mutex<HashMap<EphemeralKey, Vec<QueryParam>>>,
+    pub(crate) connections: Connections,
+    pub(crate) providers: Providers,
+    pub(crate) queries: ActiveQueries,
+    pub(crate) turns: Turns,
+    pub(crate) pending_access: PendingAccess,
+    pub(crate) private_values: PrivateValues,
     pub(crate) closing: AtomicBool,
     pub(crate) busy: watch::Sender<usize>,
 }
@@ -192,24 +185,26 @@ impl Service {
             clock,
             agent_clock,
             project_order,
-            grant_deadlines: Mutex::new(HashMap::new()),
+            grant_deadlines: GrantDeadlines::default(),
             hub: Hub::new(Duration::from_millis(
                 options.limits.batch.acknowledge_timeout_ms,
             )),
-            results: ResultStore::new(options.limits.result_store_bytes),
+            results: ResultStore::new(
+                options.limits.result_store_bytes,
+                options.limits.result_handles_max,
+            ),
             limits: options.limits,
             grants: options.grants,
             app_version,
             connector: options.connector,
             confirmation,
             setup: setup_state,
-            connections: RwLock::new(HashMap::new()),
-            providers,
-            provider_info: RwLock::new(Vec::new()),
-            queries: Mutex::new(HashMap::new()),
-            turns: Mutex::new(HashMap::new()),
-            pending_access: Mutex::new(HashMap::new()),
-            ephemeral: Mutex::new(HashMap::new()),
+            connections: Connections::default(),
+            providers: Providers::new(providers),
+            queries: ActiveQueries::default(),
+            turns: Turns::default(),
+            pending_access: PendingAccess::default(),
+            private_values: PrivateValues::default(),
             closing: AtomicBool::new(false),
             busy,
         });
@@ -223,17 +218,13 @@ impl Service {
                 upsert.record,
                 service.limits.concurrent_queries_per_target,
             ));
-            service
-                .connections
-                .write()
-                .map_err(|_| internal("connections", &"lock poisoned"))?
-                .insert(id.clone(), rt);
+            service.connections.install(rt);
             if upsert.revision_bumped {
                 service.revoke_stale(&id, revision, &now).await?;
             }
         }
         service.load_user_connections(&now).await?;
-        service.refresh_providers().await;
+        service.providers.refresh().await;
         service.watch_unused_sessions();
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
@@ -250,7 +241,7 @@ impl Service {
                 let Some(service) = service.upgrade() else {
                     return;
                 };
-                for rt in service.all_runtimes() {
+                for rt in service.connections.all() {
                     rt.close_unused_consoles(&service.limits.sessions);
                 }
             }
@@ -275,11 +266,7 @@ impl Service {
         seed: ConnectionSeed,
     ) -> Result<(), ServiceError> {
         let record = record_for(&seed, &config_fingerprint(&seed));
-        let upsert = self
-            .store
-            .call(move |db| db.upsert_connection(&record))
-            .await
-            .map_err(store_error)?;
+        let upsert = self.db(move |db| db.upsert_connection(&record)).await?;
         let rt = Arc::new(ConnRuntime::new(
             seed,
             upsert.record,
@@ -298,17 +285,7 @@ impl Service {
     /// not be written is refused all the same, because it names an older revision.
     pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) {
         let current = rt.revision();
-        let old = {
-            let mut map = self
-                .connections
-                .write()
-                .unwrap_or_else(PoisonError::into_inner);
-            let old = map.insert(rt.id().clone(), rt);
-            if let Some(old) = &old {
-                old.retire();
-            }
-            old
-        };
+        let old = self.connections.install(rt);
         if let Some(old) = old
             && let Err(error) = self.finish_retire(&old, current).await
         {
@@ -317,23 +294,8 @@ impl Service {
     }
 
     /// Takes a connection out. Everything accepted for it stops, its grants end and its sessions close.
-    pub(crate) async fn remove_runtime(
-        &self,
-        id: &ConnectionId,
-        _at: &str,
-    ) -> Result<(), ServiceError> {
-        let old = {
-            let mut map = self
-                .connections
-                .write()
-                .map_err(|_| internal("connections", &"lock poisoned"))?;
-            let old = map.remove(id);
-            if let Some(old) = &old {
-                old.retire();
-            }
-            old
-        };
-        match old {
+    pub(crate) async fn remove_runtime(&self, id: &ConnectionId) -> Result<(), ServiceError> {
+        match self.connections.remove(id) {
             Some(old) => self.finish_retire(&old, u32::MAX).await,
             None => Ok(()),
         }
@@ -346,11 +308,8 @@ impl Service {
         old: &Arc<ConnRuntime>,
         current: u32,
     ) -> Result<(), ServiceError> {
-        self.cancel_queries_on(
-            old.id(),
-            old.revision(),
-            crate::query::CancelReason::Reconfigured,
-        );
+        self.queries
+            .stop_on(old.id(), old.revision(), CancelReason::Reconfigured);
         old.drop_sessions();
         if let Ok(mut metadata) = old.metadata.try_lock() {
             *metadata = None;
@@ -362,11 +321,7 @@ impl Service {
 
     /// Starts the connections people added, with their secrets read from the credential store.
     async fn load_user_connections(self: &Arc<Self>, now: &str) -> Result<(), ServiceError> {
-        let rows = self
-            .store
-            .call(|db| db.list_user_connections())
-            .await
-            .map_err(store_error)?;
+        let rows = self.db(|db| db.list_user_connections()).await?;
         for (record, user) in rows {
             let id = record.id.clone();
             let endpoint = crate::setup::to_endpoint(&user.endpoint);
@@ -401,12 +356,10 @@ impl Service {
             };
             let fingerprint = format!("{}|cred:{}", config_fingerprint(&seed), user.epoch);
             let fresh = record_for(&seed, &fingerprint);
+            // The address comes from the store, so it is the one the identity was learned at.
             let upsert = self
-                .store
-                // The address comes from the store, so it is the one the identity was learned at.
-                .call(move |db| db.upsert_connection_keeping(&fresh, true))
-                .await
-                .map_err(store_error)?;
+                .db(move |db| db.upsert_connection_keeping(&fresh, true))
+                .await?;
             let revision = upsert.record.revision;
             let meta = UserMeta {
                 endpoint: user.endpoint,
@@ -423,10 +376,7 @@ impl Service {
                 )
                 .with_user(meta),
             );
-            self.connections
-                .write()
-                .map_err(|_| internal("connections", &"lock poisoned"))?
-                .insert(id.clone(), rt);
+            self.connections.install(rt);
             if upsert.revision_bumped {
                 self.revoke_stale(&id, revision, now).await?;
             }
@@ -442,23 +392,13 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let (connection_id, at) = (connection.clone(), now.to_owned());
         let revoked = self
-            .store
-            .call(move |db| db.revoke_stale_grants(&connection_id, current, &at))
-            .await
-            .map_err(store_error)?;
+            .db(move |db| db.revoke_stale_grants(&connection_id, current, &at))
+            .await?;
         for grant in revoked {
-            self.cancel_queries_under(&grant.id);
-            self.hub.broadcast(ServiceEvent::Grant { grant }).await;
+            self.queries.stop_under(&grant.id);
+            self.publish_grant(&grant).await;
         }
         Ok(())
-    }
-
-    /// The redacted audit trail, oldest first.
-    pub async fn audit_events(&self) -> Result<Vec<AuditEvent>, ServiceError> {
-        self.store
-            .call(|db| db.list_audit())
-            .await
-            .map_err(store_error)
     }
 
     pub fn tool_host(self: &Arc<Self>, actor: Actor) -> Arc<dyn mirno_agents::ToolHost> {
@@ -466,6 +406,21 @@ impl Service {
             service: Arc::clone(self),
             actor,
         })
+    }
+
+    /// Runs one piece of store work. A failure is logged in full and told to people without detail.
+    pub(crate) async fn db<T, F>(&self, f: F) -> Result<T, ServiceError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Db<'_>) -> Result<T, StoreError> + Send + 'static,
+    {
+        self.store.call(f).await.map_err(store_error)
+    }
+
+    fn stop_everything(&self) {
+        self.turns.stop_all();
+        self.queries.stop_all();
+        self.pending_access.deny_all("Mirno is closing.");
     }
 
     /// Stops every turn and query, denies open access requests and closes the sessions.
@@ -477,10 +432,8 @@ impl Service {
         let mut rx = self.busy.subscribe();
         let limit = Duration::from_millis(self.limits.metadata.timeout_ms.saturating_mul(2));
         let _ = tokio::time::timeout(limit, rx.wait_for(|n| *n == 0)).await;
-        for provider in &self.providers {
-            provider.shutdown().await;
-        }
-        for rt in self.all_runtimes() {
+        self.providers.shutdown().await;
+        for rt in self.connections.all() {
             rt.drop_sessions();
             *rt.metadata.lock().await = None;
         }
@@ -494,71 +447,6 @@ impl Service {
         } else {
             Ok(())
         }
-    }
-
-    /// How long a record waits for memory: as long as the longest query may hold it.
-    pub(crate) fn record_patience(&self) -> Duration {
-        Duration::from_millis(
-            self.limits
-                .manual
-                .timeout_ms
-                .max(self.limits.agent.timeout_ms),
-        )
-    }
-
-    pub(crate) async fn audit(&self, event: AuditEvent) {
-        let stored = self
-            .store
-            .call_patiently(self.record_patience(), move |db| db.insert_audit(&event))
-            .await;
-        if let Err(error) = stored {
-            tracing::error!(error = %error, "audit event could not be stored");
-        }
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "one flat redacted record")]
-    pub(crate) fn audit_event(
-        &self,
-        kind: &str,
-        actor: &Actor,
-        rt: Option<&ConnRuntime>,
-        request_id: &str,
-        authorization: &str,
-        elapsed_ms: u32,
-        rows: Option<u32>,
-        outcome: &str,
-    ) -> AuditEvent {
-        AuditEvent {
-            id: format!("aud_{}", uuid::Uuid::now_v7().simple()),
-            at: stamp(self.clock.now()),
-            kind: kind.to_owned(),
-            actor: actor.clone(),
-            project_id: rt.map(|r| r.seed.project_id.clone()),
-            connection_id: rt.map(|r| r.id().clone()),
-            revision: rt.map(ConnRuntime::revision),
-            request_id: request_id.to_owned(),
-            authorization: authorization.to_owned(),
-            elapsed_ms,
-            rows,
-            outcome: outcome.to_owned(),
-        }
-    }
-
-    pub(crate) async fn refresh_providers(&self) {
-        let mut found = Vec::with_capacity(self.providers.len());
-        for provider in &self.providers {
-            found.push(provider.discover().await);
-        }
-        if let Ok(mut info) = self.provider_info.write() {
-            *info = found;
-        }
-    }
-
-    pub(crate) fn provider_infos(&self) -> Vec<Provider> {
-        self.provider_info
-            .read()
-            .map(|p| p.clone())
-            .unwrap_or_default()
     }
 }
 

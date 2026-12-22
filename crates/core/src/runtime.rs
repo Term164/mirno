@@ -3,12 +3,12 @@
 use crate::{
     ConnectionSeed, Service,
     query::CancelReason,
-    util::{Guard, internal, same_ignoring_case, stamp, store_error},
+    util::{Guard, internal, same_ignoring_case, stamp},
 };
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, CatalogTable, Connection, ConnectionId,
     ConnectionStatus, DraftEndpoint, ErrorCode, NextAction, RelationKind, SecretStates,
-    ServiceError, ServiceEvent, Target, defaults::SessionLimits,
+    ServiceError, Target, defaults::SessionLimits,
 };
 use mirno_drivers::{Session, SessionRole};
 use mirno_store::{ConnectionRecord, SecretHome};
@@ -77,8 +77,8 @@ fn not_connected() -> Capabilities {
         cancellation: off(),
         safe_reads: off(),
         explain: off(),
-        transactional_writes: Capability::disabled("This build cannot change data."),
-        recovery: Capability::disabled("This build cannot change data."),
+        transactional_writes: crate::writes::capability(),
+        recovery: crate::writes::capability(),
     }
 }
 
@@ -335,8 +335,8 @@ impl Lease {
 
 impl Service {
     pub(crate) fn runtime(&self, id: &ConnectionId) -> Result<Arc<ConnRuntime>, ServiceError> {
-        if let Some(rt) = self.connections.await_free().get(id) {
-            return Ok(Arc::clone(rt));
+        if let Some(rt) = self.connections.get(id) {
+            return Ok(rt);
         }
         if self.setup.is_removed(id) {
             return Err(ServiceError::new(
@@ -346,20 +346,6 @@ impl Service {
             .with_action(NextAction::CopyToCurrentRevision));
         }
         Err(crate::util::not_found("connection"))
-    }
-
-    pub(crate) fn all_runtimes(&self) -> Vec<Arc<ConnRuntime>> {
-        let mut all: Vec<_> = self.connections.await_free().values().cloned().collect();
-        all.sort_by_cached_key(|rt| (rt.name(), rt.id().clone()));
-        all
-    }
-
-    pub(crate) async fn publish_connection(&self, rt: &ConnRuntime) {
-        self.hub
-            .broadcast(ServiceEvent::Connection {
-                connection: rt.view(),
-            })
-            .await;
     }
 
     async fn open_db_session(
@@ -421,10 +407,8 @@ impl Service {
             None => {
                 let (id, revision, seen) = (rt.id().clone(), rt.revision(), fingerprint.clone());
                 let learned = self
-                    .store
-                    .call(move |db| db.learn_identity(&id, revision, &seen))
-                    .await
-                    .map_err(store_error)?;
+                    .db(move |db| db.learn_identity(&id, revision, &seen))
+                    .await?;
                 if !learned && rt.is_retired() {
                     return Err(rt.retired_error());
                 }
@@ -615,7 +599,8 @@ impl Service {
             state.manually_disconnected = true;
             state.status = ConnectionStatus::Disconnected;
         }
-        self.cancel_queries_on(rt.id(), rt.revision(), CancelReason::Disconnected);
+        self.queries
+            .stop_on(rt.id(), rt.revision(), CancelReason::Disconnected);
         rt.drop_sessions();
         *rt.metadata.lock().await = None;
         self.publish_connection(rt).await;
@@ -627,17 +612,5 @@ impl Service {
             .tables
             .iter()
             .any(|t| t.kind != RelationKind::Table && same_ignoring_case(&t.name, table))
-    }
-}
-
-/// Sync read of an async-friendly lock. These locks are never held across an await.
-pub(crate) trait ReadFree<T> {
-    fn await_free(&self) -> std::sync::RwLockReadGuard<'_, T>;
-}
-
-impl<T> ReadFree<T> for std::sync::RwLock<T> {
-    fn await_free(&self) -> std::sync::RwLockReadGuard<'_, T> {
-        self.read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }

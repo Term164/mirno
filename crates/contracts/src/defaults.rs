@@ -57,6 +57,14 @@ pub struct Limits {
     pub cell_preview_bytes: usize,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
+    /// Most tables one schema search returns to an agent.
+    pub search_result_tables: usize,
+    /// Results whose rows are gone but which can still say so.
+    pub result_handles_max: usize,
+    /// How much of the first prompt becomes the thread title.
+    pub thread_title_max_chars: usize,
+    /// Longest title or measure of a chart.
+    pub chart_text_max_chars: usize,
     pub sessions: SessionLimits,
 }
 
@@ -76,6 +84,8 @@ pub struct Grants {
     pub access_request_timeout_seconds: u64,
     /// Most tables one access request may name. The native dialog lists all of them.
     pub tables_per_request_max: usize,
+    /// Most columns a person may exclude from one grant.
+    pub denied_columns_max: usize,
 }
 
 /// How long database sessions are kept for reuse.

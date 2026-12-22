@@ -18,6 +18,10 @@
     "cellPreviewBytes": 4096,
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
+    "searchResultTables": 25,
+    "resultHandlesMax": 2048,
+    "threadTitleMaxChars": 60,
+    "chartTextMaxChars": 200,
     "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
   },
   "simulator": { "chunkDelayMs": 40 },
@@ -25,7 +29,8 @@
     "defaultTtlSeconds": 3600,
     "maximumTtlSeconds": 86400,
     "accessRequestTimeoutSeconds": 300,
-    "tablesPerRequestMax": 24
+    "tablesPerRequestMax": 24,
+    "deniedColumnsMax": 256
   },
   "setup": {
     "nameMaxChars": 80,

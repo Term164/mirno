@@ -1,0 +1,83 @@
+use crate::util::{Guard, not_found};
+use mirno_contracts::{AccessRequest, AccessRequestId, ErrorCode, ServiceError};
+use std::{collections::HashMap, sync::Mutex};
+use tokio::sync::oneshot;
+
+pub(crate) enum AccessAnswer {
+    Allowed,
+    Denied(String),
+}
+
+struct Entry {
+    request: AccessRequest,
+    answer: oneshot::Sender<AccessAnswer>,
+    /// The trusted confirmation is on screen.
+    prompting: bool,
+}
+
+/// Access requests that wait for a person.
+#[derive(Default)]
+pub(crate) struct PendingAccess {
+    map: Mutex<HashMap<AccessRequestId, Entry>>,
+}
+
+impl PendingAccess {
+    pub(crate) fn open(&self, request: AccessRequest) -> oneshot::Receiver<AccessAnswer> {
+        let (answer, waiting) = oneshot::channel();
+        self.map.guard().insert(
+            request.id.clone(),
+            Entry {
+                request,
+                answer,
+                prompting: false,
+            },
+        );
+        waiting
+    }
+
+    pub(crate) fn is_open(&self, id: &AccessRequestId) -> bool {
+        self.map.guard().contains_key(id)
+    }
+
+    pub(crate) fn request(&self, id: &AccessRequestId) -> Option<AccessRequest> {
+        self.map.guard().get(id).map(|entry| entry.request.clone())
+    }
+
+    /// Marks the request as being confirmed, so it is confirmed once at a time.
+    pub(crate) fn begin_prompt(&self, id: &AccessRequestId) -> Result<(), ServiceError> {
+        match self.map.guard().get_mut(id) {
+            None => Err(not_found("access request")),
+            Some(entry) if entry.prompting => Err(ServiceError::new(
+                ErrorCode::Busy,
+                "This request is already waiting for confirmation.",
+            )),
+            Some(entry) => {
+                entry.prompting = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Takes the request off the table, with the way to answer it.
+    pub(crate) fn take(&self, id: &AccessRequestId) -> Option<oneshot::Sender<AccessAnswer>> {
+        self.map.guard().remove(id).map(|entry| entry.answer)
+    }
+
+    /// Denies a request without a prompt. False when it is no longer open.
+    pub(crate) fn deny(&self, id: &AccessRequestId, reason: &str) -> bool {
+        match self.take(id) {
+            Some(answer) => {
+                let _ = answer.send(AccessAnswer::Denied(reason.to_owned()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub(crate) fn deny_all(&self, reason: &str) {
+        let open: Vec<_> = self.map.guard().keys().cloned().collect();
+        for id in open {
+            self.deny(&id, reason);
+        }
+    }
+}

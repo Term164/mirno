@@ -4,16 +4,14 @@ use crate::{
     Service,
     restricted::Lookup,
     service::WorkGuard,
-    util::{
-        Guard, internal, invalid, not_found, quote, stamp, store_error, title_from_prompt,
-        untrusted,
-    },
+    state::TurnCtx,
+    util::{Guard, internal, invalid, not_found, quote, stamp, title_from_prompt, untrusted},
 };
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent};
 use mirno_contracts::{
     AccessDecision, AccessRequestId, Actor, AgentEvent, ArtifactId, ConnectionId, ErrorCode,
     GrantAction, Message, MessageId, MessagePart, MessageRole, NextAction, ProviderStatus,
-    ServiceError, ServiceEvent, TableRef, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
+    ServiceError, TableRef, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -21,25 +19,9 @@ use std::{
 };
 use tokio::sync::{mpsc, watch};
 
-/// How many characters of the first prompt become the thread title.
-const TITLE_CHARS: usize = 60;
-const NEW_THREAD_TITLE: &str = "New thread";
+/// The title until the first prompt gives a better one.
+pub(crate) const NEW_THREAD_TITLE: &str = "New thread";
 const PROVIDER_EVENT_BUFFER: usize = 64;
-
-pub(crate) struct TurnCtx {
-    pub turn_id: TurnId,
-    pub thread_id: ThreadId,
-    pub message_id: MessageId,
-    pub provider_id: String,
-    pub stop: watch::Sender<bool>,
-    pub parts: Mutex<Vec<MessagePart>>,
-}
-
-impl TurnCtx {
-    pub(crate) fn stopped(&self) -> bool {
-        *self.stop.borrow()
-    }
-}
 
 impl Service {
     async fn persist_parts(&self, turn: &TurnCtx) {
@@ -54,14 +36,10 @@ impl Service {
         }
     }
 
-    async fn agent_event(&self, event: AgentEvent) {
-        self.hub.broadcast(ServiceEvent::Agent { event }).await;
-    }
-
     pub(crate) async fn push_part(&self, turn: &TurnCtx, part: MessagePart) {
         turn.parts.guard().push(part.clone());
         self.persist_parts(turn).await;
-        self.agent_event(AgentEvent::Part {
+        self.publish_agent(AgentEvent::Part {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
@@ -89,7 +67,7 @@ impl Service {
             }
         }
         self.persist_parts(turn).await;
-        self.agent_event(AgentEvent::Tool {
+        self.publish_agent(AgentEvent::Tool {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
@@ -146,21 +124,17 @@ impl Service {
         }
         let id = thread_id.clone();
         let thread = self
-            .store
-            .call(move |db| db.get_thread(&id))
-            .await
-            .map_err(store_error)?
+            .db(move |db| db.get_thread(&id))
+            .await?
             .ok_or_else(|| not_found("thread"))?;
         let rt = self.runtime(connection_id)?;
         if rt.seed.project_id != thread.project_id {
             return Err(invalid("That connection belongs to a different project."));
         }
-        let index = self
-            .provider_infos()
-            .iter()
-            .position(|p| p.id == provider_id)
+        let (provider, info) = self
+            .providers
+            .get(provider_id)
             .ok_or_else(|| not_found("provider"))?;
-        let info = self.provider_infos().swap_remove(index);
         if !matches!(info.status, ProviderStatus::Ready { .. }) {
             return Err(ServiceError::new(
                 ErrorCode::ProviderUnavailable,
@@ -168,7 +142,6 @@ impl Service {
             )
             .with_action(NextAction::OpenProviderSetup));
         }
-        let provider: Arc<dyn AgentProvider> = Arc::clone(&self.providers[index]);
 
         let turn_id = TurnId::generate();
         let message_id = MessageId::generate();
@@ -181,23 +154,14 @@ impl Service {
             stop,
             parts: Mutex::new(Vec::new()),
         });
-        {
-            let mut turns = self.turns.guard();
-            if turns.contains_key(thread_id) {
-                return Err(ServiceError::new(
-                    ErrorCode::Busy,
-                    "The agent is still answering. Stop it or wait for it to finish.",
-                ));
-            }
-            turns.insert(thread_id.clone(), Arc::clone(&turn));
-        }
+        self.turns.begin(Arc::clone(&turn))?;
         let setup = self
             .prepare_turn(&thread, &rt, &info.name, text, attachments, &turn)
             .await;
         let (user_message, context) = match setup {
             Ok(done) => done,
             Err(error) => {
-                self.turns.guard().remove(thread_id);
+                self.turns.end(thread_id);
                 return Err(error);
             }
         };
@@ -294,12 +258,14 @@ impl Service {
             parts: Vec::new(),
             created_at: now.clone(),
         };
-        let (thread_id, title) = (thread.id.clone(), title_from_prompt(text, TITLE_CHARS));
+        let (thread_id, title) = (
+            thread.id.clone(),
+            title_from_prompt(text, self.limits.thread_title_max_chars),
+        );
         let (user, agent) = (user_message.clone(), agent_message);
         let default_title = thread.title == NEW_THREAD_TITLE || thread.title.is_empty();
         let updated = self
-            .store
-            .call(move |db| {
+            .db(move |db| {
                 let first = db.list_messages(&thread_id)?.is_empty();
                 db.insert_message(&user)?;
                 db.insert_message(&agent)?;
@@ -310,12 +276,9 @@ impl Service {
                 }
                 db.get_thread(&thread_id)
             })
-            .await
-            .map_err(store_error)?;
+            .await?;
         if let Some(summary) = updated {
-            self.hub
-                .broadcast(ServiceEvent::Thread { thread: summary })
-                .await;
+            self.publish_thread(&summary).await;
         }
         Ok((user_message, context))
     }
@@ -379,7 +342,7 @@ impl Service {
             provider_id: turn.provider_id.clone(),
             thread_id: turn.thread_id.clone(),
         };
-        self.agent_event(AgentEvent::TurnStarted {
+        self.publish_agent(AgentEvent::TurnStarted {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
@@ -401,7 +364,7 @@ impl Service {
                 event = events_rx.recv() => match event {
                     Some(ProviderEvent::Text(text)) => {
                         Self::append_text(&turn, &text);
-                        self.agent_event(AgentEvent::TextDelta {
+                        self.publish_agent(AgentEvent::TextDelta {
                             turn_id: turn.turn_id.clone(),
                             thread_id: turn.thread_id.clone(),
                             message_id: turn.message_id.clone(),
@@ -461,8 +424,8 @@ impl Service {
         let id = turn.thread_id.clone();
         let now = stamp(self.clock.now());
         let _ = self.store.call(move |db| db.touch_thread(&id, &now)).await;
-        self.turns.guard().remove(&turn.thread_id);
-        self.agent_event(AgentEvent::TurnFinished {
+        self.turns.end(&turn.thread_id);
+        self.publish_agent(AgentEvent::TurnFinished {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
@@ -473,26 +436,9 @@ impl Service {
     }
 
     pub(crate) fn stop_turn(&self, thread: &ThreadId) {
-        let turn = self.turns.guard().get(thread).cloned();
-        if let Some(turn) = turn {
+        if let Some(turn) = self.turns.get(thread) {
             let _ = turn.stop.send(true);
-            self.cancel_queries_for_thread(thread);
-        }
-    }
-
-    pub(crate) fn stop_everything(&self) {
-        let turns: Vec<_> = self.turns.guard().values().cloned().collect();
-        for turn in turns {
-            let _ = turn.stop.send(true);
-        }
-        for query in self.queries.guard().values() {
-            let _ = query
-                .cancel
-                .send(Some(crate::query::CancelReason::Shutdown));
-        }
-        let ids: Vec<_> = self.pending_access.guard().keys().cloned().collect();
-        for id in ids {
-            self.deny_pending(&id, "Mirno is closing.");
+            self.queries.stop_for_thread(thread);
         }
     }
 }

@@ -2,28 +2,18 @@
 
 use crate::{
     AccessPrompt, Service,
+    audit::{Audit, AuditKind, Outcome},
     runtime::ConnRuntime,
-    turns::TurnCtx,
-    util::{Guard, invalid, not_found, stamp, store_error},
+    state::{AccessAnswer, TurnCtx},
+    util::{invalid, not_found, stamp},
 };
 use chrono::Duration as ChronoDuration;
 use mirno_contracts::{
     AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
-    GrantAction, GrantId, Message, MessagePart, NextAction, ServiceError, ServiceEvent, TableRef,
+    GrantAction, GrantId, Message, MessagePart, NextAction, ServiceError, TableRef,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
-
-pub(crate) enum AccessAnswer {
-    Allowed,
-    Denied(String),
-}
-
-pub(crate) struct PendingAccess {
-    pub request: AccessRequest,
-    pub tx: oneshot::Sender<AccessAnswer>,
-    pub prompting: bool,
-}
 
 /// What authorized a call: every grant that contributed, with the scope the engine must enforce.
 #[derive(Debug, Clone, Default)]
@@ -57,9 +47,6 @@ impl Authorization {
     }
 }
 
-const MAX_DENIED_COLUMNS: usize = 256;
-const MAX_IDENTIFIER: usize = 128;
-
 fn describe_tables(tables: &[TableRef]) -> String {
     if tables.is_empty() {
         "the tables it can see".to_owned()
@@ -78,10 +65,9 @@ impl Service {
         match actor {
             Actor::Person => (false, None),
             Actor::Agent { provider_id, .. } => self
-                .provider_infos()
-                .into_iter()
-                .find(|p| &p.id == provider_id)
-                .map_or((true, None), |p| (p.leaves_device, Some(p.name))),
+                .providers
+                .get(provider_id)
+                .map_or((true, None), |(_, p)| (p.leaves_device, Some(p.name))),
             Actor::ExternalClient { name, .. } => (true, Some(name.clone())),
         }
     }
@@ -163,11 +149,7 @@ impl Service {
         columns: &[String],
     ) -> Result<Result<Authorization, ()>, ServiceError> {
         let connection = rt.id().clone();
-        let grants = self
-            .store
-            .call(move |db| db.unrevoked_grants(&connection))
-            .await
-            .map_err(store_error)?;
+        let grants = self.db(move |db| db.unrevoked_grants(&connection)).await?;
         let grants = self.harden(grants);
         self.evaluate(actor, rt, required, tables, columns, &grants)
     }
@@ -175,10 +157,8 @@ impl Service {
     /// A grant ends when either clock says so. One without a monotonic deadline is from an earlier
     /// run or unknown, and counts as ended.
     pub(crate) fn harden(&self, mut grants: Vec<Grant>) -> Vec<Grant> {
-        let deadlines = self.grant_deadlines.guard();
-        let now = tokio::time::Instant::now();
         for grant in &mut grants {
-            if deadlines.get(&grant.id).is_none_or(|end| now >= *end) {
+            if self.grant_deadlines.has_ended(&grant.id) {
                 grant.expires_at = stamp(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
             }
         }
@@ -294,7 +274,7 @@ impl Service {
             expires_at,
             deadline: contributing
                 .iter()
-                .filter_map(|g| self.grant_deadlines.guard().get(&g.id).copied())
+                .filter_map(|g| self.grant_deadlines.of(&g.id))
                 .min(),
         }))
     }
@@ -330,11 +310,7 @@ impl Service {
         }
         let required = self.required_actions(actor, base);
         let connection = rt.id().clone();
-        let grants = self
-            .store
-            .call(move |db| db.unrevoked_grants(&connection))
-            .await
-            .map_err(store_error)?;
+        let grants = self.db(move |db| db.unrevoked_grants(&connection)).await?;
         let grants = self.harden(grants);
         let mut out = Vec::new();
         for table in candidates {
@@ -361,11 +337,7 @@ impl Service {
         let now = self.clock.now();
         for id in ids {
             let key = id.clone();
-            let grant = self
-                .store
-                .call(move |db| db.get_grant(&key))
-                .await
-                .map_err(store_error)?;
+            let grant = self.db(move |db| db.get_grant(&key)).await?;
             let live = grant
                 .map(|g| self.harden(vec![g]))
                 .as_ref()
@@ -391,13 +363,9 @@ impl Service {
         actor: &Actor,
         rt: &ConnRuntime,
     ) -> Result<(), ServiceError> {
-        if let Actor::Agent { thread_id, .. } = actor {
+        if let Some(thread_id) = actor.thread_id() {
             let id = thread_id.clone();
-            let thread = self
-                .store
-                .call(move |db| db.get_thread(&id))
-                .await
-                .map_err(store_error)?;
+            let thread = self.db(move |db| db.get_thread(&id)).await?;
             match thread {
                 Some(t) if t.project_id == rt.seed.project_id => {}
                 _ => {
@@ -439,37 +407,22 @@ impl Service {
             expires_at: stamp(now + ChronoDuration::seconds(ttl)),
             revoked_at: None,
         };
-        {
-            let now = tokio::time::Instant::now();
-            let mut deadlines = self.grant_deadlines.guard();
-            // A grant without a deadline counts as ended, so past ones need not be kept.
-            deadlines.retain(|_, end| *end > now);
-            deadlines.insert(
-                grant.id.clone(),
-                now + Duration::from_secs(u64::try_from(ttl).unwrap_or(0)),
-            );
-        }
+        let lasts = Duration::from_secs(u64::try_from(ttl).unwrap_or(0));
+        self.grant_deadlines.start(&grant.id, lasts);
         let stored = grant.clone();
-        self.store
-            .call(move |db| db.insert_grant(&stored))
-            .await
-            .map_err(store_error)?;
-        let event = self.audit_event(
-            "grant",
-            &request.actor,
-            Some(rt),
-            "-",
+        self.db(move |db| db.insert_grant(&stored)).await?;
+        self.record(Audit {
+            kind: AuditKind::Grant,
+            actor: &request.actor,
+            rt: Some(rt),
+            request_id: "-",
             authorization,
-            0,
-            None,
-            "granted",
-        );
-        self.audit(event).await;
-        self.hub
-            .broadcast(ServiceEvent::Grant {
-                grant: grant.clone(),
-            })
-            .await;
+            elapsed: Duration::ZERO,
+            rows: None,
+            outcome: Outcome::Granted,
+        })
+        .await;
+        self.publish_grant(&grant).await;
         Ok(grant)
     }
 
@@ -530,15 +483,7 @@ impl Service {
             return Ok(());
         }
 
-        let (tx, mut rx) = oneshot::channel();
-        self.pending_access.guard().insert(
-            request.id.clone(),
-            PendingAccess {
-                request: request.clone(),
-                tx,
-                prompting: false,
-            },
-        );
+        let mut rx = self.pending_access.open(request.clone());
         if let Some(turn) = &turn {
             self.push_part(
                 turn,
@@ -549,16 +494,13 @@ impl Service {
             )
             .await;
         }
-        self.hub
-            .broadcast(ServiceEvent::Agent {
-                event: AgentEvent::AccessRequested {
-                    turn_id: turn.as_ref().map(|t| t.turn_id.clone()),
-                    thread_id: turn.as_ref().map(|t| t.thread_id.clone()),
-                    message_id: turn.as_ref().map(|t| t.message_id.clone()),
-                    request: request.clone(),
-                },
-            })
-            .await;
+        self.publish_agent(AgentEvent::AccessRequested {
+            turn_id: turn.as_ref().map(|t| t.turn_id.clone()),
+            thread_id: turn.as_ref().map(|t| t.thread_id.clone()),
+            message_id: turn.as_ref().map(|t| t.message_id.clone()),
+            request: request.clone(),
+        })
+        .await;
 
         let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
         let mut stop = turn.as_ref().map(|t| t.stop.subscribe());
@@ -582,14 +524,11 @@ impl Service {
         if let Some(turn) = &turn {
             self.set_access_decision(turn, &request.id, decision).await;
         }
-        self.hub
-            .broadcast(ServiceEvent::Agent {
-                event: AgentEvent::AccessResolved {
-                    request_id: request.id.clone(),
-                    decision,
-                },
-            })
-            .await;
+        self.publish_agent(AgentEvent::AccessResolved {
+            request_id: request.id.clone(),
+            decision,
+        })
+        .await;
         answer.map_err(|reason| ServiceError::new(ErrorCode::PermissionDenied, reason))
     }
 
@@ -601,8 +540,7 @@ impl Service {
         decision: AccessDecision,
         reason: &str,
     ) -> (Result<(), String>, AccessDecision) {
-        let removed = self.pending_access.guard().remove(id).is_some();
-        if removed {
+        if self.pending_access.take(id).is_some() {
             return (Err(reason.to_owned()), decision);
         }
         match rx.await {
@@ -614,11 +552,10 @@ impl Service {
     /// A stored request nobody waits for any more, for example because Mirno was closed while it
     /// was open, has expired. Showing it as open would offer buttons that do nothing.
     pub(crate) fn settle_stored_requests(&self, mut messages: Vec<Message>) -> Vec<Message> {
-        let open = self.pending_access.guard();
         for part in messages.iter_mut().flat_map(|m| m.parts.iter_mut()) {
             if let MessagePart::Access { request, decision } = part
                 && *decision == AccessDecision::Pending
-                && !open.contains_key(&request.id)
+                && !self.pending_access.is_open(&request.id)
             {
                 *decision = AccessDecision::Expired;
             }
@@ -626,25 +563,17 @@ impl Service {
         messages
     }
 
-    /// Denies one request without a prompt.
-    pub(crate) fn deny_pending(&self, id: &AccessRequestId, reason: &str) -> bool {
-        match self.pending_access.guard().remove(id) {
-            Some(entry) => {
-                let _ = entry.tx.send(AccessAnswer::Denied(reason.to_owned()));
-                true
-            }
-            None => false,
-        }
-    }
-
-    pub(crate) fn validate_denied_columns(columns: &[String]) -> Result<Vec<String>, ServiceError> {
-        if columns.len() > MAX_DENIED_COLUMNS {
+    pub(crate) fn validate_denied_columns(
+        &self,
+        columns: &[String],
+    ) -> Result<Vec<String>, ServiceError> {
+        if columns.len() > self.grants.denied_columns_max {
             return Err(invalid("Too many columns were listed."));
         }
         let mut out: Vec<String> = Vec::with_capacity(columns.len());
         for column in columns {
             let ok = !column.is_empty()
-                && column.len() <= MAX_IDENTIFIER
+                && column.chars().count() <= self.setup.limits.identifier_max_chars
                 && !column.chars().any(crate::util::is_unsafe_char);
             if !ok {
                 return Err(invalid(
@@ -666,43 +595,31 @@ impl Service {
         denied_columns: &[String],
     ) -> Result<Option<Grant>, ServiceError> {
         if !allow {
-            return if self.deny_pending(id, "The person denied access.") {
+            return if self.pending_access.deny(id, "The person denied access.") {
                 Ok(None)
             } else {
                 Err(not_found("access request"))
             };
         }
-        let denied = Self::validate_denied_columns(denied_columns)?;
+        let denied = self.validate_denied_columns(denied_columns)?;
         let request = self
             .pending_access
-            .guard()
-            .get(id)
-            .map(|entry| entry.request.clone())
+            .request(id)
             .ok_or_else(|| not_found("access request"))?;
         let project_name = {
             let project = request.target.project_id.clone();
-            self.store
-                .call(move |db| db.get_project(&project))
-                .await
-                .map_err(store_error)?
+            self.db(move |db| db.get_project(&project))
+                .await?
                 .map_or_else(|| request.target.project_id.to_string(), |p| p.name)
         };
         // From here on every path takes the request off the table, so it cannot stay marked.
-        match self.pending_access.guard().get_mut(id) {
-            None => return Err(not_found("access request")),
-            Some(entry) if entry.prompting => {
-                return Err(ServiceError::new(
-                    ErrorCode::Busy,
-                    "This request is already waiting for confirmation.",
-                ));
-            }
-            Some(entry) => entry.prompting = true,
-        }
+        self.pending_access.begin_prompt(id)?;
         let rt = self.runtime(&request.target.connection_id);
         let (connection_name, environment) = match &rt {
             Ok(rt) => (rt.name(), rt.seed.environment),
             Err(_) => {
-                self.deny_pending(id, "The connection no longer exists.");
+                self.pending_access
+                    .deny(id, "The connection no longer exists.");
                 return Err(not_found("connection"));
             }
         };
@@ -718,8 +635,7 @@ impl Service {
             .await
             .unwrap_or(false);
 
-        let entry = self.pending_access.guard().remove(id);
-        let Some(entry) = entry else {
+        let Some(answer) = self.pending_access.take(id) else {
             return Err(ServiceError::new(
                 ErrorCode::Conflict,
                 "That request is no longer open. Nothing was granted.",
@@ -728,7 +644,7 @@ impl Service {
         let rt = match self.runtime(&request.target.connection_id) {
             Ok(rt) if confirmed && rt.revision() == request.target.revision => rt,
             Ok(_) if confirmed => {
-                let _ = entry.tx.send(AccessAnswer::Denied(
+                let _ = answer.send(AccessAnswer::Denied(
                     "The connection changed while the request was open.".to_owned(),
                 ));
                 return Err(ServiceError::new(
@@ -737,19 +653,17 @@ impl Service {
                 ));
             }
             _ => {
-                let _ = entry
-                    .tx
-                    .send(AccessAnswer::Denied("The person denied access.".to_owned()));
+                let _ = answer.send(AccessAnswer::Denied("The person denied access.".to_owned()));
                 return Ok(None);
             }
         };
         match self.create_grant(&request, &rt, denied, "confirmed").await {
             Ok(grant) => {
-                let _ = entry.tx.send(AccessAnswer::Allowed);
+                let _ = answer.send(AccessAnswer::Allowed);
                 Ok(Some(grant))
             }
             Err(error) => {
-                let _ = entry.tx.send(AccessAnswer::Denied(
+                let _ = answer.send(AccessAnswer::Denied(
                     "The grant could not be saved.".to_owned(),
                 ));
                 Err(error)
@@ -758,9 +672,6 @@ impl Service {
     }
 
     pub(crate) fn turn_for(&self, actor: &Actor) -> Option<Arc<TurnCtx>> {
-        match actor {
-            Actor::Agent { thread_id, .. } => self.turns.guard().get(thread_id).cloned(),
-            _ => None,
-        }
+        self.turns.get(actor.thread_id()?)
     }
 }

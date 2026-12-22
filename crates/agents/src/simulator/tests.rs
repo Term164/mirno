@@ -35,20 +35,7 @@ impl FakeHost {
         self.calls.lock().map(|c| c.clone()).unwrap_or_default()
     }
     fn names(&self) -> Vec<&'static str> {
-        self.calls().iter().map(tool_name).collect()
-    }
-}
-
-fn tool_name(call: &ToolCall) -> &'static str {
-    match call {
-        ToolCall::ListTargets {} => "list_targets",
-        ToolCall::SearchSchema { .. } => "search_schema",
-        ToolCall::DescribeTable { .. } => "describe_table",
-        ToolCall::RunReadQuery { .. } => "run_read_query",
-        ToolCall::ExplainQuery { .. } => "explain_query",
-        ToolCall::ShowResult { .. } => "show_result",
-        ToolCall::OpenWorkspace { .. } => "open_workspace",
-        ToolCall::ProposeChange { .. } => "propose_change",
+        self.calls().iter().map(ToolCall::name).collect()
     }
 }
 
