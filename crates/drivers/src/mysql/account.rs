@@ -112,14 +112,15 @@ pub(crate) async fn load_rights(
     conn: &mut Conn,
 ) -> Result<(Rights, Option<Violation>), mysql_async::Error> {
     let roles_row: Option<Row> = conn
-        .query_first("SELECT CURRENT_ROLE(), @@global.mandatory_roles")
+        .query_first("SELECT CURRENT_ROLE(), @@global.mandatory_roles, @@global.partial_revokes")
         .await?;
-    let (active_roles, mandatory_roles) = roles_row.map_or_else(
-        || (String::new(), String::new()),
+    let (active_roles, mandatory_roles, partial_revokes) = roles_row.map_or_else(
+        || (String::new(), String::new(), None),
         |row| {
             (
                 opt_text(&row, 0).unwrap_or_default(),
                 opt_text(&row, 1).unwrap_or_default(),
+                opt_uint(&row, 2).map(|value| value != 0),
             )
         },
     );
@@ -158,7 +159,12 @@ pub(crate) async fn load_rights(
     let (active_lines, active_complete) = with_roles(conn, &base, active).await?;
     let (rights, violation) = assess(&all_lines, complete && all_complete);
     let (now, _) = assess(&active_lines, complete && active_complete);
-    Ok((rights.with_active(now), violation))
+    Ok((
+        rights
+            .with_active(now)
+            .with_partial_revokes(partial_revokes),
+        violation,
+    ))
 }
 
 /// The account's own grants and what `roles` add to them. False when a role's grants could not be

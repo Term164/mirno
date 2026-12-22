@@ -140,6 +140,8 @@ pub(crate) enum ColumnWhy {
     ColumnRight,
     Generated(String),
     ThroughView,
+    /// What the account can read right now is not known well enough to rule the column out.
+    Unproven,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,6 +200,10 @@ impl Refusal {
                     ),
                     ColumnWhy::ThroughView => {
                         "a view in this statement can show it with the view owner's rights"
+                            .to_owned()
+                    }
+                    ColumnWhy::Unproven => {
+                        "the rights of this account are not known well enough to rule out reading it"
                             .to_owned()
                     }
                 };
@@ -344,10 +350,25 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
             if loose == Access::Full {
                 return refuse(ColumnWhy::WholeTable);
             }
-            let columns = proven.column_grants(facts.database, table);
-            if let Some(column) =
-                tainted_column(&columns, generated, table, &denied.column, facts.names)
-            {
+            // Two questions with two inputs. Which generated columns could be reached is answered
+            // by every column grant, inactive roles included. Which columns they mention are
+            // visible is answered by the active grants alone, and when those are not known
+            // nothing is visible and nothing can be ruled out.
+            let Some(visible) = proven.column_grants(facts.database, table) else {
+                return refuse(ColumnWhy::Unproven);
+            };
+            let reachable: &[String] = match &loose {
+                Access::Columns(granted) => granted,
+                _ => &[],
+            };
+            if let Some(column) = tainted_column(
+                reachable,
+                &visible,
+                generated,
+                table,
+                &denied.column,
+                facts.names,
+            ) {
                 return refuse(ColumnWhy::Generated(column));
             }
             // The account holds no right on this table of its own, so the statement reached it
@@ -367,18 +388,8 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
 /// generated column. A generated column that mentions a column the account cannot see is treated
 /// as tainted, because that hidden column may itself be generated from `denied`.
 fn tainted_column(
-    granted: &ProvenColumns,
-    generated: &[GeneratedColumn],
-    table: &str,
-    denied: &str,
-    names: Names,
-) -> Option<String> {
-    let granted = granted.as_slice();
-    tainted_among(granted, generated, table, denied, names)
-}
-
-fn tainted_among(
-    granted: &[String],
+    reachable: &[String],
+    visible: &ProvenColumns,
     generated: &[GeneratedColumn],
     table: &str,
     denied: &str,
@@ -387,7 +398,7 @@ fn tainted_among(
     let columns: Vec<&GeneratedColumn> = generated
         .iter()
         .filter(|g| {
-            names.same(&g.table, table) && granted.iter().any(|c| same_column(c, &g.column))
+            names.same(&g.table, table) && reachable.iter().any(|c| same_column(c, &g.column))
         })
         .collect();
     let mut tainted: Vec<&str> = Vec::new();
@@ -404,7 +415,7 @@ fn tainted_among(
                 .any(|i| tainted.iter().any(|t| same_column(t, i)));
             let mentions_hidden = identifiers
                 .iter()
-                .any(|i| !granted.iter().any(|g| same_column(g, i)) && !same_column(i, denied));
+                .any(|i| !visible.contains(i) && !same_column(i, denied));
             if mentions_denied || mentions_tainted || mentions_hidden {
                 tainted.push(&column.column);
             }
@@ -479,7 +490,10 @@ mod tests {
             .iter()
             .map(|l| parse_line(l).expect("parse"))
             .collect();
-        assess(&parsed, true).0.all_active()
+        assess(&parsed, true)
+            .0
+            .all_active()
+            .with_partial_revokes(Some(false))
     }
 
     fn lock(kind: &str, schema: &str, name: &str, lock_type: &str) -> LockRow {
@@ -1003,6 +1017,48 @@ mod tests {
                     ..
                 })
             ));
+        }
+    }
+
+    #[test]
+    fn unknown_active_rights_refuse_a_denied_column_that_a_generated_column_mentions() {
+        let parse = |lines: &[&str]| -> Vec<_> {
+            lines
+                .iter()
+                .map(|l| parse_line(l).expect("parse"))
+                .collect()
+        };
+        let every = parse(&[
+            "GRANT SELECT (`id`, `g1`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        // The grants the account holds now could not all be read, but the whole set could.
+        let unknown_now = assess(&every, true).0.with_active(assess(&every, false).0);
+        let generated = [GeneratedColumn {
+            table: "accounts".to_owned(),
+            column: "g1".to_owned(),
+            expression: "`ssn`".to_owned(),
+        }];
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        for table in [None, Some(table("accounts"))] {
+            let scope = column_scope(table, "ssn");
+            let facts = Facts {
+                database: "app",
+                probe: "probe",
+                names: Names::from_variable(0).expect("names"),
+                rights: &unknown_now,
+                views: Some(&[]),
+                generated: Some(&generated),
+                columns: Some(&[]),
+            };
+            assert!(
+                matches!(
+                    judge(&locks, &scope, &facts),
+                    Outcome::Refused(Refusal::Column { .. })
+                ),
+                "{scope:?}"
+            );
         }
     }
 

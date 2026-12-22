@@ -373,6 +373,9 @@ pub(crate) struct Rights {
     tables: Vec<(String, String)>,
     columns: Vec<(String, String, Vec<String>)>,
     lock_list: bool,
+    /// `@@global.partial_revokes`, which decides whether a schema name in a grant is a pattern
+    /// (off) or the literal name (on). `None` when it was not read.
+    partial_revokes: Option<bool>,
     /// The part of these rights that the account holds right now, without the roles it could
     /// still activate. `None` means it is not known, and nothing then counts as active.
     active: Option<Box<Rights>>,
@@ -409,6 +412,12 @@ impl Rights {
         self.with_active(active)
     }
 
+    /// Records how the server reads schema names in grants.
+    pub fn with_partial_revokes(mut self, setting: Option<bool>) -> Self {
+        self.partial_revokes = setting;
+        self
+    }
+
     /// What the account is known to hold right now, for decisions that let something through.
     /// Built only from the rights that are active and were fully understood, and read with the
     /// server's own rules for names. Nothing is proven when those rights are not known.
@@ -422,7 +431,7 @@ impl Rights {
             schemas: active
                 .schemas
                 .iter()
-                .filter_map(|pattern| literal_schema(pattern))
+                .filter_map(|pattern| literal_schema(pattern, self.partial_revokes))
                 .collect(),
             tables: active.tables.clone(),
             columns: active.columns.clone(),
@@ -434,7 +443,10 @@ impl Rights {
         if self.unknown || self.global_select {
             return Access::Full;
         }
-        if self.schemas.iter().any(|p| pattern_matches(p, schema))
+        if self
+            .schemas
+            .iter()
+            .any(|p| pattern_matches(p, schema) || maybe_same(p, schema))
             || self
                 .tables
                 .iter()
@@ -466,8 +478,8 @@ impl Rights {
 pub(crate) struct ProvenColumns(Vec<String>);
 
 impl ProvenColumns {
-    pub fn as_slice(&self) -> &[String] {
-        &self.0
+    pub fn contains(&self, column: &str) -> bool {
+        self.0.iter().any(|c| same_column(c, column))
     }
 }
 
@@ -503,12 +515,10 @@ impl Proven {
                 .any(|(s, t)| names.same(s, schema) && names.same(t, table))
     }
 
-    /// The columns of one table that active column grants name. Empty when nothing is known, and
-    /// then every column that a generated column mentions counts as hidden.
-    pub fn column_grants(&self, schema: &str, table: &str) -> ProvenColumns {
-        let Some(names) = self.names else {
-            return ProvenColumns::default();
-        };
+    /// The columns of one table that active column grants name. `None` when the active rights are
+    /// not known, which is not the same as a table with no column grants.
+    pub fn column_grants(&self, schema: &str, table: &str) -> Option<ProvenColumns> {
+        let names = self.names?;
         let mut granted: Vec<String> = Vec::new();
         for (s, t, columns) in &self.columns {
             if names.same(s, schema) && names.same(t, table) {
@@ -519,23 +529,32 @@ impl Proven {
                 }
             }
         }
-        ProvenColumns(granted)
+        Some(ProvenColumns(granted))
     }
 }
 
-/// The schema a grant names, when it names exactly one: `\_` and `\%` stand for themselves and
-/// any other `_` or `%` is a wildcard.
-fn literal_schema(pattern: &str) -> Option<String> {
-    let mut name = String::new();
-    let mut chars = pattern.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' => name.push(chars.next()?),
-            '_' | '%' => return None,
-            other => name.push(other),
+/// The schema a grant names, when it names exactly one. With `partial_revokes` on the name is
+/// taken as written, backslash included. With it off `\_` and `\%` stand for themselves and any
+/// other `_` or `%` is a wildcard. When the setting is not known, a name that any of those
+/// readings could change proves nothing.
+fn literal_schema(pattern: &str, partial_revokes: Option<bool>) -> Option<String> {
+    match partial_revokes {
+        Some(true) => Some(pattern.to_owned()),
+        None if pattern.contains(['\\', '_', '%']) => None,
+        None => Some(pattern.to_owned()),
+        Some(false) => {
+            let mut name = String::new();
+            let mut chars = pattern.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => name.push(chars.next()?),
+                    '_' | '%' => return None,
+                    other => name.push(other),
+                }
+            }
+            Some(name)
         }
     }
-    Some(name)
 }
 
 /// Why an account is not a verified reader. Ordered by how much it matters.
@@ -718,6 +737,43 @@ mod tests {
     }
 
     const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
+
+    #[test]
+    fn schema_names_in_grants_follow_the_partial_revokes_setting() {
+        let names = Names::from_variable(0).expect("names");
+        let lines = [
+            "GRANT SELECT ON `a\\_b`.* TO `r`@`%`",
+            "GRANT SELECT ON `plain`.* TO `r`@`%`",
+            "GRANT SELECT ON `c_d`.* TO `r`@`%`",
+            LOCKS,
+        ];
+        let parsed = |setting: Option<bool>| {
+            let (rights, _) = assess_text(&lines);
+            rights
+                .clone()
+                .with_active(rights)
+                .with_partial_revokes(setting)
+                .proven(names)
+        };
+        // Off: the escape is removed and a bare underscore is a wildcard.
+        let off = parsed(Some(false));
+        assert!(off.reads_whole_table("a_b", "t"));
+        assert!(!off.reads_whole_table("a\\_b", "t"));
+        assert!(off.reads_whole_table("plain", "t"));
+        assert!(!off.reads_whole_table("c_d", "t"));
+        // On: the name is taken as written, so `a\_b` is a schema with a backslash in it.
+        let on = parsed(Some(true));
+        assert!(!on.reads_whole_table("a_b", "t"));
+        assert!(on.reads_whole_table("a\\_b", "t"));
+        assert!(on.reads_whole_table("plain", "t"));
+        assert!(on.reads_whole_table("c_d", "t"));
+        // Not known: anything that either reading could change proves nothing.
+        let unknown = parsed(None);
+        assert!(!unknown.reads_whole_table("a_b", "t"));
+        assert!(!unknown.reads_whole_table("a\\_b", "t"));
+        assert!(!unknown.reads_whole_table("c_d", "t"));
+        assert!(unknown.reads_whole_table("plain", "t"));
+    }
 
     #[test]
     fn the_lock_list_grant_must_name_the_table_exactly() {
