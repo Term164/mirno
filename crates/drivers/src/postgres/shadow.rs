@@ -18,7 +18,11 @@
 //! cannot show more than their one value are left out). One is allowed only when no function of
 //! that name can be called with a single argument, or a table the statement names has a column of
 //! that name, so `u.name` and `o.date` keep working. A table that is not in the statement, such as
-//! a subquery's columns, does not count; it is refused with that reason.
+//! a subquery's columns, does not count; it is refused with that reason. The match is by name: a
+//! statement can borrow a column name from any table of the database it spells, but then a table
+//! must really have a column called, say, `pg_sleep`. System tables lend no names. `x.t` is also a
+//! cast to the type `t`; the types that look something up in the catalog are refused by the SQL
+//! check, and code behind a type is judged with the database.
 //!
 //! In the same question the server says whether the database has code that runs on a plain read
 //! (see [`super::code_paths`]), so a function, an operator or a domain created after the session
@@ -54,7 +58,9 @@ fn question() -> String {
                                      - CASE WHEN p.provariadic <> 0 THEN 1 ELSE 0 END <= 1) \
                    AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute a \
                                    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+                                   JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
                                    WHERE a.attname = d.d AND a.attnum > 0 AND NOT a.attisdropped \
+                                     AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
                                      AND c.relname = ANY($1::text[])) \
                  ORDER BY 1 LIMIT 1)",
         code_paths::expression("$2::text")

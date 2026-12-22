@@ -128,8 +128,12 @@ fn stop(error: ServiceError) -> Flow {
     ControlFlow::Break(error)
 }
 
+pub(crate) fn catalog_cast() -> ServiceError {
+    not_understood("Casting to a catalog object type such as regclass is not allowed.")
+}
+
 /// Types that turn a string into a catalog object, which would hide a table name from the check.
-const CATALOG_TYPES: &[&str] = &[
+pub(crate) const CATALOG_TYPES: &[&str] = &[
     "regclass",
     "regproc",
     "regprocedure",
@@ -265,11 +269,7 @@ impl Walker {
     }
 
     fn data_type(&self, data_type: &DataType) -> Flow {
-        let refused = || {
-            stop(not_understood(
-                "Casting text to a catalog object type such as regclass is not allowed.",
-            ))
-        };
+        let refused = || stop(catalog_cast());
         match data_type {
             DataType::Regclass => refused(),
             DataType::Custom(name, _) => {
