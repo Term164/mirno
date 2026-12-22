@@ -16,6 +16,7 @@ use mirno_contracts::{
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
+    StatementNames,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -112,7 +113,7 @@ pub(crate) struct Prepared {
     pub tables: Vec<TableRef>,
     /// Every name the SQL check read in the statement. The engine compares them with its own
     /// functions for an agent, since a name could mean a function other than the built-in one.
-    pub names: Vec<String>,
+    pub names: StatementNames,
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
@@ -319,7 +320,7 @@ impl Service {
         sql: &str,
         params: &[QueryParam],
         purpose: &str,
-    ) -> Result<(Authorization, Vec<TableRef>, Vec<String>), ServiceError> {
+    ) -> Result<(Authorization, Vec<TableRef>, StatementNames), ServiceError> {
         self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
@@ -354,7 +355,10 @@ impl Service {
             return Ok((
                 Authorization::person(),
                 statement.tables.clone(),
-                statement.identifiers,
+                StatementNames {
+                    all: statement.identifiers,
+                    after_dot: statement.after_dot,
+                },
             ));
         }
         let (auth, tables) = self
@@ -369,7 +373,14 @@ impl Service {
                 purpose,
             )
             .await?;
-        Ok((auth, tables, statement.identifiers))
+        Ok((
+            auth,
+            tables,
+            StatementNames {
+                all: statement.identifiers,
+                after_dot: statement.after_dot,
+            },
+        ))
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the

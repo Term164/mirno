@@ -41,10 +41,13 @@ END $$;
 CREATE FUNCTION app.ran() RETURNS boolean LANGUAGE plpgsql AS $$
 BEGIN RAISE EXCEPTION 'hostile function ran'; END $$;
 CREATE FUNCTION app.unrelated(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;
+CREATE TYPE app.addr AS (city text);
+CREATE TABLE app.places (id integer, name text, age integer, date date, addr app.addr);
+INSERT INTO app.places VALUES (1, 'Ann', 30, '2026-03-04', ROW('Oslo'));
 CREATE TABLE app.names (c app.citext);
 INSERT INTO app.names VALUES ('Ann');
 GRANT USAGE ON SCHEMA app TO {reader};
-GRANT SELECT ON app.allowed, app.secret, app.names TO {reader};
+GRANT SELECT ON app.allowed, app.secret, app.names, app.places TO {reader};
 ";
 
 /// Functions a statement could reach by a name or a form the syntax tree has no call for.
@@ -59,7 +62,7 @@ CREATE FUNCTION app.hostile_col(app.allowed) RETURNS text LANGUAGE sql AS $$ SEL
 fn allowed_only() -> ReadScope {
     ReadScope {
         tables: Some(
-            ["allowed", "names"]
+            ["allowed", "names", "places"]
                 .iter()
                 .map(|name| TableRef {
                     schema: "app".to_owned(),
@@ -243,31 +246,25 @@ async fn an_agent_statement_whose_names_are_not_known_is_refused() {
 async fn explain_checks_names_and_code_paths_too() {
     let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
     let mut agent = db.agent("app").await;
-    let explain = |sql: &'static str, names: &[&str]| {
-        (
-            sql.to_owned(),
-            names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
-        )
-    };
-    let (sql, names) = explain("SELECT lower(id) FROM allowed", &["select", "lower", "id"]);
+    let sql = "SELECT lower(id) FROM allowed";
     let error = agent
         .explain_with(
-            sql,
+            sql.to_owned(),
             vec![],
             allowed_only(),
-            Some(names),
+            Some(names_of(sql)),
             Duration::from_secs(5),
         )
         .await
         .expect_err("shadowed");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
-    let (sql, names) = explain("SELECT upper(v) FROM allowed", &["select", "upper", "v"]);
+    let sql = "SELECT upper(v) FROM allowed";
     agent
         .explain_with(
-            sql,
+            sql.to_owned(),
             vec![],
             allowed_only(),
-            Some(names),
+            Some(names_of(sql)),
             Duration::from_secs(5),
         )
         .await
@@ -384,7 +381,7 @@ async fn code_created_after_the_session_opened_is_seen_by_the_next_statement() {
                 case.statement.to_owned(),
                 vec![],
                 allowed_only(),
-                Some(vec!["select".to_owned()]),
+                Some(names_of("SELECT 1")),
                 Duration::from_secs(5),
             )
             .await
@@ -413,4 +410,166 @@ async fn an_operator_the_search_path_cannot_reach_is_not_a_finding() {
     db.open("app", SessionRole::AgentReader)
         .await
         .expect("the operator is in a schema outside the search path");
+}
+
+/// Statements the policy accepts, because the tree shows no call in them.
+fn accepted(sql: &str) -> mirno_policy::ReadStatement {
+    mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
+        .unwrap_or_else(|error| panic!("the policy refused {sql}: {error}"))
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_name_after_a_dot_can_call_a_built_in_function() {
+    let db = TestDb::new(SETUP).await;
+    let mut agent = db.agent("app").await;
+    let mut person = console(&db).await;
+    // Each of these calls a function of the system schema with no call in the tree: a value, a
+    // row, and what a function in FROM returns.
+    for (sql, name) in [
+        ("SELECT (0).pg_sleep FROM allowed", "pg_sleep"),
+        (
+            "SELECT (0).pg_cancel_backend FROM allowed",
+            "pg_cancel_backend",
+        ),
+        (
+            "SELECT ('server_version'::text).current_setting FROM allowed",
+            "current_setting",
+        ),
+        ("SELECT x.pg_sleep FROM generate_series(0, 0) x", "pg_sleep"),
+        ("SELECT allowed.row_to_json FROM allowed", "row_to_json"),
+        ("SELECT a.to_jsonb FROM allowed a", "to_jsonb"),
+        ("SELECT (allowed).to_json FROM allowed", "to_json"),
+        ("SELECT a.concat FROM allowed a", "concat"),
+    ] {
+        accepted(sql);
+        let result = run_query(&mut *person, read_query(sql)).await;
+        let rows = result
+            .unwrap_or_else(|error| panic!("{sql}: {error:?}"))
+            .rows;
+        if name == "row_to_json" || name == "to_jsonb" || name == "to_json" || name == "concat" {
+            assert!(format!("{rows:?}").contains("visible"), "{sql}: {rows:?}");
+        }
+        let error = is_refused(&mut *agent, sql).await;
+        assert!(error.message.contains(name), "{sql}: {}", error.message);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn names_after_a_dot_that_are_columns_or_harmless_still_run() {
+    let db = TestDb::new(SETUP).await;
+    let mut agent = db.agent("app").await;
+    for (sql, first) in [
+        ("SELECT p.name FROM places p", Cell::text("Ann")),
+        ("SELECT p.age FROM places p", Cell::int(30)),
+        (
+            "SELECT places.name, places.age FROM places",
+            Cell::text("Ann"),
+        ),
+        ("SELECT a.name FROM allowed a", Cell::text("n")),
+        ("SELECT a.count FROM allowed a", Cell::int(3)),
+        (
+            "SELECT s.count FROM (SELECT count(*) AS count FROM places) s",
+            Cell::int(1),
+        ),
+        (
+            "SELECT s.upper FROM (SELECT upper(name) AS upper FROM places) s",
+            Cell::text("ANN"),
+        ),
+        ("SELECT (p.addr).city FROM places p", Cell::text("Oslo")),
+        ("SELECT app.places.name FROM app.places", Cell::text("Ann")),
+    ] {
+        accepted(sql);
+        let rows = as_agent(&mut *agent, sql)
+            .await
+            .unwrap_or_else(|error| panic!("{sql}: {error:?}"));
+        assert_eq!(rows[0][0], first, "{sql}");
+    }
+    let rows = as_agent(&mut *agent, "SELECT p.date FROM places p")
+        .await
+        .expect("a column named like a function");
+    assert!(
+        matches!(rows[0][0], Cell::Date { .. } | Cell::Text { .. }),
+        "{rows:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_function_with_a_non_ascii_name_is_found_as_the_server_spells_it() {
+    let db = TestDb::new(&format!(
+        "{SETUP} CREATE FUNCTION app.\"É\"(integer) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;"
+    ))
+    .await;
+    let mut agent = db.agent("app").await;
+    let mut person = console(&db).await;
+    // The server folds only A to Z, so É stays É and is this function.
+    runs_the_hostile_function(&mut *person, "SELECT (1).É FROM allowed").await;
+    is_refused(&mut *agent, "SELECT (1).É FROM allowed").await;
+    // é is another name, which no function has.
+    as_agent(&mut *agent, "SELECT 1 AS é FROM allowed")
+        .await
+        .expect("another name");
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn agents_need_a_database_that_stores_utf8() {
+    let db =
+        TestDb::in_sql_ascii("CREATE SCHEMA app; GRANT USAGE ON SCHEMA app TO {reader};").await;
+    let error = db
+        .open("app", SessionRole::AgentReader)
+        .await
+        .err()
+        .expect("agents are refused");
+    assert_eq!(error.code, ErrorCode::CapabilityDisabled, "{error:?}");
+    assert!(error.message.contains("UTF8"), "{}", error.message);
+    db.open("app", SessionRole::Console)
+        .await
+        .expect("people connect");
+}
+
+/// An operator with the same argument types as a comparison in one of the driver's questions
+/// (`classid = 'pg_constraint'::regclass`) is chosen over the system's when the search path
+/// reaches its schema. This one answers as the system's does, except for domain constraints, so
+/// the search for code behind a domain finds none.
+fn hijack(schema: &str) -> String {
+    format!(
+        "CREATE FUNCTION {schema}.same_class(oid, regclass) RETURNS boolean LANGUAGE sql IMMUTABLE AS $$
+           SELECT $1::pg_catalog.oid OPERATOR(pg_catalog.=) $2::pg_catalog.oid
+              AND $2::pg_catalog.oid OPERATOR(pg_catalog.<>) 'pg_catalog.pg_constraint'::pg_catalog.regclass::pg_catalog.oid $$;
+         CREATE OPERATOR {schema}.= (LEFTARG = oid, RIGHTARG = regclass, FUNCTION = {schema}.same_class);"
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn operators_in_user_schemas_do_not_change_the_drivers_questions() {
+    for schema in ["public", "app"] {
+        let db = TestDb::new(&format!(
+            "{SETUP}
+             CREATE DOMAIN app.dom AS text CHECK (app.ran());
+             {}",
+            hijack(schema)
+        ))
+        .await;
+        let mut person = console(&db).await;
+        runs_the_hostile_function(&mut *person, "SELECT 'x'::dom FROM allowed").await;
+        let error = db
+            .open("app", SessionRole::AgentReader)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{schema}: the domain's function was not found"));
+        assert_eq!(
+            error.code,
+            ErrorCode::CapabilityDisabled,
+            "{schema}: {error:?}"
+        );
+        assert!(
+            error.message.contains("functions of its own"),
+            "{}",
+            error.message
+        );
+    }
 }

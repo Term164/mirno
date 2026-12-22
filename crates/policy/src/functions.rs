@@ -697,6 +697,54 @@ pub(crate) fn is_approved(dialect: Dialect, name: &str) -> bool {
     SCALAR[index(dialect)].contains(name)
 }
 
+/// Approved PostgreSQL functions that accept a whole row. `t.f` stands for `f(t)`, so these show
+/// every column of `t` (as JSON, as text or as an array) however the grants read. A test against
+/// the server lists every approved function whose argument can be a row, and each is either here
+/// or in [`ROW_INERT`].
+pub(crate) const ROW_READERS: &[&str] = &[
+    "any_value",
+    "array_agg",
+    "concat",
+    "first_value",
+    "json_agg",
+    "json_build_array",
+    "json_build_object",
+    "jsonb_agg",
+    "jsonb_agg_strict",
+    "jsonb_build_array",
+    "jsonb_build_object",
+    "lag",
+    "last_value",
+    "lead",
+    "max",
+    "min",
+    "mode",
+    "quote_literal",
+    "quote_nullable",
+    "row_to_json",
+    "to_json",
+    "to_jsonb",
+];
+
+/// Approved PostgreSQL functions that accept a row and return nothing of it: they count it, give
+/// its type or rank.
+pub(crate) const ROW_INERT: &[&str] = &[
+    "count",
+    "cume_dist",
+    "dense_rank",
+    "num_nonnulls",
+    "num_nulls",
+    "percent_rank",
+    "pg_typeof",
+    "rank",
+];
+
+/// Whether `name` after a dot, as in `x.name`, is an approved function that cannot show more than
+/// the value it is applied to. Such a name needs no look at the columns.
+pub(crate) fn reads_one_value(name: &str) -> bool {
+    is_approved(Dialect::Postgres, name) && !ROW_READERS.contains(&name)
+}
+
 /// Full-text functions choose columns by number or by search text, so no argument tells which
 /// column they read. Every call counts as reading all of them, however it is written.
 pub(crate) fn reads_every_column(dialect: Dialect, name: &str) -> bool {

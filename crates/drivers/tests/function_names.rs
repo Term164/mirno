@@ -10,7 +10,9 @@
 mod pg_support;
 
 use mirno_contracts::Dialect;
-use mirno_policy::{approved_functions, grammar_functions};
+use mirno_policy::{
+    approved_functions, grammar_functions, row_inert_functions, row_reading_functions,
+};
 use pg_support::admin;
 use std::collections::BTreeSet;
 
@@ -38,6 +40,49 @@ async fn postgres_names_are_functions_of_pg_catalog_or_grammar() {
     // A name is grammar only when the catalog has no function of that name.
     let both: Vec<&&str> = grammar.iter().filter(|g| known.contains(**g)).collect();
     assert!(both.is_empty(), "grammar, but also in pg_catalog: {both:?}");
+}
+
+/// `x.name` is the call `name(x)`, and `x` can be a whole row. An approved function that accepts a
+/// row can return all of it, so each such function is either refused after a dot or on the list of
+/// those that return nothing of the row. A new approved name that takes a row fails here until it
+/// is sorted into one of the two.
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn approved_functions_that_accept_a_row_are_all_sorted() {
+    let client = admin("postgres").await;
+    let takes_row: BTreeSet<String> = client
+        .query(
+            "SELECT DISTINCT p.proname::text FROM pg_catalog.pg_proc p \
+             JOIN pg_catalog.pg_type t ON t.oid = p.proargtypes[0] \
+             WHERE p.pronamespace = 'pg_catalog'::regnamespace AND p.pronargs >= 1 \
+               AND p.pronargs - p.pronargdefaults - CASE WHEN p.provariadic <> 0 THEN 1 ELSE 0 END <= 1 \
+               AND (t.typtype = 'c' OR t.typname IN ('any', 'anyelement', 'anynonarray', \
+                                                   'anycompatible', 'anycompatiblenonarray', 'record'))",
+            &[],
+        )
+        .await
+        .expect("catalog")
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let sorted = |name: &str| {
+        row_reading_functions().contains(&name) || row_inert_functions().contains(&name)
+    };
+    let unsorted: Vec<&str> = approved_functions(Dialect::Postgres)
+        .into_iter()
+        .filter(|name| takes_row.contains(*name) && !sorted(name))
+        .collect();
+    assert!(
+        unsorted.is_empty(),
+        "accept a row and are not sorted: {unsorted:?}"
+    );
+    for name in row_reading_functions().iter().chain(row_inert_functions()) {
+        assert!(
+            approved_functions(Dialect::Postgres).contains(name),
+            "{name} is not approved"
+        );
+        assert!(takes_row.contains(*name), "{name} does not accept a row");
+    }
 }
 
 #[test]

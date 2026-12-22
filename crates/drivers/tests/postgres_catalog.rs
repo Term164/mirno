@@ -234,7 +234,7 @@ async fn explain_plans_without_running_anything() {
             "SELECT pg_sleep(30)".to_owned(),
             vec![],
             ReadScope::default(),
-            Some(vec![]),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -258,7 +258,7 @@ async fn explain_plans_without_running_anything() {
                 },
             ],
             ReadScope::default(),
-            Some(vec![]),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -278,7 +278,7 @@ async fn explain_plans_without_running_anything() {
             "SELECT * FROM parent".to_owned(),
             vec![],
             scope.clone(),
-            Some(vec![]),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -290,7 +290,7 @@ async fn explain_plans_without_running_anything() {
                 "SELECT * FROM child".to_owned(),
                 vec![],
                 scope,
-                Some(vec![]),
+                Some(mirno_drivers::StatementNames::default()),
                 TIMEOUT
             )
             .await
@@ -308,7 +308,7 @@ async fn explain_plans_without_running_anything() {
                     sql.to_owned(),
                     vec![],
                     ReadScope::default(),
-                    Some(vec![]),
+                    Some(mirno_drivers::StatementNames::default()),
                     TIMEOUT
                 )
                 .await

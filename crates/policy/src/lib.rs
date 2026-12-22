@@ -32,6 +32,11 @@ pub struct ReadStatement {
     /// PostgreSQL only: every name the statement spells, keywords included, as the server reads
     /// it. See `prepare::postgres_identifiers`. Empty for the other engines.
     pub identifiers: Vec<String>,
+    /// PostgreSQL only: the names that directly follow a dot and are not followed by `(`. A name
+    /// written like that, `x.f`, is a column, or when there is no such column the call `f(x)`.
+    /// Names of approved functions that read one value are left out. See
+    /// `prepare::postgres_names`.
+    pub after_dot: Vec<String>,
 }
 
 /// Accepts exactly one understood, read-only statement. Anything uncertain is refused.
@@ -64,6 +69,19 @@ pub fn approved_functions(dialect: Dialect) -> Vec<&'static str> {
 #[must_use]
 pub fn grammar_functions(dialect: Dialect) -> &'static [&'static str] {
     functions::grammar_names(dialect)
+}
+
+/// Approved PostgreSQL functions that accept a row and return all of it, so `x.name` on a row `x`
+/// without a column `name` must not be allowed. See `functions::ROW_READERS`.
+#[must_use]
+pub fn row_reading_functions() -> &'static [&'static str] {
+    functions::ROW_READERS
+}
+
+/// Approved PostgreSQL functions that accept a row and return nothing of it.
+#[must_use]
+pub fn row_inert_functions() -> &'static [&'static str] {
+    functions::ROW_INERT
 }
 
 /// Splits a script for the editor. Offsets are UTF-8 bytes into `sql`.

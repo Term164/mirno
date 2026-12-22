@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
-    ServerEndpoint, ServerIdentity, Session, SessionRole,
+    ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
 };
 use async_trait::async_trait;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
@@ -21,11 +21,14 @@ use tokio::{sync::mpsc, time::Instant};
 use tokio_postgres::Client;
 
 /// Options sent when a connection starts. They are defaults for a session that is not inside one
-/// of the driver's own transactions, and what the reset between operations returns to.
+/// of the driver's own transactions, and what the reset between operations returns to. The search
+/// path holds only the system schema, so no operator or function of a user's schema takes part in
+/// the driver's own questions: an operator with the same argument types as one of a question's
+/// comparisons would be chosen over the system's.
 fn startup_options() -> String {
     format!(
-        "-c default_transaction_read_only=on -c statement_timeout={} -c lock_timeout={} \
-         -c idle_in_transaction_session_timeout={}",
+        "-c default_transaction_read_only=on -c search_path=pg_catalog,pg_temp \
+         -c statement_timeout={} -c lock_timeout={} -c idle_in_transaction_session_timeout={}",
         limits::CHECK_TIMEOUT_MS,
         limits::LOCK_TIMEOUT_MS,
         limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
@@ -133,13 +136,19 @@ pub(crate) async fn connect(
 
     let row = ask(main.client.query_one(
         "SELECT pg_catalog.current_setting('server_version_num')::int4, pg_catalog.version(), \
-         pg_catalog.current_setting('server_version')",
+         pg_catalog.current_setting('server_version'), pg_catalog.current_setting('server_encoding')",
         &[],
     ))
     .await?;
-    let (version, banner, version_text): (i32, String, String) =
-        (|| Ok::<_, tokio_postgres::Error>((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)))()
-            .map_err(|_| error::unexpected())?;
+    let (version, banner, version_text, encoding): (i32, String, String, String) = (|| {
+        Ok::<_, tokio_postgres::Error>((
+            row.try_get(0)?,
+            row.try_get(1)?,
+            row.try_get(2)?,
+            row.try_get(3)?,
+        ))
+    })()
+    .map_err(|_| error::unexpected())?;
     if !banner.starts_with("PostgreSQL ") {
         return Err(refuse("This server is not PostgreSQL."));
     }
@@ -149,6 +158,14 @@ pub(crate) async fn connect(
             error::label(&version_text),
             limits::MIN_SERVER_VERSION / 10_000
         )));
+    }
+    // The name check folds and cuts names as a UTF-8 server does. Other encodings fold and cut
+    // differently, and a person's statements do not depend on it.
+    if role == SessionRole::AgentReader && encoding != "UTF8" {
+        return Err(DriverError::new(
+            ErrorCode::CapabilityDisabled,
+            "This database does not store text as UTF8. Agents cannot use this database.",
+        ));
     }
     let row = ask(main.client.query_one(
         "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1), \
@@ -320,7 +337,7 @@ impl PgSession {
     /// functions. A person's console is not held to it. Needs the second connection to be open.
     async fn check_statement(
         &mut self,
-        names: Option<&[String]>,
+        names: Option<&StatementNames>,
         budget: Duration,
     ) -> Result<(), DriverError> {
         if self.role != SessionRole::AgentReader {
@@ -449,7 +466,7 @@ impl Session for PgSession {
         if enforce {
             self.ensure_inspector().await?;
         }
-        self.check_statement(query.names.as_deref(), query.timeout)
+        self.check_statement(query.names.as_ref(), query.timeout)
             .await?;
         let abandon = Abandon::new(&self.shared);
         self.shared.begin();
@@ -513,7 +530,7 @@ impl Session for PgSession {
         sql: String,
         params: Vec<QueryParam>,
         scope: ReadScope,
-        names: Option<Vec<String>>,
+        names: Option<StatementNames>,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError> {
         self.ready().await?;
@@ -521,7 +538,7 @@ impl Session for PgSession {
         if enforce {
             self.ensure_inspector().await?;
         }
-        self.check_statement(names.as_deref(), timeout).await?;
+        self.check_statement(names.as_ref(), timeout).await?;
         let abandon = Abandon::new(&self.shared);
         self.shared.begin();
         let failed = AtomicBool::new(false);
