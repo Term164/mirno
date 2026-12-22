@@ -1,0 +1,76 @@
+import { unknownKind, type TruncationReason } from "@mirno/contracts";
+import { formatCount } from "../format/cell";
+import type { CopyResult, SortState } from "./model";
+
+const plural = (count: number, one: string, many: string): string =>
+  `${count} ${count === 1 ? one : many}`;
+
+export function sortAnnouncement(sort: SortState | null, columnName: string): string {
+  if (!sort) return "Sort cleared.";
+  return `Sorted loaded rows by ${columnName}, ${sort.direction === "asc" ? "ascending" : "descending"}. This does not change the query.`;
+}
+
+export function sortLabel(sort: SortState | null, columnName: string): string {
+  if (!sort) return "";
+  return `Sorted by ${columnName}, ${sort.direction === "asc" ? "ascending" : "descending"}`;
+}
+
+export function filterAnnouncement(text: string, matched: number, loaded: number): string {
+  if (text.trim() === "") return "Filter cleared.";
+  return `Filter matched ${formatCount(matched)} of ${formatCount(loaded)} loaded rows.`;
+}
+
+export function copyAnnouncement(
+  result: Pick<CopyResult, "rows" | "cols" | "incomplete" | "formulaRisk">,
+  options: { headers: boolean; spreadsheet: boolean },
+): string {
+  const parts = [
+    `Copied ${plural(result.rows, "row", "rows")}, ${plural(result.cols, "column", "columns")}`,
+    options.headers ? " with headers" : "",
+    options.spreadsheet ? " for a spreadsheet" : "",
+    ".",
+    result.incomplete
+      ? " Some values were previews or placeholders, not the full stored value."
+      : "",
+    result.formulaRisk && !options.spreadsheet
+      ? " Some text starts with = + - or @ and a spreadsheet may run it as a formula. Use Copy for spreadsheets."
+      : "",
+  ];
+  return parts.join("");
+}
+
+export function resizeAnnouncement(columnName: string, width: number): string {
+  return `${columnName} is ${width} pixels wide.`;
+}
+
+/** Where the loaded rows stand against the whole result, in the toolbar. */
+export function scopeText(
+  source: { rowCount: number; loadedCount: number },
+  truncated: boolean,
+): string {
+  const total = formatCount(source.rowCount);
+  const loaded = formatCount(source.loadedCount);
+  if (truncated) {
+    return `Covers the ${loaded} rows the query returned before it stopped. The full query has more rows. Change the query to reach them.`;
+  }
+  if (source.loadedCount < source.rowCount) {
+    return `Covers ${loaded} of ${total} rows loaded so far. The full query is unchanged.`;
+  }
+  if (source.loadedCount === 1) {
+    return "Covers the only row of this result. The query itself is unchanged.";
+  }
+  return `Covers all ${total} rows of this result. The query itself is unchanged.`;
+}
+
+const ROW_LIMIT_TEXT = "Truncated. The query stopped at the row limit, so more rows exist.";
+
+export function truncationText(reason: TruncationReason): string {
+  switch (reason) {
+    case "byteLimit":
+      return "Truncated. The query stopped at the size limit, so more rows exist.";
+    case "rowLimit":
+      return ROW_LIMIT_TEXT;
+    default:
+      return unknownKind(reason, ROW_LIMIT_TEXT, "truncation reason");
+  }
+}

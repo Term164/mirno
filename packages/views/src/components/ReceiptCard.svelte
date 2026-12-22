@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { Environment, Permission, Receipt } from "@mirno/contracts";
-  import { pluralRows, recoverySentence } from "../format/review";
+  import { receiptCopy } from "../format/receipt";
+  import { recoverySentence } from "../format/review";
   import { environmentLabel } from "../format/target";
   import { formatUtc } from "../format/time";
-  import type { NoticeTone } from "./notice";
   import StateNotice from "./StateNotice.svelte";
   import TargetBadge from "./TargetBadge.svelte";
 
@@ -21,34 +21,7 @@
 
   const env = $derived(environmentLabel(environment));
 
-  const copy = $derived.by((): { tone: NoticeTone; title: string; body: string } => {
-    switch (receipt.state) {
-      case "committed":
-        return {
-          tone: "success",
-          title: receipt.reverts ? "Reverted" : "Saved",
-          body: `Changed ${pluralRows(receipt.rows)} in ${env}.${receipt.committedAt ? ` Committed ${formatUtc(receipt.committedAt)}.` : ""}`,
-        };
-      case "notCommitted":
-        return {
-          tone: "neutral",
-          title: "Not saved",
-          body: "The change was not committed. No rows were updated.",
-        };
-      case "pending":
-        return {
-          tone: "info",
-          title: "Waiting for the commit",
-          body: "The change has not been confirmed yet. Do not assume it has run.",
-        };
-      case "unknown":
-        return {
-          tone: "review",
-          title: "The outcome is unknown",
-          body: "The connection closed during commit. Check the target before trying again.",
-        };
-    }
-  });
+  const copy = $derived(receiptCopy(receipt, env));
 </script>
 
 <section class="receipt" aria-label="Receipt: {receipt.title}">

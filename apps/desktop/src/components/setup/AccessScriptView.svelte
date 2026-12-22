@@ -57,7 +57,7 @@
         readonly
         spellcheck="false"
         wrap="off"
-        rows={Math.min(script.sql.split("\n").length, 14)}
+        rows={Math.min(script.sql.split("\n").length, defaults.setupWindow.scriptPreviewRows)}
         aria-label="SQL script"
         value={script.sql}></textarea>
       {#if script.notes.length > 0}

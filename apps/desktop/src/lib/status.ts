@@ -1,4 +1,4 @@
-import type { ConnectionStatus } from "@mirno/contracts";
+import { unknownKind, type ConnectionStatus } from "@mirno/contracts";
 import type { Link } from "./state/app.svelte";
 
 /**
@@ -25,5 +25,11 @@ export function statusBarConnection(
       return { text: "Disconnected", warn: true };
     case "failed":
       return { text: "Connection failed", warn: true };
+    default:
+      return unknownKind(
+        status,
+        { text: "Connection state unknown", warn: true },
+        "connection status",
+      );
   }
 }

@@ -2,6 +2,7 @@
   import { X } from "@lucide/svelte";
   import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
   import { Dialog } from "bits-ui";
+  import { splitGrants } from "../lib/rules/grants";
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
@@ -16,12 +17,9 @@
     { id: "about", label: "About" },
   ];
 
-  const active = $derived(
-    app.grants.filter((g) => g.revokedAt === null && Date.parse(g.expiresAt) > app.now),
-  );
-  const past = $derived(
-    app.grants.filter((g) => g.revokedAt !== null || Date.parse(g.expiresAt) <= app.now),
-  );
+  const split = $derived(splitGrants(app.access.grants, app.now));
+  const active = $derived(split.active);
+  const past = $derived(split.past);
 
   function connectionName(id: string): string {
     return app.connection(id)?.name ?? "Removed connection";
@@ -133,7 +131,7 @@
                   </div>
                   <button
                     type="button"
-                    onclick={() => void app.revokeGrant(grant.id)}
+                    onclick={() => void app.access.revokeGrant(grant.id)}
                     aria-label="Revoke access to {connectionName(grant.connectionId)}"
                   >
                     Revoke

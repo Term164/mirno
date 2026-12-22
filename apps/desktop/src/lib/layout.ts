@@ -18,6 +18,11 @@ export const AGENT_RANGE = {
   min: defaults.layout.agentMinPx,
   max: defaults.layout.agentMaxPx,
 } as const;
+/** Pixels a splitter moves per arrow key, and with Shift held. */
+export const SPLIT_STEP_PX = {
+  normal: defaults.layout.splitStepPx,
+  large: defaults.layout.splitStepLargePx,
+} as const;
 export const EDITOR_MIN_PX = defaults.layout.editorMinPx;
 /** Fraction of the centre column given to the editor above the results. */
 export const SPLIT_RANGE = {

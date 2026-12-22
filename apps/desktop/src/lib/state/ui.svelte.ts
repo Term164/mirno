@@ -1,3 +1,5 @@
+import { FocusSignal } from "../focus.svelte";
+
 export type RailView = "threads" | "explorer" | "saved";
 export type SettingsSection = "appearance" | "access" | "providers" | "about";
 
@@ -9,8 +11,8 @@ export class UiState {
   railView = $state<RailView>("threads");
   /** A collapsed pane shown over the work instead of beside it. */
   overlay = $state<"rail" | "agent" | null>(null);
-  /** Bumped to move focus into the composer. */
-  composerFocus = $state(0);
+  /** Asks the composer to take focus. */
+  readonly composerFocus = new FocusSignal();
   explorerConnectionId = $state<string | null>(null);
 
   openSettings(section: SettingsSection = "appearance"): void {

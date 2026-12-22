@@ -123,3 +123,4 @@ export type { ViewParam } from "./generated/ViewParam";
 export type { ViewTarget } from "./generated/ViewTarget";
 export * from "./client";
 export { defaults, type ShortcutName } from "./defaults";
+export * from "./exhaustive";

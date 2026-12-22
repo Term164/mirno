@@ -2,12 +2,10 @@
   import { PanelLeft, PanelRight } from "@lucide/svelte";
   import { Mark, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import EmptyWorkspace from "./EmptyWorkspace.svelte";
   import IconButton from "./IconButton.svelte";
-  import ProposalView from "./ProposalView.svelte";
-  import QueryWorkspace from "./QueryWorkspace.svelte";
-  import SchemaView from "./SchemaView.svelte";
+  import { viewOf } from "./tab-views";
   import TabStrip from "./TabStrip.svelte";
 
   interface Props {
@@ -15,24 +13,19 @@
     agentDocked: boolean;
     railOpen: boolean;
     agentOpen: boolean;
-    onToggleRail: () => void;
-    onToggleAgent: () => void;
-    onNewThread: () => void;
   }
 
-  let { railDocked, agentDocked, railOpen, agentOpen, onToggleRail, onToggleAgent }: Props =
-    $props();
+  let { railDocked, agentDocked, railOpen, agentOpen }: Props = $props();
 
   const app = useApp();
+  const commands = useCommands();
+  const toggleRail = $derived(commands.get("toggleRail"));
+  const toggleAgent = $derived(commands.get("toggleAgent"));
   const tab = $derived(app.tabs.active);
 
   const identity = $derived.by(() => {
     if (!tab) return null;
-    const connectionId =
-      tab.kind === "proposal"
-        ? (app.proposals.find((p) => p.id === tab.proposalId)?.target.connectionId ?? null)
-        : tab.connectionId;
-    const connection = app.connection(connectionId);
+    const connection = app.connection(tab.connectionOf(app.tabLookup));
     if (!connection) return null;
     return {
       connection,
@@ -41,10 +34,7 @@
   });
 
   const title = $derived.by(() => {
-    if (!tab) return app.project?.name ?? "Mirno";
-    if (tab.kind === "query") return tab.title;
-    if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.find((p) => p.id === tab.proposalId)?.title ?? "Change proposal";
+    return tab ? tab.label(app.tabLookup) : (app.project?.name ?? "Mirno");
   });
 </script>
 
@@ -54,9 +44,9 @@
       <IconButton
         icon={PanelLeft}
         label="Show project pane"
-        shortcut={shortcutLabel("toggleRail")}
+        shortcut={toggleRail.shortcutLabel ?? undefined}
         expanded={railOpen}
-        onclick={onToggleRail}
+        onclick={() => void toggleRail.run()}
       />
       <Mark size={20} />
     {/if}
@@ -86,9 +76,9 @@
       <IconButton
         icon={PanelRight}
         label="Show agent pane"
-        shortcut={shortcutLabel("toggleAgent")}
+        shortcut={toggleAgent.shortcutLabel ?? undefined}
         expanded={agentOpen}
-        onclick={onToggleAgent}
+        onclick={() => void toggleAgent.run()}
       />
     {/if}
   </header>
@@ -100,14 +90,11 @@
   <div class="content">
     {#if !tab}
       <EmptyWorkspace />
-    {:else if tab.kind === "query"}
-      {#key tab.id}
-        <QueryWorkspace {tab} />
-      {/key}
-    {:else if tab.kind === "schema"}
-      <SchemaView {tab} />
     {:else}
-      <ProposalView {tab} />
+      {#key tab.id}
+        {const View = $derived(viewOf(tab))}
+        <View {tab} />
+      {/key}
     {/if}
   </div>
 </div>

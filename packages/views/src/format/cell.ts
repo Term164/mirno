@@ -1,4 +1,4 @@
-import type { Cell, ColumnType, ResultColumn } from "@mirno/contracts";
+import { unknownKind, type Cell, type ColumnType, type ResultColumn } from "@mirno/contracts";
 
 export type CellKind =
   | "null"
@@ -41,9 +41,17 @@ export function formatCount(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
+const UNKNOWN_DISPLAY: CellDisplay = {
+  text: "unknown value",
+  kind: "unsupported",
+  truncated: false,
+  description: "This window does not know this type of value",
+};
+
 /** Describes a cell for the grid. Numbers keep every digit the database sent. */
 export function displayCell(cell: Cell): CellDisplay {
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return { text: "NULL", kind: "null", truncated: false, description: "NULL" };
     case "bool":
@@ -97,6 +105,8 @@ export function displayCell(cell: Cell): CellDisplay {
         truncated: false,
         description: "The driver cannot show this type",
       };
+    default:
+      return unknownKind(kind, UNKNOWN_DISPLAY, "cell");
   }
 }
 
@@ -124,7 +134,8 @@ export function alignmentFor(
 
 /** Text for copying. Exact values only: nothing is rounded, trimmed or reformatted. */
 export function copyText(cell: Cell): { text: string; incomplete: boolean } {
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return { text: "", incomplete: false };
     case "bool":
@@ -144,6 +155,8 @@ export function copyText(cell: Cell): { text: string; incomplete: boolean } {
       return { text: `[binary ${cell.size} bytes]`, incomplete: true };
     case "unsupported":
       return { text: `[unsupported ${cell.type}]`, incomplete: true };
+    default:
+      return unknownKind(kind, { text: "[unknown value]", incomplete: true }, "cell");
   }
 }
 

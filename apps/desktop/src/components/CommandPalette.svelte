@@ -1,23 +1,18 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
+  import { nextIndex } from "@mirno/views";
   import { useApp, useUi } from "../context";
-  import { shortcutLabel } from "../lib/shortcuts";
-  import { previewQuery } from "../lib/sql";
+  import { useCommands } from "../lib/commands/commands.svelte";
+  import { paletteTargets } from "../lib/commands/targets";
 
-  interface Props {
-    onNewThread: () => void;
-    onAttach: () => void;
-    onToggle: (pane: "rail" | "agent") => void;
-  }
-
-  let { onNewThread, onAttach, onToggle }: Props = $props();
   const app = useApp();
   const ui = useUi();
+  const commands = useCommands();
 
-  interface Command {
+  interface Entry {
     id: string;
     label: string;
-    hint?: string;
+    hint?: string | undefined;
     disabled?: string | undefined;
     run: () => void | Promise<void>;
   }
@@ -25,112 +20,20 @@
   let query = $state("");
   let active = $state(0);
 
-  const commands = $derived.by((): Command[] => {
-    const tab = app.tabs.activeQuery;
-    const list: Command[] = [
-      {
-        id: "run",
-        label: tab
-          ? `Run statement on ${app.connection(tab.connectionId)?.name ?? ""}`
-          : "Run statement",
-        hint: shortcutLabel("runStatement"),
-        disabled: tab ? (app.runBlockReason(tab) ?? undefined) : "Open a SQL tab first.",
-        run: () => void (tab && app.run(tab, "statement")),
-      },
-      {
-        id: "script",
-        label: "Run whole script",
-        hint: shortcutLabel("runScript"),
-        disabled: tab ? (app.runBlockReason(tab) ?? undefined) : "Open a SQL tab first.",
-        run: () => void (tab && app.run(tab, "script")),
-      },
-      {
-        id: "cancel",
-        label: "Stop the running query",
-        hint: shortcutLabel("cancelQuery"),
-        disabled: tab?.running ? undefined : "Nothing is running.",
-        run: () => void (tab && app.cancel(tab)),
-      },
-      {
-        id: "add-connection",
-        label: "Add a connection",
-        run: () => void app.openSetup({ projectId: app.addTarget }),
-      },
-      { id: "new-tab", label: "New SQL tab", run: () => void app.newQueryTab() },
-      { id: "new-thread", label: "New thread", hint: shortcutLabel("newThread"), run: onNewThread },
-      {
-        id: "attach",
-        label: "Attach this tab to the message",
-        hint: shortcutLabel("attachSelection"),
-        disabled: tab ? undefined : "Open a SQL tab first.",
-        run: onAttach,
-      },
-      {
-        id: "rail",
-        label: "Toggle project pane",
-        hint: shortcutLabel("toggleRail"),
-        run: () => onToggle("rail"),
-      },
-      {
-        id: "agent",
-        label: "Toggle agent pane",
-        hint: shortcutLabel("toggleAgent"),
-        run: () => onToggle("agent"),
-      },
-      { id: "explorer", label: "Show Explorer", run: () => (ui.railView = "explorer") },
-      { id: "threads", label: "Show Threads", run: () => (ui.railView = "threads") },
-      { id: "settings", label: "Open Settings", run: () => ui.openSettings() },
-      { id: "providers", label: "Open provider setup", run: () => ui.openSettings("providers") },
-    ];
-    for (const connection of app.projectConnections) {
-      list.push({
-        id: `schema:${connection.id}`,
-        label: `Open schema of ${connection.name}`,
-        run: () => void app.openSchema(connection.id),
-      });
-      if (connection.userDefined) {
-        list.push({
-          id: `edit:${connection.id}`,
-          label: `Edit connection ${connection.name}`,
-          run: () =>
-            void app.openSetup({ projectId: connection.projectId, connectionId: connection.id }),
-        });
-      }
-      if (connection.id !== tab?.connectionId) {
-        list.push({
-          id: `default:${connection.id}`,
-          label: `New tabs start on ${connection.name}`,
-          hint: "Open tabs stay put",
-          run: () => void app.setDefaultConnection(connection.id),
-        });
-      }
-      const catalog = app.catalogs.get(connection.id)?.catalog;
-      for (const table of catalog?.tables ?? []) {
-        list.push({
-          id: `table:${connection.id}:${table.schema}.${table.name}`,
-          label: `Query ${table.name} on ${connection.name}`,
-          run: () =>
-            void app.newQueryTab({
-              connectionId: connection.id,
-              sql: previewQuery(connection.dialect, table.schema, table.name),
-              title: table.name,
-            }),
-        });
-      }
-    }
-    for (const thread of app.threads.slice(0, 20)) {
-      list.push({
-        id: `thread:${thread.id}`,
-        label: `Open thread: ${thread.title}`,
-        run: () => void app.openThread(thread.id),
-      });
-    }
-    return list;
-  });
+  const entries = $derived<Entry[]>([
+    ...commands.palette.map((command) => ({
+      id: command.name,
+      label: command.label,
+      hint: command.shortcutLabel ?? undefined,
+      disabled: command.disabled,
+      run: () => command.run(),
+    })),
+    ...paletteTargets(app),
+  ]);
 
   const filtered = $derived.by(() => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    return commands.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)));
+    return entries.filter((c) => words.every((w) => c.label.toLowerCase().includes(w)));
   });
 
   $effect(() => {
@@ -142,19 +45,20 @@
     if (ui.paletteOpen) query = "";
   });
 
-  async function execute(command: Command | undefined): Promise<void> {
+  async function execute(command: Entry | undefined): Promise<void> {
     if (!command || command.disabled) return;
     ui.paletteOpen = false;
     await command.run();
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "ArrowDown") {
+    const moved =
+      event.key === "ArrowDown" || event.key === "ArrowUp"
+        ? nextIndex(active, event.key, { count: filtered.length, axis: "vertical" })
+        : null;
+    if (moved !== null) {
       event.preventDefault();
-      active = Math.min(filtered.length - 1, active + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      active = Math.max(0, active - 1);
+      active = moved;
     } else if (event.key === "Enter") {
       event.preventDefault();
       void execute(filtered[active]);

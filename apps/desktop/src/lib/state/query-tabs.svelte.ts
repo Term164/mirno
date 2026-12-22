@@ -1,0 +1,363 @@
+import {
+  defaults,
+  toServiceError,
+  type Artifact,
+  type ArtifactId,
+  type Connection,
+  type ConnectionId,
+  type SavedQuery,
+  type ThreadId,
+} from "@mirno/contracts";
+import { announcer } from "../announce.svelte";
+import { EditorDocument } from "./editor.svelte";
+import type { StateHost, StillWanted } from "./host";
+import type { QueryRunner } from "./query-runner.svelte";
+import { QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
+import { upsertById, type Workspace } from "./workspace.svelte";
+
+type QueryTabsHost = Pick<
+  StateHost,
+  | "client"
+  | "workspace"
+  | "workspaceFor"
+  | "workspaceOf"
+  | "homeOf"
+  | "allWorkspaces"
+  | "findTab"
+  | "showWorkspace"
+  | "project"
+  | "projectConnections"
+  | "connection"
+  | "connections"
+  | "report"
+>;
+
+/**
+ * The SQL tabs of every project: opening, restoring, closing and saving them, and what the person
+ * types in them. Running is the runner's work.
+ */
+export class QueryTabs {
+  readonly #host: QueryTabsHost;
+  readonly #runner: QueryRunner;
+
+  constructor(host: QueryTabsHost, runner: QueryRunner) {
+    this.#host = host;
+    this.#runner = runner;
+  }
+
+  /** Saved queries of the project in front. */
+  get saved(): SavedQuery[] {
+    return this.#host.workspace.saved;
+  }
+
+  all(): QueryTab[] {
+    return [...this.#host.allWorkspaces()].flatMap((workspace) => workspace.tabs.queryTabs());
+  }
+
+  /* ---------- loading ---------- */
+
+  async load(workspace: Workspace, stillWanted: StillWanted): Promise<void> {
+    const { projectId } = workspace;
+    if (!projectId) return;
+    const { client } = this.#host;
+    const [artifacts, saved] = await Promise.allSettled([
+      client.request({ kind: "listArtifacts", projectId }),
+      client.request({ kind: "listSavedQueries", projectId }),
+    ]);
+    if (!stillWanted()) return;
+    if (saved.status === "fulfilled") workspace.saved = saved.value.savedQueries;
+    if (artifacts.status === "fulfilled") this.#restore(workspace, artifacts.value.artifacts);
+    const failed = artifacts.status === "rejected" ? artifacts : saved;
+    if (failed.status === "rejected") throw failed.reason;
+  }
+
+  /** Opens the tabs used last, except those the person closed, and updates the open ones. */
+  #restore(workspace: Workspace, artifacts: readonly Artifact[]): void {
+    const newestFirst = [...artifacts].sort(
+      (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+    );
+    const latest = new Set(newestFirst.slice(0, defaults.editor.restoredTabsMax).map((a) => a.id));
+    for (const artifact of newestFirst.reverse()) {
+      const open = workspace.tabs.find(artifact.id) !== undefined;
+      if (open || (latest.has(artifact.id) && !workspace.closedTabs.has(artifact.id)))
+        this.openArtifact(workspace, artifact, false);
+    }
+    const { tabs } = workspace;
+    if (!tabs.active) tabs.activeId = tabs.queryTabs().at(-1)?.id ?? null;
+    if (tabs.activeQuery) this.#runner.ensureResult(tabs.activeQuery);
+  }
+
+  /**
+   * A result from the agent opens by itself only when nothing else is open. It never takes focus
+   * from a tab the person is using.
+   */
+  artifactChanged(artifact: Artifact): void {
+    const home = this.#host.homeOf(artifact.id);
+    if (home) {
+      this.openArtifact(home, artifact, false);
+      return;
+    }
+    const workspace = this.#host.workspaceOf(artifact.target.connectionId);
+    if (workspace && !workspace.closedTabs.has(artifact.id))
+      this.openArtifact(workspace, artifact, workspace.tabs.active === null);
+  }
+
+  /* ---------- opening ---------- */
+
+  openArtifact(workspace: Workspace, artifact: Artifact, activate: boolean): QueryTab {
+    const { tabs, closedTabs } = workspace;
+    const existing = tabs.find(artifact.id);
+    if (existing?.kind === "query") {
+      existing.update(artifact);
+      this.#runner.ensureResult(existing);
+      if (activate) tabs.activeId = existing.id;
+      return existing;
+    }
+    closedTabs.delete(artifact.id);
+    const tab = tabs.open(new QueryTab(artifact, this.#editorFor(artifact)), activate);
+    if (tab.sql.trim() !== "") tab.editor.refresh();
+    this.#runner.ensureResult(tab);
+    return tab;
+  }
+
+  #editorFor(artifact: Artifact): EditorDocument {
+    const { id: artifactId, target } = artifact;
+    const { client } = this.#host;
+    return new EditorDocument(artifact.draftSql, artifact.draftParams, {
+      analyze: async (sql) => {
+        const dialect = this.#host.connection(target.connectionId)?.dialect;
+        // A tab whose connection was removed cannot run, so its text needs no statements.
+        if (!dialect) return [];
+        const response = await client.request({ kind: "analyzeSql", dialect, sql });
+        return response.statements;
+      },
+      store: async (sql, params, title) => {
+        const response = await client.request({
+          kind: "updateDraft",
+          artifactId,
+          title,
+          sql,
+          params,
+        });
+        const tab = this.#host.findTab(artifactId);
+        if (tab?.kind === "query") tab.update(response.artifact);
+      },
+      describe: toServiceError,
+      delays: { saveMs: defaults.editor.saveDelayMs, analysisMs: defaults.editor.analysisDelayMs },
+    });
+  }
+
+  /** A new tab starts on the project default. Existing tabs are never touched. */
+  async newQueryTab(
+    options: {
+      connectionId?: ConnectionId;
+      sql?: string;
+      title?: string;
+      threadId?: ThreadId | null;
+    } = {},
+  ): Promise<QueryTab | null> {
+    const connection = options.connectionId
+      ? this.#host.connection(options.connectionId)
+      : connectionForNewTab(
+          this.#host.project?.defaultConnectionId ?? null,
+          this.#host.projectConnections,
+        );
+    if (!connection) return null;
+    const workspace = this.#host.workspaceFor(connection.projectId);
+    try {
+      const response = await this.#host.client.request({
+        kind: "createArtifact",
+        connectionId: connection.id,
+        threadId: options.threadId ?? null,
+        title: options.title ?? "Untitled query",
+        sql: options.sql ?? "",
+        params: [],
+      });
+      const tab = this.openArtifact(workspace, response.artifact, true);
+      tab.focus.request();
+      void this.#host.connections.loadCatalog(connection.id);
+      return tab;
+    } catch (error) {
+      this.#host.report(error);
+      return null;
+    }
+  }
+
+  async openSaved(saved: SavedQuery): Promise<void> {
+    await this.newQueryTab({
+      connectionId: saved.target.connectionId,
+      sql: saved.sql,
+      title: saved.title,
+    });
+  }
+
+  openSchema(connectionId: ConnectionId, table: string | null = null): void {
+    const tab = this.#host.workspace.tabs.open(new SchemaTab(connectionId));
+    if (table) tab.selectedTable = table;
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /** Creates an unexecuted copy on another connection and opens it. Nothing runs. */
+  async copyTabTo(tab: QueryTab, connectionId: ConnectionId): Promise<QueryTab | null> {
+    const workspace = this.#host.workspaceOf(connectionId) ?? this.#host.workspace;
+    try {
+      await tab.editor.save();
+      const response = await this.#host.client.request({
+        kind: "copyArtifact",
+        artifactId: tab.artifactId,
+        connectionId,
+      });
+      const copy = this.openArtifact(workspace, response.artifact, true);
+      copy.focus.request();
+      void this.#host.connections.loadCatalog(connectionId);
+      const name = this.#host.connection(connectionId)?.name ?? "the other connection";
+      announcer.say(`Copied to ${name}. The copy has not been run.`);
+      return copy;
+    } catch (error) {
+      tab.runError = toServiceError(error);
+      return null;
+    }
+  }
+
+  /** Focuses the exact version an agent message points to. */
+  async focusArtifact(artifactId: ArtifactId, version: number | null): Promise<void> {
+    const { workspace } = this.#host;
+    let tab = workspace.tabs.find(artifactId);
+    if (!tab) {
+      try {
+        const response = await this.#host.client.request({ kind: "getArtifact", artifactId });
+        tab = this.openArtifact(workspace, response.artifact, true);
+      } catch (error) {
+        this.#host.report(error);
+        return;
+      }
+    }
+    workspace.tabs.activeId = artifactId;
+    if (tab.kind === "query") {
+      const target = version ?? tab.versions.at(-1)?.version ?? null;
+      if (target !== null) this.#runner.selectVersion(tab, target);
+      tab.view = "table";
+      tab.sqlOpen = version !== null;
+    }
+  }
+
+  /* ---------- closing ---------- */
+
+  /** The last edit is saved first. When that fails the tab stays, and closing it again drops the edit. */
+  async closeTab(id: string): Promise<void> {
+    const workspace = this.#host.homeOf(id);
+    const tab = workspace?.tabs.find(id);
+    if (!workspace || !tab) return;
+    if (tab.kind !== "query") {
+      workspace.tabs.close(id);
+      return;
+    }
+    const first = tab.advanceClose("request");
+    if (first === "ignore") return;
+    if (first === "save") {
+      try {
+        await tab.editor.flush();
+      } catch (error) {
+        tab.advanceClose("failed");
+        this.#explainRefusal(tab, error, "Close the tab again to drop the last change.");
+        return;
+      }
+      tab.advanceClose("saved");
+    }
+    workspace.closedTabs.add(tab.artifactId);
+    workspace.tabs.close(id);
+    this.#release(tab);
+    const running = tab.advanceRun({ kind: "close" });
+    if (running) void this.#runner.cancelQuery(running);
+    try {
+      await this.#host.client.request({ kind: "closeArtifact", artifactId: tab.artifactId });
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  /**
+   * Stores what was typed in every project before the window closes. When that fails the window
+   * stays and shows the tab. Closing it again drops the change, so it can always be closed.
+   */
+  async beforeClose(): Promise<boolean> {
+    const tabs = this.all();
+    const saved = await Promise.allSettled(tabs.map((tab) => tab.editor.flush()));
+    let shown = false;
+    tabs.forEach((tab, index) => {
+      const outcome = saved[index];
+      if (outcome?.status !== "rejected" || tab.closeState === "refused") return;
+      tab.advanceClose("failed");
+      this.#explainRefusal(tab, outcome.reason, "Close the window again to drop the last change.");
+      const home = this.#host.homeOf(tab.id);
+      if (shown || !home) return;
+      shown = true;
+      home.tabs.activeId = tab.id;
+      this.#host.showWorkspace(home);
+    });
+    return !shown;
+  }
+
+  /** Keeps a tab whose last change could not be stored, and says how to drop that change. */
+  #explainRefusal(tab: QueryTab, reason: unknown, how: string): void {
+    tab.editor.saveError = {
+      code: "INTERNAL",
+      message: `${toServiceError(reason).message} ${how}`,
+    };
+    announcer.say(tab.editor.saveError.message, "assertive");
+  }
+
+  /** Stops everything that works for a tab that leaves the screen. */
+  #release(tab: QueryTab): void {
+    tab.editor.dispose();
+    this.#runner.stopLoading(tab);
+  }
+
+  dispose(): void {
+    for (const tab of this.all()) this.#release(tab);
+  }
+
+  /* ---------- saved queries ---------- */
+
+  async saveQuery(tab: QueryTab, title: string): Promise<void> {
+    const { workspace } = this.#host;
+    try {
+      await tab.editor.save();
+      const response = await this.#host.client.request({
+        kind: "saveQuery",
+        artifactId: tab.artifactId,
+        title,
+      });
+      workspace.saved = upsertById(workspace.saved, response.savedQuery);
+    } catch (error) {
+      tab.editor.saveError = toServiceError(error);
+    }
+  }
+
+  async deleteSaved(id: string): Promise<void> {
+    const { workspace } = this.#host;
+    try {
+      await this.#host.client.request({ kind: "deleteSavedQuery", savedQueryId: id });
+      workspace.saved = workspace.saved.filter((s) => s.id !== id);
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  /* ---------- connections that go away ---------- */
+
+  /**
+   * The person removed a connection in the setup window. Threads and results stay readable, so
+   * tabs that used it stay open with their SQL and say why they cannot run. What each kind of tab
+   * does is its own business. Returns the artifacts of the tabs that can no longer run.
+   */
+  connectionRemoved(workspace: Workspace, gone: Connection): ArtifactId[] {
+    const cannotRun: ArtifactId[] = [];
+    for (const tab of workspace.tabs.tabs) {
+      const fate = tab.connectionRemoved(gone);
+      if (fate === "close") workspace.tabs.close(tab.id);
+      else if (fate === "keep" && tab.artifactId) cannotRun.push(tab.artifactId);
+    }
+    return cannotRun;
+  }
+}

@@ -1,0 +1,220 @@
+import type { ShortcutName } from "@mirno/contracts";
+import { matchesShortcut, shortcut, shortcutLabel } from "../shortcuts";
+import type { QueryTab } from "../state/tabs.svelte";
+import type { RailView, SettingsSection } from "../state/ui.svelte";
+
+export type CommandName =
+  | "commandPalette"
+  | "runStatement"
+  | "runScript"
+  | "cancelQuery"
+  | "addConnection"
+  | "newTab"
+  | "newThread"
+  | "attachSelection"
+  | "toggleRail"
+  | "toggleAgent"
+  | "showExplorer"
+  | "showThreads"
+  | "openSettings"
+  | "openProviderSetup";
+
+/** Where the key of a command is listened for. */
+export type KeyScope = "window" | "editor";
+
+export interface Command {
+  readonly name: CommandName;
+  readonly label: string;
+  readonly shortcut: ShortcutName | null;
+  /** The shortcut as the person's platform writes it, or null. */
+  readonly shortcutLabel: string | null;
+  readonly keyScope: KeyScope | null;
+  readonly inPalette: boolean;
+  /** Why it cannot run now, in words for the person, or undefined when it can. */
+  readonly disabled: string | undefined;
+  /**
+   * Pressing the key of a disabled command still runs it, because running it is what tells the
+   * person why it did not start.
+   */
+  readonly reportsWhenBlocked: boolean;
+  run(): void | Promise<void>;
+  /**
+   * For a key that means something else in some situations. Returns whether the key was used, and
+   * calls `preventDefault` itself when it was.
+   */
+  onKey?(event: KeyboardEvent): boolean;
+}
+
+/** What the commands need from the window. The window fills it in once. */
+export interface CommandContext {
+  readonly activeQuery: QueryTab | null;
+  connectionName(tab: QueryTab): string;
+  runBlockReason(tab: QueryTab): string | null;
+  run(tab: QueryTab, scope: "statement" | "script"): void | Promise<void>;
+  cancel(tab: QueryTab): void | Promise<void>;
+  newTab(): void | Promise<void>;
+  addConnection(): void | Promise<void>;
+  newThread(): void | Promise<void>;
+  attachActiveTab(): void;
+  togglePane(which: "rail" | "agent"): void;
+  togglePalette(): void;
+  showRailView(view: RailView): void;
+  openSettings(section?: SettingsSection): void;
+  /** Closes a pane shown over the work. Returns whether one was open. */
+  closeOverlay(): boolean;
+  /** A dialog, menu or list is open and owns the Escape key. */
+  modalOpen(): boolean;
+}
+
+const NO_TAB = "Open a SQL tab first.";
+
+type Definition = Pick<Command, "label" | "run"> &
+  Partial<
+    Pick<
+      Command,
+      "shortcut" | "keyScope" | "inPalette" | "disabled" | "reportsWhenBlocked" | "onKey"
+    >
+  >;
+
+function define(name: CommandName, definition: Definition): Command {
+  const key = definition.shortcut ?? null;
+  return {
+    name,
+    shortcut: key,
+    shortcutLabel: key ? shortcutLabel(key) : null,
+    keyScope: key ? (definition.keyScope ?? "window") : null,
+    inPalette: true,
+    disabled: undefined,
+    reportsWhenBlocked: false,
+    ...definition,
+  };
+}
+
+/**
+ * Every command the window has, with its shortcut, whether it can run now (or why not) and what it
+ * does. The palette, buttons, menus, the window's key handler and the editor's keymap all read this
+ * one list, so a command is described once.
+ */
+export function buildCommands(ctx: CommandContext): Record<CommandName, Command> {
+  const tab = ctx.activeQuery;
+  const blocked = tab ? (ctx.runBlockReason(tab) ?? undefined) : NO_TAB;
+  const runIn = (scope: "statement" | "script") => () => {
+    if (tab) return ctx.run(tab, scope);
+  };
+  return {
+    commandPalette: define("commandPalette", {
+      label: "Open the command palette",
+      shortcut: "commandPalette",
+      inPalette: false,
+      run: () => ctx.togglePalette(),
+    }),
+    runStatement: define("runStatement", {
+      label: tab ? `Run statement on ${ctx.connectionName(tab)}` : "Run statement",
+      shortcut: "runStatement",
+      keyScope: "editor",
+      disabled: blocked,
+      reportsWhenBlocked: true,
+      run: runIn("statement"),
+    }),
+    runScript: define("runScript", {
+      label: "Run whole script",
+      shortcut: "runScript",
+      keyScope: "editor",
+      disabled: blocked,
+      reportsWhenBlocked: true,
+      run: runIn("script"),
+    }),
+    cancelQuery: define("cancelQuery", {
+      label: "Stop the running query",
+      shortcut: "cancelQuery",
+      disabled: tab?.running ? undefined : "Nothing is running.",
+      run: () => {
+        if (tab) return ctx.cancel(tab);
+      },
+      onKey: (event) => {
+        if (event.defaultPrevented) return false;
+        if (ctx.closeOverlay()) return true;
+        if (ctx.modalOpen()) return false;
+        if (!tab?.running) return false;
+        event.preventDefault();
+        void ctx.cancel(tab);
+        return true;
+      },
+    }),
+    addConnection: define("addConnection", {
+      label: "Add a connection",
+      run: () => ctx.addConnection(),
+    }),
+    newTab: define("newTab", { label: "New SQL tab", run: () => ctx.newTab() }),
+    newThread: define("newThread", {
+      label: "New thread",
+      shortcut: "newThread",
+      run: () => ctx.newThread(),
+    }),
+    attachSelection: define("attachSelection", {
+      label: "Attach this tab to the message",
+      shortcut: "attachSelection",
+      disabled: tab ? undefined : NO_TAB,
+      run: () => ctx.attachActiveTab(),
+    }),
+    toggleRail: define("toggleRail", {
+      label: "Toggle project pane",
+      shortcut: "toggleRail",
+      run: () => ctx.togglePane("rail"),
+    }),
+    toggleAgent: define("toggleAgent", {
+      label: "Toggle agent pane",
+      shortcut: "toggleAgent",
+      run: () => ctx.togglePane("agent"),
+    }),
+    showExplorer: define("showExplorer", {
+      label: "Show Explorer",
+      run: () => ctx.showRailView("explorer"),
+    }),
+    showThreads: define("showThreads", {
+      label: "Show Threads",
+      run: () => ctx.showRailView("threads"),
+    }),
+    openSettings: define("openSettings", { label: "Open Settings", run: () => ctx.openSettings() }),
+    openProviderSetup: define("openProviderSetup", {
+      label: "Open provider setup",
+      run: () => ctx.openSettings("providers"),
+    }),
+  };
+}
+
+/**
+ * The one handler for window shortcuts. Returns whether a command used the key. A matching key is
+ * always taken, so the page never does something else with it, but a disabled command does not
+ * run unless running it is how the person finds out why.
+ */
+export function handleWindowKey(
+  commands: Readonly<Record<CommandName, Command>>,
+  event: KeyboardEvent,
+): boolean {
+  for (const command of Object.values(commands)) {
+    if (command.keyScope !== "window" || !command.shortcut) continue;
+    if (!matchesShortcut(event, shortcut(command.shortcut))) continue;
+    if (command.onKey) return command.onKey(event);
+    event.preventDefault();
+    if (!command.disabled || command.reportsWhenBlocked) void command.run();
+    return true;
+  }
+  return false;
+}
+
+export interface EditorKey {
+  key: string;
+  run: () => void | Promise<void>;
+}
+
+/** The commands the editor listens for, in the form CodeMirror's keymap takes. */
+export function editorKeys(read: () => Readonly<Record<CommandName, Command>>): EditorKey[] {
+  return Object.values(read())
+    .filter((command) => command.keyScope === "editor" && command.shortcut)
+    .map((command) => ({
+      key: shortcut(command.shortcut!),
+      // Looked up when the key is pressed, so it acts on the tab in front then.
+      run: () => read()[command.name].run(),
+    }));
+}

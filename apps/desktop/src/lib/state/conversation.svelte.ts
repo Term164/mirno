@@ -1,17 +1,16 @@
-import type {
-  AccessDecision,
-  AccessRequest,
-  AccessRequestId,
-  AgentEvent,
-  Message,
-  MessageId,
-  MessagePart,
-  ServiceError,
-  Target,
-  ThreadId,
-  ToolActivity,
-  TurnId,
-  TurnOutcome,
+import {
+  assertNever,
+  type AccessRequest,
+  type AgentEvent,
+  type Message,
+  type MessageId,
+  type MessagePart,
+  type ServiceError,
+  type Target,
+  type ThreadId,
+  type ToolActivity,
+  type TurnId,
+  type TurnOutcome,
 } from "@mirno/contracts";
 
 export type UiPart =
@@ -33,16 +32,6 @@ export interface UiMessage {
   outcome: TurnOutcome | null;
   error: ServiceError | null;
   turnId: TurnId | null;
-}
-
-export interface AccessCardState {
-  request: AccessRequest;
-  decision: AccessDecision;
-  /** Allow was pressed and the service is waiting for the person to confirm natively. */
-  confirming: boolean;
-  /** Last failure from the service, shown on the card. */
-  error: ServiceError | null;
-  threadId: ThreadId | null;
 }
 
 function toUiPart(part: MessagePart): UiPart {
@@ -85,6 +74,23 @@ export class Conversation {
   load(messages: readonly Message[]): void {
     const live = new Map(this.messages.filter((m) => m.streaming).map((m) => [m.id, m]));
     const merged = messages.map((m) => live.get(m.id) ?? fromMessage(m));
+    for (const [id, message] of live) if (!messages.some((m) => m.id === id)) merged.push(message);
+    this.messages = merged;
+    this.loaded = true;
+  }
+
+  /**
+   * Fetched again after the link to the service came back. The content comes from the service. A
+   * message this window was streaming keeps its turn flags, because the stored thread says nothing
+   * about whether a turn is still running.
+   */
+  refresh(messages: readonly Message[]): void {
+    const live = new Map(this.messages.filter((m) => m.streaming).map((m) => [m.id, m]));
+    const merged = messages.map((stored) => {
+      const content = fromMessage(stored);
+      const streaming = live.get(stored.id);
+      return streaming ? { ...streaming, parts: content.parts, author: content.author } : content;
+    });
     for (const [id, message] of live) if (!messages.some((m) => m.id === id)) merged.push(message);
     this.messages = merged;
     this.loaded = true;
@@ -192,6 +198,8 @@ export class Conversation {
       }
       case "accessResolved":
         break;
+      default:
+        assertNever(event, "agent event");
     }
   }
 }
@@ -203,54 +211,4 @@ function samePart(a: UiPart, b: UiPart): boolean {
   if (a.kind === "proposal" && b.kind === "proposal") return a.proposalId === b.proposalId;
   if (a.kind === "access" && b.kind === "access") return a.request.id === b.request.id;
   return false;
-}
-
-/** Access cards for every thread, with the decision each one has reached. */
-export class AccessCards {
-  cards = $state.raw<AccessCardState[]>([]);
-
-  /** Decisions that arrived before their request. */
-  readonly #early = new Map<AccessRequestId, AccessDecision>();
-
-  requested(
-    request: AccessRequest,
-    threadId: ThreadId | null,
-    decision: AccessDecision = "pending",
-  ): void {
-    const known = this.#early.get(request.id);
-    this.#early.delete(request.id);
-    const existing = this.cards.find((c) => c.request.id === request.id);
-    if (existing) return;
-    this.cards = [
-      ...this.cards,
-      { request, decision: known ?? decision, confirming: false, error: null, threadId },
-    ];
-  }
-
-  /** Only an AccessResolved event, or a cancelled confirmation, ends the waiting state. */
-  resolved(requestId: AccessRequestId, decision: AccessDecision): void {
-    if (!this.cards.some((c) => c.request.id === requestId)) {
-      this.#early.set(requestId, decision);
-      return;
-    }
-    this.cards = this.cards.map((c) =>
-      c.request.id === requestId ? { ...c, decision, confirming: false, error: null } : c,
-    );
-  }
-
-  setConfirming(requestId: AccessRequestId, confirming: boolean): void {
-    this.cards = this.cards.map((c) =>
-      c.request.id === requestId ? { ...c, confirming, error: null } : c,
-    );
-  }
-
-  fail(requestId: AccessRequestId, error: ServiceError): void {
-    this.cards = this.cards.map((c) =>
-      c.request.id === requestId ? { ...c, confirming: false, error } : c,
-    );
-  }
-
-  get(requestId: AccessRequestId): AccessCardState | undefined {
-    return this.cards.find((c) => c.request.id === requestId);
-  }
 }

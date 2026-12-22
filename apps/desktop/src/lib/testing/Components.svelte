@@ -84,9 +84,8 @@
         plan={previewState.plan}
         recovery={previewState.recovery}
         secondsRemaining={540}
-        mode="approve"
+        review={{ mode: "approve", onApprove: () => undefined }}
         onCancel={() => undefined}
-        onApprove={() => undefined}
       />
     </section>
   {/if}
@@ -148,6 +147,7 @@
     list-style: none;
   }
   .grid {
+    display: grid;
     height: 420px;
     border: 1px solid var(--mirno-rule);
   }

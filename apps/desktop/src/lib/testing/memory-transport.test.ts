@@ -1,0 +1,117 @@
+import type { Request, ServiceEvent } from "@mirno/contracts";
+import { describe, expect, it } from "vitest";
+import { analyze, createMemoryTransport } from "./memory-transport";
+import { fixture } from "./fixtures";
+import {
+  fallbackScenario,
+  fillText,
+  scenarioFor,
+  scenarios,
+  signupsScenario,
+} from "./memory/scenario";
+
+describe("scenarios", () => {
+  it("pick the scenario whose trigger matches, else the fallback", () => {
+    expect(scenarioFor("Which country gained the most signups?")).toBe(signupsScenario);
+    expect(scenarioFor("Tell me a joke")).toBe(fallbackScenario);
+    expect(scenarios.every((s) => s.steps.length > 0)).toBe(true);
+  });
+
+  it("fill placeholders and leave unknown ones empty", () => {
+    expect(fillText("{a} and {b}.", { a: "one" })).toBe("one and .");
+  });
+
+  it("can be replaced per transport", async () => {
+    const custom = {
+      id: "custom",
+      trigger: /hello/,
+      steps: [{ kind: "say" as const, text: "Hi." }],
+    };
+    const transport = createMemoryTransport(fixture("fresh").seed, { agentDelayMs: 0 }, [custom]);
+    expect(scenarioFor("hello", [custom])).toBe(custom);
+    expect(transport.service.log).toHaveLength(0);
+  });
+});
+
+describe("the in-memory service", () => {
+  it("answers a request kind it does not know with an error, not an exception", async () => {
+    const transport = createMemoryTransport(fixture("fresh").seed);
+    const unknown = { kind: "fromANewerService" } as unknown as Request;
+    const outcome = await transport.send(unknown);
+    expect(outcome.kind).toBe("error");
+    const inherited = await transport.send({ kind: "toString" } as unknown as Request);
+    expect(inherited.kind).toBe("error");
+  });
+
+  it("splits statements and counts parameters", () => {
+    const spans = analyze("SELECT ?, ?; DELETE FROM t");
+    expect(spans.map((s) => s.classification.kind)).toEqual(["read", "write"]);
+    expect(spans[0]?.classification).toEqual({ kind: "read", parameters: 2 });
+  });
+
+  async function started() {
+    const transport = createMemoryTransport(fixture("fresh").seed, { agentDelayMs: 0 });
+    const events: ServiceEvent[] = [];
+    await transport.subscribe((event) => events.push(event));
+    const created = await transport.send({
+      kind: "createArtifact",
+      connectionId: "con_lumen_local",
+      threadId: null,
+      title: "t",
+      sql: "SELECT 1",
+      params: [],
+    });
+    if (created.kind !== "ok" || created.response.kind !== "createArtifact")
+      throw new Error("the artifact was not made");
+    return { transport, events, artifactId: created.response.artifact.id };
+  }
+
+  const nextTick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it("accepts a run on a disconnected connection and fails it with an event", async () => {
+    const { transport, events, artifactId } = await started();
+    await transport.send({ kind: "disconnect", connectionId: "con_lumen_local" });
+    const outcome = await transport.send({
+      kind: "runArtifact",
+      artifactId,
+      sql: "SELECT 1",
+      params: [],
+    });
+    expect(outcome.kind).toBe("ok");
+    await nextTick();
+    const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
+    expect(failed).toMatchObject({ event: { error: { code: "DISCONNECTED" } } });
+  });
+
+  it("accepts a run on a table that does not exist and fails it with an event", async () => {
+    const { transport, events, artifactId } = await started();
+    const outcome = await transport.send({
+      kind: "runArtifact",
+      artifactId,
+      sql: "SELECT * FROM nothing_here",
+      params: [],
+    });
+    expect(outcome.kind).toBe("ok");
+    await nextTick();
+    const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
+    expect(failed).toMatchObject({ event: { error: { code: "DATABASE_ERROR" } } });
+  });
+
+  it("refuses requests about things that do not exist", async () => {
+    const transport = createMemoryTransport(fixture("fresh").seed);
+    const refused = await Promise.all([
+      transport.send({ kind: "createThread", projectId: "nope", title: null }),
+      transport.send({ kind: "deleteThread", threadId: "nope" }),
+      transport.send({ kind: "deleteSavedQuery", savedQueryId: "nope" }),
+      transport.send({ kind: "openReview", proposalId: "nope" }),
+      transport.send({
+        kind: "setDefaultConnection",
+        projectId: "prj_lumen",
+        connectionId: "nope",
+      }),
+    ]);
+    expect(refused.map((o) => (o.kind === "error" ? o.error.code : o.kind))).toEqual(
+      Array(5).fill("NOT_FOUND"),
+    );
+  });
+});

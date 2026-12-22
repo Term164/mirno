@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Button from "./Button.svelte";
   import type { ChartSpec, ChartType, ResultColumn } from "@mirno/contracts";
 
   interface Props {
@@ -54,7 +55,7 @@
     What it measures
     <input bind:value={measure} placeholder="Absolute change, two weeks in UTC" />
   </label>
-  <button type="submit" class="apply">Draw chart</button>
+  <Button type="submit" variant="primary">Draw chart</Button>
 </form>
 
 <style>
@@ -85,14 +86,5 @@
   .wide {
     flex: 1;
     min-width: 200px;
-  }
-  .apply {
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-accent);
-    color: var(--mirno-on-accent);
-    font-weight: 600;
   }
 </style>

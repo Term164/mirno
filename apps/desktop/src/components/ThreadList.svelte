@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Ellipsis, Pin, PinOff, Pencil, Search, Trash } from "@lucide/svelte";
-  import type { ThreadSummary } from "@mirno/contracts";
+  import { defaults, type ThreadSummary } from "@mirno/contracts";
   import { DropdownMenu } from "bits-ui";
   import { useApp, useUi } from "../context";
   import { groupByDate } from "../lib/dates";
@@ -14,25 +14,24 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const pinned = $derived(
-    app.threads
+    app.threads.list
       .filter((t) => t.pinned)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
   );
   const groups = $derived(
     groupByDate(
-      app.threads.filter((t) => !t.pinned),
+      app.threads.list.filter((t) => !t.pinned),
       app.now,
     ),
   );
 
   function onSearch(): void {
     clearTimeout(timer);
-    timer = setTimeout(() => void app.refreshThreads(), 200);
+    timer = setTimeout(() => void app.threads.refresh(), defaults.threads.searchDelayMs);
   }
 
   function open(thread: ThreadSummary): void {
-    void app.openThread(thread.id);
-    ui.composerFocus += 0;
+    void app.threads.open(thread.id);
   }
 
   function startRename(thread: ThreadSummary): void {
@@ -44,7 +43,7 @@
   async function commitRename(thread: ThreadSummary): Promise<void> {
     const title = draftTitle;
     renaming = null;
-    await app.renameThread(thread.id, title);
+    await app.threads.rename(thread.id, title);
   }
 </script>
 
@@ -55,13 +54,13 @@
       type="search"
       placeholder="Search threads"
       aria-label="Search threads"
-      bind:value={app.threadSearch}
+      bind:value={app.threads.search}
       oninput={onSearch}
     />
   </label>
 
   {#snippet row(thread: ThreadSummary)}
-    <li class={["item", thread.id === app.activeThreadId && "selected"]}>
+    <li class={["item", thread.id === app.threads.activeId && "selected"]}>
       {#if renaming === thread.id}
         <input
           id="rename-{thread.id}"
@@ -83,7 +82,7 @@
           <button
             type="button"
             class="danger"
-            onclick={() => ((deleting = null), void app.deleteThread(thread.id))}
+            onclick={() => ((deleting = null), void app.threads.delete(thread.id))}
           >
             Delete
           </button>
@@ -93,7 +92,7 @@
         <button
           type="button"
           class="title"
-          aria-current={thread.id === app.activeThreadId ? "true" : undefined}
+          aria-current={thread.id === app.threads.activeId ? "true" : undefined}
           title={thread.title}
           onclick={() => open(thread)}
         >
@@ -113,7 +112,7 @@
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 class="mirno-menu-item"
-                onSelect={() => void app.pinThread(thread.id, !thread.pinned)}
+                onSelect={() => void app.threads.pin(thread.id, !thread.pinned)}
               >
                 {#if thread.pinned}<PinOff size={14} aria-hidden="true" /> Unpin{:else}<Pin
                     size={14}
@@ -130,9 +129,9 @@
     </li>
   {/snippet}
 
-  {#if app.threads.length === 0}
+  {#if app.threads.list.length === 0}
     <p class="empty">
-      {app.threadSearch.trim()
+      {app.threads.search.trim()
         ? "No threads match this search."
         : "No threads yet. Ask a question in the agent pane, or just write SQL."}
     </p>

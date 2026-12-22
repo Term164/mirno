@@ -1,26 +1,26 @@
 #!/usr/bin/env node
 // Starts the development bridge and the Vite dev server together, and stops both on exit.
 //
-//   pnpm dev:web [--port <n>] [--fresh] [--engine sqlite|postgres|mysql]
+//   pnpm dev:web [--port <n>] [--web-port <n>] [--fresh] [--engine sqlite|postgres|mysql]
 //
-// --port   Port for the bridge. Default: any free port.
-// --fresh  Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
-// --engine Where the sample databases live. Default: sqlite. The others need `pnpm servers up`.
+// --port     Port for the bridge. Default: any free port.
+// --web-port Port for the Vite page. Default: devServer.webPort in config/defaults.json.
+// --fresh    Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
+// --engine   Where the sample databases live. Default: sqlite. The others need `pnpm servers up`.
 //
 // The bridge token is made here for each run and handed to both programs through their
 // environment. It never appears in a URL, an argument or a log line.
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const desktop = join(root, "apps", "desktop");
-// Vite runs on this host and port with a strict port (see apps/desktop/vite.config.ts).
-const DEV_ORIGIN = "http://127.0.0.1:5177";
+const defaults = JSON.parse(readFileSync(join(root, "config", "defaults.json"), "utf8"));
 const SERVERS = join(root, ".mirno", "servers", "servers.json");
 const ENGINES = ["sqlite", "postgres", "mysql"];
 const LISTENING = "MIRNO_BRIDGE_LISTENING ";
@@ -31,15 +31,18 @@ function fail(message) {
 }
 
 function parseArgs(argv) {
-  const options = { port: 0, fresh: false, engine: "sqlite" };
+  const options = { port: 0, webPort: defaults.devServer.webPort, fresh: false, engine: "sqlite" };
   for (let i = 0; i < argv.length; i += 1) {
     const [name, inline] = argv[i].split("=", 2);
     if (name === "--fresh") options.fresh = true;
-    else if (name === "--port") {
+    else if (name === "--port" || name === "--web-port") {
       const value = inline ?? argv[(i += 1)];
       const port = Number(value);
-      if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be 0 to 65535");
-      options.port = port;
+      const lowest = name === "--port" ? 0 : 1;
+      if (!Number.isInteger(port) || port < lowest || port > 65535)
+        fail(`${name} must be ${lowest} to 65535`);
+      if (name === "--port") options.port = port;
+      else options.webPort = port;
     } else if (name === "--engine") {
       options.engine = inline ?? argv[(i += 1)];
       if (!ENGINES.includes(options.engine)) fail(`--engine must be ${ENGINES.join(", ")}`);
@@ -49,6 +52,8 @@ function parseArgs(argv) {
 }
 
 const options = parseArgs(process.argv.slice(2));
+// Vite runs on this host and port with a strict port (see apps/desktop/vite.config.ts).
+const DEV_ORIGIN = `http://127.0.0.1:${options.webPort}`;
 // Each engine keeps its own app data, because the same connection names point at other databases.
 const DATA_DIR = join(
   root,
@@ -136,6 +141,7 @@ createInterface({ input: bridge.stderr }).on("line", (line) => {
     stdio: "inherit",
     env: {
       ...process.env,
+      MIRNO_WEB_PORT: String(options.webPort),
       VITE_MIRNO_BRIDGE_URL: `ws://127.0.0.1:${port}/ws`,
       VITE_MIRNO_BRIDGE_TOKEN: token,
     },

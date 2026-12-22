@@ -1,0 +1,53 @@
+import type { Grant, Provider } from "@mirno/contracts";
+import { describe, expect, it } from "vitest";
+import { isGrantActive, splitGrants } from "./grants";
+import { secondsUntil } from "./preview";
+import { providerStatusText } from "./provider";
+
+const NOW = Date.parse("2026-12-22T10:00:00Z");
+const grant = (id: string, expiresAt: string, revokedAt: string | null = null): Grant =>
+  ({ id, expiresAt, revokedAt }) as Grant;
+
+describe("grants", () => {
+  it("are active until revoked or expired", () => {
+    expect(isGrantActive(grant("a", "2026-12-22T11:00:00Z"), NOW)).toBe(true);
+    expect(isGrantActive(grant("b", "2026-12-22T09:00:00Z"), NOW)).toBe(false);
+    expect(isGrantActive(grant("c", "2026-12-22T10:00:00Z"), NOW)).toBe(false);
+    expect(isGrantActive(grant("d", "2026-12-22T11:00:00Z", "2026-12-22T09:30:00Z"), NOW)).toBe(
+      false,
+    );
+  });
+
+  it("split into active and past without losing order", () => {
+    const list = [
+      grant("a", "2026-12-22T11:00:00Z"),
+      grant("b", "2026-12-22T09:00:00Z"),
+      grant("c", "2026-12-23T11:00:00Z"),
+    ];
+    const { active, past } = splitGrants(list, NOW);
+    expect(active.map((g) => g.id)).toEqual(["a", "c"]);
+    expect(past.map((g) => g.id)).toEqual(["b"]);
+  });
+});
+
+describe("preview countdown", () => {
+  it("counts whole seconds and stops at zero", () => {
+    expect(secondsUntil("2026-12-22T10:01:30.900Z", NOW)).toBe(90);
+    expect(secondsUntil("2026-12-22T09:59:00Z", NOW)).toBe(0);
+  });
+});
+
+describe("provider status text", () => {
+  it("says something plain for every state", () => {
+    const kinds = [
+      "ready",
+      "notInstalled",
+      "notAuthenticated",
+      "unsupportedVersion",
+      "unavailable",
+    ];
+    const texts = kinds.map((kind) => providerStatusText({ kind } as Provider["status"]));
+    expect(new Set(texts).size).toBe(kinds.length);
+    expect(providerStatusText(undefined)).toBe("No provider");
+  });
+});

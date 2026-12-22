@@ -1,4 +1,4 @@
-import type { Environment, Permission } from "@mirno/contracts";
+import { unknownKind, type Environment, type Permission } from "@mirno/contracts";
 
 export type TargetTone = "accent" | "info" | "review" | "production";
 
@@ -31,6 +31,8 @@ export function environmentLabel(environment: Environment): string {
       return "Production";
     case "unclassified":
       return "Unknown";
+    default:
+      return unknownKind(environment, "Unknown", "environment");
   }
 }
 
@@ -42,6 +44,8 @@ export function permissionLabel(permission: Permission): string {
       return "Review changes";
     case "restricted":
       return "Restricted";
+    default:
+      return unknownKind(permission, "Restricted", "permission");
   }
 }
 
@@ -56,6 +60,8 @@ export function environmentTone(environment: Environment): TargetTone {
       return "review";
     case "production":
       return "production";
+    default:
+      return unknownKind(environment, "production", "environment");
   }
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { paramText, parseParamValue } from "./params";
+import type { QueryParam } from "@mirno/contracts";
+import { bindingsFor, paramText, parseParamValue } from "./params";
 
 describe("typed parameters", () => {
   it("keeps integers and decimals as exact strings", () => {
@@ -46,5 +47,26 @@ describe("typed parameters", () => {
 
   it("refuses types that cannot be typed", () => {
     expect(parseParamValue("bytes", "ff").ok).toBe(false);
+  });
+});
+
+describe("bindingsFor", () => {
+  const given: QueryParam = {
+    label: "id",
+    type: "int",
+    value: { t: "int", v: "7" },
+  };
+
+  it("keeps the values the tab has and adds empty ones at the end", () => {
+    const list = bindingsFor([given], 3);
+    expect(list).toHaveLength(3);
+    expect(list[0]).toBe(given);
+    expect(list[1]).toEqual({ label: "Parameter 2", type: "text", value: null });
+    expect(list[2]).toEqual({ label: "Parameter 3", type: "text", value: null });
+  });
+
+  it("drops values the statement does not take", () => {
+    expect(bindingsFor([given, given], 1)).toEqual([given]);
+    expect(bindingsFor([given], 0)).toEqual([]);
   });
 });

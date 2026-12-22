@@ -1,5 +1,6 @@
 import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
 import { ChangeReviewCard, GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
+import type { ComponentProps } from "svelte";
 import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -32,6 +33,15 @@ describe("TargetBadge", () => {
 });
 
 describe("ChangeReviewCard", () => {
+  it("has no default between approving and inspecting", () => {
+    type WithoutReview = Omit<ComponentProps<typeof ChangeReviewCard>, "review">;
+    // svelte-check fails here when the review choice becomes optional again.
+    const missing = (props: WithoutReview): ComponentProps<typeof ChangeReviewCard> =>
+      // @ts-expect-error The review choice is required.
+      props;
+    expect(typeof missing).toBe("function");
+  });
+
   const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
   const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
   const plan = {
@@ -60,6 +70,7 @@ describe("ChangeReviewCard", () => {
       plan,
       recovery: { kind: "none", reason: "Test." },
       secondsRemaining: null,
+      review: { mode: "inspect" },
       onCancel: () => undefined,
     });
     await screen.getByRole("button", { name: "View SQL and bindings" }).click();

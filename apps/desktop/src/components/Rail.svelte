@@ -2,7 +2,7 @@
   import { PanelLeftClose, Plus, Settings, X } from "@lucide/svelte";
   import { Wordmark, StateNotice } from "@mirno/views";
   import { useApp, useUi } from "../context";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import type { RailView } from "../lib/state/ui.svelte";
   import Explorer from "./Explorer.svelte";
   import IconButton from "./IconButton.svelte";
@@ -20,6 +20,8 @@
 
   const app = useApp();
   const ui = useUi();
+  const commands = useCommands();
+  const newThread = $derived(commands.get("newThread"));
 
   const views: { id: RailView; label: string }[] = [
     { id: "threads", label: "Threads" },
@@ -38,12 +40,6 @@
       queueMicrotask(() => document.getElementById(`rail-tab-${target.id}`)?.focus());
     }
   }
-
-  async function newThread(): Promise<void> {
-    ui.railView = "threads";
-    await app.newThread();
-    ui.composerFocus += 1;
-  }
 </script>
 
 <div class="rail">
@@ -53,7 +49,7 @@
     <IconButton
       icon={docked ? PanelLeftClose : X}
       label={docked ? "Collapse project pane" : "Close project pane"}
-      shortcut={shortcutLabel("toggleRail")}
+      shortcut={commands.get("toggleRail").shortcutLabel ?? undefined}
       onclick={onToggle}
     />
   </header>
@@ -63,10 +59,10 @@
   </div>
 
   <div class="new">
-    <button type="button" class="new-thread" onclick={newThread}>
+    <button type="button" class="new-thread" onclick={() => void newThread.run()}>
       <Plus size={16} aria-hidden="true" />
       New thread
-      <span class="kbd">{shortcutLabel("newThread")}</span>
+      <span class="kbd">{newThread.shortcutLabel}</span>
     </button>
   </div>
 
@@ -115,7 +111,7 @@
   </div>
 
   <footer class="foot">
-    <button type="button" class="settings" onclick={() => ui.openSettings()}>
+    <button type="button" class="settings" onclick={() => void commands.get("openSettings").run()}>
       <Settings size={16} aria-hidden="true" />
       Settings
     </button>

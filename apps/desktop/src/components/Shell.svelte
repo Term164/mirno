@@ -6,7 +6,7 @@
   import { announcer } from "../lib/announce.svelte";
   import { AGENT_RANGE, RAIL_RANGE, computeLayout, maxPaneWidth, resizePane } from "../lib/layout";
   import { prefs } from "../lib/prefs.svelte";
-  import { matchesShortcut, shortcut } from "../lib/shortcuts";
+  import { Commands, provideCommands } from "../lib/commands/commands.svelte";
   import { UiState } from "../lib/state/ui.svelte";
   import AgentPane from "./AgentPane.svelte";
   import Center from "./Center.svelte";
@@ -20,8 +20,36 @@
   const ui = new UiState();
   provideUi(ui);
 
+  const commands = new Commands({
+    get activeQuery() {
+      return app.tabs.activeQuery;
+    },
+    connectionName: (tab) => app.connection(tab.connectionId)?.name ?? "",
+    runBlockReason: (tab) => app.runner.blockReason(tab),
+    run: (tab, scope) => app.runner.run(tab, scope),
+    cancel: (tab) => app.runner.cancel(tab),
+    newTab: async () => void (await app.queries.newQueryTab()),
+    addConnection: () => app.openSetup({ projectId: app.addTarget }),
+    newThread: () => newThread(),
+    attachActiveTab: () => attachCurrent(),
+    togglePane: (which) => toggle(which),
+    togglePalette: () => (ui.paletteOpen = !ui.paletteOpen),
+    showRailView: (view) => (ui.railView = view),
+    openSettings: (section) => ui.openSettings(section),
+    closeOverlay: () => {
+      if (!ui.overlay) return false;
+      ui.overlay = null;
+      return true;
+    },
+    modalOpen: () =>
+      document.querySelector("[role='dialog'], [role='menu'], [role='listbox']") !== null,
+  });
+  provideCommands(commands);
+
   const { topBarPx, statusBarPx } = defaults.layout;
-  let width = $state(typeof window === "undefined" ? 1440 : window.innerWidth);
+  let width = $state(
+    typeof window === "undefined" ? defaults.layout.fallbackWidthPx : window.innerWidth,
+  );
 
   const layout = $derived(computeLayout(width, prefs.layout));
 
@@ -51,50 +79,19 @@
     if (!layout.agentDocked && ui.overlay !== "agent") toggle("agent");
   }
 
-  function onKeyDown(event: KeyboardEvent): void {
-    if (matchesShortcut(event, shortcut("commandPalette"))) {
-      event.preventDefault();
-      ui.paletteOpen = !ui.paletteOpen;
-    } else if (matchesShortcut(event, shortcut("toggleRail"))) {
-      event.preventDefault();
-      toggle("rail");
-    } else if (matchesShortcut(event, shortcut("toggleAgent"))) {
-      event.preventDefault();
-      toggle("agent");
-    } else if (matchesShortcut(event, shortcut("newThread"))) {
-      event.preventDefault();
-      void newThread();
-    } else if (matchesShortcut(event, shortcut("attachSelection"))) {
-      event.preventDefault();
-      attachCurrent();
-    } else if (matchesShortcut(event, shortcut("cancelQuery"))) {
-      if (event.defaultPrevented) return;
-      if (ui.overlay) {
-        ui.overlay = null;
-        return;
-      }
-      if (document.querySelector("[role='dialog'], [role='menu'], [role='listbox']")) return;
-      const tab = app.tabs.activeQuery;
-      if (tab?.running) {
-        event.preventDefault();
-        void app.cancel(tab);
-      }
-    }
-  }
-
   async function newThread(): Promise<void> {
     showAgent();
     ui.railView = "threads";
-    await app.newThread();
-    ui.composerFocus += 1;
+    await app.threads.newThread();
+    ui.composerFocus.request();
   }
 
   function attachCurrent(): void {
     const tab = app.tabs.activeQuery;
     if (!tab) return;
-    app.attach(tab.artifactId);
+    app.threads.attach(tab.artifactId);
     showAgent();
-    ui.composerFocus += 1;
+    ui.composerFocus.request();
     announcer.say(`Attached ${tab.title} to the message. Nothing has been sent.`);
   }
 
@@ -109,9 +106,12 @@
   const overlayAgent = $derived(ui.overlay === "agent" && !layout.agentDocked);
 </script>
 
-<svelte:window onkeydown={onKeyDown} />
+<svelte:window onkeydown={(event) => commands.handleKey(event)} />
 
-<Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
+<Tooltip.Provider
+  delayDuration={defaults.tooltip.delayMs}
+  skipDelayDuration={defaults.tooltip.skipDelayMs}
+>
   <div class="shell" style:--top-h="{topBarPx}px" style:--status-h="{statusBarPx}px">
     <div class="panes">
       {#if layout.railDocked}
@@ -125,9 +125,6 @@
           agentDocked={layout.agentDocked}
           railOpen={overlayRail}
           agentOpen={overlayAgent}
-          onToggleRail={() => toggle("rail")}
-          onToggleAgent={() => toggle("agent")}
-          onNewThread={newThread}
         />
       </main>
       {#if layout.agentDocked}
@@ -195,7 +192,7 @@
     <div class="status"><StatusBar /></div>
   </div>
 
-  <CommandPalette onNewThread={newThread} onAttach={attachCurrent} onToggle={toggle} />
+  <CommandPalette />
   <SettingsDialog />
 
   <div class="mirno-sr-only" role="status" aria-live="polite">{announcer.polite}</div>

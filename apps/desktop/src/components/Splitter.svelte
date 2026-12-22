@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SPLIT_STEP_PX } from "../lib/layout";
   interface Props {
     /** Which pane the splitter resizes. The handle sits on its inner edge. */
     pane: "rail" | "agent";
@@ -33,7 +34,7 @@
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    const step = event.shiftKey ? 64 : 16;
+    const step = event.shiftKey ? SPLIT_STEP_PX.large : SPLIT_STEP_PX.normal;
     // Arrow keys move the visible edge, so for the agent pane left means wider.
     if (event.key === "ArrowLeft") onChange(value - step * direction);
     else if (event.key === "ArrowRight") onChange(value + step * direction);

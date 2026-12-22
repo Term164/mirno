@@ -26,6 +26,7 @@
   --mirno-shadow-color: rgb(20 47 51 / 0.18);
 }
 
+/* The dark values below are written twice. test/tokens.test.ts fails when the copies differ. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
@@ -120,6 +121,7 @@
   /* Geometry */
   --mirno-radius-control: 6px;
   --mirno-radius-panel: 8px;
+  --mirno-radius-card: var(--mirno-radius-panel);
   --mirno-radius-frame: 12px;
   --mirno-hit: 24px;
   --mirno-ring: 2px;

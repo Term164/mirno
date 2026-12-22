@@ -250,3 +250,30 @@ describe("display text", () => {
     );
   });
 });
+
+describe("closed lists", () => {
+  const targetWith = (change: Record<string, unknown>) =>
+    result(
+      envelope({
+        target: {
+          name: "Production",
+          project: null,
+          environment: "production",
+          permission: "readOnly",
+          ...change,
+        },
+      }),
+    );
+
+  it("accepts every environment and permission", () => {
+    for (const environment of ["local", "sandbox", "productionDump", "production", "unclassified"])
+      expect(parseToolResult(targetWith({ environment })).kind).toBe("result");
+    for (const permission of ["readOnly", "reviewChanges", "restricted"])
+      expect(parseToolResult(targetWith({ permission })).kind).toBe("result");
+  });
+
+  it("refuses names that only exist on every object", () => {
+    expect(parseToolResult(targetWith({ environment: "toString" })).kind).toBe("unsupported");
+    expect(parseToolResult(targetWith({ permission: "constructor" })).kind).toBe("unsupported");
+  });
+});

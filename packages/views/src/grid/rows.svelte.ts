@@ -1,4 +1,5 @@
 import type { Cell, ResultPage } from "@mirno/contracts";
+import { ScannedColumns } from "../format/infer";
 
 /** Where the grid reads rows from. The grid never knows how rows arrive. */
 export interface RowSource {
@@ -11,6 +12,8 @@ export interface RowSource {
   rowAt(index: number): readonly Cell[] | undefined;
   /** Hint that rows in [first, end) are about to be shown. */
   ensure?(first: number, end: number): void;
+  /** Present when the owner of the rows keeps the column scan, so every view shares it. */
+  readonly types?: ScannedColumns;
 }
 
 /** Rows delivered as ordered pages, which is how the service streams a result. */
@@ -18,6 +21,7 @@ export class PagedRows implements RowSource {
   rowCount = $state(0);
   revision = $state(0);
   loadedCount = $state(0);
+  readonly types = new ScannedColumns();
 
   readonly #pages = new Map<number, readonly (readonly Cell[])[]>();
   #firsts: number[] = [];
