@@ -17,7 +17,7 @@ mod worker;
 use crate::stop::{Peer, Stop, closed};
 use crate::{
     CancelHandle, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery,
-    ServerIdentity, Session,
+    ServerIdentity, Session, read_only_capabilities,
 };
 use async_trait::async_trait;
 use control::Control;
@@ -166,15 +166,7 @@ impl Session for SqliteSession {
     }
 
     fn capabilities(&self) -> Capabilities {
-        let reviewed_changes = "Reviewed changes are not available in this build.";
-        Capabilities {
-            introspection: Capability::Available,
-            cancellation: Capability::Available,
-            safe_reads: Capability::Available,
-            explain: Capability::Available,
-            transactional_writes: Capability::disabled(reviewed_changes),
-            recovery: Capability::disabled(reviewed_changes),
-        }
+        read_only_capabilities(Capability::Available)
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {

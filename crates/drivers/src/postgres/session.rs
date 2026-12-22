@@ -10,6 +10,7 @@ use crate::stop::{self, closed};
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
+    read_only_capabilities,
 };
 use async_trait::async_trait;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
@@ -204,7 +205,6 @@ pub(crate) async fn connect(
         }
         Some(reason) => Capability::disabled(reason),
     };
-    let reviewed_changes = "Reviewed changes are not available in this build.";
     let shared = Shared::new(
         main.client.cancel_token(),
         Arc::clone(&dial),
@@ -216,14 +216,7 @@ pub(crate) async fn connect(
             server_version: format!("PostgreSQL {}", error::label(&version_text)),
             database: identity.database,
         },
-        capabilities: Capabilities {
-            introspection: Capability::Available,
-            cancellation: Capability::Available,
-            safe_reads,
-            explain: Capability::Available,
-            transactional_writes: Capability::disabled(reviewed_changes),
-            recovery: Capability::disabled(reviewed_changes),
-        },
+        capabilities: read_only_capabilities(safe_reads),
         role,
         dial,
         shared,

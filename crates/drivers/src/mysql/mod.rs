@@ -31,7 +31,7 @@ use crate::net::{LocalRoute, local_address};
 use crate::stop::closed;
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
-    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole,
+    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole, read_only_capabilities,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
@@ -206,15 +206,8 @@ async fn establish(
             format!("{reason} Agents need an account that can only read."),
         ));
     }
-    let reviewed_changes = "Reviewed changes are not available in this build.";
-    let capabilities = Capabilities {
-        introspection: Capability::Available,
-        cancellation: Capability::Available,
-        safe_reads: reason.map_or(Capability::Available, Capability::disabled),
-        explain: Capability::Available,
-        transactional_writes: Capability::disabled(reviewed_changes),
-        recovery: Capability::disabled(reviewed_changes),
-    };
+    let capabilities =
+        read_only_capabilities(reason.map_or(Capability::Available, Capability::disabled));
     Ok(Established {
         identity: ServerIdentity {
             fingerprint: format!(
