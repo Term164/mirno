@@ -32,6 +32,7 @@ struct Progress {
     host_key: Option<HostKeyFinding>,
     server: Option<ServerFacts>,
     identity: IdentityFinding,
+    identity_token: Option<String>,
     agent_access: AgentAccess,
     catalog: Option<Vec<CatalogTable>>,
     outcome: CheckOutcome,
@@ -45,6 +46,7 @@ impl Progress {
             host_key: None,
             server: None,
             identity: IdentityFinding::NotChecked,
+            identity_token: None,
             agent_access: AgentAccess::NotChecked,
             catalog: None,
             outcome: CheckOutcome::Failed,
@@ -127,13 +129,17 @@ impl Service {
         let valid = validate_draft(&draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;
         let existing = self.editable_runtime(&valid)?;
-        let plan = resolve_secrets(
+        let mut plan = resolve_secrets(
             existing.as_deref(),
             &valid,
             &secrets,
             false,
             limits.entry_max_chars,
         )?;
+        // A store that was locked at start may be open now. Read again, as a save does.
+        if let Some(id) = &valid.connection_id {
+            self.reload_unloaded(id, &mut plan).await;
+        }
         let permit = Arc::clone(&self.setup.checks)
             .try_acquire_owned()
             .map_err(|_| {
@@ -195,6 +201,7 @@ impl Service {
             host_key: progress.host_key.take(),
             server: progress.server.take(),
             identity: progress.identity,
+            identity_token: progress.identity_token.take(),
             agent_access: std::mem::replace(&mut progress.agent_access, AgentAccess::NotChecked),
             access_script: script,
         }
@@ -430,6 +437,7 @@ impl Service {
         {
             let mut progress = shared.guard();
             progress.outcome = CheckOutcome::Connected;
+            progress.identity_token = Some(identity.fingerprint.clone());
             progress.server = Some(ServerFacts {
                 server_version: identity.server_version.clone(),
                 database: identity.database.clone(),

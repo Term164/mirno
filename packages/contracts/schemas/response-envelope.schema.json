@@ -1013,7 +1013,6 @@
             "BUSY",
             "CAPABILITY_DISABLED",
             "PREVIEW_EXPIRED",
-            "CONFLICT",
             "OUTCOME_UNKNOWN",
             "PROVIDER_UNAVAILABLE",
             "SECURE_STORAGE_UNAVAILABLE",
@@ -1029,6 +1028,26 @@
           "description": "The server or file behind the connection is not the one that was configured.",
           "type": "string",
           "const": "IDENTITY_MISMATCH"
+        },
+        {
+          "description": "What the person looked at is out of date: the connection changed after it was opened.",
+          "type": "string",
+          "const": "CONFLICT"
+        },
+        {
+          "description": "A connection or project name is already in use in its scope. Choosing another name fixes it.",
+          "type": "string",
+          "const": "NAME_TAKEN"
+        },
+        {
+          "description": "A stored password belongs to another server, user or route. Enter it again.",
+          "type": "string",
+          "const": "PASSWORD_NEEDED"
+        },
+        {
+          "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
+          "type": "string",
+          "const": "PASSPHRASE_NEEDED"
         }
       ]
     },

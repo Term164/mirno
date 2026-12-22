@@ -4,14 +4,8 @@ import type { ChartType } from "./ChartType";
 /**
  * Column IDs are checked against the scoped result before anything is drawn.
  */
-export type ChartSpec = {
-  chart: ChartType;
-  xColumnId: string;
-  yColumnId: string;
-  seriesColumnId?: string;
-  title: string;
-  /**
-   * Plain description of the measure, such as "Absolute change, two weeks in UTC".
-   */
-  measure: string;
-};
+export type ChartSpec = { chart: ChartType, xColumnId: string, yColumnId: string, seriesColumnId?: string, title: string, 
+/**
+ * Plain description of the measure, such as "Absolute change, two weeks in UTC".
+ */
+measure: string, };

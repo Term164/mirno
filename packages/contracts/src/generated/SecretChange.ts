@@ -4,5 +4,4 @@ import type { SecretText } from "./SecretText";
 /**
  * What to do with one secret when saving or checking.
  */
-export type SecretChange =
-  { kind: "keep" } | { kind: "clear" } | { kind: "set"; value: SecretText };
+export type SecretChange = { "kind": "keep" } | { "kind": "clear" } | { "kind": "set", value: SecretText, };

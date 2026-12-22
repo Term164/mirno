@@ -3,8 +3,4 @@ import type { ArtifactId } from "./ArtifactId";
 import type { Message } from "./Message";
 import type { ThreadSummary } from "./ThreadSummary";
 
-export type Thread = {
-  summary: ThreadSummary;
-  messages: Array<Message>;
-  artifactIds: Array<ArtifactId>;
-};
+export type Thread = { summary: ThreadSummary, messages: Array<Message>, artifactIds: Array<ArtifactId>, };

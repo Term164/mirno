@@ -2,18 +2,12 @@
 import type { ProviderCapabilities } from "./ProviderCapabilities";
 import type { ProviderStatus } from "./ProviderStatus";
 
-export type Provider = {
-  id: string;
-  name: string;
-  status: ProviderStatus;
-  capabilities: ProviderCapabilities;
-  /**
-   * True when prompts and shared rows are sent to a remote service.
-   */
-  leavesDevice: boolean;
-  models: Array<string>;
-  /**
-   * Explains any isolation the provider cannot offer.
-   */
-  disclosure: string | null;
-};
+export type Provider = { id: string, name: string, status: ProviderStatus, capabilities: ProviderCapabilities, 
+/**
+ * True when prompts and shared rows are sent to a remote service.
+ */
+leavesDevice: boolean, models: Array<string>, 
+/**
+ * Explains any isolation the provider cannot offer.
+ */
+disclosure: string | null, };

@@ -298,7 +298,7 @@ contract! {
         WillBeLearned,
         Same,
         /// The endpoint is the same but another database answered. Saving needs
-        /// `acceptDifferentDatabase`.
+        /// `acceptDatabase` with the report's `identityToken`.
         Different,
     }
 }
@@ -339,6 +339,9 @@ contract! {
         pub host_key: Option<HostKeyFinding>,
         pub server: Option<ServerFacts>,
         pub identity: IdentityFinding,
+        /// Names the database that answered, when one did. Opaque: carry it into
+        /// `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
+        pub identity_token: Option<String>,
         pub agent_access: AgentAccess,
         pub access_script: AccessScript,
     }
@@ -358,8 +361,10 @@ contract! {
         SaveDraft {
             draft: ConnectionDraft,
             secrets: DraftSecrets,
-            /// Its own field: the person says the endpoint now answers with another database.
-            accept_different_database: bool,
+            /// The `identityToken` of a report that showed another database, after the person
+            /// chose to use it. The service stores it as the database this connection expects, so
+            /// whichever database answers later is compared with the one that was shown.
+            accept_database: Option<String>,
             /// Keep new secrets in memory only. Needed when the credential store is unavailable.
             keep_secrets_for_session_only: bool,
         },
@@ -390,9 +395,9 @@ contract! {
             secrets: SecretStates,
             /// False for a rename: nothing was interrupted.
             revision_changed: bool,
-            /// `same` when the database Mirno already knows stays the expected one. `willBeLearned`
-            /// when the endpoint changed or the person accepted a different database, so the next
-            /// connection decides which database this is.
+            /// `same` when the database Mirno expects is known after the save: it stayed, or it is
+            /// the one the person accepted. `willBeLearned` when the endpoint changed or nothing
+            /// was known yet, so the next connection decides which database this is.
             identity: IdentityFinding,
         },
         RemoveConnection { connection_id: ConnectionId },

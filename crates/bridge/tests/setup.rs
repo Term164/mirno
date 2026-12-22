@@ -196,7 +196,7 @@ async fn the_setup_surface_accepts_a_sqlite_file_in_the_data_folder_and_refuses_
         "{outcome}"
     );
     let save = json!({"kind": "saveDraft", "draft": draft(json!({"kind": "sqlite", "path": file})),
-        "secrets": secrets, "acceptDifferentDatabase": false, "keepSecretsForSessionOnly": false});
+        "secrets": secrets, "acceptDatabase": null, "keepSecretsForSessionOnly": false});
     let outcome = setup_call(&mut socket, save).await;
     assert_eq!(
         outcome["response"]["connection"]["userDefined"], true,

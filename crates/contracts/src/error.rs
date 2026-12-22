@@ -31,7 +31,14 @@ contract! {
         Busy,
         CapabilityDisabled,
         PreviewExpired,
+        /// What the person looked at is out of date: the connection changed after it was opened.
         Conflict,
+        /// A connection or project name is already in use in its scope. Choosing another name fixes it.
+        NameTaken,
+        /// A stored password belongs to another server, user or route. Enter it again.
+        PasswordNeeded,
+        /// A stored SSH key passphrase belongs to another key or SSH login. Enter it again.
+        PassphraseNeeded,
         OutcomeUnknown,
         ProviderUnavailable,
         SecureStorageUnavailable,

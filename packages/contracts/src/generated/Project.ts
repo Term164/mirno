@@ -2,12 +2,8 @@
 import type { ConnectionId } from "./ConnectionId";
 import type { ProjectId } from "./ProjectId";
 
-export type Project = {
-  id: ProjectId;
-  name: string;
-  /**
-   * Seeds new tabs only. Existing work keeps its own target.
-   */
-  defaultConnectionId: ConnectionId | null;
-  sampleData: boolean;
-};
+export type Project = { id: ProjectId, name: string, 
+/**
+ * Seeds new tabs only. Existing work keeps its own target.
+ */
+defaultConnectionId: ConnectionId | null, sampleData: boolean, };

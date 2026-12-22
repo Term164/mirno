@@ -8,28 +8,25 @@ import type { RestrictedColumn } from "./RestrictedColumn";
 /**
  * Everything about a connection except its secrets. The same shape is loaded, checked and saved.
  */
-export type ConnectionDraft = {
-  /**
-   * `None` for a new connection.
-   */
-  connectionId: ConnectionId | null;
-  /**
-   * A new connection needs a project. An existing connection keeps its own.
-   */
-  projectId: ProjectId | null;
-  /**
-   * The revision this draft was loaded from. A save refuses when the connection moved on.
-   */
-  baseRevision: number | null;
-  name: string;
-  /**
-   * New drafts start as `unclassified`, which is treated like production. Only the
-   * person's own choice changes it.
-   */
-  environment: Environment;
-  endpoint: DraftEndpoint;
-  /**
-   * Values of these columns never reach agents or MCP clients.
-   */
-  restrictedColumns: Array<RestrictedColumn>;
-};
+export type ConnectionDraft = { 
+/**
+ * `None` for a new connection.
+ */
+connectionId: ConnectionId | null, 
+/**
+ * A new connection needs a project. An existing connection keeps its own.
+ */
+projectId: ProjectId | null, 
+/**
+ * The revision this draft was loaded from. A save refuses when the connection moved on.
+ */
+baseRevision: number | null, name: string, 
+/**
+ * New drafts start as `unclassified`, which is treated like production. Only the
+ * person's own choice changes it.
+ */
+environment: Environment, endpoint: DraftEndpoint, 
+/**
+ * Values of these columns never reach agents or MCP clients.
+ */
+restrictedColumns: Array<RestrictedColumn>, };

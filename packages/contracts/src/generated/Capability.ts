@@ -3,4 +3,4 @@
 /**
  * A capability is either enforced or disabled with a reason people can read.
  */
-export type Capability = { kind: "available" } | { kind: "disabled"; reason: string };
+export type Capability = { "kind": "available" } | { "kind": "disabled", reason: string, };

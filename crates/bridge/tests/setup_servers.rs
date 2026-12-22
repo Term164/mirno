@@ -179,7 +179,7 @@ impl Rig {
             .call(SetupRequest::SaveDraft {
                 draft,
                 secrets,
-                accept_different_database: false,
+                accept_database: None,
                 keep_secrets_for_session_only: false,
             })
             .await

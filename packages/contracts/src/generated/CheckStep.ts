@@ -2,4 +2,4 @@
 import type { CheckStepKind } from "./CheckStepKind";
 import type { StepStatus } from "./StepStatus";
 
-export type CheckStep = { step: CheckStepKind; status: StepStatus; message: string };
+export type CheckStep = { step: CheckStepKind, status: StepStatus, message: string, };

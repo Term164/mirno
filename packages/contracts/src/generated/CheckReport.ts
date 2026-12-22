@@ -7,15 +7,13 @@ import type { HostKeyFinding } from "./HostKeyFinding";
 import type { IdentityFinding } from "./IdentityFinding";
 import type { ServerFacts } from "./ServerFacts";
 
-export type CheckReport = {
-  outcome: CheckOutcome;
-  /**
-   * In the order they ran, ending at the step that stopped the check.
-   */
-  steps: Array<CheckStep>;
-  hostKey: HostKeyFinding | null;
-  server: ServerFacts | null;
-  identity: IdentityFinding;
-  agentAccess: AgentAccess;
-  accessScript: AccessScript;
-};
+export type CheckReport = { outcome: CheckOutcome, 
+/**
+ * In the order they ran, ending at the step that stopped the check.
+ */
+steps: Array<CheckStep>, hostKey: HostKeyFinding | null, server: ServerFacts | null, identity: IdentityFinding, 
+/**
+ * Names the database that answered, when one did. Opaque: carry it into
+ * `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
+ */
+identityToken: string | null, agentAccess: AgentAccess, accessScript: AccessScript, };
