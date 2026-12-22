@@ -5,4 +5,4 @@ import type { NextAction } from "./NextAction";
 /**
  * An error that is safe to show. `message` never contains credentials, endpoints or row values.
  */
-export type ServiceError = { code: ErrorCode; message: string; nextAction?: NextAction };
+export type ServiceError = { code: ErrorCode, message: string, nextAction?: NextAction, };

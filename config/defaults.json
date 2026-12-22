@@ -19,6 +19,7 @@
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50
   },
+  "simulator": { "chunkDelayMs": 40 },
   "changes": {
     "maxRows": 100,
     "previewTtlSeconds": 300,
@@ -26,7 +27,7 @@
     "lockTimeoutMs": 2000,
     "statementTimeoutMs": 5000
   },
-  "grants": { "defaultTtlSeconds": 3600, "maximumTtlSeconds": 86400 },
+  "grants": { "defaultTtlSeconds": 3600, "maximumTtlSeconds": 86400, "accessRequestTimeoutSeconds": 300 },
   "layout": {
     "railPx": 240,
     "agentPx": 360,

@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Minimal MCP Apps host</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #888;
+        font:
+          13px system-ui,
+          sans-serif;
+      }
+      body {
+        padding: 8px;
+        box-sizing: border-box;
+      }
+      #frame {
+        display: block;
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color-scheme: normal;
+      }
+    </style>
+  </head>
+  <body>
+    <iframe id="frame" title="MCP App view" sandbox="allow-scripts"></iframe>
+    <script>
+      // A test host for MCP Apps (spec 2026-01-26). It does only what a host must do for a
+      // read-only view: serve `ui/initialize`, send tool input and result after `initialized`,
+      // resize on `size-changed`, and run teardown. Everything it sees is recorded in window.hostLog.
+      //
+      // The page is configured by `window.__HOST__` before it loads:
+      //   { html, result, input, theme, locale, csp }
+      // `html` and `result` come from the real server (resources/read and tools/call).
+
+      const config = window.__HOST__;
+      const frame = document.getElementById("frame");
+      window.hostLog = [];
+      window.hostState = { initialized: false, resultSent: false };
+
+      function post(message) {
+        frame.contentWindow.postMessage(message, "*");
+        window.hostLog.push({ direction: "host->view", message });
+      }
+      function respond(id, result) {
+        post({ jsonrpc: "2.0", id, result });
+      }
+
+      window.addEventListener("message", (event) => {
+        if (event.source !== frame.contentWindow) return;
+        const message = event.data;
+        window.hostLog.push({ direction: "view->host", message });
+        if (!message || message.jsonrpc !== "2.0") return;
+        if (message.method === "ui/initialize") {
+          respond(message.id, {
+            protocolVersion: "2026-01-26",
+            hostInfo: { name: "mirno-test-host", version: "0.0.0" },
+            hostCapabilities: { serverTools: {}, serverResources: {}, logging: {} },
+            hostContext: {
+              theme: config.theme,
+              locale: config.locale,
+              displayMode: "inline",
+              availableDisplayModes: ["inline"],
+              platform: "desktop",
+              containerDimensions: { width: frame.clientWidth, maxHeight: 900 },
+              toolInfo: { tool: { name: "show_result" } },
+            },
+          });
+        } else if (message.method === "ui/notifications/initialized") {
+          window.hostState.initialized = true;
+          post({
+            jsonrpc: "2.0",
+            method: "ui/notifications/tool-input",
+            params: { arguments: config.input ?? {} },
+          });
+          if (config.cancel) {
+            post({
+              jsonrpc: "2.0",
+              method: "ui/notifications/tool-cancelled",
+              params: { reason: "test" },
+            });
+          } else {
+            post({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: config.result });
+            window.hostState.resultSent = true;
+          }
+        } else if (message.method === "ui/notifications/size-changed") {
+          frame.style.height = `${message.params.height}px`;
+        } else if (message.id !== undefined && message.method) {
+          // The view must not ask for anything else. Refuse and record it.
+          window.hostLog.push({ direction: "host", unexpectedRequest: message.method });
+          post({
+            jsonrpc: "2.0",
+            id: message.id,
+            error: { code: -32601, message: "Not supported" },
+          });
+        }
+      });
+
+      // Test controls, called from the test driver.
+      window.setTheme = (theme) =>
+        post({
+          jsonrpc: "2.0",
+          method: "ui/notifications/host-context-changed",
+          params: { theme },
+        });
+      window.sendResult = (result) =>
+        post({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: result });
+      window.teardown = () =>
+        new Promise((resolve) => {
+          const id = 9000;
+          const listener = (event) => {
+            if (event.source === frame.contentWindow && event.data && event.data.id === id) {
+              window.removeEventListener("message", listener);
+              resolve(event.data);
+            }
+          };
+          window.addEventListener("message", listener);
+          post({ jsonrpc: "2.0", id, method: "ui/resource-teardown", params: { reason: "test" } });
+        });
+      window.ping = () =>
+        new Promise((resolve) => {
+          const id = 9001;
+          const listener = (event) => {
+            if (event.source === frame.contentWindow && event.data && event.data.id === id) {
+              window.removeEventListener("message", listener);
+              resolve(event.data);
+            }
+          };
+          window.addEventListener("message", listener);
+          post({ jsonrpc: "2.0", id, method: "ping" });
+        });
+
+      // Load the view under the default CSP the spec requires when a resource declares no domains.
+      const csp = [
+        "default-src 'none'",
+        "script-src 'unsafe-inline'",
+        "style-src 'unsafe-inline'",
+        "img-src data:",
+        "media-src data:",
+        "connect-src 'none'",
+        "frame-src 'none'",
+        "object-src 'none'",
+        "base-uri 'none'",
+      ].join("; ");
+      const meta = `<meta http-equiv="Content-Security-Policy" content="${csp}">`;
+      frame.srcdoc = config.html.replace(/<head>/i, `<head>${meta}`);
+    </script>
+  </body>
+</html>

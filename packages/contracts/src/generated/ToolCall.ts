@@ -8,30 +8,4 @@ import type { ResultId } from "./ResultId";
 /**
  * Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.
  */
-export type ToolCall =
-  | { tool: "list_targets"; arguments: Record<symbol, never> }
-  | { tool: "search_schema"; arguments: { connectionId: ConnectionId; query: string } }
-  | {
-      tool: "describe_table";
-      arguments: { connectionId: ConnectionId; schema: string | null; table: string };
-    }
-  | {
-      tool: "run_read_query";
-      arguments: {
-        connectionId: ConnectionId;
-        sql: string;
-        params: Array<QueryParam>;
-        title: string;
-        note: string | null;
-      };
-    }
-  | {
-      tool: "explain_query";
-      arguments: { connectionId: ConnectionId; sql: string; params: Array<QueryParam> };
-    }
-  | { tool: "show_result"; arguments: { resultId: ResultId; chart: ChartSpec | null } }
-  | { tool: "open_workspace"; arguments: { artifactId: ArtifactId } }
-  | {
-      tool: "propose_change";
-      arguments: { connectionId: ConnectionId; title: string; intent: string; sql: string };
-    };
+export type ToolCall = { "tool": "list_targets", "arguments": Record<symbol, never> } | { "tool": "search_schema", "arguments": { connectionId: ConnectionId, query: string, } } | { "tool": "describe_table", "arguments": { connectionId: ConnectionId, schema: string | null, table: string, } } | { "tool": "run_read_query", "arguments": { connectionId: ConnectionId, sql: string, params: Array<QueryParam>, title: string, note: string | null, } } | { "tool": "explain_query", "arguments": { connectionId: ConnectionId, sql: string, params: Array<QueryParam>, } } | { "tool": "show_result", "arguments": { resultId: ResultId, chart: ChartSpec | null, } } | { "tool": "open_workspace", "arguments": { artifactId: ArtifactId, } } | { "tool": "propose_change", "arguments": { connectionId: ConnectionId, title: string, intent: string, sql: string, } };

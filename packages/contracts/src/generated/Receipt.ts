@@ -5,16 +5,4 @@ import type { ReceiptState } from "./ReceiptState";
 import type { RecoveryCoverage } from "./RecoveryCoverage";
 import type { Target } from "./Target";
 
-export type Receipt = {
-  id: ReceiptId;
-  proposalId: ProposalId;
-  target: Target;
-  title: string;
-  rows: number;
-  state: ReceiptState;
-  committedAt: string | null;
-  recovery: RecoveryCoverage;
-  recoveryExpiresAt: string | null;
-  reverts: ReceiptId | null;
-  revertedBy: ReceiptId | null;
-};
+export type Receipt = { id: ReceiptId, proposalId: ProposalId, target: Target, title: string, rows: number, state: ReceiptState, committedAt: string | null, recovery: RecoveryCoverage, recoveryExpiresAt: string | null, reverts: ReceiptId | null, revertedBy: ReceiptId | null, };

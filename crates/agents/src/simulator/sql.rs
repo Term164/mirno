@@ -1,0 +1,234 @@
+//! SQL for each scenario, written per dialect. Dates are bound parameters, never text in the SQL.
+
+use chrono::NaiveDateTime;
+use mirno_contracts::{Cell, ColumnType, Dialect, QueryParam};
+
+/// A statement and its positional parameters (`?` for SQLite and MySQL, `$n` for PostgreSQL).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Statement {
+    pub sql: String,
+    pub params: Vec<QueryParam>,
+}
+
+/// How the accounts table stores things the SQL has to compare.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AccountsShape {
+    /// True when `created_at` is a PostgreSQL `timestamptz`.
+    pub created_at_zoned: bool,
+    /// True when `is_test` is a real boolean rather than an integer flag.
+    pub is_test_boolean: bool,
+}
+
+fn timestamp_param(label: &str, at: NaiveDateTime) -> QueryParam {
+    QueryParam {
+        label: label.to_owned(),
+        param_type: ColumnType::Timestamp,
+        value: Some(Cell::Timestamp {
+            v: at.format("%Y-%m-%d %H:%M:%S").to_string(),
+            zoned: false,
+        }),
+    }
+}
+
+fn placeholder(dialect: Dialect, position: usize) -> String {
+    match dialect {
+        Dialect::Postgres => format!("${position}"),
+        Dialect::Sqlite | Dialect::Mysql => "?".to_owned(),
+    }
+}
+
+/// A bound UTC instant as a value the dialect can compare with a timestamp column.
+fn bound(dialect: Dialect, position: usize) -> String {
+    let p = placeholder(dialect, position);
+    match dialect {
+        Dialect::Sqlite => format!("datetime({p})"),
+        Dialect::Postgres => format!("{p}::timestamp"),
+        Dialect::Mysql => format!("CAST({p} AS DATETIME)"),
+    }
+}
+
+/// The signup time of an account as a UTC value.
+fn created(dialect: Dialect, shape: AccountsShape, alias: &str) -> String {
+    match dialect {
+        Dialect::Sqlite => format!("datetime({alias}.created_at)"),
+        Dialect::Postgres if shape.created_at_zoned => {
+            format!("({alias}.created_at AT TIME ZONE 'UTC')")
+        }
+        Dialect::Postgres | Dialect::Mysql => format!("{alias}.created_at"),
+    }
+}
+
+fn flag(shape: AccountsShape, value: bool) -> &'static str {
+    match (shape.is_test_boolean, value) {
+        (true, true) => "TRUE",
+        (true, false) => "FALSE",
+        (false, true) => "1",
+        (false, false) => "0",
+    }
+}
+
+/// Signups by country in two consecutive weeks, excluding deleted and test accounts.
+/// `last_start` is the Monday that starts the later week; `last_end` is exclusive.
+#[must_use]
+pub fn signup_change(
+    dialect: Dialect,
+    shape: AccountsShape,
+    table: &str,
+    previous_start: NaiveDateTime,
+    last_start: NaiveDateTime,
+    last_end: NaiveDateTime,
+) -> Statement {
+    let c = created(dialect, shape, "a");
+    let (b1, b2, b3) = (bound(dialect, 1), bound(dialect, 2), bound(dialect, 3));
+    let not_test = flag(shape, false);
+    let sql = format!(
+        "WITH bounds(previous_start, last_start, last_end) AS (\n  SELECT {b1}, {b2}, {b3}\n)\n\
+         SELECT COALESCE(a.country, 'Unknown') AS country,\n       \
+         COUNT(CASE WHEN {c} < b.last_start THEN 1 END) AS previous_week,\n       \
+         COUNT(CASE WHEN {c} >= b.last_start THEN 1 END) AS last_week,\n       \
+         COUNT(CASE WHEN {c} >= b.last_start THEN 1 END)\n         \
+         - COUNT(CASE WHEN {c} < b.last_start THEN 1 END) AS absolute_change\n\
+         FROM {table} AS a\nCROSS JOIN bounds AS b\n\
+         WHERE a.deleted_at IS NULL\n  AND a.is_test = {not_test}\n  \
+         AND {c} >= b.previous_start\n  AND {c} < b.last_end\n\
+         GROUP BY COALESCE(a.country, 'Unknown')\nORDER BY absolute_change DESC, country"
+    );
+    Statement {
+        sql,
+        params: vec![
+            timestamp_param("previous_week_start_utc", previous_start),
+            timestamp_param("last_week_start_utc", last_start),
+            timestamp_param("last_week_end_utc_exclusive", last_end),
+        ],
+    }
+}
+
+/// Weekly signups per country. A recursive series supplies every week, so empty weeks count as zero.
+/// `first_start` is a Monday; `end` is the exclusive end of the last week.
+#[must_use]
+pub fn weekly_signups(
+    dialect: Dialect,
+    shape: AccountsShape,
+    table: &str,
+    first_start: NaiveDateTime,
+    end: NaiveDateTime,
+) -> Statement {
+    let c = created(dialect, shape, "a");
+    let (b1, b2) = (bound(dialect, 1), bound(dialect, 2));
+    let not_test = flag(shape, false);
+    let (next_week, week_end, week_date) = match dialect {
+        Dialect::Sqlite => (
+            "datetime(week_start, '+7 days')",
+            "datetime(w.week_start, '+7 days')",
+            "date(w.week_start)",
+        ),
+        Dialect::Postgres => (
+            "week_start + INTERVAL '7 days'",
+            "w.week_start + INTERVAL '7 days'",
+            "CAST(w.week_start AS date)",
+        ),
+        Dialect::Mysql => (
+            "DATE_ADD(week_start, INTERVAL 7 DAY)",
+            "DATE_ADD(w.week_start, INTERVAL 7 DAY)",
+            "DATE(w.week_start)",
+        ),
+    };
+    let sql = format!(
+        "WITH RECURSIVE weeks(week_start) AS (\n  SELECT {b1}\n  UNION ALL\n  \
+         SELECT {next_week} FROM weeks WHERE {next_week} < {b2}\n),\n\
+         countries AS (\n  SELECT DISTINCT COALESCE(country, 'Unknown') AS country\n  \
+         FROM {table}\n  WHERE deleted_at IS NULL AND is_test = {not_test}\n)\n\
+         SELECT {week_date} AS week_start, c.country AS country, COUNT(a.id) AS signups\n\
+         FROM weeks AS w\nCROSS JOIN countries AS c\n\
+         LEFT JOIN {table} AS a\n  ON COALESCE(a.country, 'Unknown') = c.country\n  \
+         AND a.deleted_at IS NULL\n  AND a.is_test = {not_test}\n  \
+         AND {c} >= w.week_start\n  AND {c} < {week_end}\n\
+         GROUP BY w.week_start, c.country\nORDER BY w.week_start, c.country"
+    );
+    Statement {
+        sql,
+        params: vec![
+            timestamp_param("first_week_start_utc", first_start),
+            timestamp_param("last_week_end_utc_exclusive", end),
+        ],
+    }
+}
+
+/// Active, non-deleted test accounts. Reads only the key and status.
+#[must_use]
+pub fn active_test_accounts(shape: AccountsShape, table: &str) -> Statement {
+    let yes = flag(shape, true);
+    Statement {
+        sql: format!(
+            "SELECT id, status\nFROM {table}\n\
+             WHERE is_test = {yes} AND status = 'active' AND deleted_at IS NULL\nORDER BY id"
+        ),
+        params: Vec::new(),
+    }
+}
+
+/// One update limited to the given keys. Keys are integers, never text from the database.
+#[must_use]
+pub fn disable_accounts(table: &str, ids: &[i64]) -> String {
+    let list = ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("UPDATE {table} SET status = 'inactive' WHERE id IN ({list})")
+}
+
+/// A read that is slow on purpose: a table joined with itself.
+#[must_use]
+pub fn slow_pair_count(table: &str, key: &str) -> Statement {
+    Statement {
+        sql: format!(
+            "SELECT COUNT(*) AS matching_pairs\nFROM {table} AS a\n\
+             JOIN {table} AS b ON a.{key} % 997 = b.{key} % 997"
+        ),
+        params: Vec::new(),
+    }
+}
+
+/// A read against a table that is not in the schema.
+#[must_use]
+pub fn missing_table_read(table: &str) -> Statement {
+    Statement {
+        sql: format!("SELECT COUNT(*) AS rows_found FROM {table}"),
+        params: Vec::new(),
+    }
+}
+
+fn simple_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(c) if c.is_ascii_lowercase() || c == '_')
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+}
+
+/// Quotes an identifier only when it needs it.
+#[must_use]
+pub fn identifier(dialect: Dialect, name: &str) -> String {
+    if simple_identifier(name) {
+        return name.to_owned();
+    }
+    match dialect {
+        Dialect::Mysql => format!("`{}`", name.replace('`', "``")),
+        Dialect::Sqlite | Dialect::Postgres => format!("\"{}\"", name.replace('"', "\"\"")),
+    }
+}
+
+/// `schema.table` for PostgreSQL and MySQL. SQLite names its one schema `main`, so the table stands alone.
+#[must_use]
+pub fn qualified(dialect: Dialect, schema: &str, table: &str) -> String {
+    match dialect {
+        Dialect::Sqlite => identifier(dialect, table),
+        Dialect::Postgres | Dialect::Mysql if schema.is_empty() => identifier(dialect, table),
+        Dialect::Postgres | Dialect::Mysql => {
+            format!(
+                "{}.{}",
+                identifier(dialect, schema),
+                identifier(dialect, table)
+            )
+        }
+    }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@mirno/mcp-view",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The MCP App view for Mirno results. Builds to one self-contained HTML file.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check:fresh": "node scripts/build.mjs --check",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run",
+    "render": "node scripts/render.mjs"
+  },
+  "dependencies": {
+    "@lucide/svelte": "1.95.0",
+    "@mirno/contracts": "workspace:*",
+    "@mirno/views": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/ts-content-mapper": "0.2.2",
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "playwright": "1.66.1",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.2",
+    "typescript": "7.1.2",
+    "vite": "8.4.5",
+    "vitest": "5.1.2"
+  }
+}

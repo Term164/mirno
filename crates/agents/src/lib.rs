@@ -1,5 +1,7 @@
 //! Provider adapters. A provider only sees the tool host it is given; it never sees a database.
 
+pub mod simulator;
+
 use async_trait::async_trait;
 use mirno_contracts::{
     Connection, Provider, ServiceError, ThreadId, ToolCall, ToolOutput, TurnOutcome,

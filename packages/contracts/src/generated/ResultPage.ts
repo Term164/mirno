@@ -2,9 +2,4 @@
 import type { Cell } from "./Cell";
 import type { ResultId } from "./ResultId";
 
-export type ResultPage = {
-  resultId: ResultId;
-  sequence: number;
-  firstRow: number;
-  rows: Array<Array<Cell>>;
-};
+export type ResultPage = { resultId: ResultId, sequence: number, firstRow: number, rows: Array<Array<Cell>>, };

@@ -7,24 +7,12 @@ import type { Environment } from "./Environment";
 import type { Permission } from "./Permission";
 import type { ProjectId } from "./ProjectId";
 
-export type Connection = {
-  id: ConnectionId;
-  projectId: ProjectId;
-  name: string;
-  environment: Environment;
-  dialect: Dialect;
-  revision: number;
-  /**
-   * File name or host and port. Never includes a user name or secret.
-   */
-  endpoint: string;
-  database: string;
-  schema?: string;
-  /**
-   * For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
-   */
-  snapshotAt?: string;
-  permission: Permission;
-  status: ConnectionStatus;
-  capabilities: Capabilities;
-};
+export type Connection = { id: ConnectionId, projectId: ProjectId, name: string, environment: Environment, dialect: Dialect, revision: number, 
+/**
+ * File name or host and port. Never includes a user name or secret.
+ */
+endpoint: string, database: string, schema?: string, 
+/**
+ * For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
+ */
+snapshotAt?: string, permission: Permission, status: ConnectionStatus, capabilities: Capabilities, };

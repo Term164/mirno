@@ -3,17 +3,4 @@
 /**
  * A safe follow-up the interface can offer beside an error.
  */
-export type NextAction =
-  | "retry"
-  | "reconnect"
-  | "runAgain"
-  | "editSql"
-  | "fillBindings"
-  | "requestAccess"
-  | "copyToCurrentRevision"
-  | "openConnectionSettings"
-  | "openProviderSetup"
-  | "refreshPreview"
-  | "compareChanges"
-  | "checkOutcome"
-  | "viewReason";
+export type NextAction = "retry" | "reconnect" | "runAgain" | "editSql" | "fillBindings" | "requestAccess" | "copyToCurrentRevision" | "openConnectionSettings" | "openProviderSetup" | "refreshPreview" | "compareChanges" | "checkOutcome" | "viewReason";

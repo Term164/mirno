@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 pub struct Defaults {
     pub product: Product,
     pub limits: Limits,
+    pub simulator: Simulator,
     pub changes: Changes,
     pub grants: Grants,
 }
@@ -56,6 +57,13 @@ pub struct Limits {
     pub agent_summary_rows: usize,
 }
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Simulator {
+    /// Pause between text chunks from the simulated agent.
+    pub chunk_delay_ms: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changes {
@@ -71,6 +79,8 @@ pub struct Changes {
 pub struct Grants {
     pub default_ttl_seconds: i64,
     pub maximum_ttl_seconds: i64,
+    /// How long an agent waits for a person to answer an access request.
+    pub access_request_timeout_seconds: u64,
 }
 
 static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| {

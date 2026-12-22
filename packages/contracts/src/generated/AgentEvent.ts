@@ -10,36 +10,4 @@ import type { ToolActivity } from "./ToolActivity";
 import type { TurnId } from "./TurnId";
 import type { TurnOutcome } from "./TurnOutcome";
 
-export type AgentEvent =
-  | {
-      kind: "turnStarted";
-      turnId: TurnId;
-      threadId: ThreadId;
-      messageId: MessageId;
-      providerId: string;
-    }
-  | { kind: "textDelta"; turnId: TurnId; threadId: ThreadId; messageId: MessageId; text: string }
-  | {
-      kind: "tool";
-      turnId: TurnId;
-      threadId: ThreadId;
-      messageId: MessageId;
-      activity: ToolActivity;
-    }
-  | { kind: "part"; turnId: TurnId; threadId: ThreadId; messageId: MessageId; part: MessagePart }
-  | {
-      kind: "accessRequested";
-      turnId: TurnId | null;
-      threadId: ThreadId | null;
-      messageId: MessageId | null;
-      request: AccessRequest;
-    }
-  | { kind: "accessResolved"; requestId: AccessRequestId; decision: AccessDecision }
-  | {
-      kind: "turnFinished";
-      turnId: TurnId;
-      threadId: ThreadId;
-      messageId: MessageId;
-      outcome: TurnOutcome;
-      error: ServiceError | null;
-    };
+export type AgentEvent = { "kind": "turnStarted", turnId: TurnId, threadId: ThreadId, messageId: MessageId, providerId: string, } | { "kind": "textDelta", turnId: TurnId, threadId: ThreadId, messageId: MessageId, text: string, } | { "kind": "tool", turnId: TurnId, threadId: ThreadId, messageId: MessageId, activity: ToolActivity, } | { "kind": "part", turnId: TurnId, threadId: ThreadId, messageId: MessageId, part: MessagePart, } | { "kind": "accessRequested", turnId: TurnId | null, threadId: ThreadId | null, messageId: MessageId | null, request: AccessRequest, } | { "kind": "accessResolved", requestId: AccessRequestId, decision: AccessDecision, } | { "kind": "turnFinished", turnId: TurnId, threadId: ThreadId, messageId: MessageId, outcome: TurnOutcome, error: ServiceError | null, };
