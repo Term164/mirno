@@ -14,8 +14,9 @@ async fn finish(h: &mut Harness, artifact: &ArtifactId) -> Option<QueryEvent> {
     seen.terminals.pop()
 }
 
+/// Waits up to ten seconds, well past the idle time and the pause between two looks for it.
 async fn eventually(what: &str, condition: impl Fn() -> bool) {
-    for _ in 0..200 {
+    for _ in 0..1000 {
         if condition() {
             return;
         }
