@@ -166,6 +166,11 @@ fn full_text_reads_count_as_every_column() {
         "SELECT id FROM docs WHERE docs MATCH 'body:x'",
         "SELECT id FROM docs d WHERE d MATCH 'body:x'",
         "SELECT id FROM docs WHERE title MATCH 'body:x'",
+        "SELECT id FROM docs WHERE match('body:x', title)",
+        "SELECT id FROM docs WHERE \"MATCH\"('body:x', title)",
+        "SELECT snippet(title, 1, '', '', '', 5) FROM docs",
+        "SELECT highlight(title, 1, '', '') FROM docs",
+        "SELECT bm25(title, 0.0, 10.0) FROM docs",
     ] {
         assert!(star(Sqlite, sql), "{sql}");
     }

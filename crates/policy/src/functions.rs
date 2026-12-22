@@ -419,7 +419,7 @@ const SQLITE_ONLY: &[&str] = &[
     // The engine's length and memory limits bound what these two can build.
     "format",
     "printf",
-    // Full-text search. Each use also counts as reading every column of the table.
+    // Full-text search. See `reads_every_column`.
     "match",
     "bm25",
     "highlight",
@@ -536,6 +536,12 @@ fn is_pg_catalog(schema: &Ident) -> bool {
 /// Whether `name` is an approved scalar function for the dialect.
 pub(crate) fn is_approved(dialect: Dialect, name: &str) -> bool {
     SCALAR[index(dialect)].contains(name)
+}
+
+/// Full-text functions choose columns by number or by search text, so no argument tells which
+/// column they read. Every call counts as reading all of them, however it is written.
+pub(crate) fn reads_every_column(dialect: Dialect, name: &str) -> bool {
+    dialect == Dialect::Sqlite && matches!(name, "match" | "bm25" | "highlight" | "snippet")
 }
 
 /// Checks the function an operator calls (`LIKE`, `REGEXP`, `GLOB`, `MATCH`, `->`).

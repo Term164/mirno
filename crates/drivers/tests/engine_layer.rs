@@ -344,6 +344,8 @@ async fn full_text_search_cannot_reach_a_denied_column() {
         "SELECT rowid FROM docs WHERE docs MATCH 'secret'",
         "SELECT rowid FROM docs WHERE docs MATCH '{body}: secret'",
         "SELECT rowid FROM docs WHERE docs MATCH 'body:secret'",
+        "SELECT rowid FROM docs WHERE match('body:secret', docs)",
+        "SELECT rowid FROM docs WHERE match('body:secret', title)",
         "SELECT rowid FROM docs WHERE docs = 'body:secret'",
         "SELECT rowid FROM docs WHERE docs MATCH 'title:title'",
         "SELECT * FROM docs",

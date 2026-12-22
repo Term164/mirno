@@ -316,11 +316,19 @@ impl Walker {
                         }
                     }
                 }
-                self.functions.push(name);
+                self.called(name);
                 ControlFlow::Continue(())
             }
             Err(error) => stop(error),
         }
+    }
+
+    /// Records an approved call, written as a function or as an operator.
+    fn called(&mut self, name: String) {
+        if functions::reads_every_column(self.dialect, &name) {
+            self.star();
+        }
+        self.functions.push(name);
     }
 
     fn base_table(&mut self, name: &ObjectName) -> Flow {
@@ -384,7 +392,7 @@ impl Walker {
     fn table_function(&mut self, name: &ObjectName) -> Flow {
         match functions::check(self.dialect, name, Position::Table) {
             Ok(name) => {
-                self.functions.push(name);
+                self.called(name);
                 ControlFlow::Continue(())
             }
             Err(error) => stop(error),
@@ -476,7 +484,7 @@ impl Walker {
         }
         match functions::operator(self.dialect, name) {
             Ok(name) => {
-                self.functions.push(name);
+                self.called(name);
                 ControlFlow::Continue(())
             }
             Err(error) => stop(error),
@@ -491,11 +499,7 @@ impl Walker {
             BinaryOperator::Custom(_) | BinaryOperator::PGCustomBinaryOperator(_) => {
                 stop(not_understood("Custom operators are not allowed."))
             }
-            BinaryOperator::Match => {
-                // The search text can name any column, whatever stands on the left.
-                self.star();
-                self.operator_function("match")
-            }
+            BinaryOperator::Match => self.operator_function("match"),
             BinaryOperator::Regexp => self.operator_function("regexp"),
             BinaryOperator::Glob => self.operator_function("glob"),
             BinaryOperator::Arrow | BinaryOperator::LongArrow => {
