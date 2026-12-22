@@ -172,10 +172,18 @@ async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceError>
     })
     .await
     .map_err(|_| ServiceError::new(ErrorCode::Internal, "Preparing the sample data failed."))?
-    .map_err(|error| ServiceError::new(ErrorCode::Internal, error.to_string()))?;
-    Service::start(config)
-        .await
-        .map_err(|error| ServiceError::new(ErrorCode::Internal, error.to_string()))
+    .map_err(|error| start_failure("Preparing the sample data failed.", &error))?;
+    Service::start(config).await
+}
+
+/// The window gets a fixed sentence. The cause can hold paths of the home folder, so it is only
+/// written to the terminal Mirno was started from.
+fn start_failure(message: &str, error: &dyn std::fmt::Display) -> ServiceError {
+    tracing::error!(%error, "{message}");
+    ServiceError::new(
+        ErrorCode::Internal,
+        format!("{message} Start Mirno from a terminal to read the cause."),
+    )
 }
 
 async fn stop_service(handle: &AppHandle, control: &HostControl) {

@@ -14,7 +14,8 @@ pub(crate) struct ScriptInput<'a> {
     pub database: &'a str,
     /// PostgreSQL schema, already resolved to `public` when the person left it empty.
     pub schema: &'a str,
-    pub user: &'a str,
+    /// The account that was checked. The script creates another one.
+    pub checked_user: &'a str,
     pub restricted: &'a [(String, String)],
     /// `None` when the catalog could not be read.
     pub catalog: Option<&'a [CatalogTable]>,
@@ -59,6 +60,16 @@ fn has_restricted_table(input: &ScriptInput<'_>, table: &str) -> bool {
         .any(|(t, _)| same_ignoring_case(t, table))
 }
 
+/// A name for the new account that differs from the one that was checked.
+fn script_user(input: &ScriptInput<'_>) -> String {
+    let name = &input.limits.script_user;
+    if same_ignoring_case(name, input.checked_user) {
+        format!("{name}_2")
+    } else {
+        name.clone()
+    }
+}
+
 pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     if input.dialect == Dialect::Sqlite {
         return AccessScript::NotNeeded;
@@ -73,10 +84,11 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
             })
             .collect()
     });
+    let user = script_user(input);
     let mut notes = vec![
         "Mirno never runs this script. Give it to your database administrator.".to_owned(),
         format!(
-            "Replace {} with a strong password, then enter the same password in Mirno.",
+            "The script creates the account {user}. Replace {} with a strong password, then enter that user and password in Mirno.",
             input.limits.script_password_placeholder
         ),
     ];
@@ -88,7 +100,7 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     match input.dialect {
         Dialect::Postgres => {
             let (role, database, schema) = (
-                pg_ident(input.user),
+                pg_ident(&user),
                 pg_ident(input.database),
                 pg_ident(input.schema),
             );
@@ -107,7 +119,7 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
         Dialect::Mysql => {
             let account = format!(
                 "{}@{}",
-                my_string(input.user),
+                my_string(&user),
                 input.limits.script_host_placeholder
             );
             let database = my_ident(input.database);
@@ -268,6 +280,25 @@ fn grants(
         notes.push(
             "A table whose columns are all restricted or generated is not granted.".to_owned(),
         );
+    }
+    let unmatched: Vec<String> = input
+        .restricted
+        .iter()
+        .filter(|(table, column)| {
+            !tables.iter().any(|t| {
+                same_ignoring_case(&t.name, table)
+                    && t.columns
+                        .iter()
+                        .any(|c| same_ignoring_case(&c.name, column))
+            })
+        })
+        .map(|(table, column)| format!("{table}.{column}"))
+        .collect();
+    if !unmatched.is_empty() {
+        notes.push(format!(
+            "The checked account sees no column named {}. Check the spelling: the script may grant the column you meant.",
+            unmatched.join(", ")
+        ));
     }
     if out.is_empty() {
         return Err("Every table would be left out, so the script would grant nothing.".to_owned());

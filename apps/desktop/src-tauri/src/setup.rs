@@ -76,7 +76,7 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
         // Windows are created on the main thread.
         self.app
             .run_on_main_thread(move || {
-                let _ = answer.send(open_or_point(&app, &target));
+                let _ = answer.send(open_or_focus(&app, &target));
             })
             .map_err(|_| disabled("The setup window could not be opened."))?;
         answered
@@ -112,20 +112,28 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
     }
 }
 
-fn open_or_point<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result<(), ServiceError> {
+fn open_or_focus<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result<(), ServiceError> {
     let query = setup_query(target);
     let failed = |error: &dyn std::fmt::Display| {
         tracing::error!(%error, "the setup window could not be opened");
         disabled("The setup window could not be opened.")
     };
     if let Some(window) = app.get_webview_window(SETUP_WINDOW) {
-        let mut url = window.url().map_err(|e| failed(&e))?;
-        url.set_query(Some(&query));
-        window.navigate(url).map_err(|e| failed(&e))?;
+        // It may hold input nobody saved, so it is brought forward and never pointed elsewhere.
+        let same = window
+            .url()
+            .is_ok_and(|url| url.query() == Some(query.as_str()));
         let _ = window.unminimize();
         let _ = window.show();
         window.set_focus().map_err(|e| failed(&e))?;
-        return Ok(());
+        return if same {
+            Ok(())
+        } else {
+            Err(ServiceError::new(
+                ErrorCode::Busy,
+                "The connection window is already open. Finish or close it first.",
+            ))
+        };
     }
     let dev_url = if tauri::is_dev() {
         app.config().build.dev_url.clone()

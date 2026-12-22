@@ -10,6 +10,7 @@ build/
 !.env.example
 /.mirno/
 test-results/
+.vitest/
 playwright-report/
 apps/desktop/src-tauri/gen/schemas/
 .claude/settings.local.json

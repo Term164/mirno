@@ -40,3 +40,47 @@ export function statementAt(
   }
   return previous;
 }
+
+/** Where the caret and the selection are, as UTF-16 positions. */
+export interface Caret {
+  cursor: number;
+  from: number;
+  to: number;
+}
+
+/** What a run sends, with the number of values it needs. */
+export interface ChosenStatement {
+  sql: string;
+  parameters: number;
+}
+
+const parametersOf = (statement: LocatedStatement): number =>
+  statement.classification.kind === "read" ? statement.classification.parameters : 0;
+
+/**
+ * Picks what to run: the whole text, the selection, or the statement the caret is in. `held` is how
+ * many values the tab has, used where the text alone does not say how many are needed.
+ */
+export function chooseStatement(
+  text: string,
+  statements: readonly LocatedStatement[],
+  caret: Caret,
+  scope: "statement" | "script",
+  held: number,
+): ChosenStatement | null {
+  if (text.trim() === "") return null;
+  if (scope === "script") {
+    return { sql: text, parameters: statements.reduce((sum, s) => sum + parametersOf(s), 0) };
+  }
+  if (caret.from !== caret.to) {
+    const sql = text.slice(caret.from, caret.to);
+    if (sql.trim() === "") return null;
+    const within = statements.find((s) => s.from <= caret.from && s.to >= caret.to);
+    const known = within?.classification.kind === "read";
+    return { sql, parameters: within && known ? parametersOf(within) : held };
+  }
+  const located = statementAt(statements, caret.cursor);
+  return located
+    ? { sql: located.sql, parameters: parametersOf(located) }
+    : { sql: text, parameters: held };
+}

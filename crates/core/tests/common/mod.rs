@@ -91,6 +91,10 @@ pub struct FakeDb {
     pub executed: Mutex<Vec<String>>,
     pub scopes: Mutex<Vec<mirno_drivers::ReadScope>>,
     pub connects: AtomicUsize,
+    /// Sessions that are open right now.
+    pub open: AtomicUsize,
+    /// The server has closed every session up to this one.
+    pub closed_up_to: AtomicUsize,
     pub tag: String,
     pub safe_reads: Mutex<Capability>,
 }
@@ -107,6 +111,8 @@ impl FakeDb {
             executed: Mutex::new(Vec::new()),
             scopes: Mutex::new(Vec::new()),
             connects: AtomicUsize::new(0),
+            open: AtomicUsize::new(0),
+            closed_up_to: AtomicUsize::new(0),
             tag: tag.to_owned(),
             safe_reads: Mutex::new(Capability::Available),
         })
@@ -176,9 +182,17 @@ fn on() -> Capability {
 }
 
 pub struct FakeSession {
+    /// Counts from one, in the order the sessions were opened.
+    number: usize,
     db: Arc<FakeDb>,
     identity: ServerIdentity,
     cancel: Arc<CancelNotify>,
+}
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.db.open.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 pub struct CancelNotify {
@@ -233,6 +247,12 @@ impl Session for FakeSession {
         self.cancel.clone()
     }
     async fn verify_identity(&mut self) -> Result<(), DriverError> {
+        if self.number <= self.db.closed_up_to.load(Ordering::SeqCst) {
+            return Err(
+                DriverError::new(ErrorCode::ConnectionFailed, "The server closed it.")
+                    .session_lost(),
+            );
+        }
         let current = self.db.fingerprint.lock().unwrap().clone();
         if current == self.identity.fingerprint {
             Ok(())
@@ -398,13 +418,15 @@ impl Connector for FakeConnector {
         let db = self.dbs.lock().unwrap().get(&key).cloned().ok_or_else(|| {
             DriverError::new(ErrorCode::ConnectionFailed, "No such fake database.")
         })?;
-        db.connects.fetch_add(1, Ordering::SeqCst);
+        let number = db.connects.fetch_add(1, Ordering::SeqCst) + 1;
+        db.open.fetch_add(1, Ordering::SeqCst);
         let identity = ServerIdentity {
             fingerprint: db.fingerprint.lock().unwrap().clone(),
             server_version: "fake 1".into(),
             database: "main".into(),
         };
         Ok(Box::new(FakeSession {
+            number,
             db: Arc::clone(&db),
             identity,
             cancel: Arc::new(CancelNotify {

@@ -51,6 +51,11 @@
         disabled: tab?.running ? undefined : "Nothing is running.",
         run: () => void (tab && app.cancel(tab)),
       },
+      {
+        id: "add-connection",
+        label: "Add a connection",
+        run: () => void app.openSetup({ projectId: app.addTarget }),
+      },
       { id: "new-tab", label: "New SQL tab", run: () => void app.newQueryTab() },
       { id: "new-thread", label: "New thread", hint: shortcutLabel("newThread"), run: onNewThread },
       {
@@ -83,6 +88,14 @@
         label: `Open schema of ${connection.name}`,
         run: () => void app.openSchema(connection.id),
       });
+      if (connection.userDefined) {
+        list.push({
+          id: `edit:${connection.id}`,
+          label: `Edit connection ${connection.name}`,
+          run: () =>
+            void app.openSetup({ projectId: connection.projectId, connectionId: connection.id }),
+        });
+      }
       if (connection.id !== tab?.connectionId) {
         list.push({
           id: `default:${connection.id}`,

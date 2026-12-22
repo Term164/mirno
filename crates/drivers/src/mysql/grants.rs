@@ -5,7 +5,7 @@
 //! are not system schemas, and `SELECT` on the lock list.
 
 use super::guard::engine;
-use super::names::{maybe_same, same_column};
+use super::names::{Names, maybe_same, same_column};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -310,7 +310,8 @@ enum Piece {
     Many,
 }
 
-/// Matches a schema name against a grant's schema pattern, ignoring case.
+/// Matches a schema name against a grant's schema pattern, ignoring case. Only for decisions that
+/// refuse: doubt counts as a match.
 fn pattern_matches(pattern: &str, name: &str) -> bool {
     let mut pieces = Vec::new();
     let mut chars = pattern.chars();
@@ -372,6 +373,12 @@ pub(crate) struct Rights {
     tables: Vec<(String, String)>,
     columns: Vec<(String, String, Vec<String>)>,
     lock_list: bool,
+    /// `@@global.partial_revokes`, which decides whether a schema name in a grant is a pattern
+    /// (off) or the literal name (on). `None` when it was not read.
+    partial_revokes: Option<bool>,
+    /// The part of these rights that the account holds right now, without the roles it could
+    /// still activate. `None` means it is not known, and nothing then counts as active.
+    active: Option<Box<Rights>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,12 +395,58 @@ impl Rights {
         self.lock_list
     }
 
+    /// Records which of these rights are active. `active` is assessed from the grants that apply
+    /// to the session now, and the rest of `self` from every grant the account could use.
+    pub fn with_active(mut self, active: Rights) -> Self {
+        self.active = Some(Box::new(active));
+        self
+    }
+
+    /// Treats every right as active, for tests that assess a list of grants without roles.
+    #[cfg(test)]
+    pub fn all_active(self) -> Self {
+        let active = Self {
+            active: None,
+            ..self.clone()
+        };
+        self.with_active(active)
+    }
+
+    /// Records how the server reads schema names in grants.
+    pub fn with_partial_revokes(mut self, setting: Option<bool>) -> Self {
+        self.partial_revokes = setting;
+        self
+    }
+
+    /// What the account is known to hold right now, for decisions that let something through.
+    /// Built only from the rights that are active and were fully understood, and read with the
+    /// server's own rules for names. Nothing is proven when those rights are not known.
+    pub fn proven(&self, names: Names) -> Proven {
+        let Some(active) = self.active.as_deref().filter(|a| !a.unknown) else {
+            return Proven::default();
+        };
+        Proven {
+            names: Some(names),
+            global_select: active.global_select,
+            schemas: active
+                .schemas
+                .iter()
+                .filter_map(|pattern| literal_schema(pattern, self.partial_revokes))
+                .collect(),
+            tables: active.tables.clone(),
+            columns: active.columns.clone(),
+        }
+    }
+
     /// What the account can read of one table, ignoring case so that doubt counts as access.
     pub fn select_access(&self, schema: &str, table: &str) -> Access {
         if self.unknown || self.global_select {
             return Access::Full;
         }
-        if self.schemas.iter().any(|p| pattern_matches(p, schema))
+        if self
+            .schemas
+            .iter()
+            .any(|p| pattern_matches(p, schema) || maybe_same(p, schema))
             || self
                 .tables
                 .iter()
@@ -415,6 +468,91 @@ impl Rights {
             Access::None
         } else {
             Access::Columns(granted)
+        }
+    }
+}
+
+/// Column names that the active rights grant, by exact matching. The only column list that a
+/// check which lets something through may rely on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ProvenColumns(Vec<String>);
+
+impl ProvenColumns {
+    pub fn contains(&self, column: &str) -> bool {
+        self.0.iter().any(|c| same_column(c, column))
+    }
+}
+
+/// The rights an account is known to hold. It has no lenient matching and no inactive roles, so
+/// code that lets a statement through cannot be handed more than was proven. The lenient
+/// [`Rights`] answers "could this be reached?" and may only be used to refuse. Everything here
+/// answers "is this certain?", and answers no when it is not.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Proven {
+    /// `None` when nothing is known, and then nothing is proven.
+    names: Option<Names>,
+    global_select: bool,
+    /// Schema grants that name one schema literally. A grant with a wildcard is left out,
+    /// because the server may apply another entry to the schema, and with `partial_revokes` the
+    /// characters are not wildcards at all.
+    schemas: Vec<String>,
+    tables: Vec<(String, String)>,
+    columns: Vec<(String, String, Vec<String>)>,
+}
+
+impl Proven {
+    /// True when an active grant gives every column of this table, which is what
+    /// `information_schema` then lists completely.
+    pub fn reads_whole_table(&self, schema: &str, table: &str) -> bool {
+        let Some(names) = self.names else {
+            return false;
+        };
+        self.global_select
+            || self.schemas.iter().any(|s| names.same(s, schema))
+            || self
+                .tables
+                .iter()
+                .any(|(s, t)| names.same(s, schema) && names.same(t, table))
+    }
+
+    /// The columns of one table that active column grants name. `None` when the active rights are
+    /// not known, which is not the same as a table with no column grants.
+    pub fn column_grants(&self, schema: &str, table: &str) -> Option<ProvenColumns> {
+        let names = self.names?;
+        let mut granted: Vec<String> = Vec::new();
+        for (s, t, columns) in &self.columns {
+            if names.same(s, schema) && names.same(t, table) {
+                for column in columns {
+                    if !granted.iter().any(|g| same_column(g, column)) {
+                        granted.push(column.clone());
+                    }
+                }
+            }
+        }
+        Some(ProvenColumns(granted))
+    }
+}
+
+/// The schema a grant names, when it names exactly one. With `partial_revokes` on the name is
+/// taken as written, backslash included. With it off `\_` and `\%` stand for themselves and any
+/// other `_` or `%` is a wildcard. When the setting is not known, a name that any of those
+/// readings could change proves nothing.
+fn literal_schema(pattern: &str, partial_revokes: Option<bool>) -> Option<String> {
+    match partial_revokes {
+        Some(true) => Some(pattern.to_owned()),
+        None if pattern.contains(['\\', '_', '%']) => None,
+        None => Some(pattern.to_owned()),
+        Some(false) => {
+            let mut name = String::new();
+            let mut chars = pattern.chars();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => name.push(chars.next()?),
+                    '_' | '%' => return None,
+                    other => name.push(other),
+                }
+            }
+            Some(name)
         }
     }
 }
@@ -552,7 +690,10 @@ fn assess_grant(
                 let only_select = privileges
                     .iter()
                     .all(|p| p.name == "SELECT" && p.columns.is_none());
-                if only_select {
+                // The grant that the checks rely on must name the table exactly. Another case
+                // is a grant on a table that may not exist, and is refused like any system table.
+                let exact = schema == engine::LOCK_SCHEMA && table == engine::LOCK_TABLE;
+                if only_select && exact {
                     rights.lock_list = true;
                 } else {
                     found.push(Violation::SystemSchema);
@@ -596,6 +737,54 @@ mod tests {
     }
 
     const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
+
+    #[test]
+    fn schema_names_in_grants_follow_the_partial_revokes_setting() {
+        let names = Names::from_variable(0).expect("names");
+        let lines = [
+            "GRANT SELECT ON `a\\_b`.* TO `r`@`%`",
+            "GRANT SELECT ON `plain`.* TO `r`@`%`",
+            "GRANT SELECT ON `c_d`.* TO `r`@`%`",
+            LOCKS,
+        ];
+        let parsed = |setting: Option<bool>| {
+            let (rights, _) = assess_text(&lines);
+            rights
+                .clone()
+                .with_active(rights)
+                .with_partial_revokes(setting)
+                .proven(names)
+        };
+        // Off: the escape is removed and a bare underscore is a wildcard.
+        let off = parsed(Some(false));
+        assert!(off.reads_whole_table("a_b", "t"));
+        assert!(!off.reads_whole_table("a\\_b", "t"));
+        assert!(off.reads_whole_table("plain", "t"));
+        assert!(!off.reads_whole_table("c_d", "t"));
+        // On: the name is taken as written, so `a\_b` is a schema with a backslash in it.
+        let on = parsed(Some(true));
+        assert!(!on.reads_whole_table("a_b", "t"));
+        assert!(on.reads_whole_table("a\\_b", "t"));
+        assert!(on.reads_whole_table("plain", "t"));
+        assert!(on.reads_whole_table("c_d", "t"));
+        // Not known: anything that either reading could change proves nothing.
+        let unknown = parsed(None);
+        assert!(!unknown.reads_whole_table("a_b", "t"));
+        assert!(!unknown.reads_whole_table("a\\_b", "t"));
+        assert!(!unknown.reads_whole_table("c_d", "t"));
+        assert!(unknown.reads_whole_table("plain", "t"));
+    }
+
+    #[test]
+    fn the_lock_list_grant_must_name_the_table_exactly() {
+        let (rights, violation) = assess_text(&[LOCKS]);
+        assert!(rights.can_read_lock_list());
+        assert_eq!(violation, None);
+        let (rights, violation) =
+            assess_text(&["GRANT SELECT ON `Performance_Schema`.`Metadata_Locks` TO `r`@`%`"]);
+        assert!(!rights.can_read_lock_list());
+        assert_eq!(violation, Some(Violation::SystemSchema));
+    }
 
     #[test]
     fn an_escaped_schema_name_is_still_a_system_schema() {

@@ -20,7 +20,7 @@ use mirno_store::{AuditEvent, ConnectionRecord, Store};
 use std::{
     collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex, RwLock,
+        Arc, Mutex, PoisonError, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -233,8 +233,27 @@ impl Service {
         }
         service.load_user_connections(&now).await?;
         service.refresh_providers().await;
+        service.watch_unused_sessions();
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
+    }
+
+    /// Closes tab sessions that were left alone, also when no other query runs. Ends with the
+    /// service.
+    fn watch_unused_sessions(self: &Arc<Self>) {
+        let service = Arc::downgrade(self);
+        let pause = Duration::from_millis((self.limits.sessions.console_idle_ms / 2).max(100));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(pause).await;
+                let Some(service) = service.upgrade() else {
+                    return;
+                };
+                for rt in service.all_runtimes() {
+                    rt.close_unused_consoles(&service.limits.sessions);
+                }
+            }
+        });
     }
 
     /// Opens a window-facing session. The receiver gets every event the service publishes.
@@ -265,7 +284,7 @@ impl Service {
             upsert.record,
             self.limits.concurrent_queries_per_target,
         ));
-        self.install_runtime(Arc::clone(&rt)).await?;
+        self.install_runtime(Arc::clone(&rt)).await;
         self.publish_connection(&rt).await;
         Ok(())
     }
@@ -273,22 +292,26 @@ impl Service {
     /// Makes `rt` the runtime for its connection. The one it replaces is retired under the same
     /// lock that hands out runtimes, so nobody can be given the old one afterwards, and then
     /// everything that was accepted for it is stopped.
-    pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) -> Result<(), ServiceError> {
+    ///
+    /// Nothing here can undo what is already stored, so nothing here fails. A grant whose end could
+    /// not be written is refused all the same, because it names an older revision.
+    pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) {
         let current = rt.revision();
         let old = {
             let mut map = self
                 .connections
                 .write()
-                .map_err(|_| internal("connections", &"lock poisoned"))?;
+                .unwrap_or_else(PoisonError::into_inner);
             let old = map.insert(rt.id().clone(), rt);
             if let Some(old) = &old {
                 old.retire();
             }
             old
         };
-        match old {
-            Some(old) => self.finish_retire(&old, current).await,
-            None => Ok(()),
+        if let Some(old) = old
+            && let Err(error) = self.finish_retire(&old, current).await
+        {
+            tracing::error!(code = ?error.code, "grants of a changed connection could not be marked as ended");
         }
     }
 
@@ -322,7 +345,11 @@ impl Service {
         old: &Arc<ConnRuntime>,
         current: u32,
     ) -> Result<(), ServiceError> {
-        self.cancel_queries_on(old.id(), old.revision());
+        self.cancel_queries_on(
+            old.id(),
+            old.revision(),
+            crate::query::CancelReason::Reconfigured,
+        );
         old.drop_sessions();
         if let Ok(mut metadata) = old.metadata.try_lock() {
             *metadata = None;

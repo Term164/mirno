@@ -2,6 +2,7 @@
   import { showsGrid } from "../lib/grid-visibility";
   import { TriangleAlert } from "@lucide/svelte";
   import type { Cell, ChartSpec, NextAction, ResultView, ServiceError } from "@mirno/contracts";
+  import { defaults } from "@mirno/contracts";
   import {
     PagedRows,
     ProvenanceLine,
@@ -69,7 +70,7 @@
     if (!result) return [];
     void result.rows.revision;
     const rows: Cell[][] = [];
-    const limit = Math.min(result.rows.rowCount, 10_000);
+    const limit = Math.min(result.rows.rowCount, defaults.charts.maxRows);
     for (let i = 0; i < limit; i += 1) {
       const row = result.rows.rowAt(i);
       if (row) rows.push([...row]);
@@ -324,7 +325,13 @@
         {/if}
       {:else if chartSpec}
         <div class="chart">
-          <ResultChart chart={chartSpec} columns={result.columns} rows={chartRows} />
+          <ResultChart
+            chart={chartSpec}
+            columns={result.columns}
+            rows={chartRows}
+            totalRows={result.rows.rowCount}
+            truncated={truncation !== null}
+          />
           <details class="rebuild">
             <summary>Change chart</summary>
             <ChartBuilder

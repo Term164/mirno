@@ -377,7 +377,7 @@ impl Service {
                     )
                     .with_user(meta),
                 );
-                self.install_runtime(Arc::clone(&rt)).await?;
+                self.install_runtime(Arc::clone(&rt)).await;
                 (rt, bumped)
             }
         };

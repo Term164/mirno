@@ -47,7 +47,6 @@ const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"))
 const NAME_CHARS: usize = 64;
 const REASON_CHARS: usize = 160;
 const COLUMN_CHARS: usize = 96;
-const MAX_TABLES: usize = 8;
 const MAX_COLUMNS: usize = 8;
 
 fn buttons_for(cancel_first: bool, allow: &str) -> MessageButtons {
@@ -223,14 +222,13 @@ fn render(prompt: &AccessPrompt) -> String {
     let scope = if request.tables.is_empty() {
         "Every table in this database".to_owned()
     } else {
-        let tables = list_capped(
-            request
-                .tables
-                .iter()
-                .map(|table| single_line(&format!("{}.{}", table.schema, table.name), COLUMN_CHARS))
-                .collect(),
-            MAX_TABLES,
-        );
+        // Every table is named. The service refuses requests with more than fit here.
+        let tables = request
+            .tables
+            .iter()
+            .map(|table| single_line(&format!("{}.{}", table.schema, table.name), COLUMN_CHARS))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("Tables: {tables}")
     };
     let actions = list_capped(

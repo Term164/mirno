@@ -1,6 +1,6 @@
 //! Refuses bad input in the service, whatever the window checked first.
 
-use crate::util::invalid;
+use crate::util::{invalid, is_unsafe_char};
 use mirno_contracts::{
     ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh, DraftSshAuth,
     DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
@@ -118,21 +118,6 @@ pub(crate) fn is_loopback(host: &str) -> bool {
             .trim_end_matches(']')
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
-}
-
-/// Characters that can reorder text, hide it or break a line. Names appear in native dialogs.
-fn is_unsafe_char(c: char) -> bool {
-    c.is_control()
-        || matches!(
-            c,
-            '\u{061C}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2069}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0000}'..='\u{E007F}'
-        )
 }
 
 /// `SHA256:` followed by 43 base64 characters, the form OpenSSH prints.

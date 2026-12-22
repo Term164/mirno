@@ -341,10 +341,10 @@ Outcome:
       },
       "accessScript": {
         "kind": "script",
-        "sql": "CREATE ROLE \"reader\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nGRANT CONNECT ON DATABASE \"app\" TO \"reader\";\nGRANT USAGE ON SCHEMA \"public\" TO \"reader\";\nGRANT SELECT (\"id\", \"email\", \"country\") ON TABLE \"public\".\"accounts\" TO \"reader\";\nGRANT SELECT ON TABLE \"public\".\"events\" TO \"reader\";\n",
+        "sql": "CREATE ROLE \"mirno_reader\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nGRANT CONNECT ON DATABASE \"app\" TO \"mirno_reader\";\nGRANT USAGE ON SCHEMA \"public\" TO \"mirno_reader\";\nGRANT SELECT (\"id\", \"email\", \"country\") ON TABLE \"public\".\"accounts\" TO \"mirno_reader\";\nGRANT SELECT ON TABLE \"public\".\"events\" TO \"mirno_reader\";\n",
         "notes": [
           "Mirno never runs this script. Give it to your database administrator.",
-          "Replace <REPLACE_WITH_A_STRONG_PASSWORD> with a strong password, then enter the same password in Mirno.",
+          "The script creates the account mirno_reader. Replace <REPLACE_WITH_A_STRONG_PASSWORD> with a strong password, then enter that user and password in Mirno.",
           "Each table that has a restricted column gets a column list without it. Tables created later need another grant.",
           "Views are not granted, because a view can show a restricted column with its owner's rights.",
           "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC.",

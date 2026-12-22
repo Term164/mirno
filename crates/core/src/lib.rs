@@ -28,3 +28,4 @@ pub use setup::{
     AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
     ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
 };
+pub use util::is_unsafe_char;

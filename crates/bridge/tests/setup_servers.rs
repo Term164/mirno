@@ -11,6 +11,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt;
 use mirno_bridge::server::FixtureConfirmation;
 use mirno_contracts::*;
 use mirno_core::{
@@ -531,8 +532,11 @@ async fn script_flow(dialect: Dialect) {
     let servers = Servers::from_env().unwrap();
     let server = servers.server(dialect).unwrap().clone();
     let mut admin = Admin::connect(&servers, dialect).await;
+    // A first account that can read the table list, so the check can build column grants. It stays:
+    // the script has to work next to it.
     let name = account_name();
-    // A first account that can read the table list, so the check can build column grants.
+    // The script names its account from the settings. The server is shared, so this run renames it.
+    let reader = account_name();
     let bootstrap = generated_password();
     let table = if dialect == Dialect::Postgres {
         "core.accounts"
@@ -547,7 +551,7 @@ async fn script_flow(dialect: Dialect) {
     } else {
         format!("CREATE USER '{name}'@'%' IDENTIFIED BY '{bootstrap}'")
     };
-    let outcome = async {
+    let outcome = std::panic::AssertUnwindSafe(async {
         admin.execute(&create).await.unwrap();
         if dialect == Dialect::Mysql {
             admin
@@ -573,10 +577,12 @@ async fn script_flow(dialect: Dialect) {
         let script = script_of(&report);
         assert!(!script.contains("recovery_code"), "{script}");
 
-        // The administrator replaces the account with what the script describes.
-        drop_account(&mut admin, dialect, &name).await;
+        assert!(!script.contains(&name), "{script}");
         let password = generated_password();
+        let planned = &mirno_contracts::defaults().setup.script_user;
+        assert!(script.contains(planned.as_str()), "{script}");
         for statement in filled(&script, dialect, &password)
+            .replace(planned.as_str(), &reader)
             .lines()
             .filter(|l| !l.trim().is_empty())
         {
@@ -587,6 +593,20 @@ async fn script_flow(dialect: Dialect) {
         }
 
         // Mirno accepts it as a verified reader.
+        let mut draft = rig.draft(
+            "Script",
+            rig.server_draft(
+                &server.host,
+                server.port,
+                DATABASE,
+                &reader,
+                &servers.ca_file,
+            ),
+        );
+        draft.restricted_columns = vec![RestrictedColumn {
+            table: "accounts".into(),
+            column: "recovery_code".into(),
+        }];
         let report = rig.check(draft.clone(), &password).await;
         assert_eq!(
             report.outcome,
@@ -621,19 +641,27 @@ async fn script_flow(dialect: Dialect) {
             ),
             "{refused:?}"
         );
-        let direct = reader_error(dialect, &servers, &name, &password, table).await;
+        let direct = reader_error(dialect, &servers, &reader, &password, table).await;
         assert!(
             direct.contains("denied") || direct.contains("permission"),
             "the engine allowed the column: {direct}"
         );
-    }
+    })
+    .catch_unwind()
     .await;
-    drop_account(&mut admin, dialect, &name).await;
-    assert!(
-        !admin.has_account(&name).await,
-        "the test account was left behind"
-    );
-    outcome
+    // The accounts go, whether or not an assertion above failed.
+    for account in [&name, &reader] {
+        if admin.has_account(account).await {
+            drop_account(&mut admin, dialect, account).await;
+        }
+        assert!(
+            !admin.has_account(account).await,
+            "the test account was left behind"
+        );
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
 }
 
 /// What the engine itself says when the new account reads the restricted column.

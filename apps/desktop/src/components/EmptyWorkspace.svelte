@@ -15,9 +15,7 @@
       actions={[
         {
           label: "Add connection",
-          onclick: () => undefined,
-          disabled: true,
-          reason: "Adding connections is not available in this build.",
+          onclick: () => void app.openSetup({ projectId: app.addTarget }),
         },
       ]}
     />

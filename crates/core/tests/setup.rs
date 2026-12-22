@@ -1430,6 +1430,12 @@ fn ssh_draft(p: &ProjectId, pinned: Option<&str>) -> ConnectionDraft {
     d
 }
 
+fn pinned_name(p: &ProjectId, name: &str) -> ConnectionDraft {
+    let mut d = ssh_draft(p, Some(TestProbe::FINGERPRINT));
+    d.name = name.into();
+    d
+}
+
 #[tokio::test]
 async fn an_unknown_or_changed_ssh_host_key_stops_the_check_before_login() {
     let h = Harness::new().await;
@@ -1469,6 +1475,20 @@ async fn an_unknown_or_changed_ssh_host_key_stops_the_check_before_login() {
         report.host_key.unwrap().pinned_fingerprint.as_deref(),
         Some(other)
     );
+    // The same key as the saved one is neither changed nor new.
+    let mut kept = pinned_name(&p, "Tunnel 3");
+    let (c3, _, _) = save(&h, kept.clone(), keep()).await.unwrap();
+    if let DraftEndpoint::Postgres { server } = &mut kept.endpoint {
+        server.ssh.as_mut().unwrap().host_key = None;
+    }
+    let report = check(&h, edit(&c3, kept), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::NeedsHostKey);
+    let step = report
+        .steps
+        .iter()
+        .find(|s| s.step == CheckStepKind::SshHostKey)
+        .unwrap();
+    assert!(step.message.contains("was saved with"), "{}", step.message);
     // Another SSH host is a first meeting.
     let mut elsewhere = edit(&c, ssh_draft(&p, None));
     if let DraftEndpoint::Postgres { server } = &mut elsewhere.endpoint {
@@ -1598,7 +1618,7 @@ async fn the_postgres_script_quotes_hostile_names_and_leaves_out_restricted_colu
     let p = project(&h, "Mine").await;
     let mut d = draft(&p, "A");
     if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
-        server.user = "rea\"der".into();
+        server.user = "admin".into();
         server.database = "app\"db".into();
         server.schema = Some("pub\"lic".into());
     }
@@ -1627,7 +1647,9 @@ async fn the_postgres_script_quotes_hostile_names_and_leaves_out_restricted_colu
     let report = check(&h, d, keep()).await;
     let (sql, notes) = script_of(&report);
     assert!(
-        sql.contains("CREATE ROLE \"rea\"\"der\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD>"),
+        sql.contains(
+            "CREATE ROLE \"mirno_reader\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD>"
+        ),
         "{sql}"
     );
     assert!(sql.contains("GRANT CONNECT ON DATABASE \"app\"\"db\""));
@@ -1674,7 +1696,7 @@ async fn the_script_without_restricted_columns_grants_the_whole_schema() {
     let report = check(&h, draft(&p, "A"), keep()).await;
     let (sql, _) = script_of(&report);
     assert!(
-        sql.contains("GRANT SELECT ON ALL TABLES IN SCHEMA \"public\" TO \"reader\";"),
+        sql.contains("GRANT SELECT ON ALL TABLES IN SCHEMA \"public\" TO \"mirno_reader\";"),
         "{sql}"
     );
 }
@@ -1702,7 +1724,7 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
     let notes = notes.join(" ");
     assert!(notes.contains("created later"), "{notes}");
     assert!(!notes.contains("needs its own grant"), "{notes}");
-    assert!(sql.contains("CREATE USER 'o''brien\\\\'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;"), "{sql}");
+    assert!(sql.contains("CREATE USER 'mirno_reader'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;"), "{sql}");
     assert!(sql.contains("GRANT SELECT ON `ap\\_p\\%`.* TO"), "{sql}");
     assert!(sql.contains("GRANT SELECT ON performance_schema.metadata_locks TO"));
     d.restricted_columns = vec![RestrictedColumn {
@@ -1716,6 +1738,34 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
         "{sql}"
     );
     assert!(!sql.contains("b``c"));
+}
+
+#[tokio::test]
+async fn the_script_creates_an_account_other_than_the_checked_one_and_names_columns_it_cannot_find()
+{
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    *db.catalog.lock().unwrap() = vec![catalog_table(
+        "people",
+        RelationKind::Table,
+        &[("id", false), ("email", false)],
+    )];
+    let p = project(&h, "Mine").await;
+    let mut d = draft(&p, "A");
+    if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
+        server.user = "Mirno_Reader".into();
+    }
+    d.restricted_columns = vec![RestrictedColumn {
+        table: "people".into(),
+        column: "e_mail".into(),
+    }];
+    let (sql, notes) = script_of(&check(&h, d, keep()).await);
+    assert!(sql.contains("CREATE ROLE \"mirno_reader_2\""), "{sql}");
+    assert!(
+        notes.iter().any(|n| n.contains("people.e_mail")),
+        "{notes:?}"
+    );
+    assert!(notes.iter().any(|n| n.contains("mirno_reader_2")));
 }
 
 #[tokio::test]

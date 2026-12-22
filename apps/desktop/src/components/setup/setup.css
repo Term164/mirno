@@ -1,0 +1,132 @@
+/*
+ * Controls of the setup window. The window is one narrow column, so these are plain classes on
+ * native elements, using the same tokens as the rest of the app.
+ */
+
+.s-input,
+.s-select {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--mirno-row-height);
+  padding: 0 var(--mirno-space-2);
+  border: 1px solid var(--mirno-edge);
+  border-radius: var(--mirno-radius-control);
+  background: var(--mirno-surface);
+  color: var(--mirno-ink);
+  box-sizing: border-box;
+}
+
+.s-input.mono {
+  font-family: var(--mirno-font-mono);
+  font-size: var(--mirno-text-code);
+}
+
+.s-input::placeholder {
+  color: var(--mirno-muted);
+  opacity: 1;
+}
+
+.s-input[aria-invalid="true"],
+.s-select[aria-invalid="true"] {
+  border-color: var(--mirno-production);
+}
+
+.s-input:disabled,
+.s-select:disabled {
+  background: var(--mirno-header-fill);
+  color: var(--mirno-muted);
+  cursor: not-allowed;
+}
+
+.s-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--mirno-row-height);
+  padding: 0 var(--mirno-space-3);
+  border: 1px solid var(--mirno-edge);
+  border-radius: var(--mirno-radius-control);
+  background: var(--mirno-surface);
+  color: var(--mirno-ink);
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--mirno-duration-hover);
+}
+
+.s-btn:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mirno-hover);
+}
+
+.s-btn:disabled,
+.s-btn[aria-disabled="true"] {
+  border-color: var(--mirno-edge);
+  border-style: dashed;
+  color: var(--mirno-muted);
+  cursor: not-allowed;
+}
+
+.s-btn.primary {
+  border-color: var(--mirno-accent);
+  background: var(--mirno-accent);
+  color: var(--mirno-on-accent);
+}
+
+.s-btn.primary:hover:not(:disabled):not([aria-disabled="true"]) {
+  background: var(--mirno-accent);
+  filter: brightness(0.95);
+}
+
+.s-btn.primary:disabled,
+.s-btn.primary[aria-disabled="true"] {
+  background: var(--mirno-header-fill);
+  border-color: var(--mirno-edge);
+  color: var(--mirno-muted);
+}
+
+.s-btn.danger {
+  border-color: var(--mirno-production);
+  color: var(--mirno-production);
+}
+
+.s-btn.danger.solid {
+  background: var(--mirno-production);
+  color: var(--mirno-on-production);
+}
+
+.s-btn.small {
+  min-height: var(--mirno-hit);
+  padding: 0 var(--mirno-space-2);
+  font-weight: 500;
+}
+
+.s-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--mirno-space-2);
+  min-height: var(--mirno-hit);
+  padding: 2px 0;
+}
+
+.s-choice input {
+  flex: none;
+  margin: 4px 0 0;
+  accent-color: var(--mirno-accent);
+}
+
+.s-choice .note {
+  display: block;
+  color: var(--mirno-muted);
+  font-size: var(--mirno-text-meta);
+  line-height: var(--mirno-leading-meta);
+}
+
+.s-choice.disabled {
+  color: var(--mirno-muted);
+}
+
+.s-mono {
+  font-family: var(--mirno-font-mono);
+  font-size: var(--mirno-text-code);
+  overflow-wrap: anywhere;
+}

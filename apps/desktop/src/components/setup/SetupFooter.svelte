@@ -1,0 +1,165 @@
+<script lang="ts">
+  import { StateNotice } from "@mirno/views";
+  import { useSetup } from "../../lib/setup/context";
+
+  interface Props {
+    onClose: () => void;
+  }
+
+  let { onClose }: Props = $props();
+
+  const setup = useSetup();
+  const blocker = $derived(setup.saveBlocker);
+  const waiting = $derived(
+    setup.wait === "removal"
+      ? "Waiting for you to confirm the removal in the Mirno dialog. Nothing is removed until you do."
+      : setup.wait === "lowering"
+        ? "Waiting for you to confirm the lower protection in the Mirno dialog. Nothing is saved until you do."
+        : null,
+  );
+  const conflict = $derived(setup.saveError?.code === "CONFLICT" && setup.editing);
+  const unchecked = $derived(setup.report === null && !setup.editing);
+
+  let alertBox = $state<HTMLElement | undefined>();
+  let keepButton = $state<HTMLButtonElement | undefined>();
+  let seen = 0;
+  $effect(() => {
+    if (setup.focusAlert !== seen) {
+      seen = setup.focusAlert;
+      alertBox?.focus();
+    }
+  });
+  $effect(() => {
+    if (setup.closeAsk) keepButton?.focus();
+  });
+</script>
+
+<footer class="foot">
+  {#if setup.saveError}
+    <div class="alert" tabindex="-1" bind:this={alertBox}>
+      <StateNotice
+        tone="production"
+        compact
+        title={conflict ? "The connection changed" : "It was not saved"}
+        body={setup.saveError.message}
+        live="alert"
+        actions={conflict
+          ? [{ label: "Discard my input and reload", onclick: () => void setup.reload() }]
+          : []}
+      >
+        <p class="kept">Everything you typed is still here.</p>
+      </StateNotice>
+    </div>
+  {/if}
+
+  {#if waiting}
+    <p class="waiting" role="status">{waiting}</p>
+  {/if}
+
+  {#if setup.closeAsk}
+    <div class="ask" role="alertdialog" aria-labelledby="close-title" aria-describedby="close-body">
+      <p id="close-title" class="ask-title">Close without saving?</p>
+      <p id="close-body">What you typed here is dropped, including any password.</p>
+      <div class="buttons">
+        <button
+          type="button"
+          class="s-btn primary"
+          bind:this={keepButton}
+          onclick={() => setup.keepEditing()}
+        >
+          Keep editing
+        </button>
+        <button type="button" class="s-btn danger" onclick={onClose}>
+          Close and drop my input
+        </button>
+      </div>
+    </div>
+  {:else}
+    <div class="buttons">
+      {#if setup.editing && !setup.removed}
+        <button
+          type="button"
+          class="s-btn danger remove"
+          disabled={setup.busy}
+          onclick={() => void setup.remove()}
+        >
+          Remove connection…
+        </button>
+      {/if}
+      <span class="grow"></span>
+      <button
+        type="button"
+        class="s-btn"
+        disabled={setup.saving || setup.removing}
+        onclick={onClose}
+      >
+        {setup.saved ? "Close" : "Cancel"}
+      </button>
+      <button
+        type="button"
+        class="s-btn primary"
+        aria-disabled={blocker ? "true" : undefined}
+        aria-describedby={blocker ? "save-blocker" : unchecked ? "save-hint" : undefined}
+        onclick={() => void setup.save()}
+      >
+        {setup.saving ? "Saving" : setup.editing ? "Save changes" : "Add connection"}
+      </button>
+    </div>
+    {#if blocker}
+      <p id="save-blocker" class="reason">{blocker}</p>
+    {:else if unchecked}
+      <p id="save-hint" class="reason">This connection has not been checked yet.</p>
+    {/if}
+  {/if}
+</footer>
+
+<style>
+  .foot {
+    display: grid;
+    gap: var(--mirno-space-2);
+    padding: var(--mirno-space-3) var(--mirno-space-4);
+    border-top: 1px solid var(--mirno-rule);
+    background: var(--mirno-surface);
+    max-height: 60%;
+    overflow: auto;
+  }
+  .alert {
+    outline-offset: 2px;
+  }
+  .kept {
+    color: var(--mirno-muted);
+  }
+  .waiting {
+    padding: var(--mirno-space-2) var(--mirno-space-3);
+    border-left: 3px solid var(--mirno-info);
+    background: var(--mirno-info-wash);
+    border-radius: var(--mirno-radius-control);
+  }
+  .buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mirno-space-2);
+  }
+  .grow {
+    flex: 1;
+  }
+  .reason {
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+    text-align: right;
+  }
+  .ask {
+    display: grid;
+    gap: var(--mirno-space-2);
+    padding: var(--mirno-space-3);
+    border: 1px solid var(--mirno-rule);
+    border-left: 3px solid var(--mirno-review);
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-review-wash);
+  }
+  .ask-title {
+    font-weight: 600;
+  }
+</style>

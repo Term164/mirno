@@ -48,6 +48,30 @@ async fn allow(h: &mut Harness, denied: &[&str]) -> Grant {
     grant
 }
 
+#[tokio::test]
+async fn a_schema_search_says_when_it_does_not_show_everything() {
+    let h = Harness::new().await;
+    let table = h.db(LOCAL).catalog.lock().unwrap()[0].clone();
+    *h.db(LOCAL).catalog.lock().unwrap() = (0..40)
+        .map(|i| CatalogTable {
+            name: format!("order_{i:02}"),
+            ..table.clone()
+        })
+        .collect();
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let search = |query: &str| {
+        host.call(ToolCall::SearchSchema {
+            connection_id: LOCAL.into(),
+            query: query.into(),
+        })
+    };
+    let all = search("order").await.unwrap().text;
+    assert!(all.contains("Showing 25 of 40 matching tables."), "{all}");
+    let few = search("order_1").await.unwrap().text;
+    assert!(!few.contains("Showing"), "{few}");
+}
+
 async fn deny(h: &mut Harness) {
     let request = next_access_request(&mut h.rx).await;
     h.req(Request::ResolveAccess {

@@ -392,7 +392,7 @@ impl Service {
             }
         }
         let needle = query.trim().to_lowercase();
-        let matches: Vec<CatalogTable> = catalog
+        let mut matches: Vec<CatalogTable> = catalog
             .tables
             .iter()
             .filter_map(|t| {
@@ -408,8 +408,17 @@ impl Service {
                         .iter()
                         .any(|c| c.name.to_lowercase().contains(&needle))
             })
-            .take(SEARCH_RESULT_TABLES)
             .collect();
+        let found = matches.len();
+        matches.truncate(SEARCH_RESULT_TABLES);
+        let more = if found > matches.len() {
+            format!(
+                "\nShowing {} of {found} matching tables. Search for a longer name to narrow it down.",
+                matches.len()
+            )
+        } else {
+            String::new()
+        };
         let body: String = matches
             .iter()
             .map(table_text)
@@ -419,7 +428,7 @@ impl Service {
             "No table definitions matched.".to_owned()
         } else {
             format!(
-                "Table definitions as of {}. Columns marked RESTRICTED cannot be read.\n{}",
+                "Table definitions as of {}. Columns marked RESTRICTED cannot be read.\n{}{more}",
                 catalog.indexed_at,
                 untrusted(&body)
             )

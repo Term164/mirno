@@ -1,6 +1,7 @@
 import {
   MirnoClient,
   MirnoError,
+  defaults,
   type AccessRequestId,
   type Artifact,
   type ArtifactId,
@@ -23,9 +24,11 @@ import {
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
+import { openSetupPage, type SetupAddressTarget } from "../setup/open";
 import { prefs } from "../prefs.svelte";
-import { locateStatements, statementAt } from "../statements";
+import { chooseStatement, type Caret, type LocatedStatement } from "../statements";
 import { AccessCards, Conversation } from "./conversation.svelte";
+import { EditorDocument } from "./editor.svelte";
 import { QueryRuns, ResultSet, loadStoredResult, type RunBinding } from "./results.svelte";
 import { ProposalTab, QueryTab, SchemaTab, TabSet, connectionForNewTab } from "./tabs.svelte";
 
@@ -50,6 +53,20 @@ const upsert = <T>(list: readonly T[], item: T, same: (a: T, b: T) => boolean): 
   next[at] = item;
   return next;
 };
+
+const caretOf = (tab: QueryTab): Caret => ({
+  cursor: tab.cursor,
+  from: tab.selectionFrom,
+  to: tab.selectionTo,
+});
+
+/** Exactly `count` values, with empty ones added at the end where the tab has fewer. */
+function bindingsFor(values: readonly QueryParam[], count: number): QueryParam[] {
+  const list = values.slice(0, count);
+  while (list.length < count)
+    list.push({ label: `Parameter ${list.length + 1}`, type: "text", value: null });
+  return list;
+}
 
 /** From the safest target to the most serious. */
 const ENVIRONMENT_ORDER: readonly Environment[] = [
@@ -99,17 +116,23 @@ export class AppState {
   now = $state(Date.now());
 
   readonly runs: QueryRuns;
+  /** Shows the setup window once the service agreed. Replaced in tests. */
+  setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
   #unsubscribe: (() => void) | null = null;
-  #analysisSeq = new WeakMap<QueryTab, number>();
-  #draftTimers = new WeakMap<QueryTab, ReturnType<typeof setTimeout>>();
+  /** Tabs the person closed. News about them does not open them again. */
+  readonly #closedTabs = new Set<ArtifactId>();
+  /** Counts project loads, so an answer for a project that was left is dropped. */
+  #projectLoad = 0;
   #loadSignals = new WeakMap<ResultSet, { cancelled: boolean }>();
   #ticker: ReturnType<typeof setInterval> | null = null;
   #searchSeq = 0;
 
   constructor(client: MirnoClient) {
     this.client = client;
-    this.runs = new QueryRuns(client, (run, queryId, binding, kind) =>
-      this.#onRun(run, queryId, binding, kind),
+    this.runs = new QueryRuns(
+      client,
+      (run, queryId, binding, kind) => this.#onRun(run, queryId, binding, kind),
+      (binding) => binding.artifactId !== null && this.tabs.find(binding.artifactId) !== undefined,
     );
   }
 
@@ -240,6 +263,8 @@ export class AppState {
   }
 
   async loadProject(projectId: ProjectId, options: { keepTabs?: boolean } = {}): Promise<void> {
+    const load = ++this.#projectLoad;
+    if (!options.keepTabs) this.#clearProject();
     this.projectId = projectId;
     this.loadError = null;
     const results = await Promise.allSettled([
@@ -254,6 +279,8 @@ export class AppState {
       this.client.request({ kind: "listProposals", projectId }),
       this.client.request({ kind: "listReceipts", projectId }),
     ]);
+    // The person has moved on to another project meanwhile.
+    if (load !== this.#projectLoad) return;
     const [threads, artifacts, saved, grants, proposals, receipts] = results;
     if (threads.status === "fulfilled") this.threads = threads.value.threads;
     if (saved.status === "fulfilled") this.saved = saved.value.savedQueries;
@@ -263,10 +290,9 @@ export class AppState {
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) this.loadError = toServiceError(failed.reason);
     if (artifacts.status === "fulfilled") {
-      if (!options.keepTabs) this.tabs.clear();
       const latest = [...artifacts.value.artifacts]
         .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-        .slice(0, 12)
+        .slice(0, defaults.editor.restoredTabsMax)
         .reverse();
       for (const artifact of latest) this.openArtifact(artifact, false);
       const newest = latest.at(-1);
@@ -282,6 +308,23 @@ export class AppState {
     }
   }
 
+  /** Takes everything that belongs to one project off the screen. */
+  #clearProject(): void {
+    for (const tab of this.tabs.queryTabs()) this.#releaseTab(tab);
+    this.tabs.clear();
+    this.threads = [];
+    this.saved = [];
+    this.grants = [];
+    this.proposals = [];
+    this.receipts = [];
+    this.catalogs.clear();
+  }
+
+  /** Whether a connection belongs to the project in front. */
+  #inProject(connectionId: ConnectionId): boolean {
+    return this.connection(connectionId)?.projectId === this.projectId;
+  }
+
   /* ---------- events ---------- */
 
   handle(event: ServiceEvent): void {
@@ -293,12 +336,23 @@ export class AppState {
         this.#agent(event.event);
         break;
       case "connection":
-        this.connections = upsert(this.connections, event.connection, (a, b) => a.id === b.id);
+        this.#connectionChanged(event.connection);
+        break;
+      case "project":
+        this.projects = upsert(this.projects, event.project, (a, b) => a.id === b.id);
+        break;
+      case "connectionRemoved":
+        this.#connectionRemoved(event.connection_id);
         break;
       case "artifact":
         // A result from the agent opens by itself only when nothing else is open. It never takes
         // focus from a tab the person is using.
-        this.openArtifact(event.artifact, this.tabs.active === null);
+        if (this.tabs.find(event.artifact.id)) this.openArtifact(event.artifact, false);
+        else if (
+          this.#inProject(event.artifact.target.connectionId) &&
+          !this.#closedTabs.has(event.artifact.id)
+        )
+          this.openArtifact(event.artifact, this.tabs.active === null);
         break;
       case "thread":
         if (event.thread.projectId === this.projectId) {
@@ -306,15 +360,95 @@ export class AppState {
         }
         break;
       case "grant":
-        this.grants = upsert(this.grants, event.grant, (a, b) => a.id === b.id);
+        if (event.grant.projectId === this.projectId)
+          this.grants = upsert(this.grants, event.grant, (a, b) => a.id === b.id);
         break;
       case "proposal":
-        this.proposals = upsert(this.proposals, event.proposal, (a, b) => a.id === b.id);
+        if (this.#inProject(event.proposal.target.connectionId))
+          this.proposals = upsert(this.proposals, event.proposal, (a, b) => a.id === b.id);
         break;
       case "receipt":
-        this.receipts = upsert(this.receipts, event.receipt, (a, b) => a.id === b.id);
+        if (this.#inProject(event.receipt.target.connectionId))
+          this.receipts = upsert(this.receipts, event.receipt, (a, b) => a.id === b.id);
         break;
     }
+  }
+
+  /** A connection was added, edited or reconnected. A new local one connects like the others do. */
+  #connectionChanged(connection: Connection): void {
+    const before = this.connection(connection.id);
+    this.connections = upsert(this.connections, connection, (a, b) => a.id === b.id);
+    const isNew = before === null || before.revision !== connection.revision;
+    if (
+      isNew &&
+      connection.projectId === this.projectId &&
+      connection.environment === "local" &&
+      connection.status.kind === "disconnected"
+    ) {
+      void this.connect(connection.id);
+    }
+    // A new revision may have other tables behind it, so the cached definitions go.
+    if (before && before.revision !== connection.revision) this.catalogs.delete(connection.id);
+  }
+
+  /**
+   * The person removed a connection in the setup window. Threads and results stay readable, so
+   * tabs that used it stay open with their SQL and say why they cannot run. Nothing on it can run.
+   */
+  #connectionRemoved(id: ConnectionId): void {
+    const gone = this.connection(id);
+    this.connections = this.connections.filter((c) => c.id !== id);
+    this.catalogs.delete(id);
+    if (!gone) return;
+    const attached: ArtifactId[] = [];
+    for (const tab of this.tabs.tabs) {
+      if (tab.kind === "schema" && tab.connectionId === id) {
+        this.tabs.close(tab.id);
+      } else if (tab.kind === "query" && tab.connectionId === id) {
+        tab.removed = { name: gone.name, dialect: gone.dialect };
+        attached.push(tab.artifactId);
+      }
+    }
+    this.composerAttachments = this.composerAttachments.filter((a) => !attached.includes(a));
+    for (const card of this.access.cards) {
+      if (card.request.target.connectionId === id && card.decision === "pending") {
+        this.access.fail(card.request.id, {
+          code: "NOT_FOUND",
+          message: `${gone.name} was removed, so there is nothing to allow.`,
+        });
+      }
+    }
+    announcer.say(
+      `${gone.name} was removed. Tabs that used it stay open to read, and nothing can run on it.`,
+    );
+  }
+
+  /** Asks the service to open the setup window. On the desktop the host opens it. */
+  async openSetup(
+    target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},
+  ): Promise<void> {
+    const address: SetupAddressTarget = {
+      projectId: target.projectId ?? null,
+      connectionId: target.connectionId ?? null,
+    };
+    try {
+      await this.client.request({ kind: "openSetup", ...address });
+    } catch (error) {
+      this.railError = toServiceError(error);
+      return;
+    }
+    if (!this.setupOpener(address)) {
+      this.railError = {
+        code: "CAPABILITY_DISABLED",
+        message: "Your browser blocked the setup tab. Allow pop-ups for this page and try again.",
+      };
+    }
+  }
+
+  /** Where "Add a connection" starts: the project in front, unless it is a sample that takes none. */
+  get addTarget(): ProjectId | null {
+    const project = this.project;
+    return project && !project.sampleData ? project.id : null;
   }
 
   #agent(event: import("@mirno/contracts").AgentEvent): void {
@@ -351,12 +485,15 @@ export class AppState {
   ): void {
     const tab = binding.artifactId ? this.tabs.find(binding.artifactId) : undefined;
     if (tab?.kind === "query") {
-      if (binding.version !== null) tab.results.set(binding.version, run);
+      // Rows this window passed over are fetched again when the tab shows them.
+      if (binding.version !== null && !run.skipped) tab.results.set(binding.version, run);
       if (kind === "started" && binding.version !== null && tab.runningQueryId === null) {
         tab.activeVersion = binding.version;
       }
       if (kind !== "started" && tab.runningQueryId === queryId) tab.runningQueryId = null;
     }
+    // News about a query nobody can see is not read out.
+    if (!tab) return;
     if (kind === "finished" && run.summary) {
       const rows = run.summary.rows;
       announcer.say(
@@ -379,8 +516,13 @@ export class AppState {
 
   async selectProject(projectId: ProjectId): Promise<void> {
     if (projectId === this.projectId) return;
+    const unsaved = await this.#saveTabs();
+    if (unsaved) {
+      this.tabs.activeId = unsaved.id;
+      announcer.say(`${unsaved.title} could not be saved, so its project stays open.`, "assertive");
+      return;
+    }
     this.activeThreadId = null;
-    this.catalogs.clear();
     await this.loadProject(projectId);
   }
 
@@ -450,12 +592,57 @@ export class AppState {
     const existing = this.tabs.find(artifact.id);
     if (existing?.kind === "query") {
       existing.update(artifact);
+      this.ensureResult(existing);
       if (activate) this.tabs.activeId = existing.id;
       return existing;
     }
-    const tab = this.tabs.open(new QueryTab(artifact), activate);
+    this.#closedTabs.delete(artifact.id);
+    const tab = this.tabs.open(new QueryTab(artifact, this.#editorFor(artifact)), activate);
+    if (tab.sql.trim() !== "") tab.editor.refresh();
     this.ensureResult(tab);
     return tab;
+  }
+
+  #editorFor(artifact: Artifact): EditorDocument {
+    const { id: artifactId, target } = artifact;
+    return new EditorDocument(artifact.draftSql, artifact.draftParams, {
+      analyze: async (sql) => {
+        const dialect = this.connection(target.connectionId)?.dialect;
+        // A tab whose connection was removed cannot run, so its text needs no statements.
+        if (!dialect) return [];
+        const response = await this.client.request({ kind: "analyzeSql", dialect, sql });
+        return response.statements;
+      },
+      store: async (sql, params, title) => {
+        const response = await this.client.request({
+          kind: "updateDraft",
+          artifactId,
+          title,
+          sql,
+          params,
+        });
+        const tab = this.tabs.find(artifactId);
+        if (tab?.kind === "query") tab.update(response.artifact);
+      },
+      describe: toServiceError,
+      delays: { saveMs: defaults.editor.saveDelayMs, analysisMs: defaults.editor.analysisDelayMs },
+    });
+  }
+
+  /** Saves every open tab. Returns the first one that could not be saved. */
+  async #saveTabs(): Promise<QueryTab | null> {
+    const tabs = this.tabs.queryTabs();
+    const saved = await Promise.allSettled(tabs.map((tab) => tab.editor.save()));
+    return tabs.find((_, index) => saved[index]?.status === "rejected") ?? null;
+  }
+
+  /** Stops everything that works for a tab that leaves the screen. */
+  #releaseTab(tab: QueryTab): void {
+    tab.editor.dispose();
+    for (const run of tab.results.values()) {
+      const signal = this.#loadSignals.get(run);
+      if (signal) signal.cancelled = true;
+    }
   }
 
   /** A new tab starts on the project default. Existing tabs are never touched. */
@@ -508,33 +695,47 @@ export class AppState {
     }
   }
 
+  /** The last edit is saved first. When that fails the tab stays, and closing it again drops the edit. */
   async closeTab(id: string): Promise<void> {
     const tab = this.tabs.find(id);
     if (!tab) return;
-    this.tabs.close(id);
-    if (tab.kind === "query") {
-      const timer = this.#draftTimers.get(tab);
-      if (timer) clearTimeout(timer);
-      for (const run of tab.results.values()) {
-        const signal = this.#loadSignals.get(run);
-        if (signal) signal.cancelled = true;
-      }
-      if (tab.runningQueryId)
-        void this.client
-          .request({ kind: "cancelQuery", queryId: tab.runningQueryId })
-          .catch(() => undefined);
+    if (tab.kind !== "query") {
+      this.tabs.close(id);
+      return;
+    }
+    if (!tab.closeRefused) {
       try {
-        await this.client.request({ kind: "closeArtifact", artifactId: tab.artifactId });
+        await tab.editor.save();
       } catch (error) {
-        this.railError = toServiceError(error);
+        const { message } = toServiceError(error);
+        tab.closeRefused = true;
+        tab.editor.saveError = {
+          code: "INTERNAL",
+          message: `${message} Close the tab again to drop the last change.`,
+        };
+        announcer.say(tab.editor.saveError.message, "assertive");
+        return;
       }
     }
+    this.#closedTabs.add(tab.artifactId);
+    this.tabs.close(id);
+    this.#releaseTab(tab);
+    if (tab.runningQueryId) void this.#cancelQuery(tab.runningQueryId);
+    try {
+      await this.client.request({ kind: "closeArtifact", artifactId: tab.artifactId });
+    } catch (error) {
+      this.railError = toServiceError(error);
+    }
+  }
+
+  async #cancelQuery(queryId: string): Promise<void> {
+    await this.client.request({ kind: "cancelQuery", queryId }).catch(() => undefined);
   }
 
   /** Creates an unexecuted copy on another connection and opens it. Nothing runs. */
   async copyTabTo(tab: QueryTab, connectionId: ConnectionId): Promise<QueryTab | null> {
     try {
-      await this.flushDraft(tab);
+      await tab.editor.save();
       const response = await this.client.request({
         kind: "copyArtifact",
         artifactId: tab.artifactId,
@@ -554,7 +755,7 @@ export class AppState {
 
   async saveQuery(tab: QueryTab, title: string): Promise<void> {
     try {
-      await this.flushDraft(tab);
+      await tab.editor.save();
       const response = await this.client.request({
         kind: "saveQuery",
         artifactId: tab.artifactId,
@@ -562,7 +763,7 @@ export class AppState {
       });
       this.saved = upsert(this.saved, response.savedQuery, (a, b) => a.id === b.id);
     } catch (error) {
-      tab.saveError = toServiceError(error);
+      tab.editor.saveError = toServiceError(error);
     }
   }
 
@@ -586,136 +787,74 @@ export class AppState {
   /* ---------- editing ---------- */
 
   setSql(tab: QueryTab, sql: string): void {
-    tab.sql = sql;
-    this.#scheduleDraft(tab);
-    this.#scheduleAnalysis(tab);
+    tab.closeRefused = false;
+    tab.editor.setText(sql);
   }
 
   setParams(tab: QueryTab, params: QueryParam[]): void {
-    tab.params = params;
+    tab.closeRefused = false;
+    tab.editor.setParams(params);
     tab.missingBindings = false;
-    this.#scheduleDraft(tab);
-  }
-
-  #scheduleDraft(tab: QueryTab): void {
-    const previous = this.#draftTimers.get(tab);
-    if (previous) clearTimeout(previous);
-    this.#draftTimers.set(
-      tab,
-      setTimeout(() => void this.flushDraft(tab), 500),
-    );
-  }
-
-  /** Saves the draft now. Called before a run so the artifact matches what is on screen. */
-  async flushDraft(tab: QueryTab): Promise<void> {
-    const timer = this.#draftTimers.get(tab);
-    if (timer) clearTimeout(timer);
-    this.#draftTimers.delete(tab);
-    try {
-      const response = await this.client.request({
-        kind: "updateDraft",
-        artifactId: tab.artifactId,
-        title: null,
-        sql: tab.sql,
-        params: tab.params,
-      });
-      tab.update(response.artifact);
-      tab.saveError = null;
-    } catch (error) {
-      tab.saveError = toServiceError(error);
-      throw error;
-    }
   }
 
   async rename(tab: QueryTab, title: string): Promise<void> {
-    try {
-      const response = await this.client.request({
-        kind: "updateDraft",
-        artifactId: tab.artifactId,
-        title,
-        sql: tab.sql,
-        params: tab.params,
-      });
-      tab.update(response.artifact);
-    } catch (error) {
-      tab.saveError = toServiceError(error);
-    }
+    // A failure is shown next to the editor.
+    await tab.editor.save(title).catch(() => undefined);
   }
 
-  #scheduleAnalysis(tab: QueryTab): void {
-    const seq = (this.#analysisSeq.get(tab) ?? 0) + 1;
-    this.#analysisSeq.set(tab, seq);
-    const connection = this.connection(tab.connectionId);
-    if (!connection) return;
-    const text = tab.sql;
-    setTimeout(() => {
-      if (this.#analysisSeq.get(tab) !== seq) return;
-      this.client.request({ kind: "analyzeSql", dialect: connection.dialect, sql: text }).then(
-        (response) => {
-          if (this.#analysisSeq.get(tab) !== seq || tab.sql !== text) return;
-          tab.statements = locateStatements(text, response.statements);
-        },
-        () => {
-          if (this.#analysisSeq.get(tab) === seq) tab.statements = [];
-        },
-      );
-    }, 150);
+  /** The values the statement at the caret needs, with empty ones where the tab has none yet. */
+  parametersFor(tab: QueryTab): QueryParam[] {
+    const chosen = chooseStatement(
+      tab.sql,
+      tab.statements,
+      caretOf(tab),
+      "statement",
+      tab.params.length,
+    );
+    return bindingsFor(tab.params, chosen?.parameters ?? 0);
   }
 
-  analyzeNow(tab: QueryTab): void {
-    this.#scheduleAnalysis(tab);
-  }
-
-  /** Statement text and its parameter count for a Run request. */
-  statementForRun(
+  /**
+   * What Run or Explain sends: the text, caret and values as they are at this moment. Null after
+   * telling the person what is missing.
+   */
+  async #prepare(
     tab: QueryTab,
     scope: "statement" | "script",
-  ): { sql: string; parameters: number } | null {
-    if (scope === "script") {
-      const total = tab.statements.reduce(
-        (sum, s) => sum + (s.classification.kind === "read" ? s.classification.parameters : 0),
-        0,
-      );
-      return tab.sql.trim() === "" ? null : { sql: tab.sql, parameters: total };
-    }
-    if (tab.selectionFrom !== tab.selectionTo) {
-      const sql = tab.sql.slice(tab.selectionFrom, tab.selectionTo);
-      if (sql.trim() === "") return null;
-      const within = tab.statements.find(
-        (s) => s.from <= tab.selectionFrom && s.to >= tab.selectionTo,
-      );
-      return {
-        sql,
-        parameters:
-          within && within.classification.kind === "read"
-            ? within.classification.parameters
-            : tab.params.length,
+  ): Promise<{ sql: string; params: QueryParam[] } | null> {
+    // Read before anything is awaited, so typing on does not change what was asked for.
+    const { sql: text, params: values } = tab;
+    const caret = caretOf(tab);
+    const statements: readonly LocatedStatement[] =
+      text.trim() === "" ? [] : await tab.editor.statementsOf(text);
+    const chosen = chooseStatement(text, statements, caret, scope, values.length);
+    if (!chosen) {
+      tab.runError = {
+        code: "INVALID_REQUEST",
+        message: "There is nothing to run. Type a statement first.",
+        nextAction: "editSql",
       };
+      return null;
     }
-    const located = statementAt(tab.statements, tab.cursor);
-    if (located) {
-      return {
-        sql: located.sql,
-        parameters: located.classification.kind === "read" ? located.classification.parameters : 0,
-      };
-    }
-    return tab.sql.trim() === "" ? null : { sql: tab.sql, parameters: tab.params.length };
+    const params = bindingsFor(values, chosen.parameters);
+    return this.#allBound(tab, params) ? { sql: chosen.sql, params } : null;
   }
 
-  /** Parameters the editor currently implies. Extends the list with empty bindings, never drops values. */
-  parametersFor(tab: QueryTab): QueryParam[] {
-    const statement = this.statementForRun(tab, "statement");
-    const count = statement?.parameters ?? 0;
-    const list = [...tab.params];
-    while (list.length < count)
-      list.push({ label: `Parameter ${list.length + 1}`, type: "text", value: null });
-    return list.slice(0, count);
+  #allBound(tab: QueryTab, params: readonly QueryParam[]): boolean {
+    const missing = params.findIndex((p) => p.value === null);
+    tab.missingBindings = missing >= 0;
+    if (missing < 0) return true;
+    announcer.say(`Parameter ${missing + 1} needs a value before this can run.`, "assertive");
+    return false;
   }
 
   /* ---------- running ---------- */
 
   runBlockReason(tab: QueryTab): string | null {
     const connection = this.connection(tab.connectionId);
+    if (!connection && tab.removed) {
+      return `${tab.removed.name} was removed. Copy the query to another connection to run it.`;
+    }
     if (!connection) return "This tab's connection is no longer in the project.";
     if (connection.status.kind === "disconnected") return `${connection.name} is disconnected.`;
     if (connection.status.kind === "connecting") return `${connection.name} is connecting.`;
@@ -739,56 +878,59 @@ export class AppState {
       announcer.say(blocked, "assertive");
       return;
     }
-    let sql: string;
-    let params: QueryParam[];
-    if (override) {
-      sql = override.sql;
-      params = override.params;
-    } else {
-      const statement = this.statementForRun(tab, scope);
-      if (!statement) {
-        tab.runError = {
-          code: "INVALID_REQUEST",
-          message: "There is nothing to run. Type a statement first.",
-          nextAction: "editSql",
-        };
-        return;
-      }
-      sql = statement.sql;
-      params = this.parametersFor(tab).slice(0, statement.parameters);
-    }
-    const missing = params.findIndex((p) => p.value === null);
-    if (missing >= 0) {
-      tab.missingBindings = true;
-      announcer.say(`Parameter ${missing + 1} needs a value before this can run.`, "assertive");
-      return;
-    }
+    // Set before the first await, so a second press does not start a second run.
+    tab.starting = true;
+    tab.stopRequested = false;
     tab.runError = null;
-    tab.missingBindings = false;
     try {
-      if (!override) await this.flushDraft(tab);
+      const request =
+        override === undefined
+          ? await this.#prepare(tab, scope)
+          : this.#allBound(tab, override.params)
+            ? override
+            : null;
+      if (!request) return;
+      // The run carries its own text. A draft that could not be saved is shown next to the editor.
+      if (!override) await tab.editor.save().catch(() => undefined);
+      if (tab.stopRequested || !this.#isOpen(tab)) return;
       const response = await this.client.request({
         kind: "runArtifact",
         artifactId: tab.artifactId,
-        sql,
-        params,
+        ...request,
       });
-      const run = this.runs.obtain(response.queryId);
-      this.runs.bind(response.queryId, { artifactId: tab.artifactId, version: response.version });
+      // The events may have come first, even all of them. Then the tab already has the run.
+      const run = tab.results.get(response.version) ?? this.runs.obtain(response.queryId);
+      if (!run.ended)
+        this.runs.bind(response.queryId, {
+          artifactId: tab.artifactId,
+          version: response.version,
+        });
       tab.results.set(response.version, run);
       tab.activeVersion = response.version;
       tab.view = "table";
       tab.explain = { status: "idle" };
       tab.runningQueryId = run.status === "running" ? response.queryId : null;
+      // Stop was pressed, or the tab was closed, before the service had named the query.
+      if (tab.stopRequested) await this.cancel(tab);
+      else if (!this.#isOpen(tab)) await this.#cancelQuery(response.queryId);
     } catch (error) {
       tab.runError = toServiceError(error);
       announcer.say(tab.runError.message, "assertive");
+    } finally {
+      tab.starting = false;
     }
+  }
+
+  #isOpen(tab: QueryTab): boolean {
+    return this.tabs.find(tab.id) === tab;
   }
 
   async cancel(tab: QueryTab): Promise<void> {
     const queryId = tab.runningQueryId;
-    if (!queryId) return;
+    if (!queryId) {
+      if (tab.starting) tab.stopRequested = true;
+      return;
+    }
     const run = this.runs.obtain(queryId);
     run.cancelRequested = true;
     try {
@@ -832,23 +974,20 @@ export class AppState {
   }
 
   async explain(tab: QueryTab): Promise<void> {
-    const statement = this.statementForRun(tab, "statement");
-    if (!statement) return;
+    if (tab.explain.status === "loading") return;
     tab.explain = { status: "loading" };
     try {
-      const params = this.parametersFor(tab).slice(0, statement.parameters);
-      if (params.some((p) => p.value === null)) {
-        tab.missingBindings = true;
+      const request = await this.#prepare(tab, "statement");
+      if (!request) {
         tab.explain = { status: "idle" };
         return;
       }
       const response = await this.client.request({
         kind: "explainArtifact",
         artifactId: tab.artifactId,
-        sql: statement.sql,
-        params,
+        ...request,
       });
-      tab.explain = { status: "ready", plan: response.plan, sql: statement.sql };
+      tab.explain = { status: "ready", plan: response.plan, sql: request.sql };
     } catch (error) {
       tab.explain = { status: "error", error: toServiceError(error) };
     }

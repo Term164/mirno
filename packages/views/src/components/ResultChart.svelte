@@ -29,15 +29,28 @@
     columns: readonly ResultColumn[];
     rows: readonly (readonly Cell[])[];
     maxCategories?: number;
+    /** Rows the result has. More than `rows` holds means some are not drawn. */
+    totalRows?: number;
+    /** The result itself was cut off at a limit. */
+    truncated?: boolean;
   }
 
-  let { chart, columns, rows, maxCategories = DEFAULT_MAX_CATEGORIES }: Props = $props();
+  let {
+    chart,
+    columns,
+    rows,
+    maxCategories = DEFAULT_MAX_CATEGORIES,
+    totalRows,
+    truncated = false,
+  }: Props = $props();
 
   let host = $state<HTMLDivElement>();
   let instance: ECharts | undefined;
   let themeTick = $state(0);
 
-  const built = $derived(buildChartModel(chart, columns, rows, { maxCategories }));
+  const built = $derived(
+    buildChartModel(chart, columns, rows, { maxCategories, totalRows, truncated }),
+  );
   const height = $derived(built.kind === "ok" ? chartHeight(built.model) : 0);
 
   function palette(element: HTMLElement): ChartPalette {

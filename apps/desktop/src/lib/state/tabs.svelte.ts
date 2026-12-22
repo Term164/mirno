@@ -4,6 +4,7 @@ import type {
   ArtifactVersion,
   Connection,
   ConnectionId,
+  Dialect,
   ExplainPlan,
   ProposalId,
   QueryId,
@@ -13,6 +14,7 @@ import type {
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import type { LocatedStatement } from "../statements";
+import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
 
 export type ExplainState =
@@ -26,21 +28,25 @@ export class QueryTab {
   readonly kind = "query" as const;
   readonly id: string;
   artifact = $state.raw<Artifact>() as Artifact;
-  sql = $state("");
-  params = $state.raw<QueryParam[]>([]);
+  /** Everything typed in this tab. */
+  readonly editor: EditorDocument;
   view = $state<ResultView>("table");
   /** Set once the person picks a view, so a newer version never overrides it. */
   #viewChosen = false;
   activeVersion = $state<number | null>(null);
   readonly results = new SvelteMap<number, ResultSet>();
   runningQueryId = $state<QueryId | null>(null);
+  /** A run was asked for and the service has not answered yet. */
+  starting = $state(false);
+  /** Stop was pressed while the run was still starting. */
+  stopRequested = false;
   runError = $state.raw<ServiceError | null>(null);
-  statements = $state.raw<LocatedStatement[]>([]);
   explain = $state.raw<ExplainState>({ status: "idle" });
   sqlOpen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
-  saveError = $state.raw<ServiceError | null>(null);
+  /** Closing was refused because the text could not be saved. Closing again drops it. */
+  closeRefused = false;
   /** Caret position in the editor, as a UTF-16 index. */
   cursor = $state(0);
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
@@ -48,14 +54,31 @@ export class QueryTab {
   selectionTo = $state(0);
   /** Bumped to move focus into the editor. */
   focusRequest = $state(0);
+  /** Set when the person removed the connection this tab used. The SQL stays, nothing can run. */
+  removed = $state.raw<{ name: string; dialect: Dialect } | null>(null);
 
-  constructor(artifact: Artifact) {
+  constructor(artifact: Artifact, editor: EditorDocument) {
     this.id = artifact.id;
     this.artifact = artifact;
-    this.sql = artifact.draftSql;
-    this.params = artifact.draftParams;
+    this.editor = editor;
     this.activeVersion = artifact.versions.at(-1)?.version ?? null;
     if (this.active?.chart) this.view = "chart";
+  }
+
+  get sql(): string {
+    return this.editor.text;
+  }
+
+  get params(): QueryParam[] {
+    return this.editor.params;
+  }
+
+  get statements(): readonly LocatedStatement[] {
+    return this.editor.statements;
+  }
+
+  get saveError(): ServiceError | null {
+    return this.editor.saveError;
   }
 
   get artifactId(): ArtifactId {
@@ -83,7 +106,7 @@ export class QueryTab {
   }
 
   get running(): boolean {
-    return this.runningQueryId !== null;
+    return this.starting || this.runningQueryId !== null;
   }
 
   /** An unexecuted copy has no versions yet. */
