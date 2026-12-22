@@ -289,6 +289,19 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
         return lost();
     };
     let code = db.code().code();
+    let ours = cause.stop.is_some() && code == "57014"
+        || cause.overdue && (code == "57014" || code == "55P03");
+    if cause.checked && raised_by_a_function(db) && !ours {
+        // The table locks the driver compares with the scope are gone once a statement fails, and
+        // a function may have read other tables by then. What it raised is its own word, down to
+        // the code it picked, so none of it is passed on. This comes before every code with a
+        // meaning of its own, because a function can raise any of them. The exception is a stop
+        // the driver recorded itself or a deadline it saw pass: those are not the function's.
+        return DriverError::new(
+            ErrorCode::DatabaseError,
+            "A function stopped the statement with an error.",
+        );
+    }
     if code == "57014" {
         return match cause.stop {
             Some(Stop::Cancel) => {
@@ -308,15 +321,6 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
         return DriverError::new(
             ErrorCode::TimedOut,
             "The query took longer than the time allowed and was stopped.",
-        );
-    }
-    if cause.checked && raised_by_a_function(db) {
-        // The table locks the driver compares with the scope are gone once a statement fails, and
-        // a function may have read other tables by then. What it raised is its own word, down to
-        // the code it picked, so none of it is passed on.
-        return DriverError::new(
-            ErrorCode::DatabaseError,
-            "A function stopped the statement with an error.",
         );
     }
     let (kind, sentence, session_lost) = describe(code);

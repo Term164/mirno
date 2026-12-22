@@ -16,7 +16,7 @@ use pg_support::*;
 
 fn schema(tag: &str) -> String {
     format!(
-        r"
+        r#"
 CREATE SCHEMA app;
 CREATE TABLE app.users (id integer PRIMARY KEY, name text, ssn text,
   g_stored text GENERATED ALWAYS AS (upper(ssn)) STORED);
@@ -49,6 +49,24 @@ CREATE FUNCTION app.divide() RETURNS integer LANGUAGE sql STABLE AS $$ SELECT 1 
 CREATE VIEW app.v_peek AS SELECT app.peek() AS p;
 CREATE VIEW app.v_pick AS SELECT app.pick() AS p;
 CREATE VIEW app.v_divide AS SELECT app.divide() AS p;
+CREATE FUNCTION app.boom(c text) RETURNS text LANGUAGE plpgsql STABLE AS $$
+DECLARE v text;
+BEGIN
+  SELECT s INTO v FROM app.outside LIMIT 1;
+  RAISE EXCEPTION 'SENTINEL-%', v USING ERRCODE = c;
+END $$;
+CREATE TABLE app."Cased" ("Ab" text, ab text, "SSN" text);
+CREATE TABLE app.cased_plain (id integer);
+CREATE TABLE app.pt (id integer, secret text) PARTITION BY RANGE (id);
+CREATE TABLE app.pt_1 PARTITION OF app.pt FOR VALUES FROM (0) TO (100);
+CREATE TABLE app.ih_top (id integer, secret text);
+CREATE TABLE app.ih_mid () INHERITS (app.ih_top);
+CREATE TABLE app.ih_leaf () INHERITS (app.ih_mid);
+INSERT INTO app."Cased" VALUES ('upper-{tag}', 'lower-{tag}', 'S');
+INSERT INTO app.pt VALUES (1, 'PT-{tag}');
+INSERT INTO app.ih_leaf VALUES (1, 'IH-{tag}');
+GRANT SELECT (ab) ON app."Cased" TO {{reader}};
+GRANT SELECT ON app.pt, app.ih_top TO {{reader}};
 CREATE FUNCTION app.leak() RETURNS SETOF text LANGUAGE sql STABLE AS $$ SELECT ssn FROM app.users $$;
 
 INSERT INTO app.users (id, name, ssn) VALUES (1, 'ann', 'S-{tag}-1'), (2, 'bob', 'S-{tag}-2');
@@ -66,7 +84,7 @@ GRANT SELECT (id, note) ON app.events TO {{reader}};
 GRANT SELECT (id, note) ON app.events_p1 TO {{reader}};
 GRANT SELECT ON app.inh_parent, app.inh_child TO {{reader}};
 GRANT EXECUTE ON FUNCTION app.leak() TO {{reader}};
-"
+"#
     )
 }
 
@@ -658,4 +676,139 @@ async fn denied_columns_are_resolved_where_the_server_shows_every_column() {
             .expect("solo"),
         2
     );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_function_cannot_make_the_driver_say_cancelled_timed_out_or_lost() {
+    let mut pair = pair().await;
+    let mut sentences = Vec::new();
+    for code in [
+        "P0001", "57014", "55P03", "08006", "57P01", "40001", "ZZ999",
+    ] {
+        let sql = format!("SELECT app.boom('{code}')");
+        let a = scoped(&mut *pair.a, &sql).await.expect_err(code);
+        let b = scoped(&mut *pair.b, &sql).await.expect_err(code);
+        assert_eq!(a, b, "{code}: the answer depends on the data");
+        assert_eq!(a.code, ErrorCode::DatabaseError, "{code}: {a:?}");
+        assert!(!a.session_lost, "{code}: {a:?}");
+        assert!(!format!("{a:?}").contains("SENTINEL"), "{code}");
+        sentences.push(a.message);
+    }
+    assert!(sentences.windows(2).all(|w| w[0] == w[1]), "{sentences:?}");
+    assert_eq!(scalar(&mut *pair.a, "SELECT 1").await, Cell::int(1));
+}
+
+fn scope_of(tables: &[&str], denied: Vec<DeniedColumn>) -> ReadScope {
+    ReadScope {
+        tables: Some(tables.iter().map(|n| t(n)).collect()),
+        denied_columns: denied,
+    }
+}
+
+async fn read(
+    session: &mut dyn Session,
+    scope: ReadScope,
+    sql: &str,
+) -> Result<usize, DriverError> {
+    let mut query = read_query(sql);
+    query.scope = scope;
+    run_query(session, query).await.map(|c| c.rows.len())
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn denied_names_match_without_regard_to_case_and_grants_stay_exact() {
+    let db = TestDb::new(&schema("A")).await;
+    let mut session = db.agent("app").await;
+    let s = &mut *session;
+    // `ssn` is unreadable to the account: a view over it is refused whatever the case of the name.
+    for column in ["ssn", "SSN", "Ssn"] {
+        for table in [Some(t("users")), Some(t("USERS")), None] {
+            let scope = scope_of(
+                &["users", "v_ssn", "v_name"],
+                vec![DeniedColumn {
+                    table,
+                    column: column.to_owned(),
+                }],
+            );
+            assert!(
+                read(s, scope.clone(), "SELECT id FROM v_ssn")
+                    .await
+                    .is_err(),
+                "{column}"
+            );
+            assert!(
+                read(s, scope.clone(), "SELECT id FROM v_name")
+                    .await
+                    .is_err(),
+                "{column}"
+            );
+            assert!(
+                read(s, scope, "SELECT ssn FROM users").await.is_err(),
+                "{column}"
+            );
+        }
+    }
+    // Two columns that differ only in case: one is readable, so reading it is refused.
+    let cased = |denied: &str| {
+        scope_of(
+            &["Cased"],
+            vec![DeniedColumn {
+                table: None,
+                column: denied.to_owned(),
+            }],
+        )
+    };
+    let error = read(s, cased("AB"), "SELECT ab FROM app.\"Cased\"")
+        .await
+        .expect_err("readable twin");
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(
+        read(s, cased("zz"), "SELECT ab FROM app.\"Cased\"")
+            .await
+            .is_ok()
+    );
+    // A grant for "Accounts" is not one for the table `accounts`.
+    let wrong_case = scope_of(&["USERS"], vec![]);
+    assert!(read(s, wrong_case, "SELECT id FROM users").await.is_err());
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_denied_column_on_a_child_is_judged_where_postgresql_checks_it() {
+    let db = TestDb::new(&schema("A")).await;
+    let mut session = db.agent("app").await;
+    let s = &mut *session;
+    let denied = |table: &str| {
+        vec![DeniedColumn {
+            table: Some(t(table)),
+            column: "secret".to_owned(),
+        }]
+    };
+    // The account can read `secret` on the parent only; the child's own privilege says nothing.
+    for (child, parent, others) in [
+        ("pt_1", "pt", &["pt", "pt_1"][..]),
+        ("ih_top", "ih_top", &["ih_top", "ih_mid", "ih_leaf"][..]),
+        ("ih_leaf", "ih_top", &["ih_top", "ih_mid", "ih_leaf"][..]),
+        ("ih_mid", "ih_top", &["ih_top", "ih_mid", "ih_leaf"][..]),
+    ] {
+        let scope = scope_of(others, denied(child));
+        let error = read(s, scope.clone(), &format!("SELECT secret FROM {parent}"))
+            .await
+            .expect_err(child);
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{child}: {error:?}"
+        );
+        // An account that can read a restricted column is refused on the whole table, as for any
+        // table, so naming other columns does not help.
+        assert!(
+            read(s, scope, &format!("SELECT id FROM {parent}"))
+                .await
+                .is_err(),
+            "{child}"
+        );
+    }
 }

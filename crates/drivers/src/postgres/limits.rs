@@ -53,3 +53,7 @@ pub(super) const APPLICATION_NAME: &str = "mirno";
 /// How deep arrays, records and ranges may nest inside each other. A deeper value is handed to the
 /// server to render, which has its own bounds.
 pub(super) const MAX_NESTING: usize = 16;
+
+/// How many tables a partition or inheritance hierarchy may have above one relation. A deeper one
+/// is refused, because a denied column could be missed.
+pub(super) const MAX_HIERARCHY: usize = 64;

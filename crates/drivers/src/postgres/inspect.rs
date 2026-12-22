@@ -34,6 +34,8 @@ pub(super) enum Edge {
     Index,
     /// A partition to the table it is a partition of.
     Partition,
+    /// A table that inherits from another, without being a partition.
+    Inherit,
     /// A TOAST table to the table that owns it.
     Toast,
 }
@@ -76,6 +78,10 @@ walk(oid, child, edge) AS (
       JOIN pg_catalog.pg_class pc ON pc.oid = h.inhrelid AND pc.relispartition
       WHERE h.inhrelid = w.oid
     UNION ALL
+    SELECT h.inhparent, 'h'::\"char\" FROM pg_catalog.pg_inherits h
+      JOIN pg_catalog.pg_class pc ON pc.oid = h.inhrelid AND NOT pc.relispartition
+      WHERE h.inhrelid = w.oid
+    UNION ALL
     SELECT t.oid, 't'::\"char\" FROM pg_catalog.pg_class t
       WHERE t.reltoastrelid = w.oid AND w.oid <> 0
         AND EXISTS (SELECT 1 FROM pg_catalog.pg_class x WHERE x.oid = w.oid AND x.relkind = 't')
@@ -92,9 +98,13 @@ LEFT JOIN (
 ) w ON true
 ";
 
+/// For each (relation, column name) asked about: the columns of that relation whose name is the
+/// same without regard to case, as the server spells them, whether the account can read each, and
+/// the readable generated columns computed from it. `pg_attribute` lists every column whatever the
+/// account's privileges.
 const COLUMNS: &str = "
-SELECT t.rel::int8, t.col::text,
-  COALESCE(pg_catalog.has_column_privilege(t.rel, t.col, 'SELECT'), true),
+SELECT t.rel::int8, a.attname::text,
+  COALESCE(pg_catalog.has_column_privilege(t.rel, a.attnum, 'SELECT'), true),
   (SELECT string_agg(g.attname::text, ',')
    FROM pg_catalog.pg_attribute g
    JOIN pg_catalog.pg_attrdef d ON d.adrelid = g.attrelid AND d.adnum = g.attnum
@@ -103,7 +113,8 @@ SELECT t.rel::int8, t.col::text,
    WHERE g.attrelid = t.rel AND g.attgenerated <> '' AND NOT g.attisdropped
      AND COALESCE(pg_catalog.has_column_privilege(t.rel, g.attnum, 'SELECT'), true))
 FROM unnest($1::oid[], $2::text[]) AS t(rel, col)
-JOIN pg_catalog.pg_attribute a ON a.attrelid = t.rel AND a.attname = t.col AND NOT a.attisdropped
+JOIN pg_catalog.pg_attribute a ON a.attrelid = t.rel AND NOT a.attisdropped
+  AND (a.attname = t.col OR pg_catalog.lower(a.attname::text) = pg_catalog.lower(t.col))
 ";
 
 fn unavailable() -> Failure {
@@ -179,6 +190,7 @@ pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failu
                 let edge = match edge {
                     "i" => Edge::Index,
                     "p" => Edge::Partition,
+                    "h" => Edge::Inherit,
                     "t" => Edge::Toast,
                     _ => return Err(unavailable()),
                 };
@@ -223,6 +235,27 @@ impl Locks {
             }
         }
         oid
+    }
+
+    /// The relation and every table above it, through partitions and ordinary inheritance alike.
+    /// `None` when the hierarchy is larger than the check will follow, which is a refusal.
+    fn all_ancestors(&self, oid: i64) -> Option<Vec<i64>> {
+        let mut found = vec![oid];
+        let mut at = 0;
+        while at < found.len() {
+            if let Some(parents) = self.parents.get(&found[at]) {
+                for (parent, edge) in parents {
+                    if matches!(edge, Edge::Partition | Edge::Inherit) && !found.contains(parent) {
+                        found.push(*parent);
+                        if found.len() > limits::MAX_HIERARCHY {
+                            return None;
+                        }
+                    }
+                }
+            }
+            at += 1;
+        }
+        Some(found)
     }
 
     /// The relation and every partitioned table above it.
@@ -324,10 +357,17 @@ fn table_like(kind: char) -> bool {
     matches!(kind, 'r' | 'p' | 'v' | 'm' | 'f')
 }
 
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
 /// Which (relation, column) pairs could be a denied column. A denial that names a table covers
-/// that table and its partitions; one that does not covers every relation. Whether the relation
-/// has the column at all is the server's to say, in [`COLUMNS`].
-fn candidates(locks: &Locks, scope: &ReadScope) -> Vec<Candidate> {
+/// that table, its partitions and its inheritance children; one that does not covers every
+/// relation. PostgreSQL checks the privileges of the table a statement names, not of the children
+/// it reads along, so a denied column is judged on the relation and on every table above it.
+/// Names compare without regard to case. Whether a relation has the column at all is the server's
+/// to say, in [`COLUMNS`].
+fn candidates(locks: &Locks, scope: &ReadScope) -> Result<Vec<Candidate>, Failure> {
     let mut found: Vec<Candidate> = Vec::new();
     for oid in &locks.locked {
         let Some(info) = locks.info(*oid) else {
@@ -336,28 +376,35 @@ fn candidates(locks: &Locks, scope: &ReadScope) -> Vec<Candidate> {
         if !table_like(info.kind) {
             continue;
         }
-        let family: Vec<&Info> = locks
-            .with_partition_ancestors(*oid)
-            .into_iter()
-            .filter_map(|o| locks.info(o))
-            .collect();
+        let family = locks.all_ancestors(*oid).ok_or_else(|| {
+            refusal("The statement uses a table hierarchy larger than Mirno can check, so it was not run.".to_owned())
+        })?;
         for denied in &scope.denied_columns {
             let applies = match &denied.table {
                 None => true,
-                Some(table) => family
-                    .iter()
-                    .any(|i| i.schema == table.schema && i.name == table.name),
+                Some(table) => family.iter().filter_map(|o| locks.info(*o)).any(|i| {
+                    same_name(&i.schema, &table.schema) && same_name(&i.name, &table.name)
+                }),
             };
-            let candidate = Candidate {
-                relation: *oid,
-                column: denied.column.clone(),
-            };
-            if applies && !found.contains(&candidate) {
-                found.push(candidate);
+            if !applies {
+                continue;
+            }
+            for member in &family {
+                if locks.info(*member).is_some_and(|i| table_like(i.kind))
+                    && !found.iter().any(|c| {
+                        c.relation == *member
+                            && c.column.to_lowercase() == denied.column.to_lowercase()
+                    })
+                {
+                    found.push(Candidate {
+                        relation: *member,
+                        column: denied.column.clone(),
+                    });
+                }
             }
         }
     }
-    found
+    Ok(found)
 }
 
 /// A denied column that exists on a relation the statement locked.
@@ -435,7 +482,7 @@ fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
 
 /// Checks the denied columns against what exists and what the account may read.
 async fn check_denied(client: &Client, locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
-    let wanted = candidates(locks, scope);
+    let wanted = candidates(locks, scope)?;
     let mut present = Vec::new();
     if !wanted.is_empty() {
         let mut relations = Vec::with_capacity(wanted.len());
@@ -628,23 +675,118 @@ mod tests {
             named(Some("accounts"), "recovery_code"),
             named(Some("metrics"), "secret"),
         ]);
-        assert_eq!(
-            candidates(&world(&[1, 2]), &denied),
-            [pair(1, "recovery_code")]
-        );
-        // A partition read on its own carries the denial of the table it belongs to.
-        assert_eq!(candidates(&world(&[9]), &denied), [pair(9, "secret")]);
-        assert!(candidates(&world(&[5]), &denied).is_empty());
+        let found = |locked: &[i64]| candidates(&world(locked), &denied).expect("candidates");
+        assert_eq!(found(&[1, 2]), [pair(1, "recovery_code")]);
+        // A partition read on its own carries the denial of the table it belongs to, and the
+        // table above it is judged too, because that is where PostgreSQL checks privileges.
+        assert_eq!(found(&[9]), [pair(9, "secret"), pair(10, "secret")]);
+        assert!(found(&[5]).is_empty());
     }
 
     #[test]
     fn a_denial_without_a_table_covers_every_relation_that_may_have_the_column() {
         let denied = scope_with(vec![named(None, "ssn")]);
         assert_eq!(
-            candidates(&world(&[1, 5, 6, 2]), &denied),
+            candidates(&world(&[1, 5, 6, 2]), &denied).expect("candidates"),
             [pair(1, "ssn"), pair(5, "ssn"), pair(6, "ssn")],
             "tables and views, never indexes"
         );
+    }
+
+    /// 20 is the top of a chain 21 <- 22 <- 23 of ordinary inheritance, 24 a partition of 22.
+    fn chain() -> Locks {
+        let mut locks = world(&[]);
+        for (oid, name, kind) in [
+            (20, "top", 'r'),
+            (21, "mid", 'r'),
+            (22, "leaf", 'r'),
+            (23, "part", 'r'),
+        ] {
+            locks.info.insert(oid, info("core", name, kind, true));
+        }
+        locks
+            .parents
+            .entry(21)
+            .or_default()
+            .push((20, Edge::Inherit));
+        locks
+            .parents
+            .entry(22)
+            .or_default()
+            .push((21, Edge::Inherit));
+        locks
+            .parents
+            .entry(23)
+            .or_default()
+            .push((22, Edge::Partition));
+        locks
+    }
+
+    #[test]
+    fn a_denial_on_a_child_is_judged_on_every_table_above_it() {
+        let mut locks = chain();
+        locks.locked = vec![22];
+        let denied = scope_with(vec![named(Some("leaf"), "secret")]);
+        assert_eq!(
+            candidates(&locks, &denied).expect("candidates"),
+            [pair(22, "secret"), pair(21, "secret"), pair(20, "secret")]
+        );
+        // Through two levels and a partition.
+        locks.locked = vec![23];
+        let denied = scope_with(vec![named(Some("part"), "secret")]);
+        let found = candidates(&locks, &denied).expect("candidates");
+        assert_eq!(found.len(), 4, "{found:?}");
+        // Inheritance does not widen what a grant allows: only partitions count for that.
+        assert_eq!(locks.with_partition_ancestors(23), [23, 22]);
+        assert_eq!(
+            locks.all_ancestors(23).expect("ancestors"),
+            [23, 22, 21, 20]
+        );
+    }
+
+    #[test]
+    fn a_hierarchy_larger_than_the_cap_is_refused_not_cut_short() {
+        let mut locks = Locks::default();
+        for oid in 1..=(limits::MAX_HIERARCHY as i64 + 5) {
+            locks
+                .info
+                .insert(oid, info("core", &format!("t{oid}"), 'r', true));
+            if oid > 1 {
+                locks
+                    .parents
+                    .entry(oid - 1)
+                    .or_default()
+                    .push((oid, Edge::Inherit));
+            }
+        }
+        locks.locked = vec![1];
+        let denied = scope_with(vec![named(None, "secret")]);
+        assert!(matches!(
+            candidates(&locks, &denied),
+            Err(Failure::Refused { .. })
+        ));
+        assert!(locks.all_ancestors(1).is_none());
+    }
+
+    #[test]
+    fn denied_names_match_without_regard_to_case_and_grants_do_not() {
+        let mut locks = world(&[1]);
+        locks.info.insert(1, info("core", "Accounts", 'r', true));
+        let denied = scope_with(vec![DeniedColumn {
+            table: Some(mirno_contracts::TableRef {
+                schema: "CORE".to_owned(),
+                name: "accounts".to_owned(),
+            }),
+            column: "SSN".to_owned(),
+        }]);
+        assert_eq!(
+            candidates(&locks, &denied).expect("candidates"),
+            [pair(1, "SSN")]
+        );
+        // A grant for "Accounts" is not one for "accounts".
+        let granted = scope(Some(&["accounts"]));
+        assert!(refused(&locks, &granted).is_some());
+        assert!(refused(&locks, &scope(Some(&["Accounts"]))).is_none());
     }
 
     fn present(relation: i64, column: &str, readable: bool, generated: Option<&str>) -> Present {
