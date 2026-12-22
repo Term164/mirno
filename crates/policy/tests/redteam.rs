@@ -72,6 +72,29 @@ fn legitimate_text_keeps_working() {
 // 2 ---------------------------------------------------------------------------------------
 
 #[test]
+fn a_function_after_in_does_not_hide_tables_beside_it() {
+    for sql in [
+        "SELECT 1 WHERE (SELECT id FROM users) IN json_each('[1]')",
+        "SELECT 1 WHERE EXISTS (SELECT 1 FROM users) IN json_each('[1]')",
+        "SELECT 1 WHERE 1 IN json_each((SELECT id FROM users))",
+        "SELECT 1 FROM json_each((SELECT id FROM users))",
+        "SELECT 1 FROM json_each('[1]') JOIN users ON 1 = 1",
+    ] {
+        let names: Vec<String> = read(Sqlite, sql)
+            .tables
+            .iter()
+            .map(|t| t.name.clone())
+            .collect();
+        assert_eq!(names, ["users"], "{sql}");
+    }
+    refusal(
+        Sqlite,
+        "SELECT 1 WHERE (SELECT sql FROM sqlite_master) IN json_each('[1]')",
+    );
+    refusal(Sqlite, "SELECT 1 WHERE 1 IN pragma_table_info('users')");
+}
+
+#[test]
 fn in_table_is_walked() {
     let found = read(Sqlite, "SELECT 1 WHERE x IN users");
     assert_eq!(

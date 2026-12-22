@@ -111,8 +111,9 @@ pub(crate) struct Walker {
     scopes: Vec<Option<Rc<View>>>,
     /// Views for the queries inside `WITH`, keyed by the address of the inner query.
     pending: HashMap<usize, Rc<View>>,
-    /// The next relation name is a table function's name, not a table.
-    function_name_next: bool,
+    /// Addresses of the relation names that are table functions, not tables. Each marks one exact
+    /// name, because the walk can visit other relations before it.
+    function_names: HashSet<usize>,
     /// Lower-cased names and aliases of every relation in the statement, for whole-row references.
     relations: HashSet<String>,
     tables: Ordered<TableRef>,
@@ -184,7 +185,7 @@ impl Walker {
             dialect,
             scopes: Vec::new(),
             pending: HashMap::new(),
-            function_name_next: false,
+            function_names: HashSet::new(),
             relations: HashSet::new(),
             tables: Ordered::new(),
             columns: Ordered::new(),
@@ -627,7 +628,8 @@ impl Visitor for Walker {
                 args: Some(_),
                 ..
             } => {
-                self.function_name_next = true;
+                self.function_names
+                    .insert(std::ptr::from_ref(name) as usize);
                 self.table_function(name)
             }
             TableFactor::Function { name, .. } => self.table_function(name),
@@ -653,7 +655,10 @@ impl Visitor for Walker {
     }
 
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> Flow {
-        if std::mem::take(&mut self.function_name_next) {
+        if self
+            .function_names
+            .remove(&(std::ptr::from_ref(relation) as usize))
+        {
             return ControlFlow::Continue(());
         }
         self.base_table(relation)
@@ -679,7 +684,8 @@ impl Visitor for Walker {
                 // SQLite reads `x IN table` as a subquery over every column of the table.
                 self.star();
                 if args.is_some() {
-                    self.function_name_next = true;
+                    self.function_names
+                        .insert(std::ptr::from_ref(name) as usize);
                     return self.table_function(name);
                 }
             }
