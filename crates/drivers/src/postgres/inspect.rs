@@ -98,23 +98,25 @@ LEFT JOIN (
 ) w ON true
 ";
 
-/// For each (relation, column name) asked about: the columns of that relation whose name is the
-/// same without regard to case, as the server spells them, whether the account can read each, and
-/// the readable generated columns computed from it. `pg_attribute` lists every column whatever the
-/// account's privileges.
+/// Every column of the relations asked about, as the server spells it: whether the account can
+/// read it, whether it is a generated column, and which columns it is computed from. Names are
+/// compared in Rust and nowhere else, so what matches does not depend on the database's locale.
+/// `pg_attribute` lists every column whatever the account's privileges. One more row than the
+/// bound is asked for, so that going over it can be told.
 const COLUMNS: &str = "
-SELECT t.rel::int8, a.attname::text,
-  COALESCE(pg_catalog.has_column_privilege(t.rel, a.attnum, 'SELECT'), true),
-  (SELECT string_agg(g.attname::text, ',')
-   FROM pg_catalog.pg_attribute g
-   JOIN pg_catalog.pg_attrdef d ON d.adrelid = g.attrelid AND d.adnum = g.attnum
+SELECT a.attrelid::int8, a.attname::text,
+  COALESCE(pg_catalog.has_column_privilege(a.attrelid, a.attnum, 'SELECT'), true),
+  a.attgenerated <> '',
+  COALESCE((SELECT array_agg(dep.refobjsubid::int4)
+   FROM pg_catalog.pg_attrdef d
    JOIN pg_catalog.pg_depend dep ON dep.classid = 'pg_catalog.pg_attrdef'::regclass
-     AND dep.objid = d.oid AND dep.refobjid = t.rel AND dep.refobjsubid = a.attnum
-   WHERE g.attrelid = t.rel AND g.attgenerated <> '' AND NOT g.attisdropped
-     AND COALESCE(pg_catalog.has_column_privilege(t.rel, g.attnum, 'SELECT'), true))
-FROM unnest($1::oid[], $2::text[]) AS t(rel, col)
-JOIN pg_catalog.pg_attribute a ON a.attrelid = t.rel AND NOT a.attisdropped
-  AND (a.attname = t.col OR pg_catalog.lower(a.attname::text) = pg_catalog.lower(t.col))
+     AND dep.objid = d.oid AND dep.refobjid = a.attrelid AND dep.refobjsubid > 0
+   WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum), '{}'::int4[]),
+  a.attnum::int4
+FROM pg_catalog.pg_attribute a
+WHERE a.attrelid = ANY($1::oid[]) AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY a.attrelid, a.attnum
+LIMIT $2
 ";
 
 fn unavailable() -> Failure {
@@ -365,8 +367,8 @@ fn same_name(a: &str, b: &str) -> bool {
 /// that table, its partitions and its inheritance children; one that does not covers every
 /// relation. PostgreSQL checks the privileges of the table a statement names, not of the children
 /// it reads along, so a denied column is judged on the relation and on every table above it.
-/// Names compare without regard to case. Whether a relation has the column at all is the server's
-/// to say, in [`COLUMNS`].
+/// Names compare without regard to case, in [`same_name`]. Duplicates are removed only when exactly
+/// equal. Whether a relation has the column at all is read from the server in [`COLUMNS`].
 fn candidates(locks: &Locks, scope: &ReadScope) -> Result<Vec<Candidate>, Failure> {
     let mut found: Vec<Candidate> = Vec::new();
     for oid in &locks.locked {
@@ -391,10 +393,9 @@ fn candidates(locks: &Locks, scope: &ReadScope) -> Result<Vec<Candidate>, Failur
             }
             for member in &family {
                 if locks.info(*member).is_some_and(|i| table_like(i.kind))
-                    && !found.iter().any(|c| {
-                        c.relation == *member
-                            && c.column.to_lowercase() == denied.column.to_lowercase()
-                    })
+                    && !found
+                        .iter()
+                        .any(|c| c.relation == *member && c.column == denied.column)
                 {
                     found.push(Candidate {
                         relation: *member,
@@ -485,24 +486,85 @@ async fn check_denied(client: &Client, locks: &Locks, scope: &ReadScope) -> Resu
     let wanted = candidates(locks, scope)?;
     let mut present = Vec::new();
     if !wanted.is_empty() {
-        let mut relations = Vec::with_capacity(wanted.len());
-        let mut columns = Vec::with_capacity(wanted.len());
+        let mut relations = Vec::new();
         for candidate in &wanted {
-            relations.push(u32::try_from(candidate.relation).map_err(|_| unavailable())?);
-            columns.push(candidate.column.clone());
+            let oid = u32::try_from(candidate.relation).map_err(|_| unavailable())?;
+            if !relations.contains(&oid) {
+                relations.push(oid);
+            }
         }
-        let rows = bounded(client.query(COLUMNS, &[&relations, &columns])).await?;
+        let cap = i64::try_from(limits::MAX_ATTRIBUTES).map_err(|_| unavailable())?;
+        let rows = bounded(client.query(COLUMNS, &[&relations, &(cap + 1)])).await?;
+        if rows.len() > limits::MAX_ATTRIBUTES {
+            return Err(refusal(
+                "The statement uses tables with more columns than Mirno can check, so it was not run."
+                    .to_owned(),
+            ));
+        }
+        let mut attributes = Vec::with_capacity(rows.len());
         for row in &rows {
-            present.push(Present {
+            let depends: Vec<i32> = row.try_get(4).map_err(|_| unavailable())?;
+            attributes.push(Attribute {
                 relation: row.try_get(0).map_err(|_| unavailable())?,
-                column: row.try_get(1).map_err(|_| unavailable())?,
+                name: row.try_get(1).map_err(|_| unavailable())?,
                 readable: row.try_get(2).map_err(|_| unavailable())?,
                 generated: row.try_get(3).map_err(|_| unavailable())?,
+                number: row.try_get(5).map_err(|_| unavailable())?,
+                depends,
             });
         }
-        present.sort_by(|a, b| (a.relation, &a.column).cmp(&(b.relation, &b.column)));
+        present = match_denied(&wanted, &attributes);
     }
     judge(locks, &present)
+}
+
+/// One column of a locked relation, as the server reports it.
+#[derive(Debug, Clone)]
+struct Attribute {
+    relation: i64,
+    name: String,
+    number: i32,
+    readable: bool,
+    generated: bool,
+    /// The numbers of the columns a generated column is computed from.
+    depends: Vec<i32>,
+}
+
+/// Which of the candidates are columns of their relation, by [`same_name`], and what the account
+/// can read of them. Matching more than the exact name only refuses more.
+fn match_denied(wanted: &[Candidate], attributes: &[Attribute]) -> Vec<Present> {
+    let mut present: Vec<Present> = Vec::new();
+    for candidate in wanted {
+        for attribute in attributes
+            .iter()
+            .filter(|a| a.relation == candidate.relation && same_name(&a.name, &candidate.column))
+        {
+            let generated = attributes
+                .iter()
+                .filter(|g| {
+                    g.relation == attribute.relation
+                        && g.generated
+                        && g.readable
+                        && g.depends.contains(&attribute.number)
+                })
+                .map(|g| g.name.clone())
+                .collect::<Vec<_>>();
+            let found = Present {
+                relation: attribute.relation,
+                column: attribute.name.clone(),
+                readable: attribute.readable,
+                generated: (!generated.is_empty()).then(|| generated.join(",")),
+            };
+            if !present
+                .iter()
+                .any(|p| p.relation == found.relation && p.column == found.column)
+            {
+                present.push(found);
+            }
+        }
+    }
+    present.sort_by(|a, b| (a.relation, &a.column).cmp(&(b.relation, &b.column)));
+    present
 }
 
 /// The whole check for one point in a statement's life.
@@ -766,6 +828,49 @@ mod tests {
             Err(Failure::Refused { .. })
         ));
         assert!(locks.all_ancestors(1).is_none());
+    }
+
+    fn attribute(relation: i64, name: &str, number: i32, readable: bool) -> Attribute {
+        Attribute {
+            relation,
+            name: name.to_owned(),
+            number,
+            readable,
+            generated: false,
+            depends: vec![],
+        }
+    }
+
+    #[test]
+    fn duplicates_go_only_when_exactly_equal_and_matching_is_done_here() {
+        let mut locks = world(&[1]);
+        locks.info.insert(1, info("core", "accounts", 'r', true));
+        let denied = scope_with(vec![
+            named(None, "\u{c9}COLE"),
+            named(None, "\u{e9}cole"),
+            named(None, "\u{e9}cole"),
+        ]);
+        let found = candidates(&locks, &denied).expect("candidates");
+        assert_eq!(found, [pair(1, "\u{c9}COLE"), pair(1, "\u{e9}cole")]);
+        // Whatever the database's locale does to the names, the match is made here.
+        let attributes = [
+            attribute(1, "\u{e9}cole", 2, false),
+            attribute(1, "id", 1, true),
+        ];
+        let present = match_denied(&found, &attributes);
+        assert_eq!(present.len(), 1);
+        assert_eq!(present[0].column, "\u{e9}cole");
+        assert!(!present[0].readable);
+    }
+
+    #[test]
+    fn a_readable_column_computed_from_a_denied_one_is_found() {
+        let mut computed = attribute(1, "shout", 3, true);
+        computed.generated = true;
+        computed.depends = vec![2];
+        let attributes = [attribute(1, "ssn", 2, false), computed];
+        let present = match_denied(&[pair(1, "SSN")], &attributes);
+        assert_eq!(present[0].generated.as_deref(), Some("shout"));
     }
 
     #[test]
