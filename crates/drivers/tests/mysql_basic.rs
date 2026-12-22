@@ -9,7 +9,7 @@
 mod common;
 mod my_support;
 
-use common::{read_query, run, run_query};
+use common::{read_query, run, run_query, text_param};
 use mirno_contracts::{Capability, Cell, ErrorCode};
 use mirno_drivers::{ReadScope, SessionRole};
 use mirno_fixtures::PRODUCTION_WEEKLY_SIGNUPS;
@@ -57,18 +57,6 @@ async fn the_fixture_reader_connects_and_the_weekly_signups_match_the_known_tota
             row.week_start,
             row.country
         );
-    }
-}
-
-fn text_param(value: &str) -> mirno_contracts::QueryParam {
-    mirno_contracts::QueryParam {
-        label: "p".to_owned(),
-        param_type: mirno_contracts::ColumnType::Text,
-        value: Some(Cell::Text {
-            v: value.to_owned(),
-            truncated: false,
-            bytes: value.len() as u64,
-        }),
     }
 }
 

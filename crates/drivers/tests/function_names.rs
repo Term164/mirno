@@ -7,6 +7,7 @@
 //! The policy approves functions by name. Each name must be one the engine really has built in, or
 //! a function written by someone else could be approved under it.
 
+mod common;
 mod pg_support;
 
 use mirno_contracts::Dialect;

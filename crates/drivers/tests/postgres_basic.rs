@@ -7,8 +7,10 @@
     reason = "tests fail by panicking"
 )]
 
+mod common;
 mod pg_support;
 
+use common::param;
 use mirno_contracts::{Cell, ColumnType, ErrorCode, QueryParam, TableRef, TruncationReason};
 use mirno_drivers::{DeniedColumn, ReadScope, Session, SessionRole, TlsPolicy};
 use mirno_fixtures::{Login, PRODUCTION_WEEKLY_SIGNUPS};
@@ -58,14 +60,6 @@ fn scoped(sql: &str) -> mirno_drivers::ReadQuery {
     let mut query = read_query(sql);
     query.scope = fixture_scope();
     query
-}
-
-fn param(label: &str, ty: ColumnType, cell: Cell) -> QueryParam {
-    QueryParam {
-        label: label.to_owned(),
-        param_type: ty,
-        value: Some(cell),
-    }
 }
 
 #[tokio::test]
