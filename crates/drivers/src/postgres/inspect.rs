@@ -283,10 +283,8 @@ fn compare(locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
             return Err(unavailable());
         };
         if is_system_schema(&base.schema) {
-            // The lock list itself is the one system relation a statement may read.
-            if base.schema == "pg_catalog" && base.name == "pg_locks" {
-                continue;
-            }
+            // The lock list is read on the second connection, so no statement needs a system
+            // relation, and `pg_locks` shows other sessions' work like any other.
             catalogs.get_or_insert_with(|| catalog(base));
             continue;
         }
@@ -522,12 +520,12 @@ mod tests {
     }
 
     #[test]
-    fn system_catalogs_are_refused_except_the_lock_list() {
+    fn system_catalogs_are_refused_including_the_lock_list() {
         let open = scope(None);
         let (message, only) = refused(&world(&[1, 7]), &open).expect("refused");
         assert_eq!(message, "Reading system tables is not allowed here.");
         assert!(only);
-        assert!(refused(&world(&[8]), &open).is_none());
+        assert!(refused(&world(&[8]), &open).is_some());
     }
 
     #[test]

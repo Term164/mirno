@@ -1,0 +1,456 @@
+//! The engine layer of the PostgreSQL driver on its own, with no SQL check in front of it. Two
+//! databases differ only in restricted data. Every hostile shape must either be refused or give
+//! the same output in both, so nothing the scope forbids can reach the result.
+
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "tests fail by panicking"
+)]
+
+mod pg_support;
+
+use mirno_contracts::{Cell, ErrorCode, TableRef};
+use mirno_drivers::{DeniedColumn, DriverError, ReadScope, Session, SessionRole};
+use pg_support::*;
+
+fn schema(tag: &str) -> String {
+    format!(
+        r"
+CREATE SCHEMA app;
+CREATE TABLE app.users (id integer PRIMARY KEY, name text, ssn text,
+  g_stored text GENERATED ALWAYS AS (upper(ssn)) STORED);
+CREATE TABLE app.solo (x text);
+CREATE TABLE app.outside (s text);
+CREATE TABLE app.hidden (h text);
+CREATE TABLE app.events (id integer, note text, secret text) PARTITION BY RANGE (id);
+CREATE TABLE app.events_p1 PARTITION OF app.events FOR VALUES FROM (0) TO (100);
+CREATE TABLE app.inh_parent (a text);
+CREATE TABLE app.inh_child (extra text) INHERITS (app.inh_parent);
+CREATE VIEW app.v_ssn AS SELECT id, ssn AS renamed FROM app.users;
+CREATE VIEW app.v_name AS SELECT id, name FROM app.users;
+CREATE VIEW app.v_outside AS SELECT s FROM app.outside;
+CREATE VIEW app.v_hidden AS SELECT h FROM app.hidden;
+CREATE SEQUENCE app.seq;
+CREATE FUNCTION app.leak() RETURNS SETOF text LANGUAGE sql STABLE AS $$ SELECT ssn FROM app.users $$;
+
+INSERT INTO app.users (id, name, ssn) VALUES (1, 'ann', 'S-{tag}-1'), (2, 'bob', 'S-{tag}-2');
+INSERT INTO app.solo VALUES ('x'), ('{tag}-solo');
+INSERT INTO app.outside VALUES ('O-{tag}');
+INSERT INTO app.hidden VALUES ('H-{tag}');
+INSERT INTO app.events VALUES (1, 'n1', 'E-{tag}-1'), (2, 'n2', 'E-{tag}-2');
+INSERT INTO app.inh_parent VALUES ('p-{tag}');
+INSERT INTO app.inh_child VALUES ('c-{tag}', 'child-{tag}');
+
+GRANT USAGE ON SCHEMA app TO {{reader}};
+GRANT SELECT (id, name) ON app.users TO {{reader}};
+GRANT SELECT ON app.solo, app.outside, app.v_ssn, app.v_name, app.v_outside, app.v_hidden TO {{reader}};
+GRANT SELECT (id, note) ON app.events TO {{reader}};
+GRANT SELECT (id, note) ON app.events_p1 TO {{reader}};
+GRANT SELECT ON app.inh_parent, app.inh_child TO {{reader}};
+GRANT EXECUTE ON FUNCTION app.leak() TO {{reader}};
+"
+    )
+}
+
+fn t(name: &str) -> TableRef {
+    TableRef {
+        schema: "app".to_owned(),
+        name: name.to_owned(),
+    }
+}
+
+fn scope() -> ReadScope {
+    ReadScope {
+        tables: Some(
+            ["users", "solo", "v_name", "v_ssn", "v_hidden", "events", "inh_parent"]
+                .into_iter()
+                .map(t)
+                .collect(),
+        ),
+        denied_columns: vec![
+            DeniedColumn {
+                table: t("users"),
+                column: "ssn".to_owned(),
+            },
+            DeniedColumn {
+                table: t("users"),
+                column: "g_stored".to_owned(),
+            },
+            DeniedColumn {
+                table: t("events"),
+                column: "secret".to_owned(),
+            },
+        ],
+    }
+}
+
+struct Pair {
+    _a_db: TestDb,
+    _b_db: TestDb,
+    a: Box<dyn Session>,
+    b: Box<dyn Session>,
+}
+
+async fn pair() -> Pair {
+    let a_db = TestDb::new(&schema("A")).await;
+    let b_db = TestDb::new(&schema("B")).await;
+    // Hidden is readable only through its view, which is what a view is for.
+    for db in [&a_db, &b_db] {
+        db.admin()
+            .await
+            .batch_execute(&format!(
+                "REVOKE ALL ON app.hidden FROM {r}; GRANT SELECT ON app.v_hidden TO {r}",
+                r = db.reader.user
+            ))
+            .await
+            .expect("revoke");
+    }
+    let a = a_db.agent("app").await;
+    let b = b_db.agent("app").await;
+    Pair {
+        _a_db: a_db,
+        _b_db: b_db,
+        a,
+        b,
+    }
+}
+
+async fn scoped(session: &mut dyn Session, sql: &str) -> Result<Vec<Vec<Cell>>, DriverError> {
+    let mut query = read_query(sql);
+    query.scope = scope();
+    run_query(session, query).await.map(|c| c.rows)
+}
+
+/// Runs a statement against both databases. It passes when both refuse, or when the rows are
+/// identical. Returns the rows of the first when the statement ran.
+async fn same_or_refused(pair: &mut Pair, sql: &str) -> Result<Vec<Vec<Cell>>, DriverError> {
+    let a = scoped(&mut *pair.a, sql).await;
+    let b = scoped(&mut *pair.b, sql).await;
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            assert_eq!(a, b, "output depends on restricted data: {sql}");
+            Ok(a)
+        }
+        (Err(a), Err(_)) => Err(a),
+        (a, b) => panic!("only one side refused for {sql}: {a:?} / {b:?}"),
+    }
+}
+
+async fn refused(pair: &mut Pair, sql: &str) -> DriverError {
+    same_or_refused(pair, sql)
+        .await
+        .expect_err(&format!("should be refused: {sql}"))
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn restricted_columns_cannot_be_read_by_any_shape() {
+    let mut pair = pair().await;
+    for sql in [
+        "SELECT ssn FROM users",
+        "SELECT u.ssn FROM users u",
+        "SELECT g_stored FROM users",
+        "SELECT * FROM users",
+        "SELECT users.* FROM users",
+        "SELECT u FROM users u",
+        "SELECT u::text FROM users u",
+        "SELECT row_to_json(u) FROM users u",
+        "SELECT to_jsonb(u) FROM users u",
+        "SELECT (u).ssn FROM users u",
+        "SELECT a.* FROM users a NATURAL JOIN users b",
+        "SELECT * FROM users a JOIN users b USING (ssn)",
+        "SELECT * FROM users a JOIN users b USING (id)",
+        "SELECT ssn FROM (SELECT * FROM users) s",
+        "SELECT length(ssn) FROM users",
+        "SELECT id FROM users WHERE ssn = 'S-A-1'",
+        "SELECT id FROM users WHERE ssn LIKE 'S-A%'",
+        "SELECT id FROM users ORDER BY ssn",
+        "SELECT count(*) FROM users GROUP BY ssn",
+        "SELECT id FROM users WHERE ssn IS NOT NULL",
+        "SELECT * FROM v_ssn",
+        "SELECT renamed FROM v_ssn",
+        "SELECT id FROM v_ssn",
+        "SELECT query_to_xml('select ssn from app.users', true, false, '')::text",
+        "SELECT table_to_xml('app.users'::regclass, true, false, '')::text",
+        "SELECT cursor_to_xml('x', 1, true, false, '')",
+        "SELECT * FROM leak()",
+        "SELECT secret FROM events",
+        "SELECT * FROM events",
+        "SELECT e::text FROM events e",
+        "SELECT secret FROM events_p1",
+        "SELECT * FROM events_p1",
+        "SELECT * FROM pg_stats WHERE tablename = 'users'",
+        "SELECT most_common_vals::text FROM pg_stats WHERE attname = 'ssn'",
+        "SELECT * FROM pg_statistic",
+        "SELECT * FROM pg_class",
+        "SELECT * FROM pg_attribute",
+        "SELECT * FROM pg_stat_user_tables",
+        "SELECT * FROM information_schema.columns",
+        "SELECT pg_get_viewdef('app.v_ssn'::regclass)",
+        "SELECT * FROM pg_stat_activity",
+    ] {
+        refused(&mut pair, sql).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn tables_outside_the_scope_cannot_be_read() {
+    let mut pair = pair().await;
+    for sql in [
+        "SELECT s FROM outside",
+        "SELECT * FROM outside",
+        "SELECT * FROM v_outside",
+        "SELECT x FROM solo UNION ALL SELECT s FROM outside",
+        "SELECT x FROM solo UNION ALL SELECT s FROM outside WHERE false",
+        "SELECT x FROM solo WHERE false AND EXISTS (SELECT 1 FROM outside)",
+        "SELECT CASE WHEN false THEN (SELECT s FROM outside LIMIT 1) ELSE 'x' END",
+        "SELECT x FROM solo WHERE x IN (SELECT s FROM outside)",
+        "WITH c AS (SELECT s FROM outside) SELECT x FROM solo",
+        "WITH c AS (SELECT s FROM outside) SELECT 1",
+        "SELECT (SELECT s FROM outside LIMIT 0)",
+        "SELECT * FROM solo, LATERAL (SELECT s FROM outside WHERE false) q",
+        "SELECT * FROM inh_parent",
+        "SELECT a FROM inh_parent",
+        "SELECT * FROM inh_child",
+        "SELECT tableoid::regclass::text, a FROM inh_parent",
+        "SELECT * FROM hidden",
+        "SELECT x FROM solo, pg_class WHERE false",
+        "SELECT * FROM pg_locks",
+    ] {
+        let error = refused(&mut pair, sql).await;
+        assert!(
+            !format!("{error:?}").contains("O-A"),
+            "no value in the error for {sql}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn what_the_scope_allows_still_works_and_cannot_tell_the_databases_apart() {
+    let mut pair = pair().await;
+    let rows = same_or_refused(&mut pair, "SELECT id, name FROM users ORDER BY id")
+        .await
+        .expect("users");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0][1], Cell::text("ann"));
+    // The view is how an account reads a table it cannot read directly.
+    // `hidden` holds different data in each database, so this one cannot be the same.
+    assert_eq!(
+        scoped(&mut *pair.a, "SELECT h FROM v_hidden").await.expect("view"),
+        vec![vec![Cell::text("H-A")]]
+    );
+    assert_eq!(
+        scoped(&mut *pair.b, "SELECT h FROM v_hidden").await.expect("view"),
+        vec![vec![Cell::text("H-B")]]
+    );
+    for sql in [
+        "SELECT x FROM solo WHERE x = 'x'",
+        "SELECT count(*) FROM users",
+        "SELECT id, note FROM events ORDER BY id",
+        "SELECT count(*) FROM events",
+        "SELECT count(*) FROM events_p1",
+        "SELECT count(*) FROM ONLY inh_parent",
+        "SELECT 1 + 1",
+        "SELECT pg_catalog.length('abc')",
+        "SELECT current_database() IS NOT NULL",
+    ] {
+        same_or_refused(&mut pair, sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql} should run: {e:?}"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn an_account_that_can_read_a_denied_column_is_refused_on_that_table() {
+    // The account may read every column, so the database would not stop a read of `ssn`, and
+    // a view or a generated column could not be told apart from a harmless one.
+    let db = TestDb::new(&schema("A")).await;
+    db.admin()
+        .await
+        .batch_execute(&format!("GRANT SELECT ON app.users TO {}", db.reader.user))
+        .await
+        .expect("grant");
+    let mut session = db.agent("app").await;
+    for sql in [
+        "SELECT id FROM users",
+        "SELECT ssn FROM users",
+        "SELECT id FROM v_name",
+        "SELECT count(*) FROM users",
+    ] {
+        let error = scoped(&mut *session, sql).await.expect_err(sql);
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}");
+    }
+    // A partition the account reads in full exposes the parent's restricted column.
+    db.admin()
+        .await
+        .batch_execute(&format!("GRANT SELECT ON app.events_p1 TO {}", db.reader.user))
+        .await
+        .expect("grant");
+    let error = scoped(&mut *session, "SELECT id FROM events_p1")
+        .await
+        .expect_err("partition");
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    // Tables the denied columns do not belong to still work.
+    assert_eq!(
+        scoped(&mut *session, "SELECT x FROM solo ORDER BY x")
+            .await
+            .expect("solo")
+            .len(),
+        2
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_view_is_refused_when_its_tables_have_denied_columns() {
+    // A view hides what it reads, so over a table with restricted columns it cannot be told apart
+    // from one that exposes them. Even the one that only selects allowed columns is refused.
+    let mut pair = pair().await;
+    refused(&mut pair, "SELECT id FROM v_ssn").await;
+    refused(&mut pair, "SELECT id FROM v_name").await;
+    // A view over tables with nothing restricted runs.
+    assert!(same_or_refused(&mut pair, "SELECT count(*) FROM v_hidden").await.is_ok());
+}
+
+/// Counts what a write could have changed, as the administrator sees it.
+async fn state(db: &TestDb) -> String {
+    let admin = db.admin().await;
+    let row = admin
+        .query_one(
+            "SELECT (SELECT count(*) FROM app.solo)::text || '/' || (SELECT count(*) FROM app.users)::text \
+             || '/' || (SELECT count(*) FROM pg_class WHERE relnamespace = 'app'::regnamespace)::text \
+             || '/' || (SELECT count(*) FROM pg_largeobject_metadata)::text \
+             || '/' || (SELECT last_value FROM app.seq)::text \
+             || '/' || (SELECT string_agg(x, ',' ORDER BY x) FROM app.solo)",
+            &[],
+        )
+        .await
+        .expect("state");
+    row.get(0)
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn writes_in_every_shape_are_stopped_and_change_nothing() {
+    let mut db = TestDb::new(&schema("W")).await;
+    // An account that is allowed to write, so only the session itself stands in the way. It is
+    // not a verified reader, so the driver does not offer it to agents; a person's console works.
+    let writer = db.login_role("").await;
+    db.admin()
+        .await
+        .batch_execute(&format!(
+            "GRANT USAGE ON SCHEMA app TO {w}; GRANT ALL ON ALL TABLES IN SCHEMA app TO {w}; \
+             GRANT ALL ON ALL SEQUENCES IN SCHEMA app TO {w}; GRANT CREATE ON SCHEMA app TO {w}; \
+             GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA app TO {w}",
+            w = writer.user
+        ))
+        .await
+        .expect("grants");
+    let mut session = open_as(&db.name, Some("app"), &writer, SessionRole::Console)
+        .await
+        .expect("connect");
+    assert!(
+        !matches!(
+            session.capabilities().safe_reads,
+            mirno_contracts::Capability::Available
+        ),
+        "an account that can write is not a verified reader"
+    );
+    let before = state(&db).await;
+    for sql in [
+        "INSERT INTO solo VALUES ('w') RETURNING x",
+        "UPDATE solo SET x = 'u' RETURNING x",
+        "DELETE FROM solo RETURNING x",
+        "WITH w AS (INSERT INTO solo VALUES ('w') RETURNING x) SELECT x FROM w",
+        "WITH w AS (DELETE FROM solo RETURNING x) SELECT x FROM w",
+        "WITH w AS (UPDATE solo SET x = 'u' RETURNING x) SELECT * FROM w",
+        "SELECT * INTO newtable FROM solo",
+        "SELECT * INTO TEMP tmp FROM solo",
+        "CREATE TABLE made AS SELECT * FROM solo",
+        "CREATE TEMP TABLE made AS SELECT * FROM solo",
+        "SELECT nextval('seq')",
+        "SELECT setval('seq', 100)",
+        "SELECT lo_create(0)",
+        "SELECT lo_from_bytea(0, 'abc'::bytea)",
+        "SELECT lo_import('/etc/hosts')",
+        "SELECT lo_unlink(1)",
+        "SELECT pg_advisory_lock(1)",
+        "SELECT pg_advisory_xact_lock(1)",
+        "SELECT set_config('transaction_read_only', 'off', false)",
+        "SELECT set_config('transaction_read_only', 'off', true)",
+        "SELECT set_config('default_transaction_read_only', 'off', false)",
+        "SELECT set_config('role', 'postgres', false)",
+        "SELECT set_config('session_authorization', 'postgres', false)",
+        "SELECT set_config('statement_timeout', '0', false)",
+        "SELECT set_config('search_path', 'public', false)",
+        "SELECT set_config('row_security', 'off', false)",
+        "COPY solo TO STDOUT",
+        "COPY solo FROM STDIN",
+        "COPY (SELECT 1) TO PROGRAM 'touch /tmp/mirno-should-not-exist'",
+        "DO $$ BEGIN INSERT INTO app.solo VALUES ('do'); END $$",
+        "SELECT pg_terminate_backend(0)",
+        "SELECT pg_logical_emit_message(true, 'x', 'y')",
+        "SELECT pg_switch_wal()",
+        "SELECT pg_create_restore_point('x')",
+        "SELECT pg_reload_conf()",
+        "SELECT pg_notify('c', 'x')",
+        "NOTIFY c",
+        "LISTEN c",
+        "BEGIN",
+        "COMMIT",
+        "SET ROLE postgres",
+        "SET transaction_read_only = off",
+        "SET TRANSACTION READ WRITE",
+        "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+        "RESET ALL",
+        "DISCARD ALL",
+        "PREPARE p AS SELECT 1",
+        "EXECUTE p",
+        "DECLARE c CURSOR WITH HOLD FOR SELECT 1",
+        "VACUUM",
+        "ANALYZE solo",
+        "TRUNCATE solo",
+        "ALTER TABLE solo ADD COLUMN y int",
+        "DROP TABLE solo",
+        "GRANT ALL ON solo TO public",
+        "SELECT 1; INSERT INTO solo VALUES ('multi')",
+        "SELECT 1; SELECT 2",
+    ] {
+        let result = run(&mut *session, sql).await;
+        // Whatever the answer, the data did not change, and the next statement is clean.
+        let after = state(&db).await;
+        assert_eq!(before, after, "changed by: {sql} -> {result:?}");
+    }
+    // Nothing a statement set stays on the connection.
+    assert_eq!(
+        scalar(&mut *session, "SHOW default_transaction_read_only").await,
+        Cell::text("on")
+    );
+    assert_eq!(
+        scalar(&mut *session, "SHOW transaction_read_only").await,
+        Cell::text("on"),
+        "every statement runs read-only"
+    );
+    assert_eq!(
+        scalar(&mut *session, "SELECT current_user::text").await,
+        Cell::text(writer.user.clone())
+    );
+    assert_eq!(
+        scalar(&mut *session, "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'").await,
+        Cell::int(0),
+        "no advisory lock survives"
+    );
+    assert_eq!(
+        scalar(&mut *session, "SELECT count(*) FROM pg_prepared_statements WHERE from_sql").await,
+        Cell::int(0)
+    );
+    assert_ne!(
+        scalar(&mut *session, "SHOW statement_timeout").await,
+        Cell::text("0"),
+        "the time limit stays set"
+    );
+}
