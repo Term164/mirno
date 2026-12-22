@@ -237,13 +237,13 @@ impl Drop for TestDb {
     }
 }
 
-/// A query as an agent's would be. The function names are what the SQL check finds; text the check
+/// A query as an agent's would be. The names are what the SQL check finds; text the check
 /// refuses is let through with no names, because the tests that use it replay what the check
 /// would stop to see what the engine's own controls do.
 pub fn read_query(sql: &str) -> ReadQuery {
     let limits = &defaults().limits;
-    let functions = mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
-        .map(|statement| statement.functions)
+    let names = mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
+        .map(|statement| statement.identifiers)
         .unwrap_or_default();
     ReadQuery {
         sql: sql.to_owned(),
@@ -255,7 +255,7 @@ pub fn read_query(sql: &str) -> ReadQuery {
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
         scope: ReadScope::default(),
-        functions: Some(functions),
+        names: Some(names),
     }
 }
 

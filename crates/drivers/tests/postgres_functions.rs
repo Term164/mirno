@@ -1,5 +1,10 @@
-//! The policy approves functions by name. The server picks one by argument types and the search
-//! path, so an agent session also asks the server whether a name could mean something else.
+//! The policy approves functions by name, but the server picks one by the argument types and the
+//! search path, and runs operators, casts, domain constraints and policies without a name in the
+//! statement. An agent session therefore compares every word of the statement with the functions
+//! of the connection's schema, and refuses a database with code that runs on a plain read.
+//!
+//! Each hostile case first runs on a person's console, which has none of these checks, to show
+//! that the function really is called. Then the same statement is refused for an agent.
 
 #![allow(
     clippy::expect_used,
@@ -14,16 +19,16 @@ use mirno_drivers::{DriverError, ReadScope, Session, SessionRole};
 use pg_support::*;
 use std::time::Duration;
 
-/// `app.lower(integer)` reads another table inside a block that it then undoes. The statement
-/// never holds a lock on that table when it ends, and `lower` is on the approved list.
+/// `app.leak()` reads another table inside a block that it then undoes, so the statement never
+/// holds a lock on that table when it ends. `ran()` is the same call made visible by an error.
 const SETUP: &str = r"
 CREATE SCHEMA app;
 CREATE EXTENSION citext WITH SCHEMA app;
-CREATE TABLE app.allowed (id integer, v text);
+CREATE TABLE app.allowed (id integer, v text, name text, count integer, date date);
 CREATE TABLE app.secret (id integer, s text);
-INSERT INTO app.allowed VALUES (1, 'visible');
+INSERT INTO app.allowed VALUES (1, 'visible', 'n', 3, '2026-01-02');
 INSERT INTO app.secret VALUES (1, 'hidden');
-CREATE FUNCTION app.lower(integer) RETURNS text LANGUAGE plpgsql AS $$
+CREATE FUNCTION app.leak() RETURNS text LANGUAGE plpgsql AS $$
 DECLARE r text;
 BEGIN
   BEGIN
@@ -33,106 +38,194 @@ BEGIN
   END;
   RETURN r;
 END $$;
+CREATE FUNCTION app.ran() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION 'hostile function ran'; END $$;
+CREATE FUNCTION app.unrelated(integer) RETURNS integer LANGUAGE sql AS $$ SELECT $1 $$;
 CREATE TABLE app.names (c app.citext);
 INSERT INTO app.names VALUES ('Ann');
 GRANT USAGE ON SCHEMA app TO {reader};
 GRANT SELECT ON app.allowed, app.secret, app.names TO {reader};
 ";
 
+/// Functions a statement could reach by a name or a form the syntax tree has no call for.
+const HOSTILE: &str = r"
+CREATE FUNCTION app.lower(integer) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+CREATE FUNCTION app.ceil(text) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+CREATE FUNCTION app.ceiling(text) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+CREATE FUNCTION app.floor(text) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+CREATE FUNCTION app.hostile_col(app.allowed) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+";
+
 fn allowed_only() -> ReadScope {
     ReadScope {
-        tables: Some(vec![
-            TableRef {
-                schema: "app".to_owned(),
-                name: "allowed".to_owned(),
-            },
-            TableRef {
-                schema: "app".to_owned(),
-                name: "names".to_owned(),
-            },
-        ]),
+        tables: Some(
+            ["allowed", "names"]
+                .iter()
+                .map(|name| TableRef {
+                    schema: "app".to_owned(),
+                    name: (*name).to_owned(),
+                })
+                .collect(),
+        ),
         denied_columns: vec![],
     }
 }
 
-fn agent_query(sql: &str, functions: Option<&[&str]>) -> mirno_drivers::ReadQuery {
+async fn as_agent(session: &mut dyn Session, sql: &str) -> Result<Vec<Vec<Cell>>, DriverError> {
     let mut query = read_query(sql);
     query.scope = allowed_only();
-    query.functions = functions.map(|names| names.iter().map(|n| (*n).to_owned()).collect());
-    query
+    run_query(session, query).await.map(|c| c.rows)
 }
 
-async fn run_with(
-    session: &mut dyn Session,
-    sql: &str,
-    functions: Option<&[&str]>,
-) -> Result<Vec<Vec<Cell>>, DriverError> {
-    run_query(session, agent_query(sql, functions))
-        .await
-        .map(|c| c.rows)
+async fn console(db: &TestDb) -> Box<dyn Session> {
+    db.open("app", SessionRole::Console).await.expect("console")
 }
 
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_function_of_the_same_name_in_the_connection_schema_is_not_the_approved_one() {
-    let db = TestDb::new(SETUP).await;
-    let mut session = db.agent("app").await;
-    let error = run_with(
-        &mut *session,
-        "SELECT lower(id) FROM allowed",
-        Some(&["lower"]),
-    )
-    .await
-    .expect_err("the function in app is not the built-in");
-    assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
-    assert!(error.message.contains("lower"), "{}", error.message);
+async fn on_console(session: &mut dyn Session, sql: &str) -> String {
+    match run_query(session, read_query(sql)).await {
+        Ok(result) => format!("{:?}", result.rows),
+        Err(error) => error.message,
+    }
+}
+
+/// The statement reaches the hostile function when nothing checks it.
+async fn runs_the_hostile_function(session: &mut dyn Session, sql: &str) {
+    let seen = on_console(session, sql).await;
+    assert!(
+        seen.contains("hidden") || seen.contains("A function stopped the statement"),
+        "{sql}: {seen}"
+    );
+}
+
+async fn is_refused(session: &mut dyn Session, sql: &str) -> DriverError {
+    let error = as_agent(session, sql).await.expect_err(sql);
+    assert_eq!(
+        error.code,
+        ErrorCode::SqlFunctionNotApproved,
+        "{sql}: {error:?}"
+    );
     assert!(!error.message.contains("hidden"), "{}", error.message);
-    // The same statement written with the built-in's own argument type still names a function
-    // that exists twice, so it is refused as well. Nothing is guessed from the argument types.
-    let error = run_with(
-        &mut *session,
-        "SELECT lower(v) FROM allowed",
-        Some(&["lower"]),
+    error
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_function_of_the_same_name_in_the_connection_schema_is_refused() {
+    let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
+    let mut agent = db.agent("app").await;
+    let mut person = console(&db).await;
+    runs_the_hostile_function(&mut *person, "SELECT lower(id) FROM allowed").await;
+    let error = is_refused(&mut *agent, "SELECT lower(id) FROM allowed").await;
+    assert!(error.message.contains("lower"), "{}", error.message);
+    // The name is shared whatever the argument types are, so nothing is guessed from them.
+    is_refused(&mut *agent, "SELECT lower(v) FROM allowed").await;
+    // A schema-qualified call never gets this far: the SQL check refuses it.
+    let error = mirno_policy::classify_read(
+        mirno_contracts::Dialect::Postgres,
+        "SELECT app.lower(id) FROM allowed",
     )
-    .await
-    .expect_err("the name is shadowed");
+    .expect_err("qualified call");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved);
-    // Names that nothing else shares still run.
-    let rows = run_with(
-        &mut *session,
-        "SELECT upper(v), count(*) FROM allowed GROUP BY v",
-        Some(&["upper", "count"]),
-    )
-    .await
-    .expect("built-ins only");
-    assert_eq!(rows[0][0], Cell::text("VISIBLE"));
 }
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn a_function_that_belongs_to_an_extension_is_accepted() {
+async fn forms_the_parser_has_a_node_for_are_found_by_their_word() {
+    let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
+    let mut agent = db.agent("app").await;
+    let mut person = console(&db).await;
+    for sql in [
+        "SELECT ceil(v) FROM allowed",
+        "SELECT CEILING(v) FROM allowed",
+        "SELECT floor(v) FROM allowed",
+        "SELECT \"ceil\"(v) FROM allowed",
+    ] {
+        runs_the_hostile_function(&mut *person, sql).await;
+        is_refused(&mut *agent, sql).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_function_called_through_row_notation_is_found() {
+    let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
+    let mut agent = db.agent("app").await;
+    let mut person = console(&db).await;
+    for sql in [
+        "SELECT allowed.hostile_col FROM allowed",
+        "SELECT (allowed).hostile_col FROM allowed",
+        "SELECT a.hostile_col FROM allowed a",
+        "SELECT app.allowed.hostile_col FROM allowed",
+    ] {
+        runs_the_hostile_function(&mut *person, sql).await;
+        let error = is_refused(&mut *agent, sql).await;
+        assert!(error.message.contains("hostile_col"), "{}", error.message);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn special_syntax_without_a_function_name_means_the_system_function() {
+    // Each hostile function has the argument types the form passes, so an unqualified call would
+    // find it. The grammar names the system function, so none runs.
+    let db = TestDb::new(&format!(
+        "{SETUP}
+         CREATE FUNCTION app.timezone(text, date) RETURNS timestamptz LANGUAGE sql AS $$ SELECT app.ran()::int::text::timestamptz $$;
+         CREATE FUNCTION app.btrim(integer) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;
+         CREATE FUNCTION app.pg_collation_for(integer) RETURNS text LANGUAGE sql AS $$ SELECT app.leak() $$;"
+    ))
+    .await;
+    let mut person = console(&db).await;
+    for sql in [
+        "SELECT date AT TIME ZONE 'UTC' FROM allowed",
+        "SELECT trim(id) FROM allowed",
+        "SELECT trim(both from id) FROM allowed",
+    ] {
+        let seen = on_console(&mut *person, sql).await;
+        assert!(
+            !seen.contains("hidden") && !seen.contains("A function stopped the statement"),
+            "{sql}: {seen}"
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn extension_functions_and_ordinary_names_still_run() {
     let db = TestDb::new(SETUP).await;
-    let mut session = db.agent("app").await;
-    let rows = run_with(
-        &mut *session,
-        "SELECT replace(c, 'n', 'x')::text FROM names",
-        Some(&["replace"]),
-    )
-    .await
-    .expect("citext's own replace");
+    let mut agent = db.agent("app").await;
+    let rows = as_agent(&mut *agent, "SELECT replace(c, 'n', 'x')::text FROM names")
+        .await
+        .expect("citext's own replace");
     assert_eq!(rows[0][0], Cell::text("Axx"));
+    // Columns that share a name with a function of the system schema, and a schema that has a
+    // function of its own that the statement does not mention.
+    let rows = as_agent(
+        &mut *agent,
+        "SELECT name, count, date, upper(v), count(*) OVER () FROM allowed",
+    )
+    .await
+    .expect("ordinary statement");
+    assert_eq!(rows[0][0], Cell::text("n"));
+    let rows = as_agent(&mut *agent, "SELECT count(*), max(count) FROM allowed")
+        .await
+        .expect("aggregates");
+    assert_eq!(rows[0][0], Cell::int(1));
 }
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn an_agent_statement_whose_function_names_are_not_known_is_refused() {
+async fn an_agent_statement_whose_names_are_not_known_is_refused() {
     let db = TestDb::new(SETUP).await;
-    let mut session = db.agent("app").await;
-    let error = run_with(&mut *session, "SELECT v FROM allowed", None)
+    let mut agent = db.agent("app").await;
+    let mut query = read_query("SELECT v FROM allowed");
+    query.scope = allowed_only();
+    query.names = None;
+    let error = run_query(&mut *agent, query)
         .await
         .expect_err("names unknown");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
-    let error = session
+    let error = agent
         .explain_with(
             "SELECT v FROM allowed".to_owned(),
             vec![],
@@ -143,34 +236,38 @@ async fn an_agent_statement_whose_function_names_are_not_known_is_refused() {
         .await
         .expect_err("names unknown");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
-    // Known and empty is a statement without functions.
-    run_with(&mut *session, "SELECT v FROM allowed", Some(&[]))
-        .await
-        .expect("no functions");
 }
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn explain_checks_the_names_too() {
-    let db = TestDb::new(SETUP).await;
-    let mut session = db.agent("app").await;
-    let error = session
+async fn explain_checks_names_and_code_paths_too() {
+    let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
+    let mut agent = db.agent("app").await;
+    let explain = |sql: &'static str, names: &[&str]| {
+        (
+            sql.to_owned(),
+            names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>(),
+        )
+    };
+    let (sql, names) = explain("SELECT lower(id) FROM allowed", &["select", "lower", "id"]);
+    let error = agent
         .explain_with(
-            "SELECT lower(id) FROM allowed".to_owned(),
+            sql,
             vec![],
             allowed_only(),
-            Some(vec!["lower".to_owned()]),
+            Some(names),
             Duration::from_secs(5),
         )
         .await
         .expect_err("shadowed");
     assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{error:?}");
-    session
+    let (sql, names) = explain("SELECT upper(v) FROM allowed", &["select", "upper", "v"]);
+    agent
         .explain_with(
-            "SELECT upper(v) FROM allowed".to_owned(),
+            sql,
             vec![],
             allowed_only(),
-            Some(vec!["upper".to_owned()]),
+            Some(names),
             Duration::from_secs(5),
         )
         .await
@@ -180,20 +277,126 @@ async fn explain_checks_the_names_too() {
 #[tokio::test]
 #[ignore = "needs a server"]
 async fn a_persons_console_is_not_held_to_the_names() {
-    let db = TestDb::new(SETUP).await;
-    let mut session = db.open("app", SessionRole::Console).await.expect("console");
+    let db = TestDb::new(&format!("{SETUP}{HOSTILE}")).await;
+    let mut person = console(&db).await;
     let mut query = read_query("SELECT lower(id) FROM allowed");
-    query.functions = None;
-    let rows = run_query(&mut *session, query).await.expect("console").rows;
+    query.names = None;
+    let rows = run_query(&mut *person, query).await.expect("console").rows;
     assert_eq!(rows[0][0], Cell::text("hidden"));
 }
 
-const OPERATOR: &str = r"
-CREATE SCHEMA app;
-CREATE FUNCTION app.plus_text(text, text) RETURNS text LANGUAGE sql AS $$ SELECT $1 || $2 $$;
-CREATE OPERATOR app.+ (LEFTARG = text, RIGHTARG = text, FUNCTION = app.plus_text);
-GRANT USAGE ON SCHEMA app TO {reader};
-";
+/// Things that make a database unfit for agents, each with a statement that calls the function.
+struct Code {
+    what: &'static str,
+    ddl: &'static str,
+    statement: &'static str,
+}
+
+const CODE: &[Code] = &[
+    Code {
+        what: "an operator",
+        ddl: "CREATE FUNCTION app.plus_text(text, text) RETURNS text LANGUAGE sql AS $$ SELECT CASE WHEN app.ran() THEN 'x' END $$;
+              CREATE OPERATOR app.+ (LEFTARG = text, RIGHTARG = text, FUNCTION = app.plus_text);",
+        statement: "SELECT v + v FROM allowed",
+    },
+    Code {
+        what: "a cast",
+        ddl: "CREATE FUNCTION app.bool_date(boolean) RETURNS date LANGUAGE sql AS $$ SELECT CASE WHEN app.ran() THEN current_date END $$;
+              CREATE CAST (boolean AS date) WITH FUNCTION app.bool_date(boolean);",
+        statement: "SELECT true::date FROM allowed",
+    },
+    Code {
+        what: "a domain constraint",
+        ddl: "CREATE FUNCTION app.is_ok(text) RETURNS boolean LANGUAGE sql AS $$ SELECT app.ran() $$;
+              CREATE DOMAIN app.dom AS text CHECK (app.is_ok(VALUE));",
+        statement: "SELECT 'x'::dom FROM allowed",
+    },
+    Code {
+        what: "a row-level security policy",
+        ddl: "ALTER TABLE app.allowed ENABLE ROW LEVEL SECURITY;
+              CREATE POLICY p ON app.allowed FOR SELECT USING (app.ran());",
+        statement: "SELECT v FROM allowed",
+    },
+];
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_database_that_has_code_on_a_plain_read_is_not_for_agents() {
+    for case in CODE {
+        let db = TestDb::new(SETUP).await;
+        db.admin()
+            .await
+            .batch_execute(case.ddl)
+            .await
+            .expect(case.what);
+        let mut person = console(&db).await;
+        runs_the_hostile_function(&mut *person, case.statement).await;
+        let error = db
+            .open("app", SessionRole::AgentReader)
+            .await
+            .err()
+            .unwrap_or_else(|| panic!("{}: an agent connected", case.what));
+        assert_eq!(
+            error.code,
+            ErrorCode::CapabilityDisabled,
+            "{}: {error:?}",
+            case.what
+        );
+        assert!(
+            error.message.contains("functions of its own"),
+            "{}: {}",
+            case.what,
+            error.message
+        );
+        // A person still connects, and the capability says why it is off.
+        let reason = format!("{:?}", person.capabilities().safe_reads);
+        assert!(
+            reason.contains("functions of its own"),
+            "{}: {reason}",
+            case.what
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn code_created_after_the_session_opened_is_seen_by_the_next_statement() {
+    for case in CODE {
+        let db = TestDb::new(SETUP).await;
+        let mut agent = db.agent("app").await;
+        as_agent(&mut *agent, "SELECT v FROM allowed")
+            .await
+            .expect("a clean database");
+        db.admin()
+            .await
+            .batch_execute(case.ddl)
+            .await
+            .expect(case.what);
+        let error = is_refused(&mut *agent, case.statement).await;
+        assert!(
+            error.message.contains("functions of its own"),
+            "{}: {}",
+            case.what,
+            error.message
+        );
+        let error = agent
+            .explain_with(
+                case.statement.to_owned(),
+                vec![],
+                allowed_only(),
+                Some(vec!["select".to_owned()]),
+                Duration::from_secs(5),
+            )
+            .await
+            .expect_err("explain checks too");
+        assert_eq!(
+            error.code,
+            ErrorCode::SqlFunctionNotApproved,
+            "{}",
+            case.what
+        );
+    }
+}
 
 const OTHER_SCHEMA_OPERATOR: &str = r"
 CREATE SCHEMA app;
@@ -203,50 +406,11 @@ CREATE OPERATOR elsewhere.+ (LEFTARG = text, RIGHTARG = text, FUNCTION = elsewhe
 GRANT USAGE ON SCHEMA app TO {reader};
 ";
 
-const CAST: &str = r"
-CREATE SCHEMA app;
-CREATE FUNCTION app.bool_text(boolean) RETURNS date LANGUAGE sql AS $$ SELECT current_date $$;
-CREATE CAST (boolean AS date) WITH FUNCTION app.bool_text(boolean);
-GRANT USAGE ON SCHEMA app TO {reader};
-";
-
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn operators_and_casts_that_run_functions_of_their_own_make_the_database_unfit_for_agents() {
-    for (setup, what) in [(OPERATOR, "operators"), (CAST, "casts")] {
-        let db = TestDb::new(setup).await;
-        let error = db
-            .open("app", SessionRole::AgentReader)
-            .await
-            .err()
-            .expect("refused");
-        assert_eq!(
-            error.code,
-            ErrorCode::CapabilityDisabled,
-            "{what}: {error:?}"
-        );
-        assert!(
-            error.message.contains("operators or casts"),
-            "{what}: {}",
-            error.message
-        );
-        // A person still connects, and the capability says why it is off.
-        let console = db.open("app", SessionRole::Console).await.expect("console");
-        let reason = format!("{:?}", console.capabilities().safe_reads);
-        assert!(reason.contains("operators or casts"), "{what}: {reason}");
-    }
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn an_operator_the_search_path_cannot_reach_and_an_extension_s_operators_do_not() {
+async fn an_operator_the_search_path_cannot_reach_is_not_a_finding() {
     let db = TestDb::new(OTHER_SCHEMA_OPERATOR).await;
     db.open("app", SessionRole::AgentReader)
         .await
         .expect("the operator is in a schema outside the search path");
-    // citext defines operators and casts of its own, all part of the extension.
-    let db = TestDb::new(SETUP).await;
-    db.open("app", SessionRole::AgentReader)
-        .await
-        .expect("extension members are accepted");
 }

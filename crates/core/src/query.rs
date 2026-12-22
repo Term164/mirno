@@ -107,9 +107,9 @@ pub(crate) struct Prepared {
     pub rt: Arc<ConnRuntime>,
     pub auth: Authorization,
     pub tables: Vec<TableRef>,
-    /// The function names the SQL check found in the statement. The engine checks them for an
-    /// agent, where a name could mean a function other than the built-in one.
-    pub functions: Vec<String>,
+    /// Every name the SQL check read in the statement. The engine compares them with its own
+    /// functions for an agent, since a name could mean a function other than the built-in one.
+    pub names: Vec<String>,
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
@@ -254,7 +254,7 @@ impl Service {
             .prepare_inner(actor, &rt, pinned_revision, sql, params, purpose)
             .await;
         match result {
-            Ok((auth, tables, functions)) => Ok(Prepared {
+            Ok((auth, tables, names)) => Ok(Prepared {
                 target: rt.target(),
                 scope: if matches!(actor, Actor::Person) {
                     ReadScope::default()
@@ -264,7 +264,7 @@ impl Service {
                 rt,
                 auth,
                 tables,
-                functions,
+                names,
             }),
             Err(error) => {
                 let event = self.audit_event(
@@ -326,7 +326,7 @@ impl Service {
             return Ok((
                 Authorization::person(),
                 statement.tables.clone(),
-                statement.functions,
+                statement.identifiers,
             ));
         }
         let (auth, tables) = self
@@ -341,7 +341,7 @@ impl Service {
                 purpose,
             )
             .await?;
-        Ok((auth, tables, statement.functions))
+        Ok((auth, tables, statement.identifiers))
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
@@ -631,7 +631,7 @@ impl Service {
             batch_bytes: batch.max_bytes,
             cell_preview_bytes: self.limits.cell_preview_bytes,
             scope: launch.prepared.scope.clone(),
-            functions: Some(launch.prepared.functions.clone()),
+            names: Some(launch.prepared.names.clone()),
         };
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
         let deadline = tokio::time::Instant::now() + query.timeout + grace;

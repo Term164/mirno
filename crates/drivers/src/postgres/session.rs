@@ -318,7 +318,7 @@ impl PgSession {
 
     /// For an agent, asks the server whether the statement's function names mean the built-in
     /// functions. A person's console is not held to it. Needs the second connection to be open.
-    async fn check_functions(&self, functions: Option<&[String]>) -> Result<(), DriverError> {
+    async fn check_statement(&self, names: Option<&[String]>) -> Result<(), DriverError> {
         if self.role != SessionRole::AgentReader {
             return Ok(());
         }
@@ -328,7 +328,7 @@ impl PgSession {
                 "Mirno could not check which functions the statement calls, so it was not run.",
             )
         })?;
-        shadow::check(&inspector.client, &self.schema, functions).await
+        shadow::check(&inspector.client, &self.schema, names).await
     }
 
     /// Resets the connection after an operation, whatever its outcome, so nothing a statement did
@@ -440,7 +440,7 @@ impl Session for PgSession {
         if enforce {
             self.ensure_inspector().await?;
         }
-        self.check_functions(query.functions.as_deref()).await?;
+        self.check_statement(query.names.as_deref()).await?;
         let abandon = Abandon::new(&self.shared);
         self.shared.begin();
         let started = Instant::now();
@@ -503,7 +503,7 @@ impl Session for PgSession {
         sql: String,
         params: Vec<QueryParam>,
         scope: ReadScope,
-        functions: Option<Vec<String>>,
+        names: Option<Vec<String>>,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError> {
         self.ready().await?;
@@ -511,7 +511,7 @@ impl Session for PgSession {
         if enforce {
             self.ensure_inspector().await?;
         }
-        self.check_functions(functions.as_deref()).await?;
+        self.check_statement(names.as_deref()).await?;
         let abandon = Abandon::new(&self.shared);
         self.shared.begin();
         let failed = AtomicBool::new(false);

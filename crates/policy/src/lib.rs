@@ -29,6 +29,9 @@ pub struct ReadStatement {
     /// Lower-cased column identifiers mentioned anywhere, plus `*` for wildcards.
     pub columns: Vec<String>,
     pub functions: Vec<String>,
+    /// PostgreSQL only: every name the statement spells, keywords included, as the server reads
+    /// it. See `prepare::postgres_identifiers`. Empty for the other engines.
+    pub identifiers: Vec<String>,
 }
 
 /// Accepts exactly one understood, read-only statement. Anything uncertain is refused.

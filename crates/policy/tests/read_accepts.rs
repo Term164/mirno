@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::{ALL, read};
+use common::{ALL, read, refusal};
 use mirno_contracts::Dialect::{Mysql, Postgres, Sqlite};
 
 /// Queries every dialect accepts.
@@ -300,4 +300,47 @@ fn parameters_are_counted_per_dialect() {
 fn functions_are_reported_lower_case_without_schema() {
     let found = read(Postgres, "SELECT PG_CATALOG.Lower(a), COUNT(*) FROM t");
     assert_eq!(found.functions, ["lower", "count"]);
+}
+
+#[test]
+fn postgres_reports_every_name_the_statement_spells() {
+    let names = |sql: &str| read(Postgres, sql).identifiers;
+    let found = names(
+        r#"SELECT CEIL(x), "MixedCase", t.f, (t).g, substring(a FROM 1), now() AT TIME ZONE 'UTC' FROM app.t -- hidden
+           /* hidden2 */ WHERE a = 'in_string'"#,
+    );
+    for name in [
+        "select",
+        "ceil",
+        "x",
+        "MixedCase",
+        "t",
+        "f",
+        "g",
+        "substring",
+        "from",
+        "at",
+        "time",
+        "zone",
+        "app",
+        "now",
+    ] {
+        assert!(found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+    for name in ["hidden", "hidden2", "in_string", "CEIL"] {
+        assert!(!found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+    // PostgreSQL cuts a name at 63 bytes.
+    let long = "a".repeat(80);
+    assert!(names(&format!("SELECT {long} FROM t")).contains(&"a".repeat(63)));
+    // Other engines do not need it.
+    assert!(read(Mysql, "SELECT 1").identifiers.is_empty());
+}
+
+#[test]
+fn a_unicode_escaped_name_is_refused() {
+    refusal(Postgres, r#"SELECT U&"d\0061ta" FROM t"#);
+    refusal(Postgres, r#"SELECT u&"x" FROM t"#);
+    // Bit-and of a column called u and a quoted column is still fine.
+    read(Postgres, r#"SELECT u & "x" FROM t"#);
 }

@@ -67,14 +67,28 @@ A system database or schema (`mysql`, `information_schema`, `performance_schema`
 
 The SQL check approves a function by its name, and each engine's list holds only names that engine has built in. Tests compare the PostgreSQL list with `pg_catalog.pg_proc` on a server and the SQLite list with the engine's own function list. MySQL's list is kept by hand. Names that are grammar rather than functions (`coalesce`, `greatest`, `least`, `nullif`, `trim` and the clock keywords) are listed apart.
 
-On PostgreSQL a name is not enough. The server picks a function by the argument types and the search path, `pg_catalog` then the connection's schema, so a function in that schema is called whenever no built-in takes the arguments. For an agent the driver therefore asks the server, on its second connection and before the statement runs, whether any function named in the statement also exists in the connection's schema. If so the statement is refused. Functions that belong to an extension are accepted. A statement whose function names are not known is refused, and so is its explain. A person's console is not held to this.
+On PostgreSQL a name is not enough. The server picks a function by the argument types and the search path, `pg_catalog` then the connection's schema, so a function in that schema is called whenever no built-in takes the arguments. Looking for calls in the parsed statement misses every form the parser has a node of its own for (`ceil(x)`, `SUBSTRING(x FROM 1)`) and `t.f`, which PostgreSQL reads as `f(t)`. So the check goes the other way round.
 
-Operators and casts call functions without a name in the statement. A function behind an operator is only reachable when the operator is in a schema on the search path, and which cast a statement uses depends on its types. So the check is for the whole database: an operator on the search path, or any cast, that runs a function outside the system schemas and is not part of an extension makes the verdict "not a verified reader", with the reason "This database has operators or casts that run functions of its own." People can still use the connection.
+For an agent, the SQL check hands over every word the statement spells, keywords included, in any position: unquoted words folded to lower case as PostgreSQL folds them, quoted words as written, both cut to 63 bytes. A name written as `U&"..."` is refused. Before the statement runs, and before an explain, the driver asks the server on its second connection whether any of those words is a function (of any kind) in the connection's schema that is not part of an extension. If so the statement is refused; there is no narrower rule, so a column that shares a name with such a function is refused too. A statement whose names are not known is refused. A person's console is not held to this. Special syntax that spells no function (`AT TIME ZONE`, `TRIM`) is read by PostgreSQL's grammar as the function in `pg_catalog`; a server test shows it.
+
+In the same question the server says whether the database has code that runs on a plain read without a name in the statement. Which statement uses it depends on types and tables, so the whole database is judged, and the answer is asked again for every statement, so something created later is seen. The database is not for agents when it has any of these reaching a function that is not built in and not part of an extension (people can still use the connection, and the capability says why):
+
+- an operator in the connection's schema, the only schema besides `pg_catalog` on the search path;
+- a cast;
+- a domain constraint;
+- a row-level security policy;
+- the canonical or difference function of a range type.
+
+Not covered, and why:
+
+- View bodies are their author's code. A view can call any function its author put in it, and the lock list does not show a read that the function undoes.
+- Input, output and comparison functions of base types are compiled code that only a superuser can create.
+- Virtual generated columns (PostgreSQL 18): the server refuses user-defined functions in them.
+- Column defaults and triggers do not run on a read. Collations choose a library, not user code.
 
 ## Known limits
 
 - On PostgreSQL a function that reads a table and then undoes its own step leaves no lock. `SECURITY DEFINER` functions are therefore refused outright, and a statement that names a function that exists in the connection's schema is refused for an agent. The check runs just before the statement, not inside its transaction, so a function created by another account in between is not seen.
-- Views, row-level security policies, virtual generated columns and index or operator-class functions can call any function their author put in them. The lock list does not show a read that the function undoes. They are trusted as much as the account that owns them, which is why a verified reader must own nothing and a view's author should be someone who may read what the view reads.
-- Functions that run for types the database defines itself (input, output and comparison functions) are not checked.
+- Views can call any function their author put in them, and so can index expressions and operator-class functions. They are trusted as much as the account that owns them, so a view's author should be someone who may read what the view reads.
 - MySQL does not show triggers to an account that cannot create them, so the catalog leaves them out.
 - MariaDB is not MySQL here. It is refused with a reason.

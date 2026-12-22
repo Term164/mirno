@@ -6,6 +6,7 @@
 //! scope. See `docs/server-engines.md` for the design.
 
 mod catalog;
+mod code_paths;
 mod error;
 mod explain;
 mod inspect;

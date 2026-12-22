@@ -34,6 +34,9 @@ pub(crate) struct Review {
     pub assigns: bool,
     /// A placeholder that has a name instead of a position.
     pub named_parameter: bool,
+    /// Every name the statement spells, in any position, as PostgreSQL reads it. Empty for the
+    /// other engines.
+    pub identifiers: Vec<String>,
 }
 
 pub(crate) fn not_understood(message: impl Into<String>) -> ServiceError {
@@ -136,6 +139,11 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
         locks: false,
         assigns: false,
         named_parameter: false,
+        identifiers: if dialect == Dialect::Postgres {
+            postgres_identifiers(&tokens)?
+        } else {
+            Vec::new()
+        },
     };
     let mut lead_found = false;
     let mut previous_colon = false;
@@ -222,6 +230,47 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
     }
 
     Ok(review)
+}
+
+/// Longest identifier PostgreSQL keeps. It cuts longer names to this many bytes.
+const POSTGRES_NAME_BYTES: usize = 63;
+
+/// Every word of the statement, keywords included, however it is used. The parser has a node for
+/// each special form (`ceil(x)`, `SUBSTRING(x FROM 1)`, `t.f` standing for `f(t)`), and a form it
+/// does not know would go unseen, so the driver compares these names with the functions of the
+/// connection's schema instead of relying on what the tree shows. Unquoted words are folded to
+/// lower case as PostgreSQL folds them, quoted ones kept, both cut to the length PostgreSQL keeps.
+fn postgres_identifiers(tokens: &[Token]) -> Result<Vec<String>, ServiceError> {
+    let mut names: Vec<String> = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Token::Word(word) = token else { continue };
+        let adjacent_quoted = |offset: usize| matches!(tokens.get(index + offset), Some(Token::Word(w)) if w.quote_style == Some('"'));
+        if word.quote_style.is_none()
+            && word.value.eq_ignore_ascii_case("u")
+            && matches!(tokens.get(index + 1), Some(Token::Ampersand))
+            && adjacent_quoted(2)
+        {
+            return Err(not_understood(
+                "A name written as U&\"...\" is not supported, so the statement was refused.",
+            ));
+        }
+        let mut name = if word.quote_style.is_some() {
+            word.value.clone()
+        } else {
+            word.value.to_ascii_lowercase()
+        };
+        if name.len() > POSTGRES_NAME_BYTES {
+            let mut end = POSTGRES_NAME_BYTES;
+            while !name.is_char_boundary(end) {
+                end -= 1;
+            }
+            name.truncate(end);
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 /// Parses exactly one statement. More than one is refused as such.

@@ -70,11 +70,11 @@ pub struct ReadQuery {
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
     pub scope: ReadScope,
-    /// The function names the statement calls, as the SQL check found them. `None` when they are
-    /// not known. A PostgreSQL agent session asks the server whether each name could mean a
-    /// function other than the built-in one, and refuses a statement whose names are unknown.
-    /// Other engines and people's consoles do not use it.
-    pub functions: Option<Vec<String>>,
+    /// Every name the statement spells, as the SQL check read them (see
+    /// `ReadStatement::identifiers`). `None` when they are not known. A PostgreSQL agent session
+    /// asks the server whether any of them is a function of the connection's schema, and refuses a
+    /// statement whose names are unknown. Other engines and people's consoles do not use it.
+    pub names: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -127,17 +127,17 @@ pub trait Session: Send {
         scope: ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError>;
-    /// As [`Session::explain`], for a statement whose function names are given (see
-    /// [`ReadQuery::functions`]). Engines that do not look at function names plan it as it is.
+    /// As [`Session::explain`], for a statement whose names are given (see [`ReadQuery::names`]).
+    /// Engines that do not look at names plan it as it is.
     async fn explain_with(
         &mut self,
         sql: String,
         params: Vec<QueryParam>,
         scope: ReadScope,
-        functions: Option<Vec<String>>,
+        names: Option<Vec<String>>,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        let _ = functions;
+        let _ = names;
         self.explain(sql, params, scope, timeout).await
     }
 }

@@ -21,7 +21,7 @@
 
 use tokio_postgres::Client;
 
-use super::limits;
+use super::{code_paths, limits};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,42 +34,6 @@ pub(super) struct Verdict {
 }
 
 const UNCHECKED: &str = "Mirno could not check what this account can do.";
-
-const CODE_PATHS: &str = "This database has operators or casts that run functions of its own.";
-
-/// Operators and casts call a function without its name appearing in the statement, so the SQL
-/// check cannot see which one. An operator can only be used when it is in a schema on the search
-/// path, which is `pg_catalog` and the connection's schema. A cast applies between types whatever
-/// schema its function is in, and which statement uses it depends on the types, so no narrower
-/// answer than the whole database is certain. Members of an extension are left out: installing one
-/// needs rights that an agent's account must not have. So are functions the server wrote itself for a
-/// type, such as the cast from a range type to its multirange type.
-fn code_paths_sql() -> String {
-    let member = |class: &str, alias: &str, kinds: &str| {
-        format!(
-            "EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = '{class}'::pg_catalog.regclass \
-             AND d.objid = {alias}.oid AND d.deptype IN ({kinds}))"
-        )
-    };
-    format!(
-        "SELECT \
-         EXISTS (SELECT 1 FROM pg_catalog.pg_operator o \
-                 JOIN pg_catalog.pg_namespace s ON s.oid = o.oprnamespace \
-                 JOIN pg_catalog.pg_proc p ON p.oid = o.oprcode \
-                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
-                 WHERE s.nspname = $1::text AND f.nspname NOT IN ('pg_catalog', 'information_schema') \
-                   AND NOT {} AND NOT {}), \
-         EXISTS (SELECT 1 FROM pg_catalog.pg_cast c \
-                 JOIN pg_catalog.pg_proc p ON p.oid = c.castfunc \
-                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
-                 WHERE f.nspname NOT IN ('pg_catalog', 'information_schema') \
-                   AND NOT {} AND NOT {})",
-        member("pg_operator", "o", "'e'"),
-        member("pg_proc", "p", "'e', 'i'"),
-        member("pg_cast", "c", "'e'"),
-        member("pg_proc", "p", "'e', 'i'"),
-    )
-}
 
 const ROLES: &str = "
 WITH RECURSIVE closure(oid, via_admin) AS (
@@ -210,7 +174,7 @@ pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdi
     match run(client, version).await {
         Some(None) => match code_paths(client, schema).await {
             Some(true) => Verdict {
-                reason: Some(CODE_PATHS),
+                reason: Some(code_paths::REASON),
                 account: false,
             },
             Some(false) => Verdict {
@@ -233,12 +197,11 @@ pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdi
     }
 }
 
-/// Whether an operator on the search path or any cast runs a function that is not built in.
+/// Whether the database has code that runs on a plain read. See [`code_paths`].
 async fn code_paths(client: &Client, schema: &str) -> Option<bool> {
-    let row = ask(client.query_one(code_paths_sql().as_str(), &[&schema])).await?;
-    let operators = row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true);
-    let casts = row.try_get::<_, Option<bool>>(1).ok()?.unwrap_or(true);
-    Some(operators || casts)
+    let sql = format!("SELECT {}", code_paths::expression("$1::text"));
+    let row = ask(client.query_one(sql.as_str(), &[&schema])).await?;
+    Some(row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true))
 }
 
 async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {

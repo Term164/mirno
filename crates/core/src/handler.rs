@@ -987,7 +987,7 @@ impl Service {
                 sql.to_owned(),
                 params,
                 prepared.scope.clone(),
-                Some(prepared.functions.clone()),
+                Some(prepared.names.clone()),
                 timeout,
             ),
         )

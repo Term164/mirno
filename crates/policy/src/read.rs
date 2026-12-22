@@ -148,6 +148,7 @@ pub(crate) fn read_statement(
         tables: touched.tables,
         columns: touched.columns,
         functions: touched.functions,
+        identifiers: review.identifiers.clone(),
     })
 }
 

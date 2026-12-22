@@ -1,70 +1,88 @@
-//! Does a function name in an agent's statement mean the built-in function?
+//! What an agent's statement spells, compared with what the connection's schema defines.
 //!
-//! The SQL check approves functions by name. The server picks a function by the argument types and
-//! the search path, which is `pg_catalog`, then the connection's schema. A function of the same
-//! name in that schema is chosen whenever no built-in takes the arguments, and one that reads a
-//! table inside a block it then undoes leaves no lock for the table check to find. So before an
-//! agent's statement runs, the server is asked whether any name in it also exists outside
-//! `pg_catalog` where the search path finds it. Functions that belong to an extension are accepted:
-//! installing one needs rights the agent's account does not have.
+//! The SQL check approves functions by name, but the server picks a function by the argument types
+//! and the search path, which is `pg_catalog`, then the connection's schema. A function in that
+//! schema is called whenever no built-in takes the arguments, and one that reads a table inside a
+//! block it then undoes leaves no lock for the table check to find. Walking the parsed statement
+//! for function calls misses every form the parser has a node of its own for (`ceil(x)`,
+//! `SUBSTRING(x FROM 1)`) and calls written as `t.f`, which PostgreSQL reads as `f(t)`. So the
+//! check works the other way round: the SQL check hands over every word the statement spells, and
+//! the server is asked whether any of them is a function of the connection's schema that is not
+//! part of an extension. If one is, the statement is refused. Special syntax that spells no
+//! function name (`AT TIME ZONE`, `TRIM`) is read by the server's grammar as the function in
+//! `pg_catalog`; a test on a server shows that.
+//!
+//! In the same question the server says whether the database has code that runs on a plain read
+//! (see [`super::code_paths`]), so a function, an operator or a domain created after the session
+//! opened is seen by the next statement.
 //!
 //! The question goes to the second connection, not to the transaction that runs the statement,
-//! because the catalog locks it takes would show up in that transaction's lock list.
+//! because the catalog locks it takes would show up in that transaction's lock list. A function
+//! created between the question and the statement, by an account other than the agent's, is not
+//! seen.
 
-use super::limits;
+use super::{code_paths, limits};
 use crate::DriverError;
 use mirno_contracts::ErrorCode;
 use std::time::Duration;
 use tokio_postgres::Client;
 
-const SHADOWED: &str = "SELECT p.proname::text \
-     FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
-     WHERE p.proname = ANY($1::text[]) AND n.nspname = $2::text AND n.nspname <> 'pg_catalog' \
-       AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d \
-                       WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass \
-                         AND d.objid = p.oid AND d.deptype = 'e') \
-     ORDER BY 1 LIMIT 1";
+fn question() -> String {
+    format!(
+        "SELECT (SELECT p.proname::text \
+                 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+                 WHERE p.proname = ANY($1::text[]) AND n.nspname = $2::text AND n.nspname <> 'pg_catalog' \
+                   AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d \
+                                   WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass \
+                                     AND d.objid = p.oid AND d.deptype = 'e') \
+                 ORDER BY 1 LIMIT 1), \
+                {}",
+        code_paths::expression("$2::text")
+    )
+}
 
 fn refused(message: String) -> DriverError {
     DriverError::new(ErrorCode::SqlFunctionNotApproved, message)
 }
 
-/// Refuses the statement when the names are not known or one of them could mean another function.
+/// Refuses the statement when the names are not known, when one of them is a function of the
+/// connection's schema, or when the database has code that runs on a plain read. A question the
+/// server does not answer is a refusal.
 pub(super) async fn check(
     client: &Client,
     schema: &str,
-    functions: Option<&[String]>,
+    names: Option<&[String]>,
 ) -> Result<(), DriverError> {
-    let Some(names) = functions else {
+    let Some(names) = names else {
         return Err(refused(
-            "Mirno does not know which functions this statement calls, so it was not run."
-                .to_owned(),
+            "Mirno does not know which names this statement uses, so it was not run.".to_owned(),
         ));
     };
-    if names.is_empty() {
-        return Ok(());
-    }
     let asked = tokio::time::timeout(
         Duration::from_millis(limits::CHECK_TIMEOUT_MS),
-        client.query_opt(SHADOWED, &[&names, &schema]),
+        client.query_one(question().as_str(), &[&names, &schema]),
     )
     .await;
-    match asked {
-        Ok(Ok(None)) => Ok(()),
-        Ok(Ok(Some(row))) => {
-            let name: String = row.try_get(0).map_err(|_| unreadable())?;
-            Err(refused(format!(
-                "The function {} also exists in the schema this connection uses, so Mirno cannot tell which one the statement would call.",
-                super::error::label(&name)
-            )))
-        }
-        _ => Err(unreadable()),
+    let Ok(Ok(row)) = asked else {
+        return Err(unreadable());
+    };
+    let name: Option<String> = row.try_get(0).map_err(|_| unreadable())?;
+    let code: Option<bool> = row.try_get(1).map_err(|_| unreadable())?;
+    if let Some(name) = name {
+        return Err(refused(format!(
+            "The name {} is also a function in the schema this connection uses, so Mirno cannot tell whether the statement calls it.",
+            super::error::label(&name)
+        )));
     }
+    if code.unwrap_or(true) {
+        return Err(refused(code_paths::REASON.to_owned()));
+    }
+    Ok(())
 }
 
 fn unreadable() -> DriverError {
     DriverError::new(
         ErrorCode::DatabaseError,
-        "Mirno could not check which functions the statement calls, so it was not run.",
+        "Mirno could not check which names the statement uses, so it was not run.",
     )
 }
