@@ -1,0 +1,153 @@
+<script lang="ts">
+  import { autocompletion, closeBrackets, completionKeymap } from "@codemirror/autocomplete";
+  import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+  import { sql as sqlSupport } from "@codemirror/lang-sql";
+  import { bracketMatching, indentOnInput } from "@codemirror/language";
+  import { Compartment, EditorState, Prec } from "@codemirror/state";
+  import {
+    EditorView,
+    highlightActiveLine,
+    keymap,
+    lineNumbers,
+    placeholder,
+  } from "@codemirror/view";
+  import type { Dialect } from "@mirno/contracts";
+  import { attachEditorHost, mirnoEditorTheme, mirnoHighlighting, sqlDialect } from "@mirno/views";
+  import { onMount } from "svelte";
+  import { shortcut } from "../lib/shortcuts";
+
+  interface Props {
+    value: string;
+    dialect: Dialect;
+    schema: Record<string, Record<string, string[]>>;
+    defaultSchema?: string | undefined;
+    label: string;
+    focusRequest: number;
+    onChange: (value: string) => void;
+    onSelection: (from: number, to: number, head: number) => void;
+    onRunStatement: () => void;
+    onRunScript: () => void;
+  }
+
+  let {
+    value,
+    dialect,
+    schema,
+    defaultSchema,
+    label,
+    focusRequest,
+    onChange,
+    onSelection,
+    onRunStatement,
+    onRunScript,
+  }: Props = $props();
+
+  let host: HTMLDivElement;
+  let view: EditorView | undefined;
+  const language = new Compartment();
+  const describe = new Compartment();
+
+  function languageExtension() {
+    return sqlSupport({
+      dialect: sqlDialect(dialect),
+      schema,
+      upperCaseKeywords: true,
+      ...(defaultSchema ? { defaultSchema } : {}),
+    });
+  }
+
+  onMount(() => {
+    const run = (action: () => void) => () => {
+      action();
+      return true;
+    };
+    const mounted = attachEditorHost(host);
+    view = new EditorView({
+      parent: mounted.parent,
+      root: mounted.root,
+      state: EditorState.create({
+        doc: value,
+        extensions: [
+          lineNumbers(),
+          history(),
+          indentOnInput(),
+          bracketMatching(),
+          closeBrackets(),
+          highlightActiveLine(),
+          autocompletion({ activateOnTyping: true }),
+          language.of(languageExtension()),
+          describe.of(
+            EditorView.contentAttributes.of({ "aria-label": label, "aria-multiline": "true" }),
+          ),
+          placeholder("Write SQL. Nothing runs until you press Run."),
+          mirnoHighlighting,
+          mirnoEditorTheme,
+          EditorView.theme({ "&": { height: "100%" }, ".cm-scroller": { overflow: "auto" } }),
+          Prec.highest(
+            keymap.of([
+              { key: shortcut("runScript"), run: run(() => onRunScript()), preventDefault: true },
+              {
+                key: shortcut("runStatement"),
+                run: run(() => onRunStatement()),
+                preventDefault: true,
+              },
+            ]),
+          ),
+          keymap.of([...completionKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) onChange(update.state.doc.toString());
+            if (update.selectionSet || update.docChanged) {
+              const main = update.state.selection.main;
+              onSelection(main.from, main.to, main.head);
+            }
+          }),
+        ],
+      }),
+    });
+    const main = view.state.selection.main;
+    onSelection(main.from, main.to, main.head);
+    return () => view?.destroy();
+  });
+
+  // Text changed from outside, for example after loading an older version.
+  $effect(() => {
+    const next = value;
+    if (view && view.state.doc.toString() !== next) {
+      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+    }
+  });
+
+  $effect(() => {
+    void dialect;
+    void schema;
+    void defaultSchema;
+    view?.dispatch({ effects: language.reconfigure(languageExtension()) });
+  });
+
+  $effect(() => {
+    const name = label;
+    view?.dispatch({
+      effects: describe.reconfigure(
+        EditorView.contentAttributes.of({ "aria-label": name, "aria-multiline": "true" }),
+      ),
+    });
+  });
+
+  let seenFocus = 0;
+  $effect(() => {
+    if (focusRequest !== seenFocus) {
+      seenFocus = focusRequest;
+      view?.focus();
+    }
+  });
+</script>
+
+<div class="editor" bind:this={host}></div>
+
+<style>
+  .editor {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+  }
+</style>

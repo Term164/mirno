@@ -1,0 +1,67 @@
+import { describe, expect, it } from "vitest";
+import { clampSaved, computeLayout, defaultLayout, maxPaneWidth, resizePane } from "./layout";
+
+const saved = defaultLayout();
+
+describe("computeLayout", () => {
+  it("docks both panes at 1440 with the configured widths", () => {
+    const layout = computeLayout(1440, saved);
+    expect(layout).toMatchObject({
+      railDocked: true,
+      agentDocked: true,
+      railPx: 240,
+      agentPx: 360,
+    });
+    expect(layout.centerPx).toBe(1440 - 240 - 360);
+  });
+
+  it("collapses the agent first on narrow windows", () => {
+    const layout = computeLayout(1000, saved);
+    expect(layout.railDocked).toBe(true);
+    expect(layout.agentDocked).toBe(false);
+    expect(layout.centerPx).toBe(1000 - 240);
+  });
+
+  it("collapses both panes at 700", () => {
+    const layout = computeLayout(700, saved);
+    expect(layout.railDocked).toBe(false);
+    expect(layout.agentDocked).toBe(false);
+    expect(layout.centerPx).toBe(700);
+  });
+
+  it("keeps a pane closed that the person closed, at any width", () => {
+    expect(computeLayout(2000, { ...saved, agentOpen: false }).agentDocked).toBe(false);
+  });
+
+  it("does not dock a pane opened by hand when the centre would be too narrow", () => {
+    expect(computeLayout(960, { ...saved, agentOpen: true }).agentDocked).toBe(false);
+  });
+
+  it("never lets the centre fall under its minimum while panes are docked", () => {
+    for (let width = 1160; width <= 2400; width += 40) {
+      const layout = computeLayout(width, saved);
+      expect(layout.centerPx).toBeGreaterThanOrEqual(560);
+    }
+  });
+});
+
+describe("resizing", () => {
+  it("clamps saved sizes", () => {
+    expect(clampSaved({ ...saved, railPx: 10, agentPx: 5000, editorSplit: 4 })).toMatchObject({
+      railPx: 200,
+      agentPx: 600,
+      editorSplit: 0.8,
+    });
+  });
+
+  it("stops growing a pane when the centre would shrink under its minimum", () => {
+    const layout = computeLayout(1300, saved);
+    const grown = resizePane(saved, "agent", 600, 1300, layout);
+    expect(grown.agentPx).toBe(maxPaneWidth("agent", 1300, layout));
+    expect(1300 - layout.railPx - grown.agentPx).toBeGreaterThanOrEqual(560);
+  });
+
+  it("does not go below the minimum", () => {
+    expect(resizePane(saved, "rail", 20, 1440, computeLayout(1440, saved)).railPx).toBe(200);
+  });
+});

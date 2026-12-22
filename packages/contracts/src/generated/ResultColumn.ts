@@ -4,4 +4,4 @@ import type { ColumnType } from "./ColumnType";
 /**
  * Result columns carry a stable `id` because names may repeat.
  */
-export type ResultColumn = { id: string, name: string, type: ColumnType, databaseType: string, };
+export type ResultColumn = { id: string; name: string; type: ColumnType; databaseType: string };

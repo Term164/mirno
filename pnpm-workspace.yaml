@@ -3,9 +3,3 @@ packages:
   - apps/web
   - packages/*
   - tests/e2e
-minimumReleaseAgeExclude:
-  - '@lucide/svelte@1.95.0'
-  - '@sveltejs/vite-plugin-svelte@7.4.0'
-  - svelte-check@4.8.2
-  - '@sveltejs/ts-content-mapper@0.2.2'
-  - svelte2tsx@0.7.68

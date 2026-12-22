@@ -4,8 +4,17 @@ import type { CatalogForeignKey } from "./CatalogForeignKey";
 import type { CatalogIndex } from "./CatalogIndex";
 import type { RelationKind } from "./RelationKind";
 
-export type CatalogTable = { schema: string, name: string, kind: RelationKind, columns: Array<CatalogColumn>, indexes: Array<CatalogIndex>, foreignKeys: Array<CatalogForeignKey>, triggers: Array<string>, approximateRows: number | null, 
-/**
- * Untrusted text from the database. Display as inert data only.
- */
-comment: string | null, };
+export type CatalogTable = {
+  schema: string;
+  name: string;
+  kind: RelationKind;
+  columns: Array<CatalogColumn>;
+  indexes: Array<CatalogIndex>;
+  foreignKeys: Array<CatalogForeignKey>;
+  triggers: Array<string>;
+  approximateRows: number | null;
+  /**
+   * Untrusted text from the database. Display as inert data only.
+   */
+  comment: string | null;
+};

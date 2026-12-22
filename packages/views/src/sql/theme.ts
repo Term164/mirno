@@ -1,0 +1,99 @@
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { tags as t } from "@lezer/highlight";
+import { MySQL, PostgreSQL, SQLite, sql, type SQLDialect } from "@codemirror/lang-sql";
+import type { Dialect } from "@mirno/contracts";
+
+export function sqlDialect(dialect: Dialect): SQLDialect {
+  switch (dialect) {
+    case "postgres":
+      return PostgreSQL;
+    case "mysql":
+      return MySQL;
+    case "sqlite":
+      return SQLite;
+  }
+}
+
+export function dialectLabel(dialect: Dialect): string {
+  switch (dialect) {
+    case "postgres":
+      return "PostgreSQL";
+    case "mysql":
+      return "MySQL";
+    case "sqlite":
+      return "SQLite";
+  }
+}
+
+const highlight = HighlightStyle.define([
+  {
+    tag: [t.keyword, t.operatorKeyword, t.modifier],
+    color: "var(--mirno-accent)",
+    fontWeight: "600",
+  },
+  { tag: [t.string, t.special(t.string)], color: "var(--mirno-info)" },
+  { tag: [t.number, t.bool, t.null], color: "var(--mirno-review)" },
+  { tag: [t.lineComment, t.blockComment], color: "var(--mirno-muted)", fontStyle: "italic" },
+  { tag: [t.typeName, t.standard(t.name)], color: "var(--mirno-ink)", fontWeight: "600" },
+  { tag: [t.operator, t.punctuation, t.separator], color: "var(--mirno-muted)" },
+]);
+
+/** Editor chrome shared by the read-only view and the desktop editor. */
+export const mirnoEditorTheme: Extension = EditorView.theme({
+  "&": {
+    color: "var(--mirno-ink)",
+    backgroundColor: "transparent",
+    fontFamily: "var(--mirno-font-mono)",
+    fontSize: "var(--mirno-text-code)",
+  },
+  ".cm-scroller": { fontFamily: "var(--mirno-font-mono)", lineHeight: "var(--mirno-leading-code)" },
+  ".cm-content": { caretColor: "var(--mirno-ink)", padding: "4px 0" },
+  ".cm-line": { padding: "0 12px 0 8px" },
+  ".cm-gutters": {
+    backgroundColor: "transparent",
+    color: "var(--mirno-muted)",
+    border: "none",
+    paddingLeft: "8px",
+  },
+  ".cm-activeLine": { backgroundColor: "var(--mirno-hover)" },
+  ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--mirno-ink)" },
+  "&.cm-focused": { outline: "var(--mirno-ring) solid var(--mirno-focus)", outlineOffset: "-2px" },
+  ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
+    {
+      backgroundColor: "var(--mirno-selected)",
+    },
+  "&.cm-focused .cm-cursor": { borderLeftColor: "var(--mirno-ink)" },
+  ".cm-tooltip": {
+    backgroundColor: "var(--mirno-surface)",
+    color: "var(--mirno-ink)",
+    border: "1px solid var(--mirno-rule)",
+    borderRadius: "var(--mirno-radius-panel)",
+    boxShadow: "var(--mirno-shadow-float)",
+    fontFamily: "var(--mirno-font-sans)",
+    fontSize: "var(--mirno-text-ui)",
+  },
+  ".cm-tooltip-autocomplete > ul > li": { padding: "2px 8px", lineHeight: "20px" },
+  ".cm-tooltip-autocomplete > ul > li[aria-selected]": {
+    backgroundColor: "var(--mirno-selected)",
+    color: "var(--mirno-ink)",
+  },
+  ".cm-completionDetail": { color: "var(--mirno-muted)", fontStyle: "normal", marginLeft: "8px" },
+  ".cm-completionMatchedText": {
+    textDecoration: "none",
+    fontWeight: "700",
+    color: "var(--mirno-accent)",
+  },
+});
+
+export const mirnoHighlighting: Extension = syntaxHighlighting(highlight);
+
+export function sqlLanguage(
+  dialect: Dialect,
+  schema?: Record<string, readonly string[]>,
+): Extension {
+  return schema
+    ? sql({ dialect: sqlDialect(dialect), schema, upperCaseKeywords: true })
+    : sql({ dialect: sqlDialect(dialect) });
+}

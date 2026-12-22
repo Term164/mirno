@@ -1,0 +1,71 @@
+import { MirnoClient } from "@mirno/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-svelte";
+import { AppState } from "../lib/state/app.svelte";
+import AccessCardHarness from "../lib/testing/AccessCardHarness.svelte";
+import { fixture } from "../lib/testing/fixtures";
+import { createMemoryTransport } from "../lib/testing/memory-transport";
+
+const apps: AppState[] = [];
+
+/** Drives the real flow: the memory agent asks for access to Production. */
+async function setup(confirmChoice: "allow" | "cancel" = "allow") {
+  const transport = createMemoryTransport(fixture("fresh").seed, {
+    confirmDelayMs: 400,
+    agentDelayMs: 0,
+    confirmChoice,
+  });
+  const app = new AppState(new MirnoClient(transport));
+  apps.push(app);
+  await app.start();
+  const production = app.projectConnections.find((c) => c.environment === "production")!;
+  await app.setDefaultConnection(production.id);
+  await app.newQueryTab();
+  app.composerText = "Which country gained the most signups last week?";
+  await app.send();
+  await vi.waitFor(() => expect(app.access.cards.some((c) => c.decision === "pending")).toBe(true));
+  return { app, request: app.access.cards[0]!.request };
+}
+
+afterEach(() => {
+  for (const app of apps.splice(0)) app.dispose();
+});
+
+describe("AccessCard", () => {
+  it("lists the exact tables, actions and provider, and preselects nothing to allow", async () => {
+    const { app, request } = await setup();
+    render(AccessCardHarness, { app, requestId: request.id });
+    await expect.element(page.getByText("core.signup_comparison")).toBeVisible();
+    await expect.element(page.getByText("Run read-only queries")).toBeVisible();
+    await expect.element(page.getByText(/Rows you allow leave this device/)).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Allow…" })).toBeEnabled();
+    await expect.element(page.getByRole("button", { name: "Deny" })).toBeEnabled();
+    await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
+  });
+
+  it("waits for the native dialog after Allow… with Deny still available, and says Allowed only when the service does", async () => {
+    const { app, request } = await setup();
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByRole("button", { name: "Allow…" }).click();
+    await expect.element(page.getByText("Confirm in the Mirno dialog.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Deny" })).toBeEnabled();
+    await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Allowed.")).toBeVisible();
+  });
+
+  it("becomes Denied when the native dialog is cancelled", async () => {
+    const { app, request } = await setup("cancel");
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByRole("button", { name: "Allow…" }).click();
+    await expect.element(page.getByText("Denied.")).toBeVisible();
+    await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
+  });
+
+  it("turns to Denied at once on Deny", async () => {
+    const { app, request } = await setup();
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByRole("button", { name: "Deny" }).click();
+    await expect.element(page.getByText("Denied.")).toBeVisible();
+  });
+});

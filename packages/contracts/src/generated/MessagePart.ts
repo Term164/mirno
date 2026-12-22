@@ -5,4 +5,10 @@ import type { ArtifactId } from "./ArtifactId";
 import type { ProposalId } from "./ProposalId";
 import type { ToolActivity } from "./ToolActivity";
 
-export type MessagePart = { "kind": "text", text: string, } | { "kind": "tool", activity: ToolActivity, } | { "kind": "artifact", artifactId: ArtifactId, version: number | null, title: string, } | { "kind": "proposal", proposalId: ProposalId, title: string, } | { "kind": "access", request: AccessRequest, decision: AccessDecision, } | { "kind": "notice", text: string, };
+export type MessagePart =
+  | { kind: "text"; text: string }
+  | { kind: "tool"; activity: ToolActivity }
+  | { kind: "artifact"; artifactId: ArtifactId; version: number | null; title: string }
+  | { kind: "proposal"; proposalId: ProposalId; title: string }
+  | { kind: "access"; request: AccessRequest; decision: AccessDecision }
+  | { kind: "notice"; text: string };

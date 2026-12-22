@@ -5,4 +5,4 @@ import type { ToolView } from "./ToolView";
  * Result of a tool call. `text` is what a model may read; `view` is display-only data for an
  * authorized host and must never be copied into model-visible content.
  */
-export type ToolOutput = { text: string, view: ToolView | null, };
+export type ToolOutput = { text: string; view: ToolView | null };

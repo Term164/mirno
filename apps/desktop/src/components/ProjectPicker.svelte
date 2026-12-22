@@ -1,0 +1,146 @@
+<script lang="ts">
+  import { Check, ChevronDown } from "@lucide/svelte";
+  import { DropdownMenu } from "bits-ui";
+  import { environmentLabel } from "@mirno/views";
+  import { useApp } from "../context";
+
+  const app = useApp();
+  const defaultConnection = $derived(app.defaultConnection);
+</script>
+
+<div class="picker">
+  <DropdownMenu.Root>
+    <DropdownMenu.Trigger
+      class="project-btn"
+      aria-label="Project: {app.project?.name ?? 'none'}. Change project"
+    >
+      <span class="name">{app.project?.name ?? "No project"}</span>
+      <ChevronDown size={14} aria-hidden="true" />
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
+        <DropdownMenu.Group>
+          <DropdownMenu.GroupHeading class="menu-heading">Projects</DropdownMenu.GroupHeading>
+          {#each app.projects as project (project.id)}
+            <DropdownMenu.Item
+              class="mirno-menu-item"
+              onSelect={() => void app.selectProject(project.id)}
+            >
+              <span class="check">
+                {#if project.id === app.projectId}<Check size={14} aria-hidden="true" />{/if}
+              </span>
+              {project.name}
+              {#if project.sampleData}<span class="meta">Sample data</span>{/if}
+            </DropdownMenu.Item>
+          {/each}
+        </DropdownMenu.Group>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+
+  <DropdownMenu.Root>
+    <DropdownMenu.Trigger
+      class="newtabs-btn"
+      disabled={app.projectConnections.length === 0}
+      aria-label="New tabs use {defaultConnection?.name ??
+        'no connection'}. Change the connection for new tabs"
+    >
+      New tabs · {defaultConnection?.name ?? "none"}
+    </DropdownMenu.Trigger>
+    <DropdownMenu.Portal>
+      <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
+        <DropdownMenu.Group>
+          <DropdownMenu.GroupHeading class="menu-heading">
+            New tabs start on
+          </DropdownMenu.GroupHeading>
+          {#each app.projectConnections as connection (connection.id)}
+            <DropdownMenu.Item
+              class="mirno-menu-item"
+              onSelect={() => void app.setDefaultConnection(connection.id)}
+            >
+              <span class="check">
+                {#if connection.id === defaultConnection?.id}<Check
+                    size={14}
+                    aria-hidden="true"
+                  />{/if}
+              </span>
+              {connection.name}
+              <span class="meta">{environmentLabel(connection.environment)}</span>
+            </DropdownMenu.Item>
+          {/each}
+        </DropdownMenu.Group>
+        <p class="menu-note">Open tabs keep the connection they started on.</p>
+      </DropdownMenu.Content>
+    </DropdownMenu.Portal>
+  </DropdownMenu.Root>
+</div>
+
+<style>
+  .picker {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  :global(.project-btn) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 0 8px;
+    margin-left: -8px;
+    border: 0;
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-ink);
+    font-size: var(--mirno-text-heading);
+    line-height: var(--mirno-leading-heading);
+    font-weight: 700;
+  }
+  :global(.project-btn:hover) {
+    background: var(--mirno-hover);
+  }
+  :global(.newtabs-btn) {
+    min-height: 24px;
+    padding: 0 8px;
+    margin-left: -8px;
+    border: 0;
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-accent);
+    font-weight: 500;
+  }
+  :global(.newtabs-btn:hover:not(:disabled)) {
+    background: var(--mirno-hover);
+    text-decoration: underline;
+  }
+  :global(.newtabs-btn:disabled) {
+    color: var(--mirno-muted);
+    cursor: not-allowed;
+  }
+  :global(.menu-heading) {
+    padding: 4px 8px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+    font-weight: 600;
+  }
+  .check {
+    display: inline-flex;
+    width: 14px;
+    color: var(--mirno-accent);
+  }
+  .meta {
+    margin-left: auto;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+  }
+  .menu-note {
+    padding: 4px 8px 6px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+    border-top: 1px solid var(--mirno-rule);
+    margin-top: 4px;
+  }
+</style>

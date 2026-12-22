@@ -6,4 +6,12 @@ import type { TableRef } from "./TableRef";
 /**
  * Typed plan produced by the engine. Model text never reaches the writer.
  */
-export type ChangePlan = { table: TableRef, keyColumns: Array<string>, changedColumns: Array<string>, rows: Array<RowChange>, sql: string, bindings: Array<NamedCell>, warnings: Array<string>, };
+export type ChangePlan = {
+  table: TableRef;
+  keyColumns: Array<string>;
+  changedColumns: Array<string>;
+  rows: Array<RowChange>;
+  sql: string;
+  bindings: Array<NamedCell>;
+  warnings: Array<string>;
+};

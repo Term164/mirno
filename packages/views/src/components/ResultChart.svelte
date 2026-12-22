@@ -1,0 +1,222 @@
+<script lang="ts">
+  import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
+  import { BarChart, LineChart } from "echarts/charts";
+  import {
+    AriaComponent,
+    GridComponent,
+    MarkLineComponent,
+    TooltipComponent,
+  } from "echarts/components";
+  import { init, use, type ECharts } from "echarts/core";
+  import { SVGRenderer } from "echarts/renderers";
+  import { onMount } from "svelte";
+  import { buildChartModel, DEFAULT_MAX_CATEGORIES } from "../chart/model";
+  import { buildOption, chartHeight, type ChartPalette } from "../chart/option";
+  import StateNotice from "./StateNotice.svelte";
+
+  use([
+    BarChart,
+    LineChart,
+    GridComponent,
+    AriaComponent,
+    MarkLineComponent,
+    TooltipComponent,
+    SVGRenderer,
+  ]);
+
+  interface Props {
+    chart: ChartSpec;
+    columns: readonly ResultColumn[];
+    rows: readonly (readonly Cell[])[];
+    maxCategories?: number;
+  }
+
+  let { chart, columns, rows, maxCategories = DEFAULT_MAX_CATEGORIES }: Props = $props();
+
+  let host = $state<HTMLDivElement>();
+  let instance: ECharts | undefined;
+  let themeTick = $state(0);
+
+  const built = $derived(buildChartModel(chart, columns, rows, { maxCategories }));
+  const height = $derived(built.kind === "ok" ? chartHeight(built.model) : 0);
+
+  function palette(element: HTMLElement): ChartPalette {
+    const style = getComputedStyle(element);
+    const read = (name: string) => style.getPropertyValue(name).trim();
+    return {
+      ink: read("--mirno-ink"),
+      muted: read("--mirno-muted"),
+      rule: read("--mirno-rule"),
+      surface: read("--mirno-surface"),
+      accent: read("--mirno-accent"),
+      info: read("--mirno-info"),
+      review: read("--mirno-review"),
+      fontFamily: style.fontFamily,
+    };
+  }
+
+  onMount(() => {
+    const bump = () => (themeTick += 1);
+    const media = matchMedia("(prefers-color-scheme: dark)");
+    media.addEventListener("change", bump);
+    const observer = new MutationObserver(bump);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => {
+      media.removeEventListener("change", bump);
+      observer.disconnect();
+    };
+  });
+
+  $effect(() => {
+    void themeTick;
+    if (built.kind !== "ok" || !host) {
+      instance?.dispose();
+      instance = undefined;
+      return;
+    }
+    const element = host;
+    if (!instance) {
+      instance = init(element, undefined, { renderer: "svg" });
+    }
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    instance.setOption(buildOption(built.model, palette(element), !reduce), true);
+    instance.resize({ height });
+    const watcher = new ResizeObserver(() => instance?.resize());
+    watcher.observe(element);
+    return () => watcher.disconnect();
+  });
+
+  $effect(() => () => {
+    instance?.dispose();
+    instance = undefined;
+  });
+</script>
+
+{#if built.kind === "refused"}
+  <StateNotice
+    tone="neutral"
+    title="This result cannot be charted"
+    body={built.reason}
+    live="status"
+  />
+{:else}
+  {@const model = built.model}
+  <figure class="figure">
+    <figcaption>
+      <span class="title">{model.title}</span>
+      <span class="measure">{model.measure}</span>
+    </figcaption>
+    <div
+      class="plot"
+      bind:this={host}
+      style:height="{height}px"
+      role="img"
+      aria-label={model.summary}
+    ></div>
+    <p class="summary">{model.summary}</p>
+    {#each model.notes as note (note)}<p class="note">{note}</p>{/each}
+    <details class="alt">
+      <summary>Show as table</summary>
+      <table>
+        <caption class="mirno-sr-only">{model.title}. {model.measure}</caption>
+        <thead>
+          <tr>
+            {#each model.table.headers as header, i (i)}<th scope="col" class:num={i > 0}>
+                {header}
+              </th>{/each}
+          </tr>
+        </thead>
+        <tbody>
+          {#each model.table.rows as row, r (r)}
+            <tr>
+              {#each row as value, i (i)}
+                {#if i === 0}<th scope="row">{value}</th>{:else}<td class="num">{value}</td>{/if}
+              {/each}
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </details>
+  </figure>
+{/if}
+
+<style>
+  .figure {
+    margin: 0;
+    font-family: var(--mirno-font-sans);
+    font-size: var(--mirno-text-ui);
+    line-height: var(--mirno-leading-ui);
+    color: var(--mirno-ink);
+    animation: reveal var(--mirno-duration-chart) var(--mirno-ease);
+  }
+  @keyframes reveal {
+    from {
+      opacity: 0;
+    }
+  }
+  figcaption {
+    display: flex;
+    flex-direction: column;
+    margin-bottom: var(--mirno-space-2);
+  }
+  .title {
+    font-size: var(--mirno-text-heading);
+    line-height: var(--mirno-leading-heading);
+    font-weight: 700;
+  }
+  .measure {
+    color: var(--mirno-muted);
+  }
+  .plot {
+    width: 100%;
+  }
+  .summary,
+  .note {
+    margin: var(--mirno-space-2) 0 0;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .alt {
+    margin-top: var(--mirno-space-3);
+  }
+  summary {
+    cursor: pointer;
+    min-height: var(--mirno-hit);
+    display: inline-flex;
+    align-items: center;
+    color: var(--mirno-accent);
+    font-weight: 600;
+    border-radius: var(--mirno-radius-control);
+  }
+  summary:focus-visible {
+    outline: var(--mirno-ring) solid var(--mirno-focus);
+    outline-offset: 1px;
+  }
+  table {
+    border-collapse: collapse;
+    margin-top: var(--mirno-space-2);
+    min-width: 260px;
+  }
+  th,
+  td {
+    padding: 4px 16px 4px 0;
+    text-align: left;
+    border-bottom: 1px solid var(--mirno-rule);
+    font-weight: 400;
+  }
+  thead th {
+    color: var(--mirno-muted);
+    font-weight: 600;
+  }
+  tbody th {
+    font-weight: 500;
+  }
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
