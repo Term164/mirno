@@ -2,4 +2,10 @@
 import type { SavedQueryId } from "./SavedQueryId";
 import type { Target } from "./Target";
 
-export type SavedQuery = { id: SavedQueryId, title: string, sql: string, target: Target, updatedAt: string, };
+export type SavedQuery = {
+  id: SavedQueryId;
+  title: string;
+  sql: string;
+  target: Target;
+  updatedAt: string;
+};

@@ -112,21 +112,22 @@ export function checkTitle(report: CheckReport): string {
 }
 
 /**
- * Whether exactly the values in the form were checked. `fresh` is the report for these values,
- * and `hadReport` says an earlier one exists for other values.
+ * Whether exactly the settings in the form were checked: the address, account, encryption, SSH
+ * route and restricted columns. A name or an environment does not change what a check finds.
+ * `fresh` is the report for these settings, and `hadReport` says an earlier one exists for others.
  */
 export function checkedNote(fresh: CheckReport | null, hadReport: boolean): string {
   if (!fresh) {
     return hadReport
-      ? "You changed the form after the last check. These values have not been checked."
-      : "These values have not been checked.";
+      ? "You changed the settings after the last check. These settings have not been checked."
+      : "These settings have not been checked.";
   }
   switch (fresh.outcome) {
     case "connected":
-      return "These values were checked. Mirno connected.";
+      return "These settings were checked. Mirno connected.";
     case "needsHostKey":
-      return "These values were checked. The check stopped at the SSH host key.";
+      return "These settings were checked. The check stopped at the SSH host key.";
     case "failed":
-      return "These values were checked and the check failed.";
+      return "These settings were checked and the check failed.";
   }
 }

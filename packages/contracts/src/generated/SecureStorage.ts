@@ -3,8 +3,10 @@
 /**
  * Whether the operating system's credential store can be used.
  */
-export type SecureStorage = { available: boolean, 
-/**
- * Readable reason when it is not. Offer "keep for this session only" then.
- */
-reason: string | null, };
+export type SecureStorage = {
+  available: boolean;
+  /**
+   * Readable reason when it is not. Offer "keep for this session only" then.
+   */
+  reason: string | null;
+};

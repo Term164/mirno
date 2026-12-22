@@ -2,8 +2,12 @@
 import type { ExplainNode } from "./ExplainNode";
 import type { Target } from "./Target";
 
-export type ExplainPlan = { target: Target, nodes: Array<ExplainNode>, raw: string, 
-/**
- * Says what the numbers are, such as an estimate that was never measured.
- */
-caveats: Array<string>, };
+export type ExplainPlan = {
+  target: Target;
+  nodes: Array<ExplainNode>;
+  raw: string;
+  /**
+   * Says what the numbers are, such as an estimate that was never measured.
+   */
+  caveats: Array<string>;
+};

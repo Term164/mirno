@@ -3,13 +3,15 @@
 /**
  * The key an SSH host presented. Accepting it copies `fingerprint` into the draft.
  */
-export type HostKeyFinding = { algorithm: string, 
-/**
- * `SHA256:` and 43 base64 characters.
- */
-fingerprint: string, 
-/**
- * Set when a key was pinned and the host now presents another. Accept only if the
- * administrator confirms the change.
- */
-pinnedFingerprint: string | null, };
+export type HostKeyFinding = {
+  algorithm: string;
+  /**
+   * `SHA256:` and 43 base64 characters.
+   */
+  fingerprint: string;
+  /**
+   * Set when a key was pinned and the host now presents another. Accept only if the
+   * administrator confirms the change.
+   */
+  pinnedFingerprint: string | null;
+};

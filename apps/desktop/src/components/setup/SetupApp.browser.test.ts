@@ -281,14 +281,14 @@ describe("what the footer says about the check", () => {
   it("says it plainly before a check, after one, and after an edit, also for a saved connection", async () => {
     await mountSetup({ draft: saved() });
     const footer = page.getByRole("contentinfo");
-    await expect.element(footer.getByText("These values have not been checked.")).toBeVisible();
+    await expect.element(footer.getByText("These settings have not been checked.")).toBeVisible();
     await page.getByRole("button", { name: "Check connection" }).click();
     await expect
-      .element(footer.getByText(/These values were checked\. Mirno connected/))
+      .element(footer.getByText(/These settings were checked\. Mirno connected/))
       .toBeVisible();
     await userEvent.type(page.getByLabelText("Host"), "x");
     await expect
-      .element(footer.getByText(/You changed the form after the last check/))
+      .element(footer.getByText(/You changed the settings after the last check/))
       .toBeVisible();
   });
 

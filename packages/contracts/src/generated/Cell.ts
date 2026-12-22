@@ -6,4 +6,17 @@
  * Integers and decimals travel as strings because JavaScript numbers cannot hold
  * 64-bit integers or arbitrary precision.
  */
-export type Cell = { "t": "null" } | { "t": "bool", v: boolean, } | { "t": "int", v: string, } | { "t": "decimal", v: string, } | { "t": "float", v: string, } | { "t": "text", v: string, truncated: boolean, bytes: number, } | { "t": "json", v: string, } | { "t": "date", v: string, } | { "t": "time", v: string, } | { "t": "timestamp", v: string, zoned: boolean, } | { "t": "uuid", v: string, } | { "t": "bytes", size: number, } | { "t": "unsupported", type: string, };
+export type Cell =
+  | { t: "null" }
+  | { t: "bool"; v: boolean }
+  | { t: "int"; v: string }
+  | { t: "decimal"; v: string }
+  | { t: "float"; v: string }
+  | { t: "text"; v: string; truncated: boolean; bytes: number }
+  | { t: "json"; v: string }
+  | { t: "date"; v: string }
+  | { t: "time"; v: string }
+  | { t: "timestamp"; v: string; zoned: boolean }
+  | { t: "uuid"; v: string }
+  | { t: "bytes"; size: number }
+  | { t: "unsupported"; type: string };

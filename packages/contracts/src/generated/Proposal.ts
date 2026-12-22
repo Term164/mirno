@@ -6,8 +6,18 @@ import type { ReceiptId } from "./ReceiptId";
 import type { Target } from "./Target";
 import type { ThreadId } from "./ThreadId";
 
-export type Proposal = { id: ProposalId, threadId: ThreadId | null, actor: Actor, target: Target, title: string, intent: string, proposedSql: string, 
-/**
- * Set when this is the inverse of an earlier receipt.
- */
-reverts: ReceiptId | null, state: ProposalState, createdAt: string, };
+export type Proposal = {
+  id: ProposalId;
+  threadId: ThreadId | null;
+  actor: Actor;
+  target: Target;
+  title: string;
+  intent: string;
+  proposedSql: string;
+  /**
+   * Set when this is the inverse of an earlier receipt.
+   */
+  reverts: ReceiptId | null;
+  state: ProposalState;
+  createdAt: string;
+};

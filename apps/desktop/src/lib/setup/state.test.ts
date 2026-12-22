@@ -556,7 +556,7 @@ describe("what the footer says about the check", () => {
     const fresh = await open();
     expect(fresh.state.checkNote).toEqual({
       checked: false,
-      text: "These values have not been checked.",
+      text: "These settings have not been checked.",
     });
     const saved = await open({ draft: existing() });
     expect(saved.state.editing).toBe(true);
@@ -567,10 +567,10 @@ describe("what the footer says about the check", () => {
     const { state } = await open({ draft: existing() });
     await state.check();
     expect(state.checkNote.checked).toBe(true);
-    expect(state.checkNote.text).toMatch(/These values were checked/);
+    expect(state.checkNote.text).toMatch(/These settings were checked/);
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
-    expect(state.checkNote.text).toMatch(/changed the form after the last check/);
+    expect(state.checkNote.text).toMatch(/changed the settings after the last check/);
     state.values.host = "db.example.test";
     expect(state.checkNote.checked).toBe(true);
   });
@@ -591,7 +591,7 @@ describe("what the footer says about the check", () => {
     await state.check();
     expect(state.checkNote).toEqual({
       checked: true,
-      text: "These values were checked and the check failed.",
+      text: "These settings were checked and the check failed.",
     });
   });
 
