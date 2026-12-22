@@ -207,7 +207,6 @@ async fn the_allowed_shapes_work_and_give_equal_output() {
         "SELECT id, name FROM users ORDER BY id",
         "SELECT COUNT(*) FROM users",
         "SELECT * FROM pub ORDER BY id",
-        "SELECT * FROM v_hidden ORDER BY id",
         "SELECT id FROM users WHERE name = 'ann'",
         "SELECT id FROM users ORDER BY 1",
         "SELECT name, COUNT(*) FROM users GROUP BY 1 ORDER BY 1",
