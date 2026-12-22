@@ -1,0 +1,184 @@
+//! The service side of adding, checking, editing and removing connections.
+//!
+//! Setup is a trusted surface of its own. [`SetupSession`] is what a window labelled `setup`
+//! gets; it is not reachable from [`crate::ClientSession`] and no agent tool leads here. Secrets
+//! enter through [`SetupSession::handle`] and leave only into the credential store or into a
+//! connection attempt. Nothing in this module logs, stores or returns one.
+
+mod check;
+mod host;
+mod save;
+mod script;
+mod secrets;
+mod validate;
+
+pub use host::{
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
+    ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
+};
+
+pub(crate) use validate::to_endpoint;
+
+use crate::{Service, util::invalid};
+use mirno_contracts::{
+    ConnectionId, ErrorCode, ProjectId, ServiceError, SetupRequest, SetupRequestEnvelope,
+    SetupResponse, SetupResponseEnvelope, defaults::Setup,
+};
+use std::{
+    collections::HashSet,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
+use tokio::sync::Semaphore;
+
+/// Everything the service keeps for setup. One per service.
+pub(crate) struct SetupState {
+    pub config: SetupConfig,
+    pub host_keys: Arc<dyn HostKeyProbe>,
+    pub limits: Setup,
+    /// Saves, removals and project changes run one at a time, so a change never reads what
+    /// another one is about to replace.
+    pub lock: tokio::sync::Mutex<()>,
+    pub checks: Arc<Semaphore>,
+    /// Connections the person removed. Their history stays readable; nothing runs on them.
+    pub removed: Mutex<HashSet<ConnectionId>>,
+    /// Mirno's own data folder, as the operating system names it.
+    pub data_dir: PathBuf,
+    /// Connections that come from the host's configuration.
+    pub sample_ids: HashSet<ConnectionId>,
+}
+
+impl SetupState {
+    pub(crate) fn is_removed(&self, id: &ConnectionId) -> bool {
+        self.removed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(id)
+    }
+
+    pub(crate) fn mark_removed(&self, id: &ConnectionId) {
+        self.removed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.clone());
+    }
+}
+
+/// A setup window's handle on the service.
+#[derive(Clone)]
+pub struct SetupSession {
+    pub(crate) service: Arc<Service>,
+}
+
+impl SetupSession {
+    pub async fn handle(&self, envelope: SetupRequestEnvelope) -> SetupResponseEnvelope {
+        let request_id = envelope.request_id.clone();
+        let result = match envelope.check_protocol() {
+            Err(error) => Err(error),
+            Ok(()) => {
+                self.service
+                    .dispatch_setup(&request_id, envelope.request)
+                    .await
+            }
+        };
+        SetupResponseEnvelope::from_result(request_id, result)
+    }
+}
+
+impl Service {
+    /// Opens the session a window labelled `setup` uses.
+    #[must_use]
+    pub fn open_setup_session(self: &Arc<Self>) -> SetupSession {
+        SetupSession {
+            service: Arc::clone(self),
+        }
+    }
+
+    pub(crate) async fn dispatch_setup(
+        self: &Arc<Self>,
+        request_id: &str,
+        request: SetupRequest,
+    ) -> Result<SetupResponse, ServiceError> {
+        self.ensure_open()?;
+        match request {
+            SetupRequest::LoadDraft {
+                project_id,
+                connection_id,
+            } => self.load_draft(project_id, connection_id).await,
+            SetupRequest::CheckDraft { draft, secrets } => {
+                let report = self.check_draft(draft, secrets).await?;
+                Ok(SetupResponse::CheckDraft { report })
+            }
+            SetupRequest::SaveDraft {
+                draft,
+                secrets,
+                accept_different_database,
+                keep_secrets_for_session_only,
+            } => {
+                self.save_draft(
+                    request_id,
+                    draft,
+                    secrets,
+                    accept_different_database,
+                    keep_secrets_for_session_only,
+                )
+                .await
+            }
+            SetupRequest::RemoveConnection { connection_id } => {
+                self.remove_connection(request_id, connection_id).await
+            }
+            SetupRequest::CreateProject { name } => self.create_project(name).await,
+            SetupRequest::RenameProject { project_id, name } => {
+                self.rename_project(project_id, name).await
+            }
+            SetupRequest::ChooseFile { purpose } => {
+                let path = self.setup.config.host.choose_file(purpose).await?;
+                let path = match path {
+                    Some(path) => Some(
+                        path.to_str()
+                            .ok_or_else(|| invalid("That path cannot be used."))?
+                            .to_owned(),
+                    ),
+                    None => None,
+                };
+                Ok(SetupResponse::ChooseFile { path })
+            }
+        }
+    }
+
+    /// Asks the host to open the setup window. Does nothing else.
+    pub(crate) async fn open_setup(
+        &self,
+        project_id: Option<ProjectId>,
+        connection_id: Option<ConnectionId>,
+    ) -> Result<(), ServiceError> {
+        if let Some(id) = &connection_id {
+            let rt = self.runtime(id)?;
+            if rt.user.is_none() {
+                return Err(ServiceError::new(
+                    ErrorCode::PermissionDenied,
+                    "This connection comes with Mirno and cannot be edited.",
+                ));
+            }
+        }
+        if let Some(id) = &project_id {
+            let id = id.clone();
+            let found = self
+                .store
+                .call(move |db| db.get_project(&id))
+                .await
+                .map_err(crate::util::store_error)?;
+            if found.is_none() {
+                return Err(crate::util::not_found("project"));
+            }
+        }
+        self.setup
+            .config
+            .host
+            .open_setup_window(SetupTarget {
+                project_id,
+                connection_id,
+            })
+            .await
+    }
+}

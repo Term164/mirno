@@ -737,6 +737,19 @@
             "kind",
             "receipts"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openSetup"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -812,6 +825,11 @@
         },
         "permission": {
           "$ref": "#/$defs/Permission"
+        },
+        "userDefined": {
+          "description": "True for a connection the person added. Only those can be edited or removed.",
+          "type": "boolean",
+          "default": false
         },
         "status": {
           "$ref": "#/$defs/ConnectionStatus"

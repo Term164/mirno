@@ -303,3 +303,148 @@ async fn waiting_for_memory_ends_and_other_errors_are_not_retried() {
     assert!(matches!(error, StoreError::NotFound));
     assert_eq!(tries.load(Ordering::SeqCst), 1);
 }
+
+fn user_record(id: &str) -> UserConnectionRecord {
+    UserConnectionRecord {
+        id: id.into(),
+        endpoint: DraftEndpoint::Postgres {
+            server: DraftServer {
+                host: "db.test".into(),
+                port: 5432,
+                database: "app".into(),
+                schema: None,
+                user: "reader".into(),
+                tls: DraftTls::Verify { ca_file: None },
+                ssh: None,
+            },
+        },
+        epoch: 2,
+        password: SecretHome::Keychain,
+        ssh_passphrase: SecretHome::None,
+    }
+}
+
+#[test]
+fn a_user_connection_round_trips_and_removal_keeps_history() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap();
+    store
+        .with(|db| db.put_user_connection(&user_record("con_a")))
+        .unwrap();
+    let listed = store.with(|db| db.list_user_connections()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].1, user_record("con_a"));
+    assert_eq!(listed[0].0.id, ConnectionId::from("con_a"));
+    let mut next = user_record("con_a");
+    next.epoch = 3;
+    next.password = SecretHome::Session;
+    store.with(|db| db.put_user_connection(&next)).unwrap();
+    assert_eq!(
+        store
+            .with(|db| db.get_user_connection(&"con_a".into()))
+            .unwrap(),
+        Some(next)
+    );
+    store
+        .with(|db| db.mark_connection_removed(&"con_a".into(), "2026-01-01T00:00:00Z"))
+        .unwrap();
+    assert!(
+        store
+            .with(|db| db.list_user_connections())
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .with(|db| db.get_user_connection(&"con_a".into()))
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.with(|db| db.removed_connection_ids()).unwrap(),
+        vec![ConnectionId::from("con_a")]
+    );
+    // The general row stays, so threads and artifacts keep their target.
+    assert!(
+        store
+            .with(|db| db.get_connection(&"con_a".into()))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        store
+            .with(|db| db.mark_connection_removed(&"con_a".into(), "2026-01-02T00:00:00Z"))
+            .is_err()
+    );
+}
+
+#[test]
+fn the_third_migration_runs_forward_on_an_older_file_and_keeps_its_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store.with(|db| db.upsert_project(&project())).unwrap();
+        store
+            .with(|db| db.upsert_connection(&record(vec![])))
+            .unwrap();
+    }
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch(
+        "DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(raw);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(
+        store
+            .with(|db| db.get_connection(&"con_a".into()))
+            .unwrap()
+            .unwrap()
+            .name,
+        "Local"
+    );
+    store
+        .with(|db| db.put_user_connection(&user_record("con_a")))
+        .unwrap();
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    let version: u32 = raw
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, SCHEMA_VERSION);
+}
+
+#[test]
+fn the_store_file_has_no_column_for_a_secret() {
+    let store = Store::open_in_memory().unwrap();
+    let names: Vec<String> = store
+        .with(|db| db.table_columns("user_connections"))
+        .unwrap();
+    for name in &names {
+        for word in ["password", "secret", "passphrase", "credential"] {
+            assert!(!name.contains(word) || name.ends_with("_home"), "{name}");
+        }
+    }
+    assert!(!names.is_empty());
+}
+
+#[test]
+fn memory_secrets_keep_values_apart_and_can_be_made_unavailable() {
+    let secrets = MemorySecrets::new();
+    let a = SecretKey::new(&"con_a".into(), SecretKind::Password);
+    let b = SecretKey::new(&"con_a".into(), SecretKind::SshPassphrase);
+    assert_ne!(a.account(), b.account());
+    secrets.set(&a, &SecretText::new("one")).unwrap();
+    secrets.set(&b, &SecretText::new("two")).unwrap();
+    assert_eq!(secrets.get(&a).unwrap().unwrap().expose(), "one");
+    secrets.delete(&a).unwrap();
+    assert!(secrets.get(&a).unwrap().is_none());
+    assert_eq!(secrets.len(), 1);
+    secrets.set_unavailable(true);
+    assert!(matches!(secrets.status(), Err(SecretError::Unavailable(_))));
+    assert!(secrets.get(&b).is_err());
+    assert!(!format!("{:?}", SecretText::new("one")).contains("one"));
+}

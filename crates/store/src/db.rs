@@ -1,4 +1,6 @@
-use crate::{AuditEvent, ConnectionRecord, ConnectionUpsert, StoreError};
+use crate::{
+    AuditEvent, ConnectionRecord, ConnectionUpsert, SecretHome, StoreError, UserConnectionRecord,
+};
 use mirno_contracts::{
     Actor, Artifact, ArtifactId, ArtifactVersion, ChartSpec, ConnectionId, Grant, GrantId, Message,
     MessageId, MessagePart, MessageRole, Project, ProjectId, Proposal, ProposalId, QueryParam,
@@ -226,6 +228,139 @@ impl<'a> Db<'a> {
             "UPDATE connections SET identity_fingerprint = ?2 WHERE id = ?1",
             params![id.as_str(), fingerprint],
         )?;
+        Ok(())
+    }
+
+    // ---- connections people add ----
+
+    /// Inserts or replaces the configuration of a connection the person added. The matching
+    /// `connections` row must exist.
+    pub fn put_user_connection(&self, record: &UserConnectionRecord) -> Result<(), StoreError> {
+        self.conn.execute(
+            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, passphrase_home)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET endpoint_json = excluded.endpoint_json, epoch = excluded.epoch,
+                password_home = excluded.password_home, passphrase_home = excluded.passphrase_home",
+            params![
+                record.id.as_str(),
+                json(&record.endpoint)?,
+                record.epoch,
+                home_label(record.password),
+                home_label(record.ssh_passphrase),
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn get_user_connection(
+        &self,
+        id: &ConnectionId,
+    ) -> Result<Option<UserConnectionRecord>, StoreError> {
+        let raw = self
+            .conn
+            .query_row(
+                &format!("{USER_SELECT} WHERE user_connections.id = ?1"),
+                [id.as_str()],
+                user_raw,
+            )
+            .optional()?;
+        raw.map(user_from_raw).transpose()
+    }
+
+    /// Every connection people added and have not removed, with its general record.
+    pub fn list_user_connections(
+        &self,
+    ) -> Result<Vec<(ConnectionRecord, UserConnectionRecord)>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare(&format!("{USER_SELECT} ORDER BY user_connections.id"))?;
+        let raws = statement
+            .query_map([], user_raw)?
+            .collect::<Result<Vec<_>, _>>()?;
+        raws.into_iter()
+            .map(|raw| {
+                let user = user_from_raw(raw)?;
+                let record = self.get_connection(&user.id)?.ok_or(StoreError::NotFound)?;
+                Ok((record, user))
+            })
+            .collect()
+    }
+
+    /// Ends a connection people added. Its general row stays, marked removed, because threads
+    /// and artifacts point at it as history. Its configuration is deleted.
+    pub fn mark_connection_removed(&self, id: &ConnectionId, at: &str) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET removed_at = ?2 WHERE id = ?1 AND removed_at IS NULL",
+            params![id.as_str(), at],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        self.conn
+            .execute("DELETE FROM user_connections WHERE id = ?1", [id.as_str()])?;
+        Ok(())
+    }
+
+    /// Column names of a table. Used by tests that guard what the file can hold.
+    pub fn table_columns(&self, table: &str) -> Result<Vec<String>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT name FROM pragma_table_info(?1)")?;
+        let names = statement
+            .query_map([table], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(names)
+    }
+
+    pub fn removed_connection_ids(&self) -> Result<Vec<ConnectionId>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM connections WHERE removed_at IS NOT NULL")?;
+        let ids = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .map(|id| id.map(ConnectionId::from))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(ids)
+    }
+
+    pub fn is_connection_removed(&self, id: &ConnectionId) -> Result<bool, StoreError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT removed_at IS NOT NULL FROM connections WHERE id = ?1",
+                [id.as_str()],
+                |row| row.get::<_, bool>(0),
+            )
+            .optional()?
+            .unwrap_or(false))
+    }
+
+    /// Renames a project. `None` when it does not exist.
+    pub fn rename_project(
+        &self,
+        id: &ProjectId,
+        name: &str,
+    ) -> Result<Option<Project>, StoreError> {
+        self.conn.execute(
+            "UPDATE projects SET name = ?2 WHERE id = ?1",
+            params![id.as_str(), name],
+        )?;
+        self.get_project(id)
+    }
+
+    /// Sets or clears a project's default connection.
+    pub fn replace_default_connection(
+        &self,
+        project: &ProjectId,
+        connection: Option<&ConnectionId>,
+    ) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE projects SET default_connection_id = ?2 WHERE id = ?1",
+            params![project.as_str(), connection.map(ConnectionId::as_str)],
+        )?;
+        if changed == 0 {
+            return Err(StoreError::NotFound);
+        }
         Ok(())
     }
 
@@ -1032,6 +1167,44 @@ fn connection_from_raw(raw: ConnectionRaw) -> Result<ConnectionRecord, StoreErro
         schema: raw.11,
         snapshot_at: raw.12,
         restricted_columns: unjson(&raw.13)?,
+    })
+}
+
+fn home_label(home: SecretHome) -> &'static str {
+    match home {
+        SecretHome::None => "none",
+        SecretHome::Keychain => "keychain",
+        SecretHome::Session => "session",
+    }
+}
+
+fn home_from(text: &str) -> Result<SecretHome, StoreError> {
+    match text {
+        "none" => Ok(SecretHome::None),
+        "keychain" => Ok(SecretHome::Keychain),
+        "session" => Ok(SecretHome::Session),
+        _ => Err(StoreError::Json(serde::de::Error::custom(
+            "unknown secret home",
+        ))),
+    }
+}
+
+const USER_SELECT: &str = "SELECT user_connections.id, endpoint_json, epoch, password_home, passphrase_home
+    FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
+
+type UserRaw = (String, String, u32, String, String);
+
+fn user_raw(r: &Row<'_>) -> rusqlite::Result<UserRaw> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+}
+
+fn user_from_raw(raw: UserRaw) -> Result<UserConnectionRecord, StoreError> {
+    Ok(UserConnectionRecord {
+        id: ConnectionId::from(raw.0),
+        endpoint: unjson(&raw.1)?,
+        epoch: raw.2,
+        password: home_from(&raw.3)?,
+        ssh_passphrase: home_from(&raw.4)?,
     })
 }
 

@@ -77,12 +77,166 @@ fn no_tool_or_request_can_approve() {
         "secret",
         "creategrant",
         "elevate",
+        "passphrase",
+        "keychain",
     ] {
         assert!(
             !names.iter().any(|name| name.contains(forbidden)),
             "{forbidden} is callable"
         );
     }
+}
+
+const SECRET_WORDS: [&str; 5] = ["password", "secret", "passphrase", "credential", "keychain"];
+
+/// Every property in a schema, with the schema that describes it.
+fn properties(schema: &serde_json::Value, out: &mut Vec<(String, serde_json::Value)>) {
+    match schema {
+        serde_json::Value::Object(map) => {
+            for (key, value) in map {
+                if let ("properties", serde_json::Value::Object(fields)) = (key.as_str(), value) {
+                    out.extend(
+                        fields
+                            .iter()
+                            .map(|(name, field)| (name.clone(), field.clone())),
+                    );
+                }
+                properties(value, out);
+            }
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|item| properties(item, out)),
+        _ => {}
+    }
+}
+
+fn mentions_secret(name: &str) -> bool {
+    let name = name.to_lowercase();
+    SECRET_WORDS.iter().any(|word| name.contains(word))
+}
+
+fn secret_properties<T: schemars::JsonSchema>() -> Vec<(String, serde_json::Value)> {
+    let mut all = Vec::new();
+    properties(
+        &serde_json::to_value(schemars::schema_for!(T)).unwrap(),
+        &mut all,
+    );
+    all.into_iter()
+        .filter(|(name, _)| mentions_secret(name))
+        .collect()
+}
+
+/// A response may say that a secret is held, as the `SecretState` enum, and nothing else.
+fn assert_only_secret_states<T: schemars::JsonSchema>(what: &str) {
+    for (name, schema) in secret_properties::<T>() {
+        let target = schema.to_string();
+        assert!(
+            target.contains("/SecretState\"") || target.contains("/SecretStates\""),
+            "{what} carries {name}, which is not a SecretState: {target}"
+        );
+    }
+}
+
+#[test]
+fn no_response_or_event_can_carry_a_secret() {
+    assert_only_secret_states::<Response>("Response");
+    assert_only_secret_states::<ResponseEnvelope>("ResponseEnvelope");
+    assert_only_secret_states::<ServiceEvent>("ServiceEvent");
+    assert_only_secret_states::<ToolOutput>("ToolOutput");
+    assert_only_secret_states::<SetupResponse>("SetupResponse");
+    assert_only_secret_states::<SetupResponseEnvelope>("SetupResponseEnvelope");
+    // The check is not vacuous: the setup request really does carry both secrets.
+    let names: Vec<String> = secret_properties::<SetupRequest>()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert!(names.contains(&"password".to_owned()) && names.contains(&"sshPassphrase".to_owned()));
+    // And the states the setup response does carry are the ones the check accepts.
+    assert!(
+        secret_properties::<SetupResponse>()
+            .iter()
+            .any(|(name, _)| name == "password")
+    );
+}
+
+#[test]
+fn only_setup_requests_can_carry_a_secret() {
+    assert!(secret_properties::<Request>().is_empty());
+    assert!(secret_properties::<RequestEnvelope>().is_empty());
+    assert!(secret_properties::<ToolCall>().is_empty());
+    assert!(!secret_properties::<SetupRequestEnvelope>().is_empty());
+}
+
+#[test]
+fn setup_and_ordinary_requests_do_not_overlap() {
+    let (mut setup, mut ordinary) = (Vec::new(), Vec::new());
+    callable_names(
+        &serde_json::to_value(schemars::schema_for!(SetupRequest)).unwrap(),
+        &mut setup,
+    );
+    callable_names(
+        &serde_json::to_value(schemars::schema_for!(Request)).unwrap(),
+        &mut ordinary,
+    );
+    for kind in [
+        "loaddraft",
+        "checkdraft",
+        "savedraft",
+        "removeconnection",
+        "createproject",
+        "renameproject",
+        "choosefile",
+    ] {
+        assert!(
+            setup.contains(&kind.to_owned()),
+            "{kind} is not a setup request"
+        );
+        assert!(
+            !ordinary.contains(&kind.to_owned()),
+            "{kind} is an ordinary request"
+        );
+    }
+    // The ordinary window can only ask for the setup window to open.
+    assert!(ordinary.contains(&"opensetup".to_owned()));
+}
+
+#[test]
+fn debug_output_never_shows_a_secret() {
+    let request = SetupRequest::CheckDraft {
+        draft: ConnectionDraft {
+            connection_id: None,
+            project_id: None,
+            base_revision: None,
+            name: "n".into(),
+            environment: Environment::Unclassified,
+            endpoint: DraftEndpoint::Sqlite { path: "/x".into() },
+            restricted_columns: vec![],
+        },
+        secrets: DraftSecrets {
+            password: SecretChange::Set {
+                value: SecretText::new("SENTINEL-PASSWORD"),
+            },
+            ssh_passphrase: SecretChange::Set {
+                value: SecretText::new("SENTINEL-PASSPHRASE"),
+            },
+        },
+    };
+    let envelope = SetupRequestEnvelope {
+        protocol: PROTOCOL_VERSION,
+        request_id: "r".into(),
+        request,
+    };
+    assert!(!format!("{envelope:?}").contains("SENTINEL"));
+    assert!(!format!("{:#?}", envelope.request).contains("SENTINEL"));
+}
+
+#[test]
+fn setup_requests_reject_unknown_properties() {
+    let bad = r#"{"kind":"chooseFile","purpose":"caFile","path":"/etc/passwd"}"#;
+    assert!(serde_json::from_str::<SetupRequest>(bad).is_err());
+    let ordinary = r#"{"kind":"saveDraft"}"#;
+    assert!(serde_json::from_str::<Request>(ordinary).is_err());
+    let setup = r#"{"kind":"bootstrap"}"#;
+    assert!(serde_json::from_str::<SetupRequest>(setup).is_err());
 }
 
 #[test]
@@ -110,6 +264,14 @@ fn export_json_schemas() {
         ("service-event", schemars::schema_for!(ServiceEvent)),
         ("tool-call", schemars::schema_for!(ToolCall)),
         ("tool-output", schemars::schema_for!(ToolOutput)),
+        (
+            "setup-request-envelope",
+            schemars::schema_for!(SetupRequestEnvelope),
+        ),
+        (
+            "setup-response-envelope",
+            schemars::schema_for!(SetupResponseEnvelope),
+        ),
     ] {
         let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         std::fs::write(dir.join(format!("{name}.schema.json")), text).unwrap();

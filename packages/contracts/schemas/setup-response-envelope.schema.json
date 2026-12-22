@@ -1,0 +1,1312 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SetupResponseEnvelope",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/SetupOutcome"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "requestId",
+    "outcome"
+  ],
+  "$defs": {
+    "SetupOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ok"
+            },
+            "response": {
+              "$ref": "#/$defs/SetupResponse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "response"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "error"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "SetupResponse": {
+      "description": "Each variant answers the request with the same `kind`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loadDraft"
+            },
+            "draft": {
+              "$ref": "#/$defs/ConnectionDraft"
+            },
+            "secrets": {
+              "$ref": "#/$defs/SecretStates"
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Project"
+              }
+            },
+            "limits": {
+              "$ref": "#/$defs/SetupLimits"
+            },
+            "secureStorage": {
+              "$ref": "#/$defs/SecureStorage"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "draft",
+            "secrets",
+            "projects",
+            "limits",
+            "secureStorage"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkDraft"
+            },
+            "report": {
+              "$ref": "#/$defs/CheckReport"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "report"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveDraft"
+            },
+            "connection": {
+              "$ref": "#/$defs/Connection"
+            },
+            "secrets": {
+              "$ref": "#/$defs/SecretStates"
+            },
+            "revisionChanged": {
+              "description": "False for a rename: nothing was interrupted.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connection",
+            "secrets",
+            "revisionChanged"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "removeConnection"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "createProject"
+            },
+            "project": {
+              "$ref": "#/$defs/Project"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "project"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "renameProject"
+            },
+            "project": {
+              "$ref": "#/$defs/Project"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "project"
+          ]
+        },
+        {
+          "description": "`None` when the person closed the dialog.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chooseFile"
+            },
+            "path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "ConnectionDraft": {
+      "description": "Everything about a connection except its secrets. The same shape is loaded, checked and saved.",
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "description": "`None` for a new connection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "A new connection needs a project. An existing connection keeps its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseRevision": {
+          "description": "The revision this draft was loaded from. A save refuses when the connection moved on.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "description": "New drafts start as `unclassified`, which is treated like production. Only the\nperson's own choice changes it.",
+          "$ref": "#/$defs/Environment"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/DraftEndpoint"
+        },
+        "restrictedColumns": {
+          "description": "Values of these columns never reach agents or MCP clients.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RestrictedColumn"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "environment",
+        "endpoint",
+        "restrictedColumns"
+      ]
+    },
+    "Environment": {
+      "description": "Unclassified connections are treated like production.",
+      "type": "string",
+      "enum": [
+        "local",
+        "sandbox",
+        "productionDump",
+        "production",
+        "unclassified"
+      ]
+    },
+    "DraftEndpoint": {
+      "oneOf": [
+        {
+          "description": "An absolute path to a SQLite file. The database name is the file name.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sqlite"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "postgres"
+            },
+            "server": {
+              "$ref": "#/$defs/DraftServer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "server"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mysql"
+            },
+            "server": {
+              "$ref": "#/$defs/DraftServer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "server"
+          ]
+        }
+      ]
+    },
+    "DraftServer": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "description": "PostgreSQL only. Empty means `public`. MySQL uses the database.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "type": "string"
+        },
+        "tls": {
+          "$ref": "#/$defs/DraftTls"
+        },
+        "ssh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DraftSsh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "database",
+        "user",
+        "tls"
+      ]
+    },
+    "DraftTls": {
+      "oneOf": [
+        {
+          "description": "Verifies the certificate chain and host name. There is no \"encrypt without checking\".",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "verify"
+            },
+            "caFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "No encryption. Allowed only when the server is on a loopback address.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loopbackOnly"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DraftSsh": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "user": {
+          "type": "string"
+        },
+        "hostKey": {
+          "description": "The pinned host key as `SHA256:` and 43 base64 characters. Empty until the person has\naccepted the key a check returned. A connection cannot be saved without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auth": {
+          "$ref": "#/$defs/DraftSshAuth"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "user",
+        "auth"
+      ]
+    },
+    "DraftSshAuth": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keyFile"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        }
+      ]
+    },
+    "RestrictedColumn": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string"
+        },
+        "column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "column"
+      ]
+    },
+    "SecretStates": {
+      "type": "object",
+      "properties": {
+        "password": {
+          "$ref": "#/$defs/SecretState"
+        },
+        "sshPassphrase": {
+          "$ref": "#/$defs/SecretState"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "password",
+        "sshPassphrase"
+      ]
+    },
+    "SecretState": {
+      "description": "Whether a secret is held, never the secret.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "notSet"
+          ]
+        },
+        {
+          "description": "In the operating system's credential store.",
+          "type": "string",
+          "const": "stored"
+        },
+        {
+          "description": "In memory until Mirno quits.",
+          "type": "string",
+          "const": "sessionOnly"
+        },
+        {
+          "description": "Expected but not found, for example after a restart for a session-only secret. The\nconnection cannot log in until the person enters it again.",
+          "type": "string",
+          "const": "missing"
+        }
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "defaultConnectionId": {
+          "description": "Seeds new tabs only. Existing work keeps its own target.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sampleData": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "sampleData"
+      ]
+    },
+    "SetupLimits": {
+      "description": "Limits the window enforces for early feedback. The service enforces them again.",
+      "type": "object",
+      "properties": {
+        "nameMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "projectNameMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "hostMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "identifierMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "userMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pathMaxChars": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "entryMaxChars": {
+          "description": "Longest password or passphrase.",
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "restrictedColumnsMax": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "nameMaxChars",
+        "projectNameMaxChars",
+        "hostMaxChars",
+        "identifierMaxChars",
+        "userMaxChars",
+        "pathMaxChars",
+        "entryMaxChars",
+        "restrictedColumnsMax"
+      ]
+    },
+    "SecureStorage": {
+      "description": "Whether the operating system's credential store can be used.",
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "description": "Readable reason when it is not. Offer \"keep for this session only\" then.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "available"
+      ]
+    },
+    "CheckReport": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/CheckOutcome"
+        },
+        "steps": {
+          "description": "In the order they ran, ending at the step that stopped the check.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CheckStep"
+          }
+        },
+        "hostKey": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostKeyFinding"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "server": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ServerFacts"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "identity": {
+          "$ref": "#/$defs/IdentityFinding"
+        },
+        "agentAccess": {
+          "$ref": "#/$defs/AgentAccess"
+        },
+        "accessScript": {
+          "$ref": "#/$defs/AccessScript"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "outcome",
+        "steps",
+        "identity",
+        "agentAccess",
+        "accessScript"
+      ]
+    },
+    "CheckOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "failed"
+          ]
+        },
+        {
+          "description": "Connected and read the catalog.",
+          "type": "string",
+          "const": "connected"
+        },
+        {
+          "description": "Stopped before authentication until the person accepts the SSH host key.",
+          "type": "string",
+          "const": "needsHostKey"
+        }
+      ]
+    },
+    "CheckStep": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "$ref": "#/$defs/CheckStepKind"
+        },
+        "status": {
+          "$ref": "#/$defs/StepStatus"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "status",
+        "message"
+      ]
+    },
+    "CheckStepKind": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "sshHostKey",
+            "tls",
+            "login",
+            "catalog",
+            "identity",
+            "agentAccess"
+          ]
+        },
+        {
+          "description": "The SQLite file exists and is a regular file.",
+          "type": "string",
+          "const": "file"
+        },
+        {
+          "description": "The loopback rule for unencrypted connections.",
+          "type": "string",
+          "const": "transport"
+        },
+        {
+          "description": "A connection failure that is neither TLS nor login, or one the driver does not classify.",
+          "type": "string",
+          "const": "connect"
+        }
+      ]
+    },
+    "StepStatus": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        {
+          "description": "It worked, with a limit the person should know about.",
+          "type": "string",
+          "const": "warning"
+        },
+        {
+          "description": "The person must decide, for example accept an SSH host key.",
+          "type": "string",
+          "const": "needsConfirmation"
+        },
+        {
+          "description": "Not reached because an earlier step stopped the check.",
+          "type": "string",
+          "const": "skipped"
+        }
+      ]
+    },
+    "HostKeyFinding": {
+      "description": "The key an SSH host presented. Accepting it copies `fingerprint` into the draft.",
+      "type": "object",
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "description": "`SHA256:` and 43 base64 characters.",
+          "type": "string"
+        },
+        "pinnedFingerprint": {
+          "description": "Set when a key was pinned and the host now presents another. Accept only if the\nadministrator confirms the change.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "algorithm",
+        "fingerprint"
+      ]
+    },
+    "ServerFacts": {
+      "type": "object",
+      "properties": {
+        "serverVersion": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "serverVersion",
+        "database"
+      ]
+    },
+    "IdentityFinding": {
+      "description": "Whether the server behind the endpoint is the one Mirno knew.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "same"
+          ]
+        },
+        {
+          "description": "Not connected, so not compared.",
+          "type": "string",
+          "const": "notChecked"
+        },
+        {
+          "description": "A new connection or a changed endpoint. The identity is learned again on first use.",
+          "type": "string",
+          "const": "willBeLearned"
+        },
+        {
+          "description": "The endpoint is the same but another database answered. Saving needs\n`acceptDifferentDatabase`.",
+          "type": "string",
+          "const": "different"
+        }
+      ]
+    },
+    "AgentAccess": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notChecked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "The account is a verified reader. Agents still need a grant.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "allowed"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "One entry per reason the driver gave.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "refused"
+            },
+            "reasons": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reasons"
+          ]
+        }
+      ]
+    },
+    "AccessScript": {
+      "description": "A script for the database administrator. Mirno never runs it.",
+      "oneOf": [
+        {
+          "description": "SQLite has no accounts.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notNeeded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "SQL that creates a read-only account. The password is a placeholder that is not valid\nSQL until the administrator replaces it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "script"
+            },
+            "sql": {
+              "type": "string"
+            },
+            "notes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sql",
+            "notes"
+          ]
+        },
+        {
+          "description": "No script, with the reason. A script is never guessed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Connection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        },
+        "dialect": {
+          "$ref": "#/$defs/Dialect"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "endpoint": {
+          "description": "File name or host and port. Never includes a user name or secret.",
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshotAt": {
+          "description": "For dumps: when the snapshot was taken, as an RFC 3339 timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission": {
+          "$ref": "#/$defs/Permission"
+        },
+        "userDefined": {
+          "description": "True for a connection the person added. Only those can be edited or removed.",
+          "type": "boolean",
+          "default": false
+        },
+        "status": {
+          "$ref": "#/$defs/ConnectionStatus"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "environment",
+        "dialect",
+        "revision",
+        "endpoint",
+        "database",
+        "permission",
+        "status",
+        "capabilities"
+      ]
+    },
+    "Dialect": {
+      "type": "string",
+      "enum": [
+        "sqlite",
+        "postgres",
+        "mysql"
+      ]
+    },
+    "Permission": {
+      "description": "What the connection currently allows, shown separately from the environment name.",
+      "type": "string",
+      "enum": [
+        "readOnly",
+        "reviewChanges",
+        "restricted"
+      ]
+    },
+    "ConnectionStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disconnected"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connected"
+            },
+            "serverVersion": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "serverVersion"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "indexing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "ServiceError": {
+      "description": "An error that is safe to show. `message` never contains credentials, endpoints or row values.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nextAction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NextAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ErrorCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "UNSUPPORTED_PROTOCOL",
+            "INVALID_REQUEST",
+            "NOT_FOUND",
+            "APP_NOT_RUNNING",
+            "NOT_PAIRED",
+            "PERMISSION_DENIED",
+            "GRANT_REQUIRED",
+            "GRANT_EXPIRED",
+            "DISCONNECTED",
+            "CONNECTION_FAILED",
+            "SQL_NOT_UNDERSTOOD",
+            "SQL_NOT_READ_ONLY",
+            "SQL_MULTIPLE_STATEMENTS",
+            "SQL_FUNCTION_NOT_APPROVED",
+            "MISSING_BINDING",
+            "DATABASE_ERROR",
+            "TIMED_OUT",
+            "CANCELLED",
+            "RESULT_EXPIRED",
+            "CONSUMER_STALLED",
+            "BUSY",
+            "CAPABILITY_DISABLED",
+            "PREVIEW_EXPIRED",
+            "CONFLICT",
+            "OUTCOME_UNKNOWN",
+            "PROVIDER_UNAVAILABLE",
+            "SECURE_STORAGE_UNAVAILABLE",
+            "INTERNAL"
+          ]
+        },
+        {
+          "description": "The pinned revision no longer matches the configured connection.",
+          "type": "string",
+          "const": "TARGET_CHANGED"
+        },
+        {
+          "description": "The server or file behind the connection is not the one that was configured.",
+          "type": "string",
+          "const": "IDENTITY_MISMATCH"
+        }
+      ]
+    },
+    "NextAction": {
+      "description": "A safe follow-up the interface can offer beside an error.",
+      "type": "string",
+      "enum": [
+        "retry",
+        "reconnect",
+        "runAgain",
+        "editSql",
+        "fillBindings",
+        "requestAccess",
+        "copyToCurrentRevision",
+        "openConnectionSettings",
+        "openProviderSetup",
+        "refreshPreview",
+        "compareChanges",
+        "checkOutcome",
+        "viewReason"
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "introspection": {
+          "$ref": "#/$defs/Capability"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/Capability"
+        },
+        "safeReads": {
+          "$ref": "#/$defs/Capability"
+        },
+        "explain": {
+          "$ref": "#/$defs/Capability"
+        },
+        "transactionalWrites": {
+          "$ref": "#/$defs/Capability"
+        },
+        "recovery": {
+          "$ref": "#/$defs/Capability"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "introspection",
+        "cancellation",
+        "safeReads",
+        "explain",
+        "transactionalWrites",
+        "recovery"
+      ]
+    },
+    "Capability": {
+      "description": "A capability is either enforced or disabled with a reason people can read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "available"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disabled"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    }
+  }
+}

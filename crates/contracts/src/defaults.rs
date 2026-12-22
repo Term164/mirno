@@ -11,6 +11,7 @@ pub struct Defaults {
     pub simulator: Simulator,
     pub changes: Changes,
     pub grants: Grants,
+    pub setup: Setup,
     pub layout: Layout,
 }
 
@@ -82,6 +83,46 @@ pub struct Grants {
     pub maximum_ttl_seconds: i64,
     /// How long an agent waits for a person to answer an access request.
     pub access_request_timeout_seconds: u64,
+}
+
+/// Limits and fixed words for adding, checking and saving connections. Both the service and the
+/// setup window read them, so the window never repeats a number.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub name_max_chars: usize,
+    pub project_name_max_chars: usize,
+    pub host_max_chars: usize,
+    /// Database, schema, table and column names.
+    pub identifier_max_chars: usize,
+    pub user_max_chars: usize,
+    pub path_max_chars: usize,
+    /// Longest password or passphrase.
+    pub entry_max_chars: usize,
+    pub restricted_columns_max: usize,
+    pub projects_max: usize,
+    pub connections_max: usize,
+    /// The whole of one check: reading the SSH host key, connecting and reading the catalog.
+    pub check_deadline_ms: u64,
+    pub max_concurrent_checks: usize,
+    pub default_ports: DefaultPorts,
+    /// Databases and schemas that cannot be a connection's default (compared without case).
+    pub system_names: Vec<String>,
+    /// PostgreSQL reserves this prefix for its own schemas.
+    pub postgres_reserved_prefix: String,
+    /// Written into the account script where the password belongs. Not valid SQL, so the script
+    /// fails until the administrator replaces it.
+    pub script_password_placeholder: String,
+    /// Written into the MySQL account script where the client host belongs.
+    pub script_host_placeholder: String,
+}
+
+/// Where a new connection's port starts.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultPorts {
+    pub postgres: u16,
+    pub mysql: u16,
 }
 
 /// Pane sizes and the ranges a person can drag them through. The desktop app reads the same file.

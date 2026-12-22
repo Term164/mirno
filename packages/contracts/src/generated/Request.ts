@@ -81,4 +81,5 @@ export type Request =
   | { kind: "discardProposal"; proposalId: ProposalId }
   | { kind: "copyProposal"; proposalId: ProposalId; connectionId: ConnectionId }
   | { kind: "openReview"; proposalId: ProposalId }
-  | { kind: "listReceipts"; projectId: ProjectId };
+  | { kind: "listReceipts"; projectId: ProjectId }
+  | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null };

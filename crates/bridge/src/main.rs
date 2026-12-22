@@ -10,7 +10,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
-use mirno_bridge::{sample_config, server_config};
+use mirno_bridge::{bridge_setup, sample_config, server_config};
 use mirno_contracts::Dialect;
 use mirno_core::Service;
 use mirno_fixtures::Servers;
@@ -109,15 +109,20 @@ async fn run() -> Result<(), String> {
     // Writing the sample databases blocks, so keep it off the async threads.
     let data_dir = args.data_dir.clone();
     let version = env!("CARGO_PKG_VERSION");
+    // The disposable servers, when they run, are the only remote endpoints setup may reach.
+    let fixtures = Servers::from_env().ok();
+    let setup = bridge_setup(&args.data_dir, fixtures.clone());
     let config = match args.engine {
-        Dialect::Sqlite => {
-            tokio::task::spawn_blocking(move || sample_config(&data_dir, version, confirmation))
-                .await
-                .map_err(|error| error.to_string())?
-        }
+        Dialect::Sqlite => tokio::task::spawn_blocking(move || {
+            sample_config(&data_dir, version, confirmation, setup)
+        })
+        .await
+        .map_err(|error| error.to_string())?,
         engine => {
-            let servers = Servers::from_env().map_err(|error| error.to_string())?;
-            server_config(&data_dir, version, confirmation, engine, &servers)
+            let servers = fixtures.ok_or_else(|| {
+                "MIRNO_SERVERS is not set or unreadable. Start the servers first.".to_owned()
+            })?;
+            server_config(&data_dir, version, confirmation, setup, engine, &servers)
         }
     }
     .map_err(|error| error.to_string())?;

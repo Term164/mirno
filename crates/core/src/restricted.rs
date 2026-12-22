@@ -105,13 +105,15 @@ impl Service {
                 Lookup::Missing(table) => {
                     return Err(refusal(format!(
                         "This query reads {}, which is not in the table definitions Mirno has for {}. It was not run.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
                 Lookup::Ambiguous(table) => {
                     return Err(refusal(format!(
                         "The name {} matches more than one table in {}, so Mirno cannot tell which one the query reads. Qualify it with its schema.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
             }

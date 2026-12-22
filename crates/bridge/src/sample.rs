@@ -4,7 +4,9 @@ use std::sync::Arc;
 use mirno_agents::AgentProvider;
 use mirno_agents::simulator::{Simulator, SimulatorConfig};
 use mirno_contracts::Dialect;
-use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig, SystemClock, TrustedConfirmation};
+use mirno_core::{
+    ConnectionSeed, FixedClock, ServiceConfig, SetupConfig, SystemClock, TrustedConfirmation,
+};
 use mirno_drivers::{Credentials, Endpoint};
 #[cfg(feature = "server")]
 use mirno_drivers::{Secret, ServerEndpoint, TlsPolicy};
@@ -34,7 +36,8 @@ pub enum SampleError {
 /// It writes the fixture databases under `<data_dir>/sample` when they are missing (blocking, so call it off an async thread) and points
 /// every connection at them. Agents see the fixture clock so the known totals stay true; security time is the system clock.
 /// `confirmation` is the only path to an agent grant: the desktop passes a native dialog, the
-/// development bridge passes a fixed answer.
+/// development bridge passes a fixed answer. `setup` is how the host stores secrets, opens the
+/// setup window and limits which endpoints a person may add.
 ///
 /// # Errors
 /// Returns an error when the sample databases cannot be written.
@@ -42,6 +45,7 @@ pub fn sample_config(
     data_dir: &Path,
     app_version: &str,
     confirmation: Arc<dyn TrustedConfirmation>,
+    setup: SetupConfig,
 ) -> Result<ServiceConfig, SampleError> {
     let sample_dir = data_dir.join(SAMPLE_DIR);
     build_sqlite(&sample_dir)?;
@@ -65,7 +69,7 @@ pub fn sample_config(
             seed(fixture, place)
         })
         .collect();
-    Ok(config(data_dir, app_version, confirmation, seeds))
+    Ok(config(data_dir, app_version, confirmation, setup, seeds))
 }
 
 /// Where one fixture lives on a particular engine.
@@ -104,6 +108,7 @@ pub fn server_config(
     data_dir: &Path,
     app_version: &str,
     confirmation: Arc<dyn TrustedConfirmation>,
+    setup: SetupConfig,
     dialect: Dialect,
     servers: &Servers,
 ) -> Result<ServiceConfig, SampleError> {
@@ -146,13 +151,14 @@ pub fn server_config(
             Ok(seed(fixture, place))
         })
         .collect::<Result<_, SampleError>>()?;
-    Ok(config(data_dir, app_version, confirmation, seeds))
+    Ok(config(data_dir, app_version, confirmation, setup, seeds))
 }
 
 fn config(
     data_dir: &Path,
     app_version: &str,
     confirmation: Arc<dyn TrustedConfirmation>,
+    setup: SetupConfig,
     connections: Vec<ConnectionSeed>,
 ) -> ServiceConfig {
     let simulator: Arc<dyn AgentProvider> = Arc::new(Simulator::new(SimulatorConfig::default()));
@@ -165,5 +171,6 @@ fn config(
         connections,
         providers: vec![simulator],
         confirmation,
+        setup,
     }
 }

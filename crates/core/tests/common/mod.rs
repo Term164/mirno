@@ -11,21 +11,22 @@ use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
     AccessRequest, Actor, AgentEvent, Capabilities, Capability, CatalogColumn, CatalogForeignKey,
     CatalogIndex, CatalogTable, Cell, ColumnType, ConnectionId, Dialect, Environment, ErrorCode,
-    ExplainNode, Outcome, PROTOCOL_VERSION, Project, Provider, ProviderCapabilities,
+    ExplainNode, FilePurpose, Outcome, PROTOCOL_VERSION, Project, Provider, ProviderCapabilities,
     ProviderStatus, QueryEvent, QueryParam, RelationKind, Request, RequestEnvelope, Response,
     ResultColumn, ServiceError, ServiceEvent, ThreadId, TruncationReason, TurnOutcome,
     defaults::defaults,
 };
 use mirno_core::{
-    AccessPrompt, ClientSession, Clock, ConnectionSeed, Connector, Service, ServiceConfig,
-    ServiceOptions, TrustedConfirmation,
+    AccessPrompt, ClientSession, Clock, ConnectionSeed, Connector, HostKeyProbe, LoweringPrompt,
+    MemorySecrets, ObservedHostKey, RemovalPrompt, Service, ServiceConfig, ServiceOptions,
+    SetupConfig, SetupHost, SetupSession, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::{
     CancelHandle, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
     ServerIdentity, Session, SessionRole,
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     future::Future,
     path::PathBuf,
     pin::Pin,
@@ -91,6 +92,7 @@ pub struct FakeDb {
     pub scopes: Mutex<Vec<mirno_drivers::ReadScope>>,
     pub connects: AtomicUsize,
     pub tag: String,
+    pub safe_reads: Mutex<Capability>,
 }
 
 impl FakeDb {
@@ -106,6 +108,7 @@ impl FakeDb {
             scopes: Mutex::new(Vec::new()),
             connects: AtomicUsize::new(0),
             tag: tag.to_owned(),
+            safe_reads: Mutex::new(Capability::Available),
         })
     }
     pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
@@ -216,7 +219,7 @@ impl Session for FakeSession {
         Capabilities {
             introspection: on(),
             cancellation: on(),
-            safe_reads: on(),
+            safe_reads: self.db.safe_reads.lock().unwrap().clone(),
             explain: on(),
             transactional_writes: Capability::disabled("Not in this build."),
             recovery: Capability::disabled("Not in this build."),
@@ -333,8 +336,38 @@ pub fn result_columns() -> Vec<ResultColumn> {
     ]
 }
 
+/// Finds a fake database by the file path or by `host:port`.
+pub fn endpoint_key(endpoint: &Endpoint) -> String {
+    match endpoint {
+        Endpoint::Sqlite { path } => path.to_string_lossy().to_string(),
+        Endpoint::Postgres(server) | Endpoint::Mysql(server) => {
+            format!("{}:{}", server.host, server.port)
+        }
+    }
+}
+
 pub struct FakeConnector {
-    pub dbs: HashMap<String, Arc<FakeDb>>,
+    pub dbs: Mutex<HashMap<String, Arc<FakeDb>>>,
+    /// Connection attempts to these keys fail with the given error.
+    pub failures: Mutex<HashMap<String, DriverError>>,
+    /// What every attempt saw: the key, the role and the password, for tests that check it.
+    pub attempts: Mutex<Vec<(String, SessionRole, Option<String>)>>,
+    /// Connecting waits for this many milliseconds first.
+    pub delay_ms: AtomicUsize,
+}
+
+impl FakeConnector {
+    pub fn new(dbs: HashMap<String, Arc<FakeDb>>) -> Arc<Self> {
+        Arc::new(Self {
+            dbs: Mutex::new(dbs),
+            failures: Mutex::new(HashMap::new()),
+            attempts: Mutex::new(Vec::new()),
+            delay_ms: AtomicUsize::new(0),
+        })
+    }
+    pub fn add(&self, key: &str, db: Arc<FakeDb>) {
+        self.dbs.lock().unwrap().insert(key.to_owned(), db);
+    }
 }
 
 #[async_trait]
@@ -342,17 +375,23 @@ impl Connector for FakeConnector {
     async fn connect(
         &self,
         endpoint: &Endpoint,
-        _credentials: &Credentials,
-        _role: SessionRole,
+        credentials: &Credentials,
+        role: SessionRole,
     ) -> Result<Box<dyn Session>, DriverError> {
-        let Endpoint::Sqlite { path } = endpoint else {
-            return Err(DriverError::new(
-                ErrorCode::ConnectionFailed,
-                "The fake connector only knows files.",
-            ));
-        };
-        let key = path.to_string_lossy().to_string();
-        let db = self.dbs.get(&key).ok_or_else(|| {
+        let key = endpoint_key(endpoint);
+        self.attempts.lock().unwrap().push((
+            key.clone(),
+            role,
+            credentials.password.as_ref().map(|p| p.expose().to_owned()),
+        ));
+        let delay = self.delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+        }
+        if let Some(error) = self.failures.lock().unwrap().get(&key) {
+            return Err(error.clone());
+        }
+        let db = self.dbs.lock().unwrap().get(&key).cloned().ok_or_else(|| {
             DriverError::new(ErrorCode::ConnectionFailed, "No such fake database.")
         })?;
         db.connects.fetch_add(1, Ordering::SeqCst);
@@ -362,7 +401,7 @@ impl Connector for FakeConnector {
             database: "main".into(),
         };
         Ok(Box::new(FakeSession {
-            db: Arc::clone(db),
+            db: Arc::clone(&db),
             identity,
             cancel: Arc::new(CancelNotify {
                 notify: Notify::new(),
@@ -380,6 +419,10 @@ pub struct TestConfirmation {
     pub release: Notify,
     pub entered: Notify,
     pub prompts: Mutex<Vec<AccessPrompt>>,
+    /// Answer to removals and to lowering an environment.
+    pub allow_changes: AtomicBool,
+    pub removals: Mutex<Vec<RemovalPrompt>>,
+    pub lowerings: Mutex<Vec<LoweringPrompt>>,
 }
 
 impl TestConfirmation {
@@ -390,6 +433,9 @@ impl TestConfirmation {
             release: Notify::new(),
             entered: Notify::new(),
             prompts: Mutex::new(Vec::new()),
+            allow_changes: AtomicBool::new(true),
+            removals: Mutex::new(Vec::new()),
+            lowerings: Mutex::new(Vec::new()),
         })
     }
     pub fn prompt_count(&self) -> usize {
@@ -406,6 +452,61 @@ impl TrustedConfirmation for TestConfirmation {
             self.release.notified().await;
         }
         self.answer.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
+        self.removals.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
+        self.lowerings.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+}
+
+// ---------- setup host ----------
+
+#[derive(Default)]
+pub struct TestSetupHost {
+    pub opened: Mutex<Vec<SetupTarget>>,
+    pub chosen: Mutex<VecDeque<Option<PathBuf>>>,
+}
+
+#[async_trait]
+impl SetupHost for TestSetupHost {
+    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
+        self.opened.lock().unwrap().push(target);
+        Ok(())
+    }
+    async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
+        Ok(self.chosen.lock().unwrap().pop_front().flatten())
+    }
+}
+
+pub struct TestProbe {
+    pub answer: Mutex<Result<ObservedHostKey, DriverError>>,
+    pub calls: AtomicUsize,
+}
+
+impl TestProbe {
+    pub const FINGERPRINT: &'static str = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE";
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            answer: Mutex::new(Ok(ObservedHostKey {
+                algorithm: "ssh-ed25519".into(),
+                fingerprint: Self::FINGERPRINT.into(),
+            })),
+            calls: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[async_trait]
+impl HostKeyProbe for TestProbe {
+    async fn probe(&self, _host: &str, _port: u16) -> Result<ObservedHostKey, DriverError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.answer.lock().unwrap().clone()
     }
 }
 
@@ -473,6 +574,11 @@ pub struct Harness {
     pub dir: PathBuf,
     pub _tmp: Option<tempfile::TempDir>,
     pub options: ServiceOptions,
+    pub connector: Arc<FakeConnector>,
+    pub secrets: Arc<MemorySecrets>,
+    pub setup_host: Arc<TestSetupHost>,
+    pub probe: Arc<TestProbe>,
+    pub setup: SetupSession,
 }
 
 pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
@@ -537,6 +643,36 @@ impl Harness {
         tune: impl FnOnce(&mut ServiceOptions),
         agent_leaves_device: bool,
     ) -> Self {
+        Self::build_with(dir, tune, agent_leaves_device, None).await
+    }
+
+    /// Stops the service and starts a new one on the same data directory and credential store.
+    pub async fn restart(mut self) -> Self {
+        let tmp = self._tmp.take();
+        let (dir, secrets) = (self.dir.clone(), Arc::clone(&self.secrets));
+        let extra: Vec<(String, Arc<FakeDb>)> = self
+            .connector
+            .dbs
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), Arc::clone(v)))
+            .collect();
+        drop(self);
+        let mut next = Self::build_with(Some(dir), |_| {}, false, Some(secrets)).await;
+        for (key, db) in extra {
+            next.connector.add(&key, db);
+        }
+        next._tmp = tmp;
+        next
+    }
+
+    pub async fn build_with(
+        dir: Option<PathBuf>,
+        tune: impl FnOnce(&mut ServiceOptions),
+        agent_leaves_device: bool,
+        secrets: Option<Arc<MemorySecrets>>,
+    ) -> Self {
         let tmp = if dir.is_none() {
             Some(tempfile::tempdir().unwrap())
         } else {
@@ -547,8 +683,14 @@ impl Harness {
         for id in [LOCAL, SANDBOX, PROD, OTHER] {
             dbs.insert(id.to_owned(), FakeDb::new(id));
         }
-        let mut options = fast_options(Arc::new(FakeConnector { dbs: dbs.clone() }));
+        let connector = FakeConnector::new(dbs.clone());
+        let mut options = fast_options(connector.clone());
+        let probe = TestProbe::new();
+        options.host_keys = probe.clone();
+        options.setup.check_deadline_ms = 3000;
         tune(&mut options);
+        let secrets = secrets.unwrap_or_else(|| Arc::new(MemorySecrets::new()));
+        let setup_host = Arc::new(TestSetupHost::default());
         let clock = TestClock::new();
         let confirm = TestConfirmation::new(true);
         let provider = Arc::new(ScriptProvider {
@@ -586,9 +728,11 @@ impl Harness {
             ],
             providers: vec![provider.clone()],
             confirmation: confirm.clone(),
+            setup: SetupConfig::new(secrets.clone(), setup_host.clone()),
         };
         let service = Service::start_with(config, options.clone()).await.unwrap();
         let (session, rx) = service.open_session();
+        let setup = service.open_setup_session();
         Self {
             service,
             session,
@@ -600,6 +744,11 @@ impl Harness {
             dir,
             _tmp: tmp,
             options,
+            connector,
+            secrets,
+            setup_host,
+            probe,
+            setup,
         }
     }
 

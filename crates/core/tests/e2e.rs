@@ -50,6 +50,7 @@ async fn start_with(
         connections: seeds,
         providers: vec![Arc::new(Simulator::default())],
         confirmation: confirm.clone(),
+        setup: mirno_core::SetupConfig::isolated(),
     };
     (Service::start_with(config, options).await.unwrap(), confirm)
 }

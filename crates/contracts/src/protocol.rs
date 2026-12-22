@@ -75,6 +75,10 @@ contract! {
         /// Opens the trusted review window. Does not approve anything.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
+
+        /// Asks the host to open the trusted setup window, for a new connection or for an
+        /// existing one. It does nothing else: the window carries its own requests.
+        OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
     }
 }
 
@@ -126,6 +130,7 @@ contract! {
         CopyProposal { proposal: Proposal },
         OpenReview,
         ListReceipts { receipts: Vec<Receipt> },
+        OpenSetup,
     }
 }
 
@@ -141,6 +146,10 @@ contract! {
         Grant { grant: Grant },
         Proposal { proposal: Box<Proposal> },
         Receipt { receipt: Receipt },
+        /// A project was created, renamed or got another default connection.
+        Project { project: Project },
+        /// A connection was removed. Its threads and artifacts stay as history.
+        ConnectionRemoved { connection_id: ConnectionId },
     }
 }
 

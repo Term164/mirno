@@ -287,7 +287,7 @@ impl Service {
             .filter(|rt| project.as_ref().is_none_or(|p| &rt.seed.project_id == p))
             .map(|rt| ToolTarget {
                 connection_id: rt.id().clone(),
-                name: rt.seed.name.clone(),
+                name: rt.name(),
                 environment: rt.seed.environment,
                 dialect: rt.seed.dialect,
                 permission: mirno_policy::permission_for(rt.seed.environment),
@@ -663,7 +663,7 @@ impl Service {
         let view = auth.may_show_in_host.then(|| ToolView::Result {
             artifact_id: artifact.clone(),
             title: title.to_owned(),
-            connection_name: rt.seed.name.clone(),
+            connection_name: rt.name(),
             environment: rt.seed.environment,
             permission: mirno_policy::permission_for(rt.seed.environment),
             sql: sql.to_owned(),
@@ -757,7 +757,7 @@ impl Service {
         let view = auth.may_show_in_host.then(|| ToolView::Result {
             artifact_id: artifact_id.clone(),
             title: artifact.title.clone(),
-            connection_name: rt.seed.name.clone(),
+            connection_name: rt.name(),
             environment: rt.seed.environment,
             permission: mirno_policy::permission_for(rt.seed.environment),
             sql: artifact

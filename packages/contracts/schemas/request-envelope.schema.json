@@ -844,6 +844,32 @@
             "kind",
             "projectId"
           ]
+        },
+        {
+          "description": "Asks the host to open the trusted setup window, for a new connection or for an\nexisting one. It does nothing else: the window carries its own requests.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openSetup"
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "connectionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
         }
       ]
     },
