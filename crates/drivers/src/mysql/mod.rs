@@ -4,9 +4,13 @@
 //! second connection exists to cancel: `KILL QUERY` cannot be sent on the connection that is busy.
 //!
 //! Reads are kept inside their limits by the server, not by looking at SQL text. Every statement
-//! runs in a read-only transaction on a prepared statement. Afterwards the driver reads the
-//! metadata locks the statement took and the session's statement counters, compares them with the
-//! scope and hands rows over only when both agree. See `docs/server-engines.md`.
+//! runs in a read-only transaction on a prepared statement. The driver first explains the
+//! statement (which takes the locks of every table it names and shows the tables that take none),
+//! and after it ran it reads the metadata locks the statement took and the session's statement
+//! counters, compares them with the scope and hands rows over only when both agree. Both
+//! connections start with the same fixed session settings, and every list a decision depends on
+//! has an explicit bound, so no default of the server changes what the driver reads. See
+//! `docs/server-engines.md`.
 
 mod account;
 mod catalog;
