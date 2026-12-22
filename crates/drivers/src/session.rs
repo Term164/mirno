@@ -70,6 +70,11 @@ pub struct ReadQuery {
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
     pub scope: ReadScope,
+    /// The function names the statement calls, as the SQL check found them. `None` when they are
+    /// not known. A PostgreSQL agent session asks the server whether each name could mean a
+    /// function other than the built-in one, and refuses a statement whose names are unknown.
+    /// Other engines and people's consoles do not use it.
+    pub functions: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +127,19 @@ pub trait Session: Send {
         scope: ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError>;
+    /// As [`Session::explain`], for a statement whose function names are given (see
+    /// [`ReadQuery::functions`]). Engines that do not look at function names plan it as it is.
+    async fn explain_with(
+        &mut self,
+        sql: String,
+        params: Vec<QueryParam>,
+        scope: ReadScope,
+        functions: Option<Vec<String>>,
+        timeout: Duration,
+    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        let _ = functions;
+        self.explain(sql, params, scope, timeout).await
+    }
 }
 
 /// Opens a read-only session. Fails when read-only enforcement cannot be established.

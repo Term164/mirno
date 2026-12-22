@@ -435,6 +435,7 @@ async fn the_engine_alone_refuses_a_restricted_column_with_the_scope_core_builds
                     batch_bytes: 100_000,
                     cell_preview_bytes: 100,
                     scope: scope.clone(),
+                    functions: Some(vec![]),
                 },
                 sink,
             )

@@ -107,6 +107,9 @@ pub(crate) struct Prepared {
     pub rt: Arc<ConnRuntime>,
     pub auth: Authorization,
     pub tables: Vec<TableRef>,
+    /// The function names the SQL check found in the statement. The engine checks them for an
+    /// agent, where a name could mean a function other than the built-in one.
+    pub functions: Vec<String>,
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
@@ -251,7 +254,7 @@ impl Service {
             .prepare_inner(actor, &rt, pinned_revision, sql, params, purpose)
             .await;
         match result {
-            Ok((auth, tables)) => Ok(Prepared {
+            Ok((auth, tables, functions)) => Ok(Prepared {
                 target: rt.target(),
                 scope: if matches!(actor, Actor::Person) {
                     ReadScope::default()
@@ -261,6 +264,7 @@ impl Service {
                 rt,
                 auth,
                 tables,
+                functions,
             }),
             Err(error) => {
                 let event = self.audit_event(
@@ -287,7 +291,7 @@ impl Service {
         sql: &str,
         params: &[QueryParam],
         purpose: &str,
-    ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
+    ) -> Result<(Authorization, Vec<TableRef>, Vec<String>), ServiceError> {
         self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
@@ -319,19 +323,25 @@ impl Service {
             .with_action(NextAction::FillBindings));
         }
         if matches!(actor, Actor::Person) {
-            return Ok((Authorization::person(), statement.tables.clone()));
+            return Ok((
+                Authorization::person(),
+                statement.tables.clone(),
+                statement.functions,
+            ));
         }
-        self.authorize_statement(
-            actor,
-            rt,
-            &statement,
-            &[
-                mirno_contracts::GrantAction::ReadMetadata,
-                mirno_contracts::GrantAction::RunQuery,
-            ],
-            purpose,
-        )
-        .await
+        let (auth, tables) = self
+            .authorize_statement(
+                actor,
+                rt,
+                &statement,
+                &[
+                    mirno_contracts::GrantAction::ReadMetadata,
+                    mirno_contracts::GrantAction::RunQuery,
+                ],
+                purpose,
+            )
+            .await?;
+        Ok((auth, tables, statement.functions))
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
@@ -621,6 +631,7 @@ impl Service {
             batch_bytes: batch.max_bytes,
             cell_preview_bytes: self.limits.cell_preview_bytes,
             scope: launch.prepared.scope.clone(),
+            functions: Some(launch.prepared.functions.clone()),
         };
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
         let deadline = tokio::time::Instant::now() + query.timeout + grace;

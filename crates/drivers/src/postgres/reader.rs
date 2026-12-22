@@ -28,9 +28,48 @@ use std::time::Duration;
 pub(super) struct Verdict {
     /// `None` for a verified reader. Otherwise the reason, as a sentence for people.
     pub reason: Option<&'static str>,
+    /// True when the reason is about the account, so another account could be used. False when it
+    /// is about the database itself.
+    pub account: bool,
 }
 
 const UNCHECKED: &str = "Mirno could not check what this account can do.";
+
+const CODE_PATHS: &str = "This database has operators or casts that run functions of its own.";
+
+/// Operators and casts call a function without its name appearing in the statement, so the SQL
+/// check cannot see which one. An operator can only be used when it is in a schema on the search
+/// path, which is `pg_catalog` and the connection's schema. A cast applies between types whatever
+/// schema its function is in, and which statement uses it depends on the types, so no narrower
+/// answer than the whole database is certain. Members of an extension are left out: installing one
+/// needs rights that an agent's account must not have. So are functions the server wrote itself for a
+/// type, such as the cast from a range type to its multirange type.
+fn code_paths_sql() -> String {
+    let member = |class: &str, alias: &str, kinds: &str| {
+        format!(
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_depend d WHERE d.classid = '{class}'::pg_catalog.regclass \
+             AND d.objid = {alias}.oid AND d.deptype IN ({kinds}))"
+        )
+    };
+    format!(
+        "SELECT \
+         EXISTS (SELECT 1 FROM pg_catalog.pg_operator o \
+                 JOIN pg_catalog.pg_namespace s ON s.oid = o.oprnamespace \
+                 JOIN pg_catalog.pg_proc p ON p.oid = o.oprcode \
+                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
+                 WHERE s.nspname = $1::text AND f.nspname NOT IN ('pg_catalog', 'information_schema') \
+                   AND NOT {} AND NOT {}), \
+         EXISTS (SELECT 1 FROM pg_catalog.pg_cast c \
+                 JOIN pg_catalog.pg_proc p ON p.oid = c.castfunc \
+                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
+                 WHERE f.nspname NOT IN ('pg_catalog', 'information_schema') \
+                   AND NOT {} AND NOT {})",
+        member("pg_operator", "o", "'e'"),
+        member("pg_proc", "p", "'e', 'i'"),
+        member("pg_cast", "c", "'e'"),
+        member("pg_proc", "p", "'e', 'i'"),
+    )
+}
 
 const ROLES: &str = "
 WITH RECURSIVE closure(oid, via_admin) AS (
@@ -167,13 +206,39 @@ fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
 
 /// Asks the server what the connected account can do. Never fails: a question that cannot be
 /// answered is a verdict with a reason.
-pub(super) async fn verify(client: &Client, version: i32) -> Verdict {
+pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdict {
     match run(client, version).await {
-        Some(reason) => Verdict { reason },
+        Some(None) => match code_paths(client, schema).await {
+            Some(true) => Verdict {
+                reason: Some(CODE_PATHS),
+                account: false,
+            },
+            Some(false) => Verdict {
+                reason: None,
+                account: true,
+            },
+            None => Verdict {
+                reason: Some(UNCHECKED),
+                account: true,
+            },
+        },
+        Some(reason) => Verdict {
+            reason,
+            account: true,
+        },
         None => Verdict {
             reason: Some(UNCHECKED),
+            account: true,
         },
     }
+}
+
+/// Whether an operator on the search path or any cast runs a function that is not built in.
+async fn code_paths(client: &Client, schema: &str) -> Option<bool> {
+    let row = ask(client.query_one(code_paths_sql().as_str(), &[&schema])).await?;
+    let operators = row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true);
+    let casts = row.try_get::<_, Option<bool>>(1).ok()?.unwrap_or(true);
+    Some(operators || casts)
 }
 
 async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {

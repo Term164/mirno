@@ -59,12 +59,22 @@ A system database or schema (`mysql`, `information_schema`, `performance_schema`
 ## Transport
 
 - TLS always verifies the certificate and the host name. There is no "encrypt without checking" option.
-- No encryption is allowed only when the server is on a loopback address.
+- No encryption is allowed only when the server is on a loopback address. A name such as `localhost` is resolved first and only its loopback addresses are used; if it has none the connection is refused.
 - An SSH tunnel pins the host key. A different key ends the connection. The database's TLS name stays the configured host, not the local end of the tunnel.
 - Identity is the server's own identifier plus the database, never the address: `system_identifier`, database OID and replica state on PostgreSQL, `server_uuid` and database on MySQL. It is compared before each execution.
 
+## Functions by name
+
+The SQL check approves a function by its name, and each engine's list holds only names that engine has built in. Tests compare the PostgreSQL list with `pg_catalog.pg_proc` on a server and the SQLite list with the engine's own function list. MySQL's list is kept by hand. Names that are grammar rather than functions (`coalesce`, `greatest`, `least`, `nullif`, `trim` and the clock keywords) are listed apart.
+
+On PostgreSQL a name is not enough. The server picks a function by the argument types and the search path, `pg_catalog` then the connection's schema, so a function in that schema is called whenever no built-in takes the arguments. For an agent the driver therefore asks the server, on its second connection and before the statement runs, whether any function named in the statement also exists in the connection's schema. If so the statement is refused. Functions that belong to an extension are accepted. A statement whose function names are not known is refused, and so is its explain. A person's console is not held to this.
+
+Operators and casts call functions without a name in the statement. A function behind an operator is only reachable when the operator is in a schema on the search path, and which cast a statement uses depends on its types. So the check is for the whole database: an operator on the search path, or any cast, that runs a function outside the system schemas and is not part of an extension makes the verdict "not a verified reader", with the reason "This database has operators or casts that run functions of its own." People can still use the connection.
+
 ## Known limits
 
-- On PostgreSQL a function that reads a table and then undoes its own step leaves no lock. `SECURITY DEFINER` functions are therefore refused outright. An ordinary function of this kind can still only read what the account can read; the SQL check refuses every function it does not know.
+- On PostgreSQL a function that reads a table and then undoes its own step leaves no lock. `SECURITY DEFINER` functions are therefore refused outright, and a statement that names a function that exists in the connection's schema is refused for an agent. The check runs just before the statement, not inside its transaction, so a function created by another account in between is not seen.
+- Views, row-level security policies, virtual generated columns and index or operator-class functions can call any function their author put in them. The lock list does not show a read that the function undoes. They are trusted as much as the account that owns them, which is why a verified reader must own nothing and a view's author should be someone who may read what the view reads.
+- Functions that run for types the database defines itself (input, output and comparison functions) are not checked.
 - MySQL does not show triggers to an account that cannot create them, so the catalog leaves them out.
 - MariaDB is not MySQL here. It is refused with a reason.

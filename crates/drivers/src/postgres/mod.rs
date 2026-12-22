@@ -15,6 +15,7 @@ mod params;
 mod reader;
 mod run;
 mod session;
+mod shadow;
 mod transport;
 mod value;
 

@@ -622,12 +622,7 @@ const POSTGRES_TABLE: &[&str] = &[
     "jsonb_path_query",
 ];
 
-const SQLITE_TABLE: &[&str] = &[
-    "json_each",
-    "json_tree",
-    "jsonb_each",
-    "jsonb_tree",
-];
+const SQLITE_TABLE: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
 static SCALAR: LazyLock<[HashSet<&'static str>; 3]> = LazyLock::new(|| {
     [

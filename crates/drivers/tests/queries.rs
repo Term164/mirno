@@ -196,7 +196,8 @@ async fn values_keep_their_meaning() {
     assert_eq!(cell(&all, 0, "b"), Cell::Bool { v: true });
     assert_eq!(cell(&all, 1, "b"), Cell::Bool { v: true });
     assert_eq!(cell(&all, 3, "b"), Cell::Bool { v: false });
-    assert_eq!(cell(&all, 4, "b"), Cell::Bool { v: true });
+    // An integer other than 0 or 1 is shown as stored, not guessed to mean true.
+    assert_eq!(cell(&all, 4, "b"), Cell::int(2));
     assert_eq!(cell(&all, 5, "b"), Cell::text("maybe"));
     assert_eq!(
         cell(&all, 0, "u"),
