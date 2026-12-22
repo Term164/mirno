@@ -127,10 +127,12 @@ pub struct Collected {
     pub stats: QueryStats,
 }
 
-pub async fn run_query(
+/// Runs a query and keeps every event the driver sent, whether or not it failed. A refusal that
+/// came after rows were handed over is a leak, and only this shows it.
+pub async fn run_query_raw(
     session: &mut dyn Session,
     query: ReadQuery,
-) -> Result<Collected, DriverError> {
+) -> (Result<QueryStats, DriverError>, Vec<DriverEvent>) {
     let (tx, mut rx) = mpsc::channel(8);
     let collect = async {
         let mut events = Vec::new();
@@ -139,7 +141,14 @@ pub async fn run_query(
         }
         events
     };
-    let (result, events) = tokio::join!(session.query(query, tx), collect);
+    tokio::join!(session.query(query, tx), collect)
+}
+
+pub async fn run_query(
+    session: &mut dyn Session,
+    query: ReadQuery,
+) -> Result<Collected, DriverError> {
+    let (result, events) = run_query_raw(session, query).await;
     let stats = result?;
     let mut columns = Vec::new();
     let mut rows = Vec::new();
