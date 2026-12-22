@@ -716,6 +716,17 @@ impl Worker {
     /// server's answer, so the connection is never left in the middle of a protocol exchange.
     /// `None` means the server did not answer within the grace after the kill.
     async fn drive<F: Future>(&self, ctx: &Ctx, future: F) -> Option<F::Output> {
+        self.drive_until(ctx, future, None).await
+    }
+
+    /// As [`Self::drive`], and kills the statement at `limit` as well, without ending the job. The
+    /// statement then fails like any killed one, and the caller decides what that means.
+    async fn drive_until<F: Future>(
+        &self,
+        ctx: &Ctx,
+        future: F,
+        limit: Option<Instant>,
+    ) -> Option<F::Output> {
         let mut future = std::pin::pin!(future);
         loop {
             let give_up_at = ctx.killed_at().map(|at| at + self.grace);
@@ -740,6 +751,14 @@ impl Worker {
                 }
                 () = tokio::time::sleep_until(ctx.deadline), if live => {
                     ctx.record(Stop::Timeout);
+                    self.kill(ctx).await;
+                }
+                () = async {
+                    match limit {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                }, if live => {
                     self.kill(ctx).await;
                 }
                 output = &mut future => return Some(output),
@@ -967,10 +986,14 @@ impl Worker {
         ctx: &Ctx,
         check: &Precheck<'_>,
     ) -> Result<Rights, DriverError> {
+        let started = Instant::now();
         let wrapped = format!("({}\n) LIMIT 0", check.sql);
         let limit = Duration::from_millis(engine::PRECHECK_MS).min(check.timeout);
-        let ran = self.plan_wrapped(conn, ctx, &wrapped, check, limit).await;
-        match ran {
+        let evaluated = AtomicBool::new(false);
+        let ran = self
+            .plan_wrapped(conn, ctx, &wrapped, check, limit, &evaluated)
+            .await;
+        let answer = match ran {
             Ok(()) => self
                 .judge_locks(conn.id(), check.scope)
                 .await
@@ -981,6 +1004,27 @@ impl Worker {
                 Err(Verdict::Refused(refusal)) => refusal,
                 Ok(_) | Err(Verdict::Unjudged) => self.unjudged(ctx, false),
             }),
+        };
+        if answer.is_err() && evaluated.load(Ordering::SeqCst) {
+            // How long the server worked depends on data that was not judged yet. Whatever it was,
+            // the answer comes at the same time.
+            let minimum = Duration::from_millis(engine::PRECHECK_MS + engine::PRECHECK_KILL_MS);
+            self.wait_until(ctx, started + minimum).await;
+        }
+        answer
+    }
+
+    /// Waits until `at`, or until the person cancels or the job runs out of time.
+    async fn wait_until(&self, ctx: &Ctx, at: Instant) {
+        loop {
+            if ctx.pending_stop().is_some() || Instant::now() >= at {
+                return;
+            }
+            tokio::select! {
+                () = tokio::time::sleep_until(at.min(ctx.deadline)) => {}
+                () = ctx.flags.wake.notified() => {}
+                () = ctx.sink_closed() => return,
+            }
         }
     }
 
@@ -1007,6 +1051,7 @@ impl Worker {
         wrapped: &str,
         check: &Precheck<'_>,
         limit: Duration,
+        evaluated: &AtomicBool,
     ) -> Result<(), Failed> {
         if ctx.pending_stop().is_some() {
             return Err(Failed::Alive);
@@ -1033,17 +1078,28 @@ impl Worker {
                 && prepared.columns().iter().zip(check.columns).all(|(a, b)| {
                     a.name_ref() == b.name_ref() && a.column_type() == b.column_type()
                 });
-        let result = if same_shape {
-            match Self::bind(&prepared, check.params) {
-                Ok(bound) => match self.drive(ctx, conn.exec_drop(&prepared, bound)).await {
+        let bound = if same_shape {
+            Self::bind(&prepared, check.params).map_err(Failed::Refuse)
+        } else {
+            Err(Failed::Refuse(locks::Refusal::NotARead.into_error()))
+        };
+        let result = match bound {
+            Ok(bound) => {
+                evaluated.store(true, Ordering::SeqCst);
+                let ran = self
+                    .drive_until(
+                        ctx,
+                        conn.exec_drop(&prepared, bound),
+                        Some(Instant::now() + limit),
+                    )
+                    .await;
+                match ran {
                     None => Err(Failed::Lost),
                     Some(Ok(())) => Ok(()),
                     Some(Err(error)) => Err(Failed::from(&error)),
-                },
-                Err(error) => Err(Failed::Refuse(error)),
+                }
             }
-        } else {
-            Err(Failed::Refuse(locks::Refusal::NotARead.into_error()))
+            Err(failed) => Err(failed),
         };
         if matches!(result, Err(Failed::Lost)) {
             return result;

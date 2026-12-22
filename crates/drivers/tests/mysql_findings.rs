@@ -747,8 +747,8 @@ async fn nothing_outside_the_scope_is_evaluated_before_the_refusal() {
     let scratch = hidden_fixture(1).await;
     let mut session = scratch.agent().await;
     let scope = pub_only(&scratch);
-    // Each statement would take several seconds if the server evaluated the part that reads a
-    // table outside the scope. The refusal comes without that.
+    // Each statement would take six seconds or more if the server evaluated the part that reads a
+    // table outside the scope. The refusal comes after the fixed time of every refusal instead.
     for sql in [
         // A view over a table the account cannot read: the server cannot explain it.
         "SELECT id FROM v_secret WHERE SLEEP(2) = 0",
@@ -764,7 +764,7 @@ async fn nothing_outside_the_scope_is_evaluated_before_the_refusal() {
             .expect_err("outside the scope");
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
         assert!(
-            started.elapsed() < std::time::Duration::from_millis(1_500),
+            started.elapsed() < std::time::Duration::from_millis(3_500),
             "{sql}: refused after {:?}",
             started.elapsed()
         );
@@ -834,4 +834,67 @@ async fn a_value_dependent_error_while_planning_looks_the_same_either_way() {
     drop((sa, sb));
     a.cleanup().await;
     b.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn every_refusal_after_the_server_worked_takes_the_same_time() {
+    let scratch = hidden_fixture(1).await;
+    let mut session = scratch.agent().await;
+    let scope = pub_only(&scratch);
+    let mut times = Vec::new();
+    for sql in [
+        // Nothing to evaluate.
+        "SELECT id FROM open_t",
+        "SELECT id FROM v_secret",
+        // Built while planning, a little and a lot.
+        "SELECT * FROM (SELECT MAX(s) AS m FROM open_t WHERE id = 1 AND SLEEP(0.3) = 0) d",
+        "SELECT * FROM (SELECT MAX(s) AS m FROM open_t WHERE SLEEP(5) = 0) d",
+        "WITH c AS (SELECT MAX(s) AS m FROM v_secret WHERE SLEEP(5) = 0) SELECT * FROM c",
+    ] {
+        let started = std::time::Instant::now();
+        let error = go(session.as_mut(), sql, &scope)
+            .await
+            .expect_err("outside the scope");
+        let took = started.elapsed();
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
+        times.push((took, sql));
+    }
+    let shortest = times.iter().map(|(t, _)| *t).min().expect("times");
+    let longest = times.iter().map(|(t, _)| *t).max().expect("times");
+    assert!(
+        shortest >= std::time::Duration::from_millis(2_000),
+        "a refusal came after {shortest:?}"
+    );
+    assert!(
+        longest - shortest < std::time::Duration::from_millis(600),
+        "refusals took between {shortest:?} and {longest:?}: {times:?}"
+    );
+    // Cancelling ends the wait at once.
+    let handle = session.cancel_handle();
+    let scope_for_task = scope.clone();
+    let waiting = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let result = go(session.as_mut(), "SELECT id FROM open_t", &scope_for_task).await;
+        (session, result, started.elapsed())
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let cancelled_at = std::time::Instant::now();
+    handle.cancel().await;
+    let (mut session, result, _) = waiting.await.expect("task");
+    assert!(result.is_err());
+    assert!(
+        cancelled_at.elapsed() < std::time::Duration::from_millis(800),
+        "the wait did not end at the cancel"
+    );
+    // A statement that is only refused for its shape does not wait at all.
+    let started = std::time::Instant::now();
+    assert!(
+        go(session.as_mut(), "DELETE FROM pub", &scope)
+            .await
+            .is_err()
+    );
+    assert!(started.elapsed() < std::time::Duration::from_millis(500));
+    drop(session);
+    scratch.cleanup().await;
 }
