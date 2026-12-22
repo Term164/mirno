@@ -171,6 +171,7 @@ pub(crate) fn prepare(
     match (stored.as_ref().and_then(ContentKey::parse), check) {
         (Some(key), Some(check)) if key.made(&check) => {
             install(conn, key)?;
+            clean(conn)?;
             Ok(ContentStorage::Kept)
         }
         (Some(key), check) => adopt(conn, path, key, check.is_some()),
@@ -225,17 +226,30 @@ fn adopt(
     }
     tx.execute(
         "INSERT INTO content_key (id, sealed) VALUES (1, ?1)
-         ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed",
+         ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed, cleaned = 0",
         [check],
     )?;
     tx.commit()?;
-    // Pages that held readable text are rewritten, in the file and in its journal.
-    conn.execute_batch("VACUUM")?;
-    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    clean(conn)?;
     Ok(match aside {
         Some(file) => ContentStorage::SetAside { file },
         None => ContentStorage::Kept,
     })
+}
+
+/// Rewrites the pages that held readable text, in the file and in its journal. When that is cut
+/// short, the next start does it.
+fn clean(conn: &Connection) -> Result<(), StoreError> {
+    let cleaned: bool = conn.query_row("SELECT cleaned FROM content_key", [], |row| row.get(0))?;
+    if cleaned {
+        return Ok(());
+    }
+    conn.execute_batch("VACUUM")?;
+    let busy: bool = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    if !busy {
+        conn.execute("UPDATE content_key SET cleaned = 1", [])?;
+    }
+    Ok(())
 }
 
 /// Copies the whole file next to itself and returns the name of the copy.
@@ -255,7 +269,6 @@ fn copy_aside(conn: &Connection, path: &Path) -> Result<String, StoreError> {
 /// Puts empty content tables in memory in front of those in the file. SQLite finds temporary
 /// tables first, so every query works on them and the file keeps what it has.
 fn keep_in_memory(conn: &Connection, reason: String) -> Result<ContentStorage, StoreError> {
-    conn.pragma_update(None, "temp_store", "MEMORY")?;
     for (table, _, _) in SEALED {
         let made_by: String = conn.query_row(
             "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?1",

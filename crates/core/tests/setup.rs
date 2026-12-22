@@ -1200,6 +1200,47 @@ async fn project_names_are_unique_and_renamable() {
 // ---------- refusals ----------
 
 #[tokio::test]
+async fn copies_the_store_set_aside_cannot_be_opened_as_a_database() {
+    let h = Harness::new().await;
+    let p = project(&h, "Mine").await;
+    let copy = h.dir.join("Mirno-Unreadable-20261222-090000000.sqlite3");
+    rusqlite::Connection::open(&copy)
+        .unwrap()
+        .execute_batch("create table t (id integer)")
+        .unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut paths = vec![copy.clone()];
+    #[cfg(unix)]
+    {
+        let (soft, hard) = (
+            elsewhere.path().join("soft.db"),
+            elsewhere.path().join("hard.db"),
+        );
+        std::os::unix::fs::symlink(&copy, &soft).unwrap();
+        std::fs::hard_link(&copy, &hard).unwrap();
+        paths.extend([soft, hard]);
+    }
+    let sqlite = |path: &std::path::Path| {
+        let mut d = draft(&p, "Fresh");
+        d.endpoint = DraftEndpoint::Sqlite {
+            path: path.to_string_lossy().into(),
+        };
+        d
+    };
+    for path in paths {
+        assert!(
+            save(&h, sqlite(&path), keep()).await.is_err(),
+            "{} was accepted",
+            path.display()
+        );
+    }
+    // The same content in a file of the person's own is an ordinary database.
+    let own = elsewhere.path().join("own.db");
+    std::fs::copy(&copy, &own).unwrap();
+    save(&h, sqlite(&own), keep()).await.unwrap();
+}
+
+#[tokio::test]
 async fn the_service_refuses_what_the_form_should_never_send() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");

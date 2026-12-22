@@ -136,10 +136,12 @@ CREATE TABLE user_connections (
 );
 "#,
     // Says which key sealed the messages, SQL and titles in this file. Never the key itself.
+    // `cleaned` is set once no page can hold readable text from before.
     r#"
 CREATE TABLE content_key (
     id INTEGER PRIMARY KEY CHECK (id = 1),
-    sealed BLOB NOT NULL
+    sealed BLOB NOT NULL,
+    cleaned INTEGER NOT NULL DEFAULT 0
 );
 "#,
 ];

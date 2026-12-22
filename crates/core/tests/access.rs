@@ -236,6 +236,15 @@ async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_
     assert_eq!(grant.denied_columns, hidden);
     assert_eq!(h.confirm.prompts.lock().unwrap()[0].denied_columns, hidden);
     call.await.unwrap().unwrap();
+    // The engine is told the same names, each for every table and none of them taken apart.
+    let scopes = h.db(PROD).scopes.lock().unwrap().clone();
+    let told = &scopes.last().unwrap().denied_columns;
+    for name in &hidden {
+        assert!(
+            told.iter().any(|d| d.table.is_none() && d.column == *name),
+            "{name} is missing in {told:?}"
+        );
+    }
 }
 
 fn asking_script() -> Script {
@@ -667,4 +676,19 @@ async fn a_request_left_open_by_a_crash_is_shown_as_expired() {
         AccessDecision::Expired
     );
     resolve(&h, &request, false).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_refusal_cannot_be_rewritten_by_the_names_in_a_statement() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(
+        &host,
+        run_call(PROD, "select 1 from \"a\u{202E}b\u{200B}\""),
+    );
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, true).await.unwrap();
+    let error = call.await.unwrap().unwrap_err();
+    assert!(error.message.contains("reads ab,"), "{}", error.message);
 }

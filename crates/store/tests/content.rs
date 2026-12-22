@@ -336,6 +336,26 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
 }
 
 #[test]
+fn cleaning_that_was_cut_short_is_done_at_the_next_start() {
+    let (files, secrets) = (Files::new(), MemorySecrets::new());
+    write(&Store::open(&files.path(), &secrets).unwrap());
+    // Sealed, but an old page with readable text is still in the file.
+    let raw = rusqlite::Connection::open(files.path()).unwrap();
+    raw.execute_batch(&format!(
+        "PRAGMA secure_delete = OFF;
+         INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
+         DELETE FROM threads WHERE id = 'gone';
+         UPDATE content_key SET cleaned = 0;"
+    ))
+    .unwrap();
+    drop(raw);
+    assert!(files.holds(MARK));
+    let store = Store::open(&files.path(), &secrets).unwrap();
+    assert!(!files.holds(MARK));
+    assert_eq!(store.content(), &ContentStorage::Kept);
+}
+
+#[test]
 fn a_sealed_value_cannot_be_moved_or_replaced() {
     let (files, secrets) = (Files::new(), MemorySecrets::new());
     write(&Store::open(&files.path(), &secrets).unwrap());

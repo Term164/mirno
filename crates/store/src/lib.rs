@@ -71,6 +71,8 @@ impl Store {
         content: impl FnOnce(&Connection) -> Result<ContentStorage, StoreError>,
     ) -> Result<Self, StoreError> {
         conn.pragma_update(None, "foreign_keys", true)?;
+        // Sorting and temporary tables work on opened text, so they never use a file.
+        conn.pragma_update(None, "temp_store", "MEMORY")?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrations::migrate(&mut conn)?;
         let content = content(&conn)?;

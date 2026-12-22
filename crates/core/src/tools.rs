@@ -203,7 +203,7 @@ impl Service {
         turn: Option<&TurnCtx>,
     ) -> Result<Done, ServiceError> {
         match call {
-            ToolCall::ListTargets {} => self.tool_list_targets(actor),
+            ToolCall::ListTargets {} => self.tool_list_targets(actor).await,
             ToolCall::SearchSchema {
                 connection_id,
                 query,
@@ -247,7 +247,7 @@ impl Service {
         }
     }
 
-    fn actor_project(
+    async fn actor_project(
         &self,
         actor: &Actor,
     ) -> Result<Option<mirno_contracts::ProjectId>, ServiceError> {
@@ -256,7 +256,8 @@ impl Service {
                 let id = thread_id.clone();
                 let thread = self
                     .store
-                    .with(|db| db.get_thread(&id))
+                    .call(move |db| db.get_thread(&id))
+                    .await
                     .map_err(store_error)?;
                 thread
                     .map(|t| Some(t.project_id))
@@ -266,13 +267,13 @@ impl Service {
         }
     }
 
-    fn scoped_runtime(
+    async fn scoped_runtime(
         &self,
         actor: &Actor,
         id: &ConnectionId,
     ) -> Result<Arc<ConnRuntime>, ServiceError> {
         let rt = self.runtime(id)?;
-        if let Some(project) = self.actor_project(actor)?
+        if let Some(project) = self.actor_project(actor).await?
             && rt.seed.project_id != project
         {
             // The same answer as for a connection that does not exist.
@@ -281,8 +282,8 @@ impl Service {
         Ok(rt)
     }
 
-    fn tool_list_targets(&self, actor: &Actor) -> Result<Done, ServiceError> {
-        let project = self.actor_project(actor)?;
+    async fn tool_list_targets(&self, actor: &Actor) -> Result<Done, ServiceError> {
+        let project = self.actor_project(actor).await?;
         let targets: Vec<ToolTarget> = self
             .all_runtimes()
             .into_iter()
@@ -359,7 +360,7 @@ impl Service {
         connection: &ConnectionId,
         query: &str,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let catalog = self.visible_catalog(&rt).await?;
         let candidates: Vec<TableRef> = catalog
             .tables
@@ -456,7 +457,7 @@ impl Service {
         schema: Option<&str>,
         table: &str,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let catalog = self.visible_catalog(&rt).await?;
         let found = catalog.tables.iter().find(|t| {
             rt.same_name(&t.name, table)
@@ -551,7 +552,7 @@ impl Service {
         title: String,
         note: Option<String>,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let request_id = format!("tool_{}", uuid::Uuid::now_v7().simple());
         let prepared = self
             .prepare_read(
@@ -702,7 +703,7 @@ impl Service {
         sql: &str,
         params: Vec<QueryParam>,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let request_id = format!("tool_{}", uuid::Uuid::now_v7().simple());
         let prepared = self
             .prepare_read(
@@ -872,7 +873,7 @@ impl Service {
         intent: String,
         sql: String,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         match mirno_policy::classify(rt.seed.dialect, &sql) {
             Classification::Write { .. } => {}
             Classification::Read { .. } => {

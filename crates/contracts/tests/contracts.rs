@@ -87,6 +87,39 @@ fn no_tool_or_request_can_approve() {
     }
 }
 
+/// The kinds a tagged enum has, in order.
+fn kinds<T: schemars::JsonSchema>() -> Vec<String> {
+    let schema = serde_json::to_value(schemars::schema_for!(T)).unwrap();
+    let mut kinds: Vec<String> = schema["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|variant| {
+            let tag = variant["properties"]
+                .as_object()
+                .unwrap()
+                .values()
+                .find_map(|field| field["const"].as_str());
+            tag.unwrap().to_owned()
+        })
+        .collect();
+    kinds.sort();
+    kinds
+}
+
+/// Words cannot say what a request does, so the lists are written out. Before adding a name here,
+/// make sure that it does not let the page or an agent widen access, approve or change data.
+#[test]
+fn nothing_new_can_be_called_without_being_named_here() {
+    let named = |names: &str| {
+        let mut names: Vec<String> = names.split_whitespace().map(str::to_owned).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(kinds::<ToolCall>(), named(TOOL_CALLS));
+    assert_eq!(kinds::<Request>(), named(REQUESTS));
+}
+
 const SECRET_WORDS: [&str; 5] = ["password", "secret", "passphrase", "credential", "keychain"];
 
 /// Every property in a schema, with the schema that describes it.
@@ -277,3 +310,13 @@ fn export_json_schemas() {
         std::fs::write(dir.join(format!("{name}.schema.json")), text).unwrap();
     }
 }
+
+const TOOL_CALLS: &str = "describe_table explain_query list_targets open_workspace propose_change \
+    run_read_query search_schema show_result";
+const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog listThreads \
+    createThread getThread updateThread deleteThread listArtifacts getArtifact \
+    createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
+    runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
+    saveQuery deleteSavedQuery listProviders sendPrompt stopTurn resolveAccess \
+    listGrants revokeGrant listProposals getProposal discardProposal copyProposal \
+    openReview listReceipts openSetup";
