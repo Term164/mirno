@@ -7,7 +7,7 @@
 use super::guard::engine;
 use crate::DriverError;
 use mirno_contracts::ErrorCode;
-use mysql_async::{DriverError as Driver, Error, IoError};
+use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -99,10 +99,10 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
         }
         1690 | 1291 => database("A number was out of range."),
         1365 => database("A calculation divided by zero."),
-        3140 | 3141 | 3142 | 3143 | 3144 | 3145 | 3146 | 3147 | 3148 | 3149 | 3150 | 3151 | 3152
-        | 3153 | 3154 | 3155 | 3156 | 3157 | 3158 | 3179 | 3180 | 3181 | 3182 | 3183 | 3184
-        | 3185 | 3186 | 3187 | 3188 | 3189 | 3190 | 3191 | 3192 | 3193 | 3194 | 3195 | 3196
-        | 3197 | 3198 | 3199 => {
+        3140 | 3141 | 3142 | 3143 | 3144 | 3145 | 3146 | 3147 | 3148 | 3149 | 3150 | 3151
+        | 3152 | 3153 | 3154 | 3155 | 3156 | 3157 | 3158 | 3179 | 3180 | 3181 | 3182 | 3183
+        | 3184 | 3185 | 3186 | 3187 | 3188 | 3189 | 3190 | 3191 | 3192 | 3193 | 3194 | 3195
+        | 3196 | 3197 | 3198 | 3199 => {
             database("A JSON function received text that is not valid JSON or not a valid path.")
         }
         1038 | 1041 | 1114 | 1021 | 3169 => {
@@ -123,15 +123,16 @@ pub(crate) fn map(error: &Error, phase: Phase) -> DriverError {
     let connecting = phase == Phase::Connect;
     let mapped = match error {
         Error::Server(failure) => server(failure.code, &failure.message, phase),
+        Error::Io(IoError::Tls(TlsError::Tls(tls))) => crate::net::tls_error(tls),
         Error::Io(IoError::Tls(_)) => tls_refused(),
         Error::Io(IoError::Io(io)) => {
-            if io
-                .get_ref()
-                .is_some_and(|inner| inner.downcast_ref::<rustls::Error>().is_some())
-            {
-                tls_refused()
+            if let Some(told) = crate::net::tls_failure(io) {
+                told
             } else if connecting {
-                DriverError::new(ErrorCode::ConnectionFailed, "The server could not be reached.")
+                DriverError::new(
+                    ErrorCode::ConnectionFailed,
+                    "The server could not be reached.",
+                )
             } else {
                 lost()
             }
@@ -139,7 +140,10 @@ pub(crate) fn map(error: &Error, phase: Phase) -> DriverError {
         Error::Driver(driver) => driver_error(driver, connecting),
         Error::Url(_) | Error::Other(_) => {
             if connecting {
-                DriverError::new(ErrorCode::ConnectionFailed, "The server could not be reached.")
+                DriverError::new(
+                    ErrorCode::ConnectionFailed,
+                    "The server could not be reached.",
+                )
             } else {
                 lost()
             }
@@ -160,11 +164,7 @@ fn tls_refused() -> DriverError {
 }
 
 fn lost() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection was lost.",
-    )
-    .session_lost()
+    DriverError::new(ErrorCode::Disconnected, "The database connection was lost.").session_lost()
 }
 
 fn driver_error(error: &Driver, connecting: bool) -> DriverError {
@@ -205,6 +205,7 @@ fn driver_error(error: &Driver, connecting: bool) -> DriverError {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
     use mysql_async::ServerError;
@@ -231,7 +232,10 @@ mod tests {
             assert!(!mapped.message.contains("SENTINEL"), "{code}");
         }
         let login = map(
-            &failure(1045, "Access denied for user 'SENTINEL-USER'@'SENTINEL-HOST'"),
+            &failure(
+                1045,
+                "Access denied for user 'SENTINEL-USER'@'SENTINEL-HOST'",
+            ),
             Phase::Connect,
         );
         assert_eq!(login.code, ErrorCode::ConnectionFailed);
@@ -248,9 +252,18 @@ mod tests {
             assert!(!mapped.message.contains("SENTINEL"), "{code}");
             assert!(!mapped.message.contains("'"), "{code}");
         }
-        assert_eq!(map(&failure(3024, "x"), Phase::Run).code, ErrorCode::TimedOut);
-        assert_eq!(map(&failure(1317, "x"), Phase::Run).code, ErrorCode::Cancelled);
-        assert_eq!(map(&failure(1792, "x"), Phase::Run).code, ErrorCode::SqlNotReadOnly);
+        assert_eq!(
+            map(&failure(3024, "x"), Phase::Run).code,
+            ErrorCode::TimedOut
+        );
+        assert_eq!(
+            map(&failure(1317, "x"), Phase::Run).code,
+            ErrorCode::Cancelled
+        );
+        assert_eq!(
+            map(&failure(1792, "x"), Phase::Run).code,
+            ErrorCode::SqlNotReadOnly
+        );
     }
 
     #[test]
@@ -260,10 +273,16 @@ mod tests {
         assert!(mapped.message.chars().count() <= engine::MAX_ENGINE_MESSAGE + 1);
         assert!(!mapped.message.contains("SENTINEL"));
         assert!(mapped.message.ends_with('.'));
-        let other = map(&failure(1449, "The user ('u'@'h') does not exist"), Phase::Prepare);
+        let other = map(
+            &failure(1449, "The user ('u'@'h') does not exist"),
+            Phase::Prepare,
+        );
         assert!(!other.message.contains("'u'"));
         let unknown = map(&failure(4242, "values 'SENTINEL'"), Phase::Prepare);
-        assert_eq!(unknown.message, "The database could not run that statement.");
+        assert_eq!(
+            unknown.message,
+            "The database could not run that statement."
+        );
     }
 
     #[test]

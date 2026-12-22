@@ -21,6 +21,7 @@ mod transport;
 mod value;
 mod worker;
 
+use crate::net::{LocalRoute, local_address};
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
     ServerEndpoint, ServerIdentity, Session, SessionRole,
@@ -28,18 +29,15 @@ use crate::{
 use async_trait::async_trait;
 use errors::{Phase, map};
 use guard::engine;
-use mirno_contracts::{
-    Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam,
-};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
 use mysql_async::Conn;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 use tokio::sync::{mpsc, oneshot};
-use transport::{LocalRoute, build_opts, local_address};
+use transport::build_opts;
 use worker::{Job, JobFlags, Shared, Worker};
-
 
 /// A system schema is never a connection's database, and a connection needs one.
 fn check_database(database: &str) -> Result<(), DriverError> {
@@ -136,7 +134,6 @@ pub(crate) async fn connect(
 pub(crate) struct Established {
     pub identity: ServerIdentity,
     pub names: names::Names,
-    pub rights: grants::Rights,
     pub capabilities: Capabilities,
     /// False when the lock list cannot be used, so checked statements are refused.
     pub lock_list_ok: bool,
@@ -151,7 +148,9 @@ async fn establish(
     role: SessionRole,
 ) -> Result<Established, DriverError> {
     let facts = account::inspect(conn, &server.database).await?;
-    let (rights, violation) = account::load_rights(conn, &facts).await?;
+    let (_, violation) = account::load_rights(conn)
+        .await
+        .map_err(|e| map(&e, Phase::Connect))?;
     let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
     let lock_list_ok = account::lock_list_works(conn, control, &probe).await;
     let reason = match (violation, lock_list_ok) {
@@ -162,13 +161,13 @@ async fn establish(
         ),
         (None, true) => None,
     };
-    if role == SessionRole::AgentReader {
-        if let Some(reason) = &reason {
-            return Err(DriverError::new(
-                ErrorCode::PermissionDenied,
-                format!("This connection cannot be used for agent reads. {reason}"),
-            ));
-        }
+    if role == SessionRole::AgentReader
+        && let Some(reason) = &reason
+    {
+        return Err(DriverError::new(
+            ErrorCode::PermissionDenied,
+            format!("This connection cannot be used for agent reads. {reason}"),
+        ));
     }
     let reviewed_changes = "Reviewed changes are not available in this build.";
     let capabilities = Capabilities {
@@ -186,7 +185,6 @@ async fn establish(
             database: facts.database,
         },
         names: facts.names,
-        rights,
         capabilities,
         lock_list_ok,
         probe,
@@ -248,10 +246,7 @@ impl MysqlSession {
         self.jobs
             .send(build(self.next_job, Arc::clone(&flags), reply))
             .map_err(|_| closed())?;
-        let mut guard = JobGuard {
-            flags,
-            armed: true,
-        };
+        let mut guard = JobGuard { flags, armed: true };
         let result = answer.await.map_err(|_| closed())?;
         guard.armed = false;
         result

@@ -79,6 +79,16 @@ const CASES: &[Case] = &[
         reason: "server's own schemas",
     },
     Case {
+        name: "select on an escaped system schema name",
+        extra: &["GRANT SELECT ON `performance\\_schema`.* TO '{user}'@'%'"],
+        reason: "server's own schemas",
+    },
+    Case {
+        name: "select on an escaped system schema name, upper case",
+        extra: &["GRANT SELECT ON `INFORMATION\\_SCHEMA`.* TO '{user}'@'%'"],
+        reason: "server's own schemas",
+    },
+    Case {
         name: "file",
         extra: &["GRANT FILE ON *.* TO '{user}'@'%'"],
         reason: "administrative",
@@ -156,7 +166,11 @@ async fn every_broken_rule_fails_an_agent_connection_and_disables_safe_reads_els
             case.name,
             error.message
         );
-        assert!(!error.message.contains(&scratch.login.user), "{}", case.name);
+        assert!(
+            !error.message.contains(&scratch.login.user),
+            "{}",
+            case.name
+        );
         assert!(!error.message.contains(&scratch.database), "{}", case.name);
 
         for role in [SessionRole::Console, SessionRole::Metadata] {
@@ -182,7 +196,9 @@ async fn without_the_lock_list_right_an_agent_connection_is_refused() {
     scratch
         .admin_script("CREATE TABLE t (id INT PRIMARY KEY)")
         .await;
-    scratch.grant("GRANT SELECT ON `{db}`.* TO '{user}'@'%'").await;
+    scratch
+        .grant("GRANT SELECT ON `{db}`.* TO '{user}'@'%'")
+        .await;
     let error = match scratch.open(SessionRole::AgentReader).await {
         Ok(_) => panic!("accepted"),
         Err(error) => error,
@@ -203,7 +219,10 @@ async fn the_allowed_shapes_of_rights_all_pass() {
             "GRANT SELECT (id) ON `{db}`.t TO '{user}'@'%'",
             "GRANT SELECT ON `{db}`.u TO '{user}'@'%'",
         ],
-        vec!["GRANT SELECT ON `{db}`.* TO '{user}'@'%'", "GRANT USAGE ON *.* TO '{user}'@'%'"],
+        vec![
+            "GRANT SELECT ON `{db}`.* TO '{user}'@'%'",
+            "GRANT USAGE ON *.* TO '{user}'@'%'",
+        ],
     ] {
         let scratch = Scratch::bare().await;
         scratch
@@ -217,7 +236,9 @@ async fn the_allowed_shapes_of_rights_all_pass() {
         }
         let mut session = scratch.agent().await;
         assert!(session.capabilities().safe_reads.is_available());
-        run(session.as_mut(), "SELECT 1 FROM u LIMIT 1").await.expect("read");
+        run(session.as_mut(), "SELECT 1 FROM u LIMIT 1")
+            .await
+            .expect("read");
         drop(session);
         scratch.cleanup().await;
     }
@@ -227,18 +248,24 @@ async fn the_allowed_shapes_of_rights_all_pass() {
 #[ignore = "needs a server"]
 async fn a_role_that_only_reads_is_fine_and_its_rights_count() {
     let scratch = Scratch::bare().await;
-    scratch.admin_script("CREATE TABLE t (id INT PRIMARY KEY)").await;
+    scratch
+        .admin_script("CREATE TABLE t (id INT PRIMARY KEY)")
+        .await;
     scratch
         .grant("GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'")
         .await;
     scratch.grant("CREATE ROLE '{user}_r'").await;
-    scratch.grant("GRANT SELECT ON `{db}`.* TO '{user}_r'").await;
+    scratch
+        .grant("GRANT SELECT ON `{db}`.* TO '{user}_r'")
+        .await;
     scratch.grant("GRANT '{user}_r' TO '{user}'@'%'").await;
     scratch
         .grant("SET DEFAULT ROLE '{user}_r' TO '{user}'@'%'")
         .await;
     let mut session = scratch.agent().await;
-    run(session.as_mut(), "SELECT COUNT(*) FROM t").await.expect("read");
+    run(session.as_mut(), "SELECT COUNT(*) FROM t")
+        .await
+        .expect("read");
     drop(session);
     drop_roles(&scratch).await;
     scratch.cleanup().await;

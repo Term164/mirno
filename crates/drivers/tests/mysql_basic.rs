@@ -126,7 +126,14 @@ async fn a_huge_result_stops_at_the_limit_without_reading_it_all() {
 async fn a_database_name_of_a_system_schema_is_refused() {
     let servers = servers();
     let login = servers.mysql.readers["lumen_production"].clone();
-    for name in ["mysql", "MYSQL", "information_schema", "performance_schema", "sys", ""] {
+    for name in [
+        "mysql",
+        "MYSQL",
+        "information_schema",
+        "performance_schema",
+        "sys",
+        "",
+    ] {
         let error = match connect_as(name, &login, SessionRole::AgentReader).await {
             Ok(_) => panic!("{name} accepted"),
             Err(error) => error,
@@ -143,11 +150,23 @@ async fn catalog_lists_the_database_with_keys_views_and_columns() {
         .catalog(std::time::Duration::from_secs(10))
         .await
         .expect("catalog");
-    let accounts = tables.iter().find(|t| t.name == "accounts").expect("accounts");
+    let accounts = tables
+        .iter()
+        .find(|t| t.name == "accounts")
+        .expect("accounts");
     assert_eq!(accounts.schema, "lumen_production");
-    assert!(accounts.columns.iter().any(|c| c.name == "id" && c.primary_key_position == Some(1)));
+    assert!(
+        accounts
+            .columns
+            .iter()
+            .any(|c| c.name == "id" && c.primary_key_position == Some(1))
+    );
     // The reader has no right on this column, so the server does not describe it.
     assert!(!accounts.columns.iter().any(|c| c.name == "recovery_code"));
-    assert!(tables.iter().any(|t| t.name == "memberships" && !t.foreign_keys.is_empty()));
+    assert!(
+        tables
+            .iter()
+            .any(|t| t.name == "memberships" && !t.foreign_keys.is_empty())
+    );
     let _ = ReadScope::default();
 }

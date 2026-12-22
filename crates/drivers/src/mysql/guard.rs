@@ -24,7 +24,8 @@ pub(crate) mod engine {
     /// Longest wait for a metadata lock held by another session, in seconds.
     pub const MAX_LOCK_WAIT_SECS: u64 = 5;
     /// Schemas that belong to the server. No connection may use one as its database.
-    pub const SYSTEM_SCHEMAS: [&str; 4] = ["mysql", "information_schema", "performance_schema", "sys"];
+    pub const SYSTEM_SCHEMAS: [&str; 4] =
+        ["mysql", "information_schema", "performance_schema", "sys"];
     /// The one system table an account must read, and the only one a statement may touch.
     pub const LOCK_SCHEMA: &str = "performance_schema";
     pub const LOCK_TABLE: &str = "metadata_locks";

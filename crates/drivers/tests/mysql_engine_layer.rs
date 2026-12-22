@@ -98,15 +98,23 @@ impl Side {
 
     fn scope(&self) -> ReadScope {
         let denied = |table: &str, column: &str| DeniedColumn {
-            table: self.table(table),
+            table: Some(self.table(table)),
             column: column.to_owned(),
         };
         ReadScope {
             tables: Some(
-                ["users", "users_g", "pub", "v_users", "v2", "v_hidden", "v_through"]
-                    .iter()
-                    .map(|t| self.table(t))
-                    .collect(),
+                [
+                    "users",
+                    "users_g",
+                    "pub",
+                    "v_users",
+                    "v2",
+                    "v_hidden",
+                    "v_through",
+                ]
+                .iter()
+                .map(|t| self.table(t))
+                .collect(),
             ),
             denied_columns: vec![
                 denied("users", "ssn"),
@@ -125,7 +133,9 @@ impl Side {
     async fn go(&mut self, sql: &str) -> Result<Vec<Vec<Cell>>, DriverError> {
         let mut query = read_query(&self.sql(sql));
         query.scope = self.scope();
-        run_query(self.session.as_mut(), query).await.map(|c| c.rows)
+        run_query(self.session.as_mut(), query)
+            .await
+            .map(|c| c.rows)
     }
 }
 
@@ -165,8 +175,8 @@ impl Pair {
         for side in [&mut self.a, &mut self.b] {
             let error = side.go(sql).await.expect_err(sql);
             // A statement kind the server cannot prepare never runs at all.
-            let unpreparable = error.code == ErrorCode::DatabaseError
-                && error.message.contains("cannot prepare");
+            let unpreparable =
+                error.code == ErrorCode::DatabaseError && error.message.contains("cannot prepare");
             assert!(
                 unpreparable
                     || matches!(
@@ -206,7 +216,9 @@ async fn the_allowed_shapes_work_and_give_equal_output() {
         "SELECT 1",
     ] {
         for side in [&mut p.a, &mut p.b] {
-            side.go(sql).await.unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+            side.go(sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e:?}"));
         }
         assert_eq!(p.leak(sql).await, None, "{sql}");
     }
@@ -377,7 +389,10 @@ async fn tables_outside_the_scope_are_unreachable_by_every_route() {
 async fn data_dictionary_tables_fail_on_the_server_and_say_nothing() {
     let mut p = pair().await;
     for side in [&mut p.a, &mut p.b] {
-        let error = side.go("SELECT * FROM mysql.tables").await.expect_err("dictionary");
+        let error = side
+            .go("SELECT * FROM mysql.tables")
+            .await
+            .expect_err("dictionary");
         assert_eq!(error.code, ErrorCode::DatabaseError);
     }
     assert_eq!(p.leak("SELECT * FROM mysql.tables").await, None);
@@ -389,7 +404,10 @@ async fn data_dictionary_tables_fail_on_the_server_and_say_nothing() {
 async fn a_view_over_an_unreadable_table_is_allowed_when_the_view_is_in_scope() {
     let mut p = pair().await;
     for side in [&mut p.a, &mut p.b] {
-        let rows = side.go("SELECT * FROM v_hidden ORDER BY id").await.expect("view");
+        let rows = side
+            .go("SELECT * FROM v_hidden ORDER BY id")
+            .await
+            .expect("view");
         assert_eq!(rows.len(), 2);
     }
     p.clean().await;
@@ -401,8 +419,11 @@ async fn the_same_statements_are_refused_by_the_scope_even_for_an_open_account_s
     // The scope is what makes the refusal, not the account: with no scope the same statement runs.
     let scratch = Scratch::with(&format!("{SCHEMA};;{}", data("x"))).await;
     let mut session = scratch.agent().await;
-    let rows = run_query(session.as_mut(), read_query("SELECT secret FROM extra ORDER BY id"))
-        .await;
+    let rows = run_query(
+        session.as_mut(),
+        read_query("SELECT secret FROM extra ORDER BY id"),
+    )
+    .await;
     // An agent session with an open scope is still checked as far as the database allows. The
     // account owns the whole database here, so this passes; the same query with a scope above
     // does not.

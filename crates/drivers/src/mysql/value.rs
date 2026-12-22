@@ -25,7 +25,9 @@ fn unsigned(column: &Column) -> bool {
 /// `TINYINT(1)` is how MySQL spells a boolean. The display width survives only there, and only for
 /// a column, so `COUNT(*) = 1` (a `BIGINT`) stays an integer.
 fn is_flag(column: &Column) -> bool {
-    column.column_type() == Mysql::MYSQL_TYPE_TINY && column.column_length() == 1 && !unsigned(column)
+    column.column_type() == Mysql::MYSQL_TYPE_TINY
+        && column.column_length() == 1
+        && !unsigned(column)
 }
 
 #[must_use]
@@ -33,12 +35,11 @@ pub(crate) fn column_type(column: &Column) -> ColumnType {
     use Mysql::{
         MYSQL_TYPE_BIT, MYSQL_TYPE_BLOB, MYSQL_TYPE_DATE, MYSQL_TYPE_DATETIME,
         MYSQL_TYPE_DATETIME2, MYSQL_TYPE_DECIMAL, MYSQL_TYPE_DOUBLE, MYSQL_TYPE_ENUM,
-        MYSQL_TYPE_FLOAT, MYSQL_TYPE_INT24, MYSQL_TYPE_JSON, MYSQL_TYPE_LONG,
-        MYSQL_TYPE_LONG_BLOB, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_MEDIUM_BLOB, MYSQL_TYPE_NEWDATE,
-        MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_NULL, MYSQL_TYPE_SET, MYSQL_TYPE_SHORT,
-        MYSQL_TYPE_STRING, MYSQL_TYPE_TIME, MYSQL_TYPE_TIME2, MYSQL_TYPE_TIMESTAMP,
-        MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_TINY, MYSQL_TYPE_TINY_BLOB, MYSQL_TYPE_VAR_STRING,
-        MYSQL_TYPE_VARCHAR, MYSQL_TYPE_YEAR,
+        MYSQL_TYPE_FLOAT, MYSQL_TYPE_INT24, MYSQL_TYPE_JSON, MYSQL_TYPE_LONG, MYSQL_TYPE_LONG_BLOB,
+        MYSQL_TYPE_LONGLONG, MYSQL_TYPE_MEDIUM_BLOB, MYSQL_TYPE_NEWDATE, MYSQL_TYPE_NEWDECIMAL,
+        MYSQL_TYPE_NULL, MYSQL_TYPE_SET, MYSQL_TYPE_SHORT, MYSQL_TYPE_STRING, MYSQL_TYPE_TIME,
+        MYSQL_TYPE_TIME2, MYSQL_TYPE_TIMESTAMP, MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_TINY,
+        MYSQL_TYPE_TINY_BLOB, MYSQL_TYPE_VAR_STRING, MYSQL_TYPE_VARCHAR, MYSQL_TYPE_YEAR,
     };
     match column.column_type() {
         MYSQL_TYPE_TINY if is_flag(column) => ColumnType::Bool,
@@ -50,11 +51,18 @@ pub(crate) fn column_type(column: &Column) -> ColumnType {
         MYSQL_TYPE_JSON => ColumnType::Json,
         MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE => ColumnType::Date,
         MYSQL_TYPE_TIME | MYSQL_TYPE_TIME2 => ColumnType::Time,
-        MYSQL_TYPE_DATETIME | MYSQL_TYPE_DATETIME2 | MYSQL_TYPE_TIMESTAMP
+        MYSQL_TYPE_DATETIME
+        | MYSQL_TYPE_DATETIME2
+        | MYSQL_TYPE_TIMESTAMP
         | MYSQL_TYPE_TIMESTAMP2 => ColumnType::Timestamp,
         MYSQL_TYPE_ENUM | MYSQL_TYPE_SET => ColumnType::Text,
-        MYSQL_TYPE_VARCHAR | MYSQL_TYPE_VAR_STRING | MYSQL_TYPE_STRING | MYSQL_TYPE_TINY_BLOB
-        | MYSQL_TYPE_MEDIUM_BLOB | MYSQL_TYPE_LONG_BLOB | MYSQL_TYPE_BLOB => {
+        MYSQL_TYPE_VARCHAR
+        | MYSQL_TYPE_VAR_STRING
+        | MYSQL_TYPE_STRING
+        | MYSQL_TYPE_TINY_BLOB
+        | MYSQL_TYPE_MEDIUM_BLOB
+        | MYSQL_TYPE_LONG_BLOB
+        | MYSQL_TYPE_BLOB => {
             if is_binary(column) {
                 ColumnType::Bytes
             } else {
@@ -72,12 +80,12 @@ pub(crate) fn type_name(column: &Column) -> String {
     use Mysql::{
         MYSQL_TYPE_BIT, MYSQL_TYPE_BLOB, MYSQL_TYPE_DATE, MYSQL_TYPE_DATETIME,
         MYSQL_TYPE_DATETIME2, MYSQL_TYPE_DECIMAL, MYSQL_TYPE_DOUBLE, MYSQL_TYPE_ENUM,
-        MYSQL_TYPE_FLOAT, MYSQL_TYPE_GEOMETRY, MYSQL_TYPE_INT24, MYSQL_TYPE_JSON,
-        MYSQL_TYPE_LONG, MYSQL_TYPE_LONG_BLOB, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_MEDIUM_BLOB,
-        MYSQL_TYPE_NEWDATE, MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_NULL, MYSQL_TYPE_SET,
-        MYSQL_TYPE_SHORT, MYSQL_TYPE_STRING, MYSQL_TYPE_TIME, MYSQL_TYPE_TIME2,
-        MYSQL_TYPE_TIMESTAMP, MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_TINY, MYSQL_TYPE_TINY_BLOB,
-        MYSQL_TYPE_VAR_STRING, MYSQL_TYPE_VARCHAR, MYSQL_TYPE_YEAR,
+        MYSQL_TYPE_FLOAT, MYSQL_TYPE_GEOMETRY, MYSQL_TYPE_INT24, MYSQL_TYPE_JSON, MYSQL_TYPE_LONG,
+        MYSQL_TYPE_LONG_BLOB, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_MEDIUM_BLOB, MYSQL_TYPE_NEWDATE,
+        MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_NULL, MYSQL_TYPE_SET, MYSQL_TYPE_SHORT,
+        MYSQL_TYPE_STRING, MYSQL_TYPE_TIME, MYSQL_TYPE_TIME2, MYSQL_TYPE_TIMESTAMP,
+        MYSQL_TYPE_TIMESTAMP2, MYSQL_TYPE_TINY, MYSQL_TYPE_TINY_BLOB, MYSQL_TYPE_VAR_STRING,
+        MYSQL_TYPE_VARCHAR, MYSQL_TYPE_YEAR,
     };
     let sign = if unsigned(column) { " unsigned" } else { "" };
     let binary = is_binary(column);
@@ -202,7 +210,9 @@ fn bit_cell(column: &Column, bytes: &[u8]) -> Cell {
             type_name: type_name(column),
         };
     }
-    let value = bytes.iter().fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte));
+    let value = bytes
+        .iter()
+        .fold(0_u64, |acc, byte| (acc << 8) | u64::from(*byte));
     if column.column_length() == 1 {
         Cell::Bool { v: value == 1 }
     } else {
@@ -220,8 +230,8 @@ fn date_text(year: u16, month: u8, day: u8) -> String {
 #[must_use]
 pub(crate) fn to_cell(column: &Column, value: &Value, preview_bytes: usize) -> Cell {
     use Mysql::{
-        MYSQL_TYPE_BIT, MYSQL_TYPE_DATE, MYSQL_TYPE_DECIMAL, MYSQL_TYPE_JSON,
-        MYSQL_TYPE_NEWDATE, MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_TIMESTAMP, MYSQL_TYPE_TIMESTAMP2,
+        MYSQL_TYPE_BIT, MYSQL_TYPE_DATE, MYSQL_TYPE_DECIMAL, MYSQL_TYPE_JSON, MYSQL_TYPE_NEWDATE,
+        MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_TIMESTAMP, MYSQL_TYPE_TIMESTAMP2,
     };
     let unsupported = || Cell::Unsupported {
         type_name: type_name(column),
@@ -284,10 +294,11 @@ pub(crate) fn to_cell(column: &Column, value: &Value, preview_bytes: usize) -> C
 }
 
 fn text_cell(bytes: &[u8], preview_bytes: usize, json: bool) -> Cell {
-    if json && bytes.len() <= preview_bytes {
-        if let Ok(text) = std::str::from_utf8(bytes) {
-            return Cell::Json { v: text.to_owned() };
-        }
+    if json
+        && bytes.len() <= preview_bytes
+        && let Ok(text) = std::str::from_utf8(bytes)
+    {
+        return Cell::Json { v: text.to_owned() };
     }
     let (v, truncated) = preview(bytes, preview_bytes);
     Cell::Text {
@@ -303,7 +314,9 @@ pub(crate) fn to_param(cell: &Cell) -> Result<Value, DriverError> {
     Ok(match cell {
         Cell::Null => Value::NULL,
         Cell::Bool { v } => Value::Int(i64::from(*v)),
-        Cell::Int { v } => parse_int(v).ok_or_else(|| invalid("A whole-number value is out of range."))?,
+        Cell::Int { v } => {
+            parse_int(v).ok_or_else(|| invalid("A whole-number value is out of range."))?
+        }
         Cell::Decimal { v } => {
             // A whole number is sent as one, so the server compares it exactly.
             parse_int(v).unwrap_or_else(|| Value::Bytes(v.clone().into_bytes()))
@@ -363,7 +376,13 @@ mod tests {
 
     #[test]
     fn integers_keep_every_bit_and_flags_are_booleans_only_for_zero_and_one() {
-        let big = column(Mysql::MYSQL_TYPE_LONGLONG, ColumnFlags::UNSIGNED_FLAG, 63, 20, 0);
+        let big = column(
+            Mysql::MYSQL_TYPE_LONGLONG,
+            ColumnFlags::UNSIGNED_FLAG,
+            63,
+            20,
+            0,
+        );
         assert_eq!(
             to_cell(&big, &Value::UInt(u64::MAX), 100),
             Cell::Int {
@@ -388,7 +407,10 @@ mod tests {
     #[test]
     fn bits_decimals_and_floats_do_not_lose_meaning() {
         let bit1 = column(Mysql::MYSQL_TYPE_BIT, ColumnFlags::empty(), 63, 1, 0);
-        assert_eq!(to_cell(&bit1, &Value::Bytes(vec![1]), 100), Cell::Bool { v: true });
+        assert_eq!(
+            to_cell(&bit1, &Value::Bytes(vec![1]), 100),
+            Cell::Bool { v: true }
+        );
         let bit64 = column(Mysql::MYSQL_TYPE_BIT, ColumnFlags::empty(), 63, 64, 0);
         assert_eq!(
             to_cell(&bit64, &Value::Bytes(vec![0xff; 8]), 100),
@@ -396,10 +418,20 @@ mod tests {
                 v: u64::MAX.to_string()
             }
         );
-        let decimal = column(Mysql::MYSQL_TYPE_NEWDECIMAL, ColumnFlags::empty(), 63, 40, 18);
+        let decimal = column(
+            Mysql::MYSQL_TYPE_NEWDECIMAL,
+            ColumnFlags::empty(),
+            63,
+            40,
+            18,
+        );
         assert_eq!(type_name(&decimal), "decimal(38,18)");
         assert_eq!(
-            to_cell(&decimal, &Value::Bytes(b"-0.000000000000000001".to_vec()), 100),
+            to_cell(
+                &decimal,
+                &Value::Bytes(b"-0.000000000000000001".to_vec()),
+                100
+            ),
             Cell::Decimal {
                 v: "-0.000000000000000001".to_owned()
             }
@@ -407,7 +439,9 @@ mod tests {
         let float = plain(Mysql::MYSQL_TYPE_FLOAT);
         assert_eq!(
             to_cell(&float, &Value::Float(0.1), 100),
-            Cell::Float { v: "0.1".to_owned() }
+            Cell::Float {
+                v: "0.1".to_owned()
+            }
         );
         let double = plain(Mysql::MYSQL_TYPE_DOUBLE);
         assert_eq!(
@@ -418,34 +452,66 @@ mod tests {
         );
         assert_eq!(
             to_cell(&double, &Value::Double(1e21), 100),
-            Cell::Float { v: "1e21".to_owned() }
+            Cell::Float {
+                v: "1e21".to_owned()
+            }
         );
     }
 
     #[test]
     fn text_and_binary_follow_the_character_set_not_the_type() {
-        let text = column(Mysql::MYSQL_TYPE_BLOB, ColumnFlags::BLOB_FLAG, 255, 262_140, 0);
+        let text = column(
+            Mysql::MYSQL_TYPE_BLOB,
+            ColumnFlags::BLOB_FLAG,
+            255,
+            262_140,
+            0,
+        );
         assert_eq!(column_type(&text), ColumnType::Text);
         assert_eq!(type_name(&text), "mediumtext");
         assert_eq!(
             to_cell(&text, &Value::Bytes("šč日本🙂".as_bytes().to_vec()), 1000),
             Cell::text("šč日本🙂")
         );
-        let blob = column(Mysql::MYSQL_TYPE_BLOB, ColumnFlags::BLOB_FLAG, 63, 65_535, 0);
+        let blob = column(
+            Mysql::MYSQL_TYPE_BLOB,
+            ColumnFlags::BLOB_FLAG,
+            63,
+            65_535,
+            0,
+        );
         assert_eq!(column_type(&blob), ColumnType::Bytes);
         assert_eq!(type_name(&blob), "blob");
-        assert_eq!(to_cell(&blob, &Value::Bytes(vec![0; 9]), 1000), Cell::Bytes { size: 9 });
-        let binary = column(Mysql::MYSQL_TYPE_STRING, ColumnFlags::BINARY_FLAG, 63, 16, 0);
+        assert_eq!(
+            to_cell(&blob, &Value::Bytes(vec![0; 9]), 1000),
+            Cell::Bytes { size: 9 }
+        );
+        let binary = column(
+            Mysql::MYSQL_TYPE_STRING,
+            ColumnFlags::BINARY_FLAG,
+            63,
+            16,
+            0,
+        );
         assert_eq!(column_type(&binary), ColumnType::Bytes);
         let latin = column(Mysql::MYSQL_TYPE_VAR_STRING, ColumnFlags::empty(), 8, 40, 0);
         assert_eq!(column_type(&latin), ColumnType::Text);
         let en = column(Mysql::MYSQL_TYPE_STRING, ColumnFlags::ENUM_FLAG, 255, 20, 0);
-        assert_eq!(to_cell(&en, &Value::Bytes(b"a".to_vec()), 10), Cell::text("a"));
+        assert_eq!(
+            to_cell(&en, &Value::Bytes(b"a".to_vec()), 10),
+            Cell::text("a")
+        );
     }
 
     #[test]
     fn long_text_is_cut_on_a_character_boundary_and_keeps_its_size() {
-        let text = column(Mysql::MYSQL_TYPE_VAR_STRING, ColumnFlags::empty(), 255, 400, 0);
+        let text = column(
+            Mysql::MYSQL_TYPE_VAR_STRING,
+            ColumnFlags::empty(),
+            255,
+            400,
+            0,
+        );
         let value = Value::Bytes("日本語".as_bytes().to_vec());
         assert_eq!(
             to_cell(&text, &value, 4),
@@ -464,7 +530,11 @@ mod tests {
         );
         assert!(matches!(
             to_cell(&json, &Value::Bytes(b"{\"a\": 1}".to_vec()), 3),
-            Cell::Text { truncated: true, bytes: 8, .. }
+            Cell::Text {
+                truncated: true,
+                bytes: 8,
+                ..
+            }
         ));
     }
 
@@ -473,15 +543,21 @@ mod tests {
         let date = plain(Mysql::MYSQL_TYPE_DATE);
         assert_eq!(
             to_cell(&date, &Value::Date(2026, 12, 22, 0, 0, 0, 0), 10),
-            Cell::Date { v: "2026-12-22".to_owned() }
+            Cell::Date {
+                v: "2026-12-22".to_owned()
+            }
         );
         assert_eq!(
             to_cell(&date, &Value::Date(0, 0, 0, 0, 0, 0, 0), 10),
-            Cell::Date { v: "0000-00-00".to_owned() }
+            Cell::Date {
+                v: "0000-00-00".to_owned()
+            }
         );
         assert_eq!(
             to_cell(&date, &Value::Date(2024, 0, 15, 0, 0, 0, 0), 10),
-            Cell::Date { v: "2024-00-15".to_owned() }
+            Cell::Date {
+                v: "2024-00-15".to_owned()
+            }
         );
         let datetime = column(Mysql::MYSQL_TYPE_DATETIME, ColumnFlags::empty(), 63, 26, 6);
         assert_eq!(
@@ -509,17 +585,23 @@ mod tests {
         let time = column(Mysql::MYSQL_TYPE_TIME, ColumnFlags::empty(), 63, 17, 3);
         assert_eq!(
             to_cell(&time, &Value::Time(true, 34, 22, 59, 59, 500_000), 10),
-            Cell::Time { v: "-838:59:59.500".to_owned() }
+            Cell::Time {
+                v: "-838:59:59.500".to_owned()
+            }
         );
         assert_eq!(
             to_cell(&time, &Value::Time(false, 0, 1, 2, 3, 0), 10),
-            Cell::Time { v: "01:02:03.000".to_owned() }
+            Cell::Time {
+                v: "01:02:03.000".to_owned()
+            }
         );
         // An expression reports no precision, so the value decides.
         let unknown = column(Mysql::MYSQL_TYPE_TIME, ColumnFlags::empty(), 63, 17, 31);
         assert_eq!(
             to_cell(&unknown, &Value::Time(false, 0, 0, 0, 1, 250_000), 10),
-            Cell::Time { v: "00:00:01.25".to_owned() }
+            Cell::Time {
+                v: "00:00:01.25".to_owned()
+            }
         );
     }
 
@@ -528,7 +610,9 @@ mod tests {
         let geometry = column(Mysql::MYSQL_TYPE_GEOMETRY, ColumnFlags::BLOB_FLAG, 63, 0, 0);
         assert_eq!(
             to_cell(&geometry, &Value::Bytes(vec![0, 0, 0, 0, 1]), 10),
-            Cell::Unsupported { type_name: "geometry".to_owned() }
+            Cell::Unsupported {
+                type_name: "geometry".to_owned()
+            }
         );
         assert_eq!(column_type(&geometry), ColumnType::Unknown);
         assert_eq!(to_cell(&geometry, &Value::NULL, 10), Cell::Null);
@@ -536,26 +620,48 @@ mod tests {
 
     #[test]
     fn bound_values_keep_their_type() {
-        assert_eq!(to_param(&Cell::Bool { v: true }).expect("bool"), Value::Int(1));
         assert_eq!(
-            to_param(&Cell::Int { v: "18446744073709551615".to_owned() }).expect("u64"),
+            to_param(&Cell::Bool { v: true }).expect("bool"),
+            Value::Int(1)
+        );
+        assert_eq!(
+            to_param(&Cell::Int {
+                v: "18446744073709551615".to_owned()
+            })
+            .expect("u64"),
             Value::UInt(u64::MAX)
         );
-        assert!(to_param(&Cell::Int { v: "18446744073709551616".to_owned() }).is_err());
+        assert!(
+            to_param(&Cell::Int {
+                v: "18446744073709551616".to_owned()
+            })
+            .is_err()
+        );
         assert_eq!(
             to_param(&Cell::Decimal { v: "12".to_owned() }).expect("whole"),
             Value::Int(12)
         );
         assert_eq!(
-            to_param(&Cell::Decimal { v: "1.50".to_owned() }).expect("decimal"),
+            to_param(&Cell::Decimal {
+                v: "1.50".to_owned()
+            })
+            .expect("decimal"),
             Value::Bytes(b"1.50".to_vec())
         );
         assert_eq!(
-            to_param(&Cell::Timestamp { v: "2026-12-22T09:00:00Z".to_owned(), zoned: true })
-                .expect("instant"),
+            to_param(&Cell::Timestamp {
+                v: "2026-12-22T09:00:00Z".to_owned(),
+                zoned: true
+            })
+            .expect("instant"),
             Value::Bytes(b"2026-12-22T09:00:00+00:00".to_vec())
         );
-        assert!(to_param(&Cell::Float { v: "NaN".to_owned() }).is_err());
+        assert!(
+            to_param(&Cell::Float {
+                v: "NaN".to_owned()
+            })
+            .is_err()
+        );
         assert!(to_param(&Cell::Bytes { size: 1 }).is_err());
         assert_eq!(to_param(&Cell::Null).expect("null"), Value::NULL);
     }

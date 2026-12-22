@@ -7,9 +7,7 @@
 
 use super::guard::engine;
 use super::rows::{opt_text, opt_uint, text};
-use mirno_contracts::{
-    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind,
-};
+use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
 use mysql_async::{Conn, Error, Row, prelude::Queryable};
 use std::collections::BTreeMap;
 
@@ -76,7 +74,9 @@ pub(crate) async fn load(conn: &mut Conn, database: &str) -> Result<Vec<CatalogT
     for row in &index_rows {
         let table = text(row, 0);
         let index = text(row, 1);
-        let position = opt_uint(row, 2).and_then(|p| u32::try_from(p).ok()).unwrap_or(0);
+        let position = opt_uint(row, 2)
+            .and_then(|p| u32::try_from(p).ok())
+            .unwrap_or(0);
         let column = match (opt_text(row, 3), opt_text(row, 4)) {
             (Some(column), _) => column,
             (None, Some(expression)) => format!("({expression})"),
@@ -127,15 +127,17 @@ pub(crate) async fn load(conn: &mut Conn, database: &str) -> Result<Vec<CatalogT
         let constraint = text(row, 1);
         let referenced_schema = text(row, 3);
         let referenced_name = text(row, 4);
-        let key = keys.entry((table, constraint)).or_insert_with(|| CatalogForeignKey {
-            columns: Vec::new(),
-            referenced_table: if referenced_schema == database {
-                referenced_name.clone()
-            } else {
-                format!("{referenced_schema}.{referenced_name}")
-            },
-            referenced_columns: Vec::new(),
-        });
+        let key = keys
+            .entry((table, constraint))
+            .or_insert_with(|| CatalogForeignKey {
+                columns: Vec::new(),
+                referenced_table: if referenced_schema == database {
+                    referenced_name.clone()
+                } else {
+                    format!("{referenced_schema}.{referenced_name}")
+                },
+                referenced_columns: Vec::new(),
+            });
         key.columns.push(text(row, 2));
         key.referenced_columns.push(text(row, 5));
     }

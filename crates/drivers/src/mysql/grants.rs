@@ -303,19 +303,6 @@ fn parse_roles(cursor: &mut Cursor) -> Option<Line> {
     })
 }
 
-/// True when the schema name has an unescaped `%` or `_`.
-fn is_pattern(name: &str) -> bool {
-    let mut escaped = false;
-    for c in name.chars() {
-        match c {
-            '\\' if !escaped => escaped = true,
-            '%' | '_' if !escaped => return true,
-            _ => escaped = false,
-        }
-    }
-    false
-}
-
 #[derive(Clone, Copy)]
 enum Piece {
     Literal(char),
@@ -351,23 +338,27 @@ fn pattern_matches(pattern: &str, name: &str) -> bool {
             None => name.is_empty(),
             Some((Piece::Many, rest)) => (0..=name.len()).any(|skip| walk(rest, &name[skip..])),
             Some((Piece::One, rest)) => !name.is_empty() && walk(rest, &name[1..]),
-            Some((Piece::Literal(c), rest)) => {
-                name.first() == Some(c) && walk(rest, &name[1..])
-            }
+            Some((Piece::Literal(c), rest)) => name.first() == Some(c) && walk(rest, &name[1..]),
         }
     }
     walk(&folded, &name)
 }
 
-/// A schema or pattern that names, or could match, a server-owned schema.
-fn touches_system_schema(schema: &str) -> bool {
-    engine::SYSTEM_SCHEMAS.iter().any(|system| {
-        if is_pattern(schema) {
-            pattern_matches(schema, system)
-        } else {
-            maybe_same(schema, system)
-        }
-    })
+/// A schema-level grant names a pattern, always: `_` and `%` are wildcards unless escaped, and
+/// `performance\_schema` is the same schema as `performance_schema`. The pattern is matched
+/// whether or not it looks like one.
+fn pattern_touches_system_schema(pattern: &str) -> bool {
+    engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| pattern_matches(pattern, system))
+}
+
+/// A table-level grant names its schema literally. An escaped name cannot appear there, but if one
+/// did it would be read as the schema it spells, so the pattern check applies as well.
+fn literal_touches_system_schema(schema: &str) -> bool {
+    engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| maybe_same(schema, system) || pattern_matches(schema, system))
 }
 
 /// What an account may read, as far as `SHOW GRANTS` says.
@@ -464,8 +455,19 @@ impl Violation {
 
 fn classify(privilege: &str) -> Violation {
     match privilege {
-        "ALL" | "ALL PRIVILEGES" | "INSERT" | "UPDATE" | "DELETE" | "CREATE" | "DROP" | "ALTER"
-        | "INDEX" | "REFERENCES" | "TRIGGER" | "CREATE VIEW" | "CREATE TEMPORARY TABLES"
+        "ALL"
+        | "ALL PRIVILEGES"
+        | "INSERT"
+        | "UPDATE"
+        | "DELETE"
+        | "CREATE"
+        | "DROP"
+        | "ALTER"
+        | "INDEX"
+        | "REFERENCES"
+        | "TRIGGER"
+        | "CREATE VIEW"
+        | "CREATE TEMPORARY TABLES"
         | "LOCK TABLES" => Violation::ChangesData,
         "EXECUTE" | "CREATE ROUTINE" | "ALTER ROUTINE" => Violation::RunsCode,
         "SELECT" => Violation::ReadsEverything,
@@ -532,7 +534,7 @@ fn assess_grant(
             }
         }
         Object::Schema(schema) => {
-            if touches_system_schema(schema) {
+            if pattern_touches_system_schema(schema) {
                 found.push(Violation::SystemSchema);
             }
             for privilege in privileges {
@@ -544,8 +546,8 @@ fn assess_grant(
             }
         }
         Object::Table { schema, table } => {
-            let is_lock_list = maybe_same(schema, engine::LOCK_SCHEMA)
-                && maybe_same(table, engine::LOCK_TABLE);
+            let is_lock_list =
+                maybe_same(schema, engine::LOCK_SCHEMA) && maybe_same(table, engine::LOCK_TABLE);
             if is_lock_list {
                 let only_select = privileges
                     .iter()
@@ -557,7 +559,7 @@ fn assess_grant(
                 }
                 return;
             }
-            if touches_system_schema(schema) {
+            if literal_touches_system_schema(schema) {
                 found.push(Violation::SystemSchema);
             }
             for privilege in privileges {
@@ -596,6 +598,32 @@ mod tests {
     const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
 
     #[test]
+    fn an_escaped_schema_name_is_still_a_system_schema() {
+        for schema in [
+            "performance\\_schema",
+            "information\\_schema",
+            "PERFORMANCE\\_SCHEMA",
+            "mysql",
+            "sys",
+            "perf%",
+            "performance_schem_",
+        ] {
+            let line = format!("GRANT SELECT ON `{schema}`.* TO `r`@`%`");
+            let (_, violation) = assess_text(&[&line, LOCKS]);
+            assert_eq!(violation, Some(Violation::SystemSchema), "{schema}");
+        }
+        // The escape alone is no reason to refuse a schema that is not a system one.
+        let (_, violation) = assess_text(&["GRANT SELECT ON `my\\_app`.* TO `r`@`%`", LOCKS]);
+        assert_eq!(violation, None);
+        // A table-level grant names its schema literally.
+        let (_, violation) = assess_text(&[
+            "GRANT SELECT ON `performance_schema`.`threads` TO `r`@`%`",
+            LOCKS,
+        ]);
+        assert_eq!(violation, Some(Violation::SystemSchema));
+    }
+
+    #[test]
     fn the_fixture_reader_is_verified() {
         let (rights, violation) = assess_text(&[
             "GRANT USAGE ON *.* TO `r`@`%`",
@@ -616,17 +644,20 @@ mod tests {
     #[test]
     fn each_broken_rule_is_named() {
         let cases = [
-            (
-                "GRANT INSERT ON `app`.* TO `r`@`%`",
-                Violation::ChangesData,
-            ),
+            ("GRANT INSERT ON `app`.* TO `r`@`%`", Violation::ChangesData),
             (
                 "GRANT SELECT, UPDATE (`a`) ON `app`.`t` TO `r`@`%`",
                 Violation::ChangesData,
             ),
-            ("GRANT ALL PRIVILEGES ON `app`.* TO `r`@`%`", Violation::ChangesData),
+            (
+                "GRANT ALL PRIVILEGES ON `app`.* TO `r`@`%`",
+                Violation::ChangesData,
+            ),
             ("GRANT FILE ON *.* TO `r`@`%`", Violation::Administrative),
-            ("GRANT BINLOG_ADMIN ON *.* TO `r`@`%`", Violation::Administrative),
+            (
+                "GRANT BINLOG_ADMIN ON *.* TO `r`@`%`",
+                Violation::Administrative,
+            ),
             ("GRANT SUPER ON *.* TO `r`@`%`", Violation::Administrative),
             ("GRANT SELECT ON *.* TO `r`@`%`", Violation::ReadsEverything),
             ("GRANT EXECUTE ON `app`.* TO `r`@`%`", Violation::RunsCode),
@@ -634,11 +665,23 @@ mod tests {
                 "GRANT SELECT ON `app`.* TO `r`@`%` WITH GRANT OPTION",
                 Violation::GrantOption,
             ),
-            ("GRANT USAGE ON *.* TO `r`@`%` WITH GRANT OPTION", Violation::GrantOption),
+            (
+                "GRANT USAGE ON *.* TO `r`@`%` WITH GRANT OPTION",
+                Violation::GrantOption,
+            ),
             ("GRANT PROXY ON ''@'' TO `r`@`%`", Violation::Proxy),
-            ("GRANT SELECT ON `mysql`.* TO `r`@`%`", Violation::SystemSchema),
-            ("GRANT SELECT ON `MySQL`.`user` TO `r`@`%`", Violation::SystemSchema),
-            ("GRANT SELECT ON `sys`.* TO `r`@`%`", Violation::SystemSchema),
+            (
+                "GRANT SELECT ON `mysql`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `MySQL`.`user` TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `sys`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
             (
                 "GRANT SELECT ON `performance_schema`.* TO `r`@`%`",
                 Violation::SystemSchema,
@@ -652,15 +695,39 @@ mod tests {
                 Violation::SystemSchema,
             ),
             ("GRANT SELECT ON `%`.* TO `r`@`%`", Violation::SystemSchema),
-            ("GRANT SELECT ON `_ysql`.* TO `r`@`%`", Violation::SystemSchema),
-            ("GRANT SELECT ON `my%`.* TO `r`@`%`", Violation::SystemSchema),
-            ("GRANT EXECUTE ON FUNCTION `app`.`f` TO `r`@`%`", Violation::NotRecognised),
-            ("REVOKE SELECT ON `mysql`.* FROM `r`@`%`", Violation::NotRecognised),
-            ("GRANT SELECT ON `app`.* TO `r`@`%` AS `root`@`%`", Violation::NotRecognised),
-            ("GRANT SELECT ON `app`.* TO `r`@`%` garbage", Violation::NotRecognised),
+            (
+                "GRANT SELECT ON `_ysql`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `my%`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT EXECUTE ON FUNCTION `app`.`f` TO `r`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "REVOKE SELECT ON `mysql`.* FROM `r`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT SELECT ON `app`.* TO `r`@`%` AS `root`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT SELECT ON `app`.* TO `r`@`%` garbage",
+                Violation::NotRecognised,
+            ),
             ("something else", Violation::NotRecognised),
-            ("GRANT SELECT ON `app`.`t` TO `r`@`%` WITH GRANT", Violation::NotRecognised),
-            ("GRANT `r2`@`%` TO `r`@`%` WITH ADMIN OPTION", Violation::GrantOption),
+            (
+                "GRANT SELECT ON `app`.`t` TO `r`@`%` WITH GRANT",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT `r2`@`%` TO `r`@`%` WITH ADMIN OPTION",
+                Violation::GrantOption,
+            ),
         ];
         for (line, expected) in cases {
             let (_, violation) = assess_text(&[line, LOCKS]);

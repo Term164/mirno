@@ -36,7 +36,9 @@ fn admin_opts(servers: &Servers, database: Option<&str>) -> OptsBuilder {
 
 /// A connection with full rights, for tests that build their own tables and check afterwards.
 pub async fn admin() -> Conn {
-    Conn::new(admin_opts(&servers(), None)).await.expect("admin")
+    Conn::new(admin_opts(&servers(), None))
+        .await
+        .expect("admin")
 }
 
 pub fn endpoint_for(servers: &Servers, database: &str, user: &str) -> ServerEndpoint {
@@ -174,7 +176,9 @@ impl Scratch {
                 (0..row.len())
                     .map(|i| match &row[i] {
                         mysql_async::Value::NULL => None,
-                        mysql_async::Value::Bytes(b) => Some(String::from_utf8_lossy(b).into_owned()),
+                        mysql_async::Value::Bytes(b) => {
+                            Some(String::from_utf8_lossy(b).into_owned())
+                        }
                         other => Some(format!("{other:?}")),
                     })
                     .collect()
@@ -230,6 +234,10 @@ async fn drop_everything(servers: &Servers, database: &str, user: &str) {
             .await;
         let _ = conn
             .query_drop(format!("DROP USER IF EXISTS '{user}'@'%'"))
+            .await;
+        // Tests that make a role for the account name it after the account.
+        let _ = conn
+            .query_drop(format!("DROP ROLE IF EXISTS '{user}_r'@'%'"))
             .await;
         let _ = conn.disconnect().await;
     }

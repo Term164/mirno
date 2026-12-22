@@ -1,39 +1,11 @@
 //! How the driver reaches the server: the local address to dial, and the connection options.
 
 use super::guard::engine;
-use crate::{Credentials, DriverError, ServerEndpoint, TlsPolicy};
-use mirno_contracts::ErrorCode;
+use crate::{Credentials, ServerEndpoint, TlsPolicy, net::LocalRoute};
 use mysql_async::{Opts, OptsBuilder, SslOpts};
 
-/// Where to dial. Holds whatever keeps the route open for as long as the value lives.
-#[derive(Debug)]
-pub(crate) struct LocalRoute {
-    pub host: String,
-    pub port: u16,
-}
-
-/// The address `mysql_async` connects to: the server itself, or the local end of a tunnel.
-///
-/// This build reaches servers directly only.
-pub(crate) async fn local_address(
-    server: &ServerEndpoint,
-    _credentials: &Credentials,
-) -> Result<LocalRoute, DriverError> {
-    crate::net::check(server)?;
-    if server.ssh.is_some() {
-        return Err(DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "SSH tunnels are not available in this build.",
-        ));
-    }
-    Ok(LocalRoute {
-        host: server.host.clone(),
-        port: server.port,
-    })
-}
-
-/// Options for one connection. TLS always verifies the certificate chain and the name in
-/// `server.host`, which is not the dialled address when the route is a local forward.
+/// Options for one connection. TLS always verifies the certificate chain and `route.server_name`,
+/// which is not the dialled address when the route is a local forward.
 pub(crate) fn build_opts(
     server: &ServerEndpoint,
     credentials: &Credentials,
@@ -42,7 +14,7 @@ pub(crate) fn build_opts(
     let ssl = match &server.tls {
         TlsPolicy::Verify { ca_file } => {
             let mut ssl = SslOpts::default()
-                .with_danger_tls_hostname_override(Some(server.host.clone()));
+                .with_danger_tls_hostname_override(Some(route.server_name.clone()));
             if let Some(path) = ca_file {
                 // A CA file replaces the public roots.
                 ssl = ssl
@@ -89,22 +61,24 @@ mod tests {
         }
     }
 
-    fn route() -> LocalRoute {
-        LocalRoute {
-            host: "127.0.0.1".to_owned(),
-            port: 41_000,
-        }
+    async fn route() -> LocalRoute {
+        crate::net::local_address(
+            &server(TlsPolicy::Verify { ca_file: None }),
+            &Credentials::default(),
+        )
+        .await
+        .expect("direct route")
     }
 
-    #[test]
-    fn tls_verifies_the_configured_name_not_the_dialled_address() {
+    #[tokio::test]
+    async fn tls_verifies_the_configured_name_not_the_dialled_address() {
         let opts = build_opts(
             &server(TlsPolicy::Verify { ca_file: None }),
             &Credentials::default(),
-            &route(),
+            &route().await,
         );
-        assert_eq!(opts.ip_or_hostname(), "127.0.0.1");
-        assert_eq!(opts.tcp_port(), 41_000);
+        assert_eq!(opts.ip_or_hostname(), "db.example");
+        assert_eq!(opts.tcp_port(), 3306);
         let ssl = opts.ssl_opts().expect("tls is on");
         assert_eq!(ssl.tls_hostname_override(), Some("db.example"));
         assert!(!ssl.skip_domain_validation());
@@ -112,29 +86,29 @@ mod tests {
         assert!(!ssl.disable_built_in_roots());
     }
 
-    #[test]
-    fn a_ca_file_replaces_the_public_roots() {
+    #[tokio::test]
+    async fn a_ca_file_replaces_the_public_roots() {
         let opts = build_opts(
             &server(TlsPolicy::Verify {
                 ca_file: Some(PathBuf::from("/nonexistent/ca.pem")),
             }),
             &Credentials::default(),
-            &route(),
+            &route().await,
         );
         let ssl = opts.ssl_opts().expect("tls is on");
         assert!(ssl.disable_built_in_roots());
         assert_eq!(ssl.root_certs().len(), 1);
     }
 
-    #[test]
-    fn only_loopback_servers_connect_without_tls_and_nothing_weakens_the_rest() {
+    #[tokio::test]
+    async fn only_loopback_servers_connect_without_tls_and_nothing_weakens_the_rest() {
         let opts = build_opts(
             &server(TlsPolicy::LoopbackOnly),
             &Credentials {
                 password: Some(Secret::new("x")),
                 ssh_passphrase: None,
             },
-            &route(),
+            &route().await,
         );
         assert!(opts.ssl_opts().is_none());
         assert!(!opts.prefer_socket());

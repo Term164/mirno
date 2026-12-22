@@ -5,10 +5,10 @@
 //! the driver what a statement really touched, whatever its text looked like. This module is
 //! the decision only; it does no I/O.
 
-use super::grants::{Access, Rights};
+use super::grants::{Access, Rights, Violation};
 use super::guard::engine;
 use super::names::{Names, maybe_same, same_column};
-use crate::{DriverError, ReadScope};
+use crate::{DeniedColumn, DriverError, ReadScope};
 use mirno_contracts::ErrorCode;
 
 /// Reads the locks of another connection, by its connection id. The connection that is judged
@@ -37,11 +37,12 @@ const ALLOWED_COUNTERS: [&str; 6] = [
 
 /// Compares the session's statement counters before and after one statement. Statements such as
 /// `SHOW CREATE TABLE` or `SHOW PROCESSLIST` take no table lock, so the lock list cannot see them;
-/// their own counter moves instead. The driver runs no plain read between the two snapshots, so a
-/// statement that is a read adds at least one to `Com_select`.
+/// their own counter moves instead. `own_selects` is the number of plain reads the driver ran itself
+/// between the two snapshots, so a statement that is a read adds at least one more to `Com_select`.
 pub(crate) fn judge_counters(
     before: &std::collections::BTreeMap<String, u64>,
     after: &std::collections::BTreeMap<String, u64>,
+    own_selects: u64,
 ) -> Result<(), Refusal> {
     let mut selects = 0;
     for (name, value) in after {
@@ -57,7 +58,7 @@ pub(crate) fn judge_counters(
             _ => return Err(Refusal::NotARead),
         }
     }
-    if selects >= 1 {
+    if selects > own_selects {
         Ok(())
     } else {
         Err(Refusal::NotARead)
@@ -88,6 +89,13 @@ pub(crate) struct GeneratedColumn {
     pub expression: String,
 }
 
+/// A column of a table in the connection's database, as the information schema lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ColumnRef {
+    pub table: String,
+    pub column: String,
+}
+
 /// What the decision knows beyond the lock list. `None` means "not fetched yet".
 pub(crate) struct Facts<'a> {
     pub database: &'a str,
@@ -99,6 +107,8 @@ pub(crate) struct Facts<'a> {
     pub views: Option<&'a [String]>,
     /// Generated columns of the tables that have a denied column.
     pub generated: Option<&'a [GeneratedColumn]>,
+    /// Columns of the tables the account can read in full. Those are listed completely.
+    pub columns: Option<&'a [ColumnRef]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +116,10 @@ pub(crate) enum Refusal {
     /// The lock list did not show the probe, so it cannot be trusted.
     ListUnavailable,
     TooManyLocks,
+    /// The account is not a verified reader any more.
+    Account(Violation),
+    /// The account's rights were different before and after the statement.
+    RightsChanged,
     /// A lock that a read does not take.
     NotARead,
     Table(String),
@@ -131,6 +145,7 @@ pub(crate) enum Outcome {
     Refused(Refusal),
     NeedViews,
     NeedGenerated(Vec<String>),
+    NeedColumns,
 }
 
 impl Refusal {
@@ -143,6 +158,17 @@ impl Refusal {
             Self::TooManyLocks => DriverError::new(
                 ErrorCode::PermissionDenied,
                 "The statement uses more tables than can be checked.",
+            ),
+            Self::Account(violation) => DriverError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "This account is no longer a safe reader, so the statement was not run. {}",
+                    violation.reason()
+                ),
+            ),
+            Self::RightsChanged => DriverError::new(
+                ErrorCode::PermissionDenied,
+                "The rights of this account changed while the statement ran, so its result was dropped. Try again.",
             ),
             Self::NotARead => DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -168,7 +194,8 @@ impl Refusal {
                         "the generated column {table}.{generated} is computed from it and this account can read it. Remove its SELECT on {table}.{generated}"
                     ),
                     ColumnWhy::ThroughView => {
-                        "a view in this statement can show it with the view owner's rights".to_owned()
+                        "a view in this statement can show it with the view owner's rights"
+                            .to_owned()
                     }
                 };
                 DriverError::new(
@@ -246,14 +273,14 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
             return Outcome::Refused(Refusal::Table((*table).to_owned()));
         }
     }
+    let applies = |denied: &DeniedColumn, table: &str| match &denied.table {
+        None => true,
+        Some(named) => maybe_same(&named.schema, facts.database) && maybe_same(&named.name, table),
+    };
     let denied_tables: Vec<&str> = tables
         .iter()
         .copied()
-        .filter(|t| {
-            scope.denied_columns.iter().any(|d| {
-                maybe_same(&d.table.schema, facts.database) && maybe_same(&d.table.name, t)
-            })
-        })
+        .filter(|t| scope.denied_columns.iter().any(|d| applies(d, t)))
         .collect();
     if outside.is_empty() && denied_tables.is_empty() {
         return Outcome::Allowed;
@@ -276,9 +303,7 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
         return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
     };
     for table in &denied_tables {
-        for denied in scope.denied_columns.iter().filter(|d| {
-            maybe_same(&d.table.schema, facts.database) && maybe_same(&d.table.name, table)
-        }) {
+        for denied in scope.denied_columns.iter().filter(|d| applies(d, table)) {
             let refuse = |why| {
                 Outcome::Refused(Refusal::Column {
                     table: (*table).to_owned(),
@@ -287,7 +312,20 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                 })
             };
             match facts.rights.select_access(facts.database, table) {
-                Access::Full => return refuse(ColumnWhy::WholeTable),
+                Access::Full => {
+                    // The account sees every column of this table, so the list is complete. A
+                    // column that is not in it does not exist here and cannot be read.
+                    let Some(columns) = facts.columns else {
+                        return Outcome::NeedColumns;
+                    };
+                    let exists = columns.iter().any(|c| {
+                        maybe_same(&c.table, table) && same_column(&c.column, &denied.column)
+                    });
+                    if exists {
+                        return refuse(ColumnWhy::WholeTable);
+                    }
+                    continue;
+                }
                 Access::Columns(granted) => {
                     if granted.iter().any(|g| same_column(g, &denied.column)) {
                         return refuse(ColumnWhy::ColumnRight);
@@ -320,7 +358,9 @@ fn tainted_column(
 ) -> Option<String> {
     let columns: Vec<&GeneratedColumn> = generated
         .iter()
-        .filter(|g| names.same(&g.table, table) && granted.iter().any(|c| same_column(c, &g.column)))
+        .filter(|g| {
+            names.same(&g.table, table) && granted.iter().any(|c| same_column(c, &g.column))
+        })
         .collect();
     let mut tainted: Vec<&str> = Vec::new();
     loop {
@@ -334,9 +374,9 @@ fn tainted_column(
             let mentions_tainted = identifiers
                 .iter()
                 .any(|i| tainted.iter().any(|t| same_column(t, i)));
-            let mentions_hidden = identifiers.iter().any(|i| {
-                !granted.iter().any(|g| same_column(g, i)) && !same_column(i, denied)
-            });
+            let mentions_hidden = identifiers
+                .iter()
+                .any(|i| !granted.iter().any(|g| same_column(g, i)) && !same_column(i, denied));
             if mentions_denied || mentions_tainted || mentions_hidden {
                 tainted.push(&column.column);
             }
@@ -428,10 +468,21 @@ mod tests {
         lock("TABLE", schema, name, "SHARED_READ")
     }
 
+    /// The columns the information schema lists for tables the account reads in full.
+    const COLUMNS: [(&str, &str); 9] = [
+        ("accounts", "id"),
+        ("accounts", "name"),
+        ("accounts", "ssn"),
+        ("accounts", "g1"),
+        ("accounts", "g2"),
+        ("accounts", "hidden"),
+        ("events", "id"),
+        ("v_accounts", "id"),
+        ("v_accounts", "ssn"),
+    ];
+
     fn base() -> Vec<LockRow> {
-        vec![
-            lock("USER LEVEL LOCK", "", "probe", "EXCLUSIVE"),
-        ]
+        vec![lock("USER LEVEL LOCK", "", "probe", "EXCLUSIVE")]
     }
 
     fn table(name: &str) -> TableRef {
@@ -458,6 +509,15 @@ mod tests {
             rights,
             views: Some(&views),
             generated: Some(generated),
+            columns: Some(
+                &COLUMNS
+                    .iter()
+                    .map(|(t, c)| ColumnRef {
+                        table: (*t).to_owned(),
+                        column: (*c).to_owned(),
+                    })
+                    .collect::<Vec<_>>(),
+            ),
         };
         judge(locks, scope, &facts)
     }
@@ -493,9 +553,18 @@ mod tests {
             (read("other", "t"), Refusal::OtherDatabase),
             (lock("TABLE", "app", "t", "SHARED_WRITE"), Refusal::NotARead),
             (lock("TABLE", "app", "t", "EXCLUSIVE"), Refusal::NotARead),
-            (lock("GLOBAL", "", "", "INTENTION_EXCLUSIVE"), Refusal::NotARead),
-            (lock("USER LEVEL LOCK", "", "x", "EXCLUSIVE"), Refusal::NotARead),
-            (read("performance_schema", "metadata_locks"), Refusal::Table("performance_schema.metadata_locks".to_owned())),
+            (
+                lock("GLOBAL", "", "", "INTENTION_EXCLUSIVE"),
+                Refusal::NotARead,
+            ),
+            (
+                lock("USER LEVEL LOCK", "", "x", "EXCLUSIVE"),
+                Refusal::NotARead,
+            ),
+            (
+                read("performance_schema", "metadata_locks"),
+                Refusal::Table("performance_schema.metadata_locks".to_owned()),
+            ),
             (lock("FUNCTION", "app", "f", "SHARED"), Refusal::NotARead),
             (lock("SCHEMA", "app", "", "EXCLUSIVE"), Refusal::NotARead),
         ] {
@@ -549,12 +618,15 @@ mod tests {
             Outcome::Refused(Refusal::Table("hidden".to_owned()))
         );
         // An unlisted table the account can read is refused even next to a view.
-        let readable = self::rights(&[
-            "GRANT SELECT ON `app`.* TO `r`@`%`",
-            LOCK_GRANT,
-        ]);
+        let readable = self::rights(&["GRANT SELECT ON `app`.* TO `r`@`%`", LOCK_GRANT]);
         assert_eq!(
-            decide(&with(&["v_events", "hidden"]), &scope, &readable, &views, &[]),
+            decide(
+                &with(&["v_events", "hidden"]),
+                &scope,
+                &readable,
+                &views,
+                &[]
+            ),
             Outcome::Refused(Refusal::Table("hidden".to_owned()))
         );
         // The view may not be known yet.
@@ -565,6 +637,7 @@ mod tests {
             rights: &rights,
             views: None,
             generated: None,
+            columns: None,
         };
         assert_eq!(
             judge(&with(&["hidden"]), &scope, &facts),
@@ -573,33 +646,150 @@ mod tests {
     }
 
     #[test]
+    fn a_denied_column_without_a_table_applies_to_every_table_that_has_it() {
+        let by_name = |column: &str| ReadScope {
+            tables: None,
+            denied_columns: vec![DeniedColumn {
+                table: None,
+                column: column.to_owned(),
+            }],
+        };
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        let whole = rights(&["GRANT SELECT ON `app`.* TO `r`@`%`", LOCK_GRANT]);
+        // The account reads a table that has the column in full.
+        assert!(matches!(
+            decide(&locks, &by_name("ssn"), &whole, &[], &[]),
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::WholeTable,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decide(&locks, &by_name("SSN"), &whole, &[], &[]),
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::WholeTable,
+                ..
+            })
+        ));
+        // A column that no touched table has is not there to read, so nothing is refused.
+        assert_eq!(
+            decide(&locks, &by_name("nope"), &whole, &[], &[]),
+            Outcome::Allowed
+        );
+        // A table that does not have it is not refused because another one does.
+        let mut events = base();
+        events.push(read("app", "events"));
+        assert_eq!(
+            decide(&events, &by_name("ssn"), &whole, &[], &[]),
+            Outcome::Allowed
+        );
+
+        // With only a column list the account may not read the name, but the table may have a
+        // column of that name that a view shows: no view may be among the locks.
+        let listed = rights(&[
+            "GRANT SELECT (`id`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        assert_eq!(
+            decide(&locks, &by_name("ssn"), &listed, &["v_accounts"], &[]),
+            Outcome::Allowed
+        );
+        assert_eq!(
+            decide(&locks, &by_name("whatever"), &listed, &["v_accounts"], &[]),
+            Outcome::Allowed
+        );
+        let mut through = locks.clone();
+        through.push(read("app", "v_accounts"));
+        let both = rights(&[
+            "GRANT SELECT (`id`) ON `app`.`accounts` TO `r`@`%`",
+            "GRANT SELECT ON `app`.`v_accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        assert!(matches!(
+            decide(&through, &by_name("whatever"), &both, &["v_accounts"], &[]),
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::ThroughView,
+                ..
+            })
+        ));
+        // The same with a named table, whether or not the column is on its list.
+        let named = ReadScope {
+            tables: None,
+            denied_columns: vec![DeniedColumn {
+                table: Some(table("accounts")),
+                column: "not_a_column".to_owned(),
+            }],
+        };
+        assert!(matches!(
+            decide(&through, &named, &both, &["v_accounts"], &[]),
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::ThroughView,
+                ..
+            })
+        ));
+        assert_eq!(decide(&locks, &named, &listed, &[], &[]), Outcome::Allowed);
+        // Full access and a column that the table lacks: it does not exist there.
+        assert_eq!(decide(&locks, &named, &whole, &[], &[]), Outcome::Allowed);
+        // The columns are asked for only when needed.
+        let facts = Facts {
+            database: "app",
+            probe: "probe",
+            names: Names::from_variable(0).expect("names"),
+            rights: &whole,
+            views: Some(&[]),
+            generated: Some(&[]),
+            columns: None,
+        };
+        assert_eq!(judge(&locks, &by_name("ssn"), &facts), Outcome::NeedColumns);
+    }
+
+    #[test]
     fn denied_columns_need_the_account_to_lack_every_way_to_read_them() {
         let scope = ReadScope {
             tables: None,
             denied_columns: vec![DeniedColumn {
-                table: table("accounts"),
+                table: Some(table("accounts")),
                 column: "ssn".to_owned(),
             }],
         };
         let mut locks = base();
         locks.push(read("app", "accounts"));
-        let column_only = rights(&["GRANT SELECT (`id`, `name`) ON `app`.`accounts` TO `r`@`%`", LOCK_GRANT]);
-        assert_eq!(decide(&locks, &scope, &column_only, &[], &[]), Outcome::Allowed);
+        let column_only = rights(&[
+            "GRANT SELECT (`id`, `name`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        assert_eq!(
+            decide(&locks, &scope, &column_only, &[], &[]),
+            Outcome::Allowed
+        );
 
         let whole = rights(&["GRANT SELECT ON `app`.`accounts` TO `r`@`%`", LOCK_GRANT]);
         assert!(matches!(
             decide(&locks, &scope, &whole, &[], &[]),
-            Outcome::Refused(Refusal::Column { why: ColumnWhy::WholeTable, .. })
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::WholeTable,
+                ..
+            })
         ));
         let schema_wide = rights(&["GRANT SELECT ON `app`.* TO `r`@`%`", LOCK_GRANT]);
         assert!(matches!(
             decide(&locks, &scope, &schema_wide, &[], &[]),
-            Outcome::Refused(Refusal::Column { why: ColumnWhy::WholeTable, .. })
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::WholeTable,
+                ..
+            })
         ));
-        let direct = rights(&["GRANT SELECT (`id`, `SSN`) ON `app`.`accounts` TO `r`@`%`", LOCK_GRANT]);
+        let direct = rights(&[
+            "GRANT SELECT (`id`, `SSN`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
         assert!(matches!(
             decide(&locks, &scope, &direct, &[], &[]),
-            Outcome::Refused(Refusal::Column { why: ColumnWhy::ColumnRight, .. })
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::ColumnRight,
+                ..
+            })
         ));
 
         // A generated column computed from it, directly, through another one, or from a column
@@ -627,7 +817,10 @@ mod tests {
             assert!(
                 matches!(
                     decide(&locks, &scope, &with_generated, &[], &columns),
-                    Outcome::Refused(Refusal::Column { why: ColumnWhy::Generated(_), .. })
+                    Outcome::Refused(Refusal::Column {
+                        why: ColumnWhy::Generated(_),
+                        ..
+                    })
                 ),
                 "{columns:?}"
             );
@@ -648,7 +841,10 @@ mod tests {
         through.push(read("app", "v_accounts"));
         assert!(matches!(
             decide(&through, &scope, &column_only, &["v_accounts"], &[]),
-            Outcome::Refused(Refusal::Column { why: ColumnWhy::ThroughView, .. })
+            Outcome::Refused(Refusal::Column {
+                why: ColumnWhy::ThroughView,
+                ..
+            })
         ));
         // A statement that does not touch the table is not affected.
         let mut other = base();
@@ -678,20 +874,49 @@ mod tests {
             ("Com_stmt_prepare", 1),
             ("Com_stmt_execute", 1),
         ]);
-        assert_eq!(judge_counters(&before, &read), Ok(()));
+        assert_eq!(judge_counters(&before, &read, 0), Ok(()));
         // Not a SELECT: its own counter moves and Com_select does not.
-        let show_create = counters(&[("Com_select", 4), ("Com_show_status", 2), ("Com_show_create_table", 1)]);
-        assert_eq!(judge_counters(&before, &show_create), Err(Refusal::NotARead));
+        let show_create = counters(&[
+            ("Com_select", 4),
+            ("Com_show_status", 2),
+            ("Com_show_create_table", 1),
+        ]);
+        assert_eq!(
+            judge_counters(&before, &show_create, 0),
+            Err(Refusal::NotARead)
+        );
         // A statement kind with its own counter is refused even when a SELECT also ran.
-        let processlist = counters(&[("Com_select", 5), ("Com_show_status", 2), ("Com_show_processlist", 1)]);
-        assert_eq!(judge_counters(&before, &processlist), Err(Refusal::NotARead));
+        let processlist = counters(&[
+            ("Com_select", 5),
+            ("Com_show_status", 2),
+            ("Com_show_processlist", 1),
+        ]);
+        assert_eq!(
+            judge_counters(&before, &processlist, 0),
+            Err(Refusal::NotARead)
+        );
         // A second SHOW STATUS is the statement's own.
         let status = counters(&[("Com_select", 5), ("Com_show_status", 3)]);
-        assert_eq!(judge_counters(&before, &status), Err(Refusal::NotARead));
+        assert_eq!(judge_counters(&before, &status, 0), Err(Refusal::NotARead));
+        // Reads the driver ran itself do not count as the statement.
+        assert_eq!(judge_counters(&before, &read, 1), Err(Refusal::NotARead));
+        let two = counters(&[("Com_select", 6), ("Com_show_status", 2)]);
+        assert_eq!(judge_counters(&before, &two, 1), Ok(()));
         // No write counters pass, whatever else is in the window.
-        for write in ["Com_insert", "Com_update", "Com_delete", "Com_call_procedure", "Com_analyze", "Com_checksum"] {
+        for write in [
+            "Com_insert",
+            "Com_update",
+            "Com_delete",
+            "Com_call_procedure",
+            "Com_analyze",
+            "Com_checksum",
+        ] {
             let after = counters(&[("Com_select", 5), ("Com_show_status", 2), (write, 1)]);
-            assert_eq!(judge_counters(&before, &after), Err(Refusal::NotARead), "{write}");
+            assert_eq!(
+                judge_counters(&before, &after, 0),
+                Err(Refusal::NotARead),
+                "{write}"
+            );
         }
     }
 

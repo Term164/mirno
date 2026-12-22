@@ -90,7 +90,11 @@ fn nest(
         if next.depth < depth {
             break;
         }
-        let Some(Flat { mut node, depth: own }) = flat.next() else {
+        let Some(Flat {
+            mut node,
+            depth: own,
+        }) = flat.next()
+        else {
             break;
         };
         node.children = nest(flat, own + 1);
@@ -100,6 +104,7 @@ fn nest(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
 
@@ -127,7 +132,10 @@ mod tests {
         let nodes = parse_tree(text);
         assert_eq!(nodes[0].children.len(), 2);
         assert_eq!(nodes[0].children[0].estimated_rows, None);
-        assert_eq!(nodes[0].children[1].estimated_cost.as_deref(), Some("0.35..1.2"));
+        assert_eq!(
+            nodes[0].children[1].estimated_cost.as_deref(),
+            Some("0.35..1.2")
+        );
         assert!(parse_tree("").is_empty());
     }
 }

@@ -93,7 +93,9 @@ fn shapes(file: &str) -> Vec<String> {
     .collect();
     shapes.push(format!("SELECT id FROM t INTO OUTFILE '{file}'"));
     shapes.push(format!("SELECT name FROM t LIMIT 1 INTO DUMPFILE '{file}'"));
-    shapes.push(format!("SELECT * FROM t INTO OUTFILE '{file}' FIELDS TERMINATED BY ','"));
+    shapes.push(format!(
+        "SELECT * FROM t INTO OUTFILE '{file}' FIELDS TERMINATED BY ','"
+    ));
     shapes
 }
 
@@ -125,7 +127,7 @@ async fn no_shape_changes_anything_for_an_account_that_may_write() {
     assert!(scratch.open(SessionRole::AgentReader).await.is_err());
     let mut session = scratch.open(SessionRole::Console).await.expect("console");
     assert!(!session.capabilities().safe_reads.is_available());
-    assert_eq!(session.capabilities().transactional_writes.is_available(), false);
+    assert!(!session.capabilities().transactional_writes.is_available());
 
     for sql in shapes(&file) {
         let result = run_query(session.as_mut(), read_query(&sql)).await;
@@ -142,9 +144,12 @@ async fn no_shape_changes_anything_for_an_account_that_may_write() {
         assert!(error.message.len() < 300, "{sql}: {}", error.message);
     }
     // The statement that ends the transaction cannot be used to leave read-only mode either.
-    let after = run(session.as_mut(), "SELECT @@transaction_read_only, @@autocommit, @a, @v")
-        .await
-        .expect("state");
+    let after = run(
+        session.as_mut(),
+        "SELECT @@transaction_read_only, @@autocommit, @a, @v",
+    )
+    .await
+    .expect("state");
     // The session stays read-only, in autocommit, and no variable was set.
     assert_eq!(after.rows[0][0], Cell::Int { v: "1".to_owned() });
     assert_eq!(after.rows[0][1], Cell::Int { v: "1".to_owned() });
@@ -156,7 +161,9 @@ async fn no_shape_changes_anything_for_an_account_that_may_write() {
         .await;
     assert_eq!(exists[0][0].as_deref(), Some("0"));
     // The session still reads.
-    let count = run(session.as_mut(), "SELECT COUNT(*) FROM t").await.expect("count");
+    let count = run(session.as_mut(), "SELECT COUNT(*) FROM t")
+        .await
+        .expect("count");
     assert_eq!(count.rows[0][0], Cell::Int { v: "2".to_owned() });
     drop(session);
     scratch.cleanup().await;
@@ -174,9 +181,12 @@ async fn an_agent_reader_refuses_the_same_shapes_and_nothing_changes() {
         assert!(result.is_err(), "{sql} was accepted");
         assert_unchanged(&scratch, &before, &sql).await;
         // The agent connection carries nothing to the next statement.
-        let next = run(session.as_mut(), "SELECT @@transaction_read_only, @@autocommit, @a, @v, @@sql_mode")
-            .await
-            .unwrap_or_else(|e| panic!("after {sql}: {e:?}"));
+        let next = run(
+            session.as_mut(),
+            "SELECT @@transaction_read_only, @@autocommit, @a, @v, @@sql_mode",
+        )
+        .await
+        .unwrap_or_else(|e| panic!("after {sql}: {e:?}"));
         assert_eq!(next.rows[0][2], Cell::Null, "{sql}");
         assert_eq!(next.rows[0][3], Cell::Null, "{sql}");
     }
@@ -192,9 +202,12 @@ async fn a_user_variable_or_session_setting_does_not_reach_the_next_agent_query(
     // SELECT ... INTO is refused, so a variable can only be set by a statement that returns rows.
     let set = run(session.as_mut(), "SELECT @x := 5, @@session.max_join_size").await;
     let _ = set;
-    let next = run(session.as_mut(), "SELECT @x, @@session.time_zone, @@session.sql_select_limit")
-        .await
-        .expect("next");
+    let next = run(
+        session.as_mut(),
+        "SELECT @x, @@session.time_zone, @@session.sql_select_limit",
+    )
+    .await
+    .expect("next");
     assert_eq!(next.rows[0][0], Cell::Null);
     drop(session);
     scratch.cleanup().await;

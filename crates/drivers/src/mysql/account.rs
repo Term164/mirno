@@ -20,8 +20,6 @@ pub(crate) struct Server {
     pub uuid: String,
     pub database: String,
     pub names: Names,
-    mandatory_roles: String,
-    active_roles: String,
 }
 
 /// Leading `major.minor.patch` of a version string such as `8.4.13` or `8.0.36-0ubuntu0.22.04.1`.
@@ -31,15 +29,22 @@ pub(crate) fn parse_version(version: &str) -> Option<(u32, u32, u32)> {
         let digits: String = part?.chars().take_while(char::is_ascii_digit).collect();
         digits.parse().ok()
     };
-    Some((number(parts.next())?, number(parts.next())?, number(parts.next())?))
+    Some((
+        number(parts.next())?,
+        number(parts.next())?,
+        number(parts.next())?,
+    ))
 }
 
 /// Reads the server's identity and refuses what the driver does not support.
-pub(crate) async fn inspect(conn: &mut Conn, expected_database: &str) -> Result<Server, DriverError> {
+pub(crate) async fn inspect(
+    conn: &mut Conn,
+    expected_database: &str,
+) -> Result<Server, DriverError> {
     let row: Row = conn
         .query_first(
             "SELECT VERSION(), @@version_comment, @@server_uuid, DATABASE(), \
-             @@lower_case_table_names, @@global.mandatory_roles, CURRENT_ROLE()",
+             @@lower_case_table_names",
         )
         .await
         .map_err(|e| map(&e, Phase::Connect))?
@@ -62,15 +67,15 @@ pub(crate) async fn inspect(conn: &mut Conn, expected_database: &str) -> Result<
         .ok_or_else(|| failed("The server reported a name setting Mirno does not know."))?;
     let database = text(&row, 3);
     if database.is_empty() || !names.same(&database, expected_database) {
-        return Err(failed("The server did not open the database that was asked for."));
+        return Err(failed(
+            "The server did not open the database that was asked for.",
+        ));
     }
     Ok(Server {
         version,
         uuid: text(&row, 2),
         database,
         names,
-        mandatory_roles: opt_text(&row, 5).unwrap_or_default(),
-        active_roles: opt_text(&row, 6).unwrap_or_default(),
     })
 }
 
@@ -91,30 +96,53 @@ fn quote(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
-async fn grant_lines(conn: &mut Conn, sql: &str) -> Result<Vec<String>, DriverError> {
-    let rows: Vec<Row> = conn.query(sql).await.map_err(|e| map(&e, Phase::Connect))?;
+async fn grant_lines(conn: &mut Conn, sql: &str) -> Result<Vec<String>, mysql_async::Error> {
+    let rows: Vec<Row> = conn.query(sql).await?;
     Ok(rows.iter().map(|row| text(row, 0)).collect())
 }
 
-/// What the account can do. Includes the rights of every role granted to it, active or not.
+/// What the account can do right now. Includes the rights of every role granted to it, active or
+/// not, and of the mandatory roles. Reads grants and roles afresh on every call, so a change made
+/// while a session is open is seen by the next one that asks.
+///
+/// # Errors
+/// Returns the server's error when a statement fails. Rights that cannot be recognised are not
+/// an error: they make the account not a verified reader.
 pub(crate) async fn load_rights(
     conn: &mut Conn,
-    server: &Server,
-) -> Result<(Rights, Option<Violation>), DriverError> {
+) -> Result<(Rights, Option<Violation>), mysql_async::Error> {
+    let roles_row: Option<Row> = conn
+        .query_first("SELECT CURRENT_ROLE(), @@global.mandatory_roles")
+        .await?;
+    let (active_roles, mandatory_roles) = roles_row.map_or_else(
+        || (String::new(), String::new()),
+        |row| {
+            (
+                opt_text(&row, 0).unwrap_or_default(),
+                opt_text(&row, 1).unwrap_or_default(),
+            )
+        },
+    );
     let mut lines = Vec::new();
     let mut complete = true;
     let mut roles = Vec::new();
     for line in grant_lines(conn, "SHOW GRANTS").await? {
         match parse_line(&line) {
-            Some(Line::Roles { roles: granted, admin_option }) => {
+            Some(Line::Roles {
+                roles: granted,
+                admin_option,
+            }) => {
                 roles.extend(granted.clone());
-                lines.push(Line::Roles { roles: granted, admin_option });
+                lines.push(Line::Roles {
+                    roles: granted,
+                    admin_option,
+                });
             }
             Some(other) => lines.push(other),
             None => complete = false,
         }
     }
-    for list in [&server.active_roles, &server.mandatory_roles] {
+    for list in [&active_roles, &mandatory_roles] {
         match role_list(list) {
             Some(more) => roles.extend(more),
             None => complete = false,
@@ -138,14 +166,18 @@ pub(crate) async fn load_rights(
                 }
             }
             // The rights of a role that cannot be read are unknown.
-            Err(_) => complete = false,
+            Err(mysql_async::Error::Server(_)) => complete = false,
+            Err(other) => return Err(other),
         }
     }
     Ok(assess(&lines, complete))
 }
 
 /// Reads the locks another connection holds. The caller must not be the connection it asks about.
-pub(crate) async fn read_locks(control: &mut Conn, connection_id: u32) -> Result<Vec<LockRow>, mysql_async::Error> {
+pub(crate) async fn read_locks(
+    control: &mut Conn,
+    connection_id: u32,
+) -> Result<Vec<LockRow>, mysql_async::Error> {
     let rows: Vec<Row> = control.query(lock_list_sql(connection_id)).await?;
     Ok(rows.iter().map(lock_row).collect())
 }
@@ -181,6 +213,7 @@ pub(crate) fn lock_row(row: &Row) -> LockRow {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
 

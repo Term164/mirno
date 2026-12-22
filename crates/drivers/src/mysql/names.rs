@@ -44,6 +44,7 @@ pub(crate) fn same_column(a: &str, b: &str) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
 
