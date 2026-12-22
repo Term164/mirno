@@ -21,7 +21,7 @@ import type { StateHost } from "./host";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
-import type { Tab, TabSet } from "./tabs.svelte";
+import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
@@ -60,6 +60,11 @@ export class AppState implements StateHost {
   readonly runner: QueryRunner;
   readonly access: AccessState;
   readonly proposals: ProposalsState;
+  /** What a tab asks of the window to describe itself. */
+  readonly tabLookup: TabLookup = {
+    connection: (id) => this.connection(id),
+    proposal: (id) => this.proposals.find(id),
+  };
   /** Shows the setup window once the service agreed. Replaced in tests. */
   setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
   #unsubscribe: (() => void) | null = null;
@@ -210,11 +215,7 @@ export class AppState implements StateHost {
   /** The connection a prompt would read from: the visible tab's, else the project default. */
   get promptConnection(): Connection | null {
     const tab = this.tabs.active;
-    if (tab && tab.kind !== "proposal") {
-      const found = this.connection(tab.connectionId);
-      if (found) return found;
-    }
-    return this.defaultConnection;
+    return this.connection(tab?.connectionOf(this.tabLookup)) ?? this.defaultConnection;
   }
 
   async refreshProviders(): Promise<void> {

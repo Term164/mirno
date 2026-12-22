@@ -348,19 +348,16 @@ export class QueryTabs {
 
   /**
    * The person removed a connection in the setup window. Threads and results stay readable, so
-   * tabs that used it stay open with their SQL and say why they cannot run. Schema tabs close.
-   * Returns the artifacts of the tabs that can no longer run.
+   * tabs that used it stay open with their SQL and say why they cannot run. What each kind of tab
+   * does is its own business. Returns the artifacts of the tabs that can no longer run.
    */
   connectionRemoved(workspace: Workspace, gone: Connection): ArtifactId[] {
-    const attached: ArtifactId[] = [];
+    const cannotRun: ArtifactId[] = [];
     for (const tab of workspace.tabs.tabs) {
-      if (tab.kind === "schema" && tab.connectionId === gone.id) {
-        workspace.tabs.close(tab.id);
-      } else if (tab.kind === "query" && tab.connectionId === gone.id) {
-        tab.removed = { name: gone.name, dialect: gone.dialect };
-        attached.push(tab.artifactId);
-      }
+      const fate = tab.connectionRemoved(gone);
+      if (fate === "close") workspace.tabs.close(tab.id);
+      else if (fate === "keep" && tab.artifactId) cannotRun.push(tab.artifactId);
     }
-    return attached;
+    return cannotRun;
   }
 }

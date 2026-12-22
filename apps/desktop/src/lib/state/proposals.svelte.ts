@@ -20,6 +20,10 @@ export class ProposalsState {
     return this.#host.workspace.receipts;
   }
 
+  find(id: ProposalId): Proposal | null {
+    return this.list.find((p) => p.id === id) ?? null;
+  }
+
   async load(workspace: Workspace, stillWanted: StillWanted): Promise<void> {
     const { projectId } = workspace;
     if (!projectId) return;

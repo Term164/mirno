@@ -8,23 +8,8 @@
   let renaming = $state<string | null>(null);
   let draft = $state("");
 
-  function label(tab: Tab): string {
-    if (tab.kind === "query") return tab.title;
-    if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.list.find((p) => p.id === tab.proposalId)?.title ?? "Proposal";
-  }
-
-  function kindLabel(tab: Tab): string {
-    return tab.kind === "query" ? "SQL" : tab.kind === "schema" ? "Schema" : "Change proposal";
-  }
-
-  function targetName(tab: Tab): string {
-    const id =
-      tab.kind === "proposal"
-        ? app.proposals.list.find((p) => p.id === tab.proposalId)?.target.connectionId
-        : tab.connectionId;
-    return app.connection(id ?? null)?.name ?? "";
-  }
+  const label = (tab: Tab): string => tab.label(app.tabLookup);
+  const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
 
   // The tab in use stays in view when there are more tabs than fit.
   $effect(() => {
@@ -46,7 +31,7 @@
       return;
     } else if (event.key === "F2") {
       const current = tabs[index];
-      if (current?.kind === "query") startRename(current.id, current.title);
+      if (current?.renamable) startRename(current.id, label(current));
       return;
     } else return;
     event.preventDefault();
@@ -66,7 +51,7 @@
     const tab = app.tabs.find(id);
     const title = draft.trim();
     renaming = null;
-    if (tab?.kind === "query" && title !== "" && title !== tab.title) await tab.rename(title);
+    if (tab?.renamable && title !== "" && title !== label(tab)) await tab.rename(title);
   }
 </script>
 
@@ -74,13 +59,7 @@
   <div class="tabs" role="tablist" aria-label="Open tabs">
     {#each app.tabs.tabs as tab, index (tab.id)}
       {const active = $derived(tab.id === app.tabs.activeId)}
-      <div
-        class={["tab", active && "active"]}
-        data-env={tab.kind !== "proposal"
-          ? app.connection(tab.kind === "query" || tab.kind === "schema" ? tab.connectionId : null)
-              ?.environment
-          : undefined}
-      >
+      <div class={["tab", active && "active"]} data-env={connectionOf(tab)?.environment}>
         {#if renaming === tab.id}
           <input
             id="rename-tab-{tab.id}"
@@ -104,16 +83,14 @@
             class="label"
             aria-selected={active}
             tabindex={active ? 0 : -1}
-            title="{label(tab)} · {kindLabel(tab)} · {targetName(tab)}"
+            title="{label(tab)} · {tab.typeLabel} · {connectionOf(tab)?.name ?? ''}"
             onclick={() => (app.tabs.activeId = tab.id)}
-            ondblclick={() => tab.kind === "query" && startRename(tab.id, tab.title)}
+            ondblclick={() => tab.renamable && startRename(tab.id, label(tab))}
             onkeydown={(e) => onKey(e, index)}
           >
             <span class="text">{label(tab)}</span>
-            {#if tab.kind === "query" && tab.running}<span class="running" aria-label="Running">
-                ●
-              </span>{/if}
-            <span class="env">{targetName(tab)}</span>
+            {#if tab.busy}<span class="running" aria-label="Running"> ● </span>{/if}
+            <span class="env">{connectionOf(tab)?.name ?? ""}</span>
           </button>
           <button
             type="button"

@@ -5,9 +5,7 @@
   import { shortcutLabel } from "../lib/shortcuts";
   import EmptyWorkspace from "./EmptyWorkspace.svelte";
   import IconButton from "./IconButton.svelte";
-  import ProposalView from "./ProposalView.svelte";
-  import QueryWorkspace from "./QueryWorkspace.svelte";
-  import SchemaView from "./SchemaView.svelte";
+  import { viewOf } from "./tab-views";
   import TabStrip from "./TabStrip.svelte";
 
   interface Props {
@@ -28,11 +26,7 @@
 
   const identity = $derived.by(() => {
     if (!tab) return null;
-    const connectionId =
-      tab.kind === "proposal"
-        ? (app.proposals.list.find((p) => p.id === tab.proposalId)?.target.connectionId ?? null)
-        : tab.connectionId;
-    const connection = app.connection(connectionId);
+    const connection = app.connection(tab.connectionOf(app.tabLookup));
     if (!connection) return null;
     return {
       connection,
@@ -41,10 +35,7 @@
   });
 
   const title = $derived.by(() => {
-    if (!tab) return app.project?.name ?? "Mirno";
-    if (tab.kind === "query") return tab.title;
-    if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.list.find((p) => p.id === tab.proposalId)?.title ?? "Change proposal";
+    return tab ? tab.label(app.tabLookup) : (app.project?.name ?? "Mirno");
   });
 </script>
 
@@ -100,14 +91,11 @@
   <div class="content">
     {#if !tab}
       <EmptyWorkspace />
-    {:else if tab.kind === "query"}
-      {#key tab.id}
-        <QueryWorkspace {tab} />
-      {/key}
-    {:else if tab.kind === "schema"}
-      <SchemaView {tab} />
     {:else}
-      <ProposalView {tab} />
+      {#key tab.id}
+        {const View = $derived(viewOf(tab))}
+        <View {tab} />
+      {/key}
     {/if}
   </div>
 </div>

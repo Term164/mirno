@@ -6,6 +6,7 @@ import type {
   ConnectionId,
   Dialect,
   ExplainPlan,
+  Proposal,
   ProposalId,
   QueryId,
   QueryParam,
@@ -20,6 +21,38 @@ import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
 import { IDLE, isBusy, nextRun, queryOf, type RunEvent, type RunState } from "./run-lifecycle";
 
+export type TabKind = Tab["kind"];
+
+/** What a tab learns from the window to describe itself. */
+export interface TabLookup {
+  connection(id: ConnectionId): Connection | null;
+  proposal(id: ProposalId): Proposal | null;
+}
+
+/** What happens to an open tab when a connection is removed. */
+export type TabFate = "close" | "keep" | "unaffected";
+
+/**
+ * What differs between kinds of tab. A new kind implements this, joins `Tab`, and gets a view in
+ * `components/tab-views.ts`. Nothing else in the window asks which kind a tab is.
+ */
+export interface TabBase {
+  readonly kind: TabKind;
+  readonly id: string;
+  /** "SQL", for the tab's tooltip. */
+  readonly typeLabel: string;
+  /** Whether the person can rename it. Only then does `rename` exist. */
+  readonly renamable: boolean;
+  /** Whether something is running in it. */
+  readonly busy: boolean;
+  /** The artifact the tab shows, if it shows one. */
+  readonly artifactId: ArtifactId | null;
+  label(lookup: TabLookup): string;
+  /** The connection whose target the tab shows. */
+  connectionOf(lookup: TabLookup): ConnectionId | null;
+  connectionRemoved(gone: Connection): TabFate;
+}
+
 export type ExplainState =
   | { status: "idle" }
   | { status: "loading" }
@@ -27,8 +60,10 @@ export type ExplainState =
   | { status: "error"; error: ServiceError };
 
 /** A durable SQL tab. Its target is fixed by the artifact and never follows the project default. */
-export class QueryTab {
+export class QueryTab implements TabBase {
   readonly kind = "query" as const;
+  readonly typeLabel = "SQL";
+  readonly renamable = true as const;
   readonly id: string;
   artifact = $state.raw<Artifact>() as Artifact;
   /** Everything typed in this tab. */
@@ -109,6 +144,24 @@ export class QueryTab {
     return isBusy(this.runState);
   }
 
+  get busy(): boolean {
+    return this.running;
+  }
+
+  label(): string {
+    return this.title;
+  }
+
+  connectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  connectionRemoved(gone: Connection): TabFate {
+    if (gone.id !== this.connectionId) return "unaffected";
+    this.removed = { name: gone.name, dialect: gone.dialect };
+    return "keep";
+  }
+
   /** The query the service named for this run, while it runs or is being stopped. */
   get runningQueryId(): QueryId | null {
     return queryOf(this.runState);
@@ -180,8 +233,12 @@ export class QueryTab {
   }
 }
 
-export class SchemaTab {
+export class SchemaTab implements TabBase {
   readonly kind = "schema" as const;
+  readonly typeLabel = "Schema";
+  readonly renamable = false as const;
+  readonly busy = false;
+  readonly artifactId = null;
   readonly id: string;
   readonly connectionId: ConnectionId;
   selectedTable = $state<string | null>(null);
@@ -190,16 +247,45 @@ export class SchemaTab {
     this.id = `schema:${connectionId}`;
     this.connectionId = connectionId;
   }
+
+  label(lookup: TabLookup): string {
+    return `Schema · ${lookup.connection(this.connectionId)?.name ?? ""}`;
+  }
+
+  connectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  connectionRemoved(gone: Connection): TabFate {
+    return gone.id === this.connectionId ? "close" : "unaffected";
+  }
 }
 
-export class ProposalTab {
+export class ProposalTab implements TabBase {
   readonly kind = "proposal" as const;
+  readonly typeLabel = "Change proposal";
+  readonly renamable = false as const;
+  readonly busy = false;
+  readonly artifactId = null;
   readonly id: string;
   readonly proposalId: ProposalId;
 
   constructor(proposalId: ProposalId) {
     this.id = `proposal:${proposalId}`;
     this.proposalId = proposalId;
+  }
+
+  label(lookup: TabLookup): string {
+    return lookup.proposal(this.proposalId)?.title ?? "Change proposal";
+  }
+
+  connectionOf(lookup: TabLookup): ConnectionId | null {
+    return lookup.proposal(this.proposalId)?.target.connectionId ?? null;
+  }
+
+  /** The proposal stays readable. Its receipt says what it was aimed at. */
+  connectionRemoved(): TabFate {
+    return "unaffected";
   }
 }
 
