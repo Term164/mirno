@@ -1,0 +1,138 @@
+use crate::StoreError;
+use rusqlite::Connection;
+
+/// Forward-only. Each entry runs once, in order; `PRAGMA user_version` records progress.
+const MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE projects (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    default_connection_id TEXT,
+    sample_data INTEGER NOT NULL
+);
+CREATE TABLE connections (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    environment TEXT NOT NULL,
+    dialect TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    policy_version INTEGER NOT NULL,
+    identity_fingerprint TEXT,
+    config_fingerprint TEXT NOT NULL,
+    endpoint_label TEXT NOT NULL,
+    database_name TEXT NOT NULL,
+    schema_name TEXT,
+    snapshot_at TEXT,
+    restricted_json TEXT NOT NULL
+);
+CREATE TABLE threads (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    pinned INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX threads_project ON threads(project_id, updated_at);
+CREATE TABLE messages (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    author TEXT,
+    target_json TEXT NOT NULL,
+    parts_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX messages_thread ON messages(thread_id, seq);
+CREATE TABLE artifacts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    thread_id TEXT REFERENCES threads(id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    target_json TEXT NOT NULL,
+    copied_from TEXT,
+    draft_sql TEXT NOT NULL,
+    draft_params_json TEXT NOT NULL,
+    closed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX artifacts_project ON artifacts(project_id, updated_at);
+CREATE TABLE artifact_versions (
+    artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL,
+    sql TEXT NOT NULL,
+    params_json TEXT NOT NULL,
+    chart_json TEXT,
+    note TEXT,
+    message_id TEXT,
+    created_at TEXT NOT NULL,
+    result_json TEXT,
+    PRIMARY KEY (artifact_id, version)
+);
+CREATE TABLE saved_queries (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    title TEXT NOT NULL,
+    sql TEXT NOT NULL,
+    target_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE grants (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    connection_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    revoked_at TEXT,
+    json TEXT NOT NULL
+);
+CREATE INDEX grants_connection ON grants(connection_id);
+CREATE TABLE audit_events (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    actor_json TEXT NOT NULL,
+    project_id TEXT,
+    connection_id TEXT,
+    revision INTEGER,
+    request_id TEXT NOT NULL,
+    authorization TEXT NOT NULL,
+    elapsed_ms INTEGER NOT NULL,
+    row_count INTEGER,
+    outcome TEXT NOT NULL
+);
+CREATE TABLE proposals (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    json TEXT NOT NULL
+);
+CREATE TABLE receipts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    json TEXT NOT NULL
+);
+"#];
+
+/// The newest schema this build understands.
+pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
+
+pub fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
+    let found: u32 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if found > SCHEMA_VERSION {
+        return Err(StoreError::NewerSchema {
+            found,
+            supported: SCHEMA_VERSION,
+        });
+    }
+    for (index, sql) in MIGRATIONS.iter().enumerate().skip(found as usize) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", index as u32 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}

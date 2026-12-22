@@ -1,0 +1,268 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod common;
+use common::*;
+use mirno_contracts::*;
+use mirno_core::{Service, ServiceConfig};
+use std::time::Duration;
+
+const SENTINEL_VALUE: &str = "SENTINEL-BOUND-VALUE-8842";
+const SENTINEL_LITERAL: &str = "SENTINEL-LITERAL-7731";
+
+async fn bound_artifact(h: &Harness, connection: &str) -> Artifact {
+    let Response::CreateArtifact { artifact } = h
+        .req(Request::CreateArtifact {
+            connection_id: connection.into(),
+            thread_id: None,
+            title: "By country".into(),
+            sql: "select id, name from events where id > ?".into(),
+            params: vec![QueryParam {
+                label: "min".into(),
+                param_type: ColumnType::Text,
+                value: Some(Cell::text(SENTINEL_VALUE)),
+            }],
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    artifact
+}
+
+#[tokio::test]
+async fn definitions_survive_a_restart_results_do_not_and_production_values_are_never_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().to_path_buf();
+    let (local_id, prod_id, thread_id, grant_id) = {
+        let mut h = Harness::build(Some(path.clone()), |_| {}, false).await;
+        let thread = h.thread().await;
+        h.req(Request::UpdateThread {
+            thread_id: thread.clone(),
+            title: Some("Kept".into()),
+            pinned: Some(true),
+        })
+        .await
+        .unwrap();
+        let local = bound_artifact(&h, LOCAL).await;
+        let prod = bound_artifact(&h, PROD).await;
+        for artifact in [&local, &prod] {
+            let Response::RunArtifact { query_id, .. } = h
+                .req(Request::RunArtifact {
+                    artifact_id: artifact.id.clone(),
+                    sql: artifact.draft_sql.clone(),
+                    params: artifact.draft_params.clone(),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!()
+            };
+            watch_query(&mut h.rx, Some(&h.session), &query_id, true).await;
+        }
+        // Before the restart the person still sees what they typed.
+        let Response::GetArtifact { artifact } = h
+            .req(Request::GetArtifact {
+                artifact_id: prod.id.clone(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        assert!(artifact.draft_params[0].value.is_some());
+        assert!(artifact.versions[0].params[0].value.is_some());
+        assert!(artifact.versions[0].result_available);
+
+        let host = h.service.tool_host(h.agent_actor(&thread));
+        let call = {
+            let host = host.clone();
+            tokio::spawn(async move {
+                host.call(ToolCall::RunReadQuery {
+                    connection_id: PROD.into(),
+                    sql: format!("select id, name from events where name <> '{SENTINEL_LITERAL}'"),
+                    params: vec![],
+                    title: "Agent".into(),
+                    note: None,
+                })
+                .await
+            })
+        };
+        let request = next_access_request(&mut h.rx).await;
+        let Response::ResolveAccess { grant: Some(grant) } = h
+            .req(Request::ResolveAccess {
+                access_request_id: request.id,
+                allow: true,
+                denied_columns: vec![],
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        call.await.unwrap().unwrap();
+        h.service.shutdown().await;
+        (local.id, prod.id, thread, grant.id)
+    };
+
+    let h = Harness::build(Some(path.clone()), |_| {}, false).await;
+    let Response::GetArtifact { artifact: local } = h
+        .req(Request::GetArtifact {
+            artifact_id: local_id,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(
+        local.draft_params[0].value.is_some(),
+        "local values may persist"
+    );
+    assert!(
+        !local.versions[0].result_available,
+        "rows never survive a restart"
+    );
+    assert!(local.versions[0].result.is_some(), "the summary does");
+    let Response::GetArtifact { artifact: prod } = h
+        .req(Request::GetArtifact {
+            artifact_id: prod_id.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(prod.draft_params[0].value, None);
+    assert_eq!(prod.draft_params[0].label, "min");
+    assert_eq!(prod.versions[0].params[0].value, None);
+    let missing = h.run(&prod_id, &prod.draft_sql).await.unwrap_err();
+    assert_eq!(missing.code, ErrorCode::MissingBinding);
+
+    let Response::GetThread { thread } = h.req(Request::GetThread { thread_id }).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(thread.summary.title, "Kept");
+    assert!(thread.summary.pinned);
+    assert_eq!(thread.artifact_ids.len(), 1);
+    let Response::ListGrants { grants } = h
+        .req(Request::ListGrants {
+            project_id: PROJECT.into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    // Grants never outlive the run that made them.
+    assert!(
+        grants
+            .iter()
+            .any(|g| g.id == grant_id && g.revoked_at.is_some())
+    );
+    let page = h
+        .req(Request::GetPage {
+            result_id: local.versions[0].result.clone().unwrap().result_id,
+            sequence: 0,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(page.code, ErrorCode::ResultExpired);
+
+    // Nothing sensitive reached disk: not the production bound value, not row values.
+    let mut bytes = Vec::new();
+    for entry in std::fs::read_dir(&path).unwrap() {
+        bytes.extend(std::fs::read(entry.unwrap().path()).unwrap());
+    }
+    let text = String::from_utf8_lossy(&bytes).to_string();
+    assert!(
+        text.contains("SENTINEL-BOUND-VALUE-8842"),
+        "local values are stored"
+    );
+    let prod_hits = text.matches(SENTINEL_VALUE).count();
+    assert_eq!(
+        prod_hits, 2,
+        "only the local draft and local version hold the value"
+    );
+    assert!(!text.contains("con_prod-0"), "row values are never stored");
+    assert!(!text.contains("con_local-0"), "row values are never stored");
+}
+
+#[tokio::test]
+async fn audit_events_hold_no_sql_literals_or_bound_values() {
+    let mut h = Harness::new().await;
+    let artifact = bound_artifact(&h, SANDBOX).await;
+    let Response::RunArtifact { query_id, .. } = h
+        .req(Request::RunArtifact {
+            artifact_id: artifact.id.clone(),
+            sql: format!(
+                "select id, name from events where name = '{SENTINEL_LITERAL}' and id > ?"
+            ),
+            params: artifact.draft_params.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    watch_query(&mut h.rx, Some(&h.session), &query_id, true).await;
+    let _ = h
+        .run(
+            &artifact.id,
+            &format!("delete from events where name = '{SENTINEL_LITERAL}'"),
+        )
+        .await
+        .unwrap_err();
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let _ = host
+        .call(ToolCall::RunReadQuery {
+            connection_id: SANDBOX.into(),
+            sql: format!("select recovery_code from accounts where id = '{SENTINEL_LITERAL}'"),
+            params: vec![],
+            title: "x".into(),
+            note: None,
+        })
+        .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let events = h.service.audit_events().await.unwrap();
+    assert!(events.len() >= 3);
+    let dump = format!("{events:?}");
+    assert!(!dump.contains("SENTINEL"), "{dump}");
+    assert!(!dump.contains("select"), "{dump}");
+    let query = events.iter().find(|e| e.kind == "query").unwrap();
+    assert_eq!(query.rows, Some(3));
+    assert_eq!(query.outcome, "finished");
+    assert_eq!(query.actor, Actor::Person);
+    assert_eq!(query.connection_id, Some(SANDBOX.into()));
+    assert_eq!(query.revision, Some(1));
+    assert!(query.request_id.starts_with("req-"));
+    assert_eq!(query.authorization, "person");
+    let refused = events.iter().filter(|e| e.kind == "refused").count();
+    assert!(refused >= 1);
+}
+
+#[tokio::test]
+async fn a_newer_schema_stops_the_service_with_a_clear_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    Harness::build(Some(tmp.path().to_path_buf()), |_| {}, false)
+        .await
+        .service
+        .shutdown()
+        .await;
+    let raw = rusqlite::Connection::open(tmp.path().join("mirno.sqlite3")).unwrap();
+    raw.pragma_update(None, "user_version", 9999).unwrap();
+    drop(raw);
+    let config = ServiceConfig {
+        data_dir: tmp.path().to_path_buf(),
+        app_version: "test".into(),
+        clock: TestClock::new(),
+        agent_clock: TestClock::new(),
+        projects: vec![],
+        connections: vec![],
+        providers: vec![],
+        confirmation: TestConfirmation::new(false),
+    };
+    let error = Service::start(config).await.err().unwrap();
+    assert!(error.message.contains("newer Mirno"), "{error:?}");
+}

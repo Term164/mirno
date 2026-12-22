@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use mirno_agents::AgentProvider;
 use mirno_agents::simulator::{Simulator, SimulatorConfig};
-use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig, TrustedConfirmation};
+use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig, SystemClock, TrustedConfirmation};
 use mirno_drivers::Endpoint;
 use mirno_fixtures::{
     ACTIVITY_SAMPLE_ROWS, add_activity_samples, build_sqlite, clock_now, connections, path_for,
@@ -25,7 +25,7 @@ pub enum SampleError {
 /// A service configuration made only of synthetic fixtures.
 ///
 /// It writes the fixture databases under `<data_dir>/sample` when they are missing (blocking, so call it off an async thread) and points
-/// every connection at them. The clock is the fixture clock, so the known totals stay true.
+/// every connection at them. Agents see the fixture clock so the known totals stay true; security time is the system clock.
 /// `confirmation` is the only path to an agent grant: the desktop passes a native dialog, the
 /// development bridge passes a fixed answer.
 ///
@@ -65,7 +65,8 @@ pub fn sample_config(
     Ok(ServiceConfig {
         data_dir: data_dir.to_path_buf(),
         app_version: app_version.to_owned(),
-        clock: Arc::new(FixedClock(clock_now())),
+        clock: Arc::new(SystemClock),
+        agent_clock: Arc::new(FixedClock(clock_now())),
         projects: projects(),
         connections: seeds,
         providers: vec![simulator],

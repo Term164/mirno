@@ -1,0 +1,84 @@
+use chrono::{DateTime, SecondsFormat, Utc};
+use mirno_contracts::{Cell, ErrorCode, ServiceError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+pub(crate) fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub(crate) trait Guard<T> {
+    fn guard(&self) -> MutexGuard<'_, T>;
+}
+
+impl<T> Guard<T> for Mutex<T> {
+    fn guard(&self) -> MutexGuard<'_, T> {
+        self.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+pub(crate) fn not_found(what: &str) -> ServiceError {
+    ServiceError::new(ErrorCode::NotFound, format!("That {what} does not exist."))
+}
+
+pub(crate) fn invalid(message: impl Into<String>) -> ServiceError {
+    ServiceError::new(ErrorCode::InvalidRequest, message)
+}
+
+pub(crate) fn internal(context: &str, error: &dyn std::fmt::Display) -> ServiceError {
+    tracing::error!(context, error = %error, "internal failure");
+    ServiceError::new(
+        ErrorCode::Internal,
+        "Something went wrong inside Mirno. Nothing was changed.",
+    )
+}
+
+pub(crate) fn store_error(error: mirno_store::StoreError) -> ServiceError {
+    match error {
+        mirno_store::StoreError::NotFound => not_found("record"),
+        other => internal("store", &other),
+    }
+}
+
+/// Short single-line title from the first prompt.
+pub(crate) fn title_from_prompt(text: &str, max_chars: usize) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
+    let collapsed = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let mut out: String = collapsed
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect();
+    out.push('…');
+    out
+}
+
+/// Readable form of a value for model-visible text.
+pub(crate) fn cell_text(cell: &Cell) -> String {
+    match cell {
+        Cell::Null => "NULL".to_owned(),
+        Cell::Bool { v } => v.to_string(),
+        Cell::Int { v }
+        | Cell::Decimal { v }
+        | Cell::Float { v }
+        | Cell::Json { v }
+        | Cell::Date { v }
+        | Cell::Time { v }
+        | Cell::Timestamp { v, .. }
+        | Cell::Uuid { v } => v.clone(),
+        Cell::Text { v, truncated, .. } => {
+            if *truncated {
+                format!("{v}…")
+            } else {
+                v.clone()
+            }
+        }
+        Cell::Bytes { size } => format!("<binary, {size} bytes>"),
+        Cell::Unsupported { type_name } => format!("<unsupported type {type_name}>"),
+    }
+}
