@@ -21,13 +21,16 @@
 
 use tokio_postgres::Client;
 
-use super::limits;
+use super::{code_paths, limits};
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Verdict {
     /// `None` for a verified reader. Otherwise the reason, as a sentence for people.
     pub reason: Option<&'static str>,
+    /// True when the reason is about the account, so another account could be used. False when it
+    /// is about the database itself.
+    pub account: bool,
 }
 
 const UNCHECKED: &str = "Mirno could not check what this account can do.";
@@ -167,13 +170,38 @@ fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
 
 /// Asks the server what the connected account can do. Never fails: a question that cannot be
 /// answered is a verdict with a reason.
-pub(super) async fn verify(client: &Client, version: i32) -> Verdict {
+pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdict {
     match run(client, version).await {
-        Some(reason) => Verdict { reason },
+        Some(None) => match code_paths(client, schema).await {
+            Some(true) => Verdict {
+                reason: Some(code_paths::REASON),
+                account: false,
+            },
+            Some(false) => Verdict {
+                reason: None,
+                account: true,
+            },
+            None => Verdict {
+                reason: Some(UNCHECKED),
+                account: true,
+            },
+        },
+        Some(reason) => Verdict {
+            reason,
+            account: true,
+        },
         None => Verdict {
             reason: Some(UNCHECKED),
+            account: true,
         },
     }
+}
+
+/// Whether the database has code that runs on a plain read. See [`code_paths`].
+async fn code_paths(client: &Client, schema: &str) -> Option<bool> {
+    let sql = format!("SELECT {}", code_paths::expression("$1::text"));
+    let row = ask(client.query_one(sql.as_str(), &[&schema])).await?;
+    Some(row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true))
 }
 
 async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {

@@ -284,6 +284,21 @@ fn functions_off_the_list() {
     let my = |sql: &'static str| Case(MY, sql, SqlFunctionNotApproved);
     let lite = |sql: &'static str| Case(LITE, sql, SqlFunctionNotApproved);
     run(&[
+        // Names that belong to other engines are not PostgreSQL functions, so a function a database
+        // defines under one of them is not approved either.
+        pg("SELECT ifnull(a, 1) FROM t"),
+        pg("SELECT iif(a > 1, 1, 2) FROM t"),
+        pg("SELECT instr(a, 'x') FROM t"),
+        pg("SELECT hex(a) FROM t"),
+        pg("SELECT adddate(d, 1) FROM t"),
+        pg("SELECT median(a) FROM t"),
+        pg("SELECT group_concat(a) FROM t"),
+        my("SELECT iif(a > 1, 1, 2) FROM t"),
+        my("SELECT median(a) FROM t"),
+        my("SELECT sinh(a) FROM t"),
+        my("SELECT strftime('%Y', d) FROM t"),
+        lite("SELECT sqrt(a) FROM t"),
+        lite("SELECT now()"),
         pg("SELECT pg_sleep(1)"),
         pg("SELECT PG_SLEEP(1)"),
         pg("SELECT pg_catalog.pg_sleep(1)"),

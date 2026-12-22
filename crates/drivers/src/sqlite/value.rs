@@ -58,19 +58,17 @@ fn float_text(value: f64) -> String {
     }
 }
 
-/// Keeps at most `max` bytes without splitting a character. Invalid UTF-8 becomes U+FFFD.
+/// Keeps at most `max` bytes without splitting a character.
 /// Returns the text and whether anything was cut.
-fn preview(bytes: &[u8], max: usize) -> (String, bool) {
-    let truncated = bytes.len() > max;
-    let slice = &bytes[..bytes.len().min(max)];
-    match std::str::from_utf8(slice) {
-        Ok(text) => (text.to_owned(), truncated),
-        Err(error) if truncated && error.error_len().is_none() => {
-            let valid = &slice[..error.valid_up_to()];
-            (String::from_utf8_lossy(valid).into_owned(), true)
-        }
-        Err(_) => (String::from_utf8_lossy(slice).into_owned(), truncated),
+fn preview(text: &str, max: usize) -> (String, bool) {
+    if text.len() <= max {
+        return (text.to_owned(), false);
     }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_owned(), true)
 }
 
 fn is_decimal_text(text: &str) -> bool {
@@ -158,7 +156,8 @@ pub(crate) fn to_cell(value: ValueRef<'_>, declared: ColumnType, preview_bytes: 
     match value {
         ValueRef::Null => Cell::Null,
         ValueRef::Integer(v) => match declared {
-            ColumnType::Bool => Cell::Bool { v: v != 0 },
+            // Any other integer is shown as it is stored, not guessed to mean true.
+            ColumnType::Bool if v == 0 || v == 1 => Cell::Bool { v: v == 1 },
             ColumnType::Decimal => Cell::Decimal { v: v.to_string() },
             _ => Cell::int(v),
         },
@@ -182,8 +181,15 @@ pub(crate) fn to_cell(value: ValueRef<'_>, declared: ColumnType, preview_bytes: 
 }
 
 fn text_cell(bytes: &[u8], declared: ColumnType, preview_bytes: usize) -> Cell {
+    // The contract has no way to mark damaged text, so text that is not UTF-8 is shown as the bytes
+    // it is, with its size, never with replacement characters.
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return Cell::Bytes {
+            size: bytes.len() as u64,
+        };
+    };
     let plain = || {
-        let (v, truncated) = preview(bytes, preview_bytes);
+        let (v, truncated) = preview(text, preview_bytes);
         Cell::Text {
             v,
             truncated,
@@ -193,9 +199,6 @@ fn text_cell(bytes: &[u8], declared: ColumnType, preview_bytes: usize) -> Cell {
     if bytes.len() > preview_bytes {
         return plain();
     }
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return plain();
-    };
     match declared {
         ColumnType::Decimal if is_decimal_text(text) => Cell::Decimal { v: text.to_owned() },
         ColumnType::Bool => bool_text(text).map_or_else(plain, |v| Cell::Bool { v }),
@@ -265,7 +268,7 @@ mod tests {
     fn preview_cuts_on_a_character_boundary() {
         let text = "aé名🚀";
         for max in 0..=text.len() {
-            let (cut, truncated) = preview(text.as_bytes(), max);
+            let (cut, truncated) = preview(text, max);
             assert!(text.starts_with(&cut), "{max}: {cut}");
             assert_eq!(truncated, max < text.len());
             assert!(cut.len() <= max);
@@ -273,13 +276,32 @@ mod tests {
     }
 
     #[test]
-    fn invalid_utf8_does_not_panic() {
-        let (text, truncated) = preview(b"ab\xffcd", 100);
-        assert_eq!(text, "ab\u{fffd}cd");
-        assert!(!truncated);
-        let (text, truncated) = preview(b"ab\xe5\x90", 3);
-        assert!(truncated);
-        assert_eq!(text, "ab");
+    fn text_that_is_not_utf8_is_shown_as_bytes_not_as_damaged_text() {
+        for bytes in [&b"ab\xffcd"[..], b"ab\xe5\x90", b"\xc3"] {
+            for preview_bytes in [0, 2, 100] {
+                assert_eq!(
+                    to_cell(ValueRef::Text(bytes), ColumnType::Text, preview_bytes),
+                    Cell::Bytes {
+                        size: bytes.len() as u64
+                    },
+                    "{bytes:?} with {preview_bytes}"
+                );
+            }
+        }
+        let long = [b"a".repeat(50).as_slice(), b"\xff"].concat();
+        assert_eq!(
+            to_cell(ValueRef::Text(&long), ColumnType::Text, 10),
+            Cell::Bytes { size: 51 }
+        );
+    }
+
+    #[test]
+    fn a_boolean_column_shows_an_integer_that_is_not_zero_or_one() {
+        let cell = |v: i64| to_cell(ValueRef::Integer(v), ColumnType::Bool, 100);
+        assert_eq!(cell(0), Cell::Bool { v: false });
+        assert_eq!(cell(1), Cell::Bool { v: true });
+        assert_eq!(cell(2), Cell::int(2));
+        assert_eq!(cell(-1), Cell::int(-1));
     }
 
     #[test]

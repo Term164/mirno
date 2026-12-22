@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use common::{ALL, read};
+use common::{ALL, read, refusal};
 use mirno_contracts::Dialect::{Mysql, Postgres, Sqlite};
 
 /// Queries every dialect accepts.
@@ -300,4 +300,91 @@ fn parameters_are_counted_per_dialect() {
 fn functions_are_reported_lower_case_without_schema() {
     let found = read(Postgres, "SELECT PG_CATALOG.Lower(a), COUNT(*) FROM t");
     assert_eq!(found.functions, ["lower", "count"]);
+}
+
+#[test]
+fn postgres_reports_every_name_the_statement_spells() {
+    let names = |sql: &str| read(Postgres, sql).identifiers;
+    let found = names(
+        r#"SELECT CEIL(x), "MixedCase", t.f, (t).g, substring(a FROM 1), now() AT TIME ZONE 'UTC' FROM app.t -- hidden
+           /* hidden2 */ WHERE a = 'in_string'"#,
+    );
+    for name in [
+        "select",
+        "ceil",
+        "x",
+        "MixedCase",
+        "t",
+        "f",
+        "g",
+        "substring",
+        "from",
+        "at",
+        "time",
+        "zone",
+        "app",
+        "now",
+    ] {
+        assert!(found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+    for name in ["hidden", "hidden2", "in_string", "CEIL"] {
+        assert!(!found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+    // PostgreSQL cuts a name at 63 bytes.
+    let long = "a".repeat(80);
+    assert!(names(&format!("SELECT {long} FROM t")).contains(&"a".repeat(63)));
+    // Other engines do not need it.
+    assert!(read(Mysql, "SELECT 1").identifiers.is_empty());
+}
+
+#[test]
+fn a_unicode_escaped_name_is_refused() {
+    refusal(Postgres, r#"SELECT U&"d\0061ta" FROM t"#);
+    refusal(Postgres, r#"SELECT u&"x" FROM t"#);
+    // Bit-and of a column called u and a quoted column is still fine.
+    read(Postgres, r#"SELECT u & "x" FROM t"#);
+}
+
+#[test]
+fn postgres_reports_the_names_after_a_dot_that_may_be_calls() {
+    let after = |sql: &str| read(Postgres, sql).after_dot;
+    let found = after(
+        r#"SELECT (1).pg_sleep, ('x'::text) . current_setting, x.pg_cancel_backend, t.row_to_json,
+                  t /* c */ . "To_JSONB", u.name, app.t.f, s.count, s.upper, lower(u.id)
+           FROM generate_series(1,1) x, app.t, (SELECT 1 AS count) s"#,
+    );
+    for name in [
+        "pg_sleep",
+        "current_setting",
+        "pg_cancel_backend",
+        "row_to_json",
+        "To_JSONB",
+        "name",
+        "t",
+        "f",
+        "id",
+    ] {
+        assert!(found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+    // Approved functions that read one value cannot show more than the value they get, and a
+    // name followed by a parenthesis is a call the tree shows.
+    for name in ["count", "upper", "lower", "generate_series"] {
+        assert!(!found.contains(&name.to_owned()), "{name}: {found:?}");
+    }
+}
+
+#[test]
+fn postgres_names_are_cut_where_the_server_cuts_them() {
+    // 62 ASCII bytes and a two-byte letter: the letter would end at byte 64.
+    let split = format!("{}é", "a".repeat(62));
+    let found = read(Postgres, &format!("SELECT {split}x FROM t")).identifiers;
+    assert!(found.contains(&"a".repeat(62)), "{found:?}");
+    // The cut is at 63 bytes when that is the end of a letter.
+    let exact = format!("{}é", "a".repeat(61));
+    let found = read(Postgres, &format!("SELECT {exact} FROM t")).identifiers;
+    assert!(found.contains(&exact), "{found:?}");
+    // Only A to Z are folded: the server does not fold other letters.
+    let found = read(Postgres, "SELECT É, Ab FROM t").identifiers;
+    assert!(found.contains(&"É".to_owned()), "{found:?}");
+    assert!(found.contains(&"ab".to_owned()), "{found:?}");
 }

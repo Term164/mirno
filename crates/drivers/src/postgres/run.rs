@@ -31,8 +31,9 @@ use tokio_postgres::{
 
 /// The server's identity as one text, the backend's process id and the database name. Only
 /// functions are called, so the transaction takes no lock on a catalog.
-pub(super) const IDENTITY_SQL: &str = "SELECT 'postgres:' || s.system_identifier::text || ':' || a.datid::int8::text || ':' \
-     || CASE WHEN pg_catalog.pg_is_in_recovery() THEN 'standby' ELSE 'primary' END, \
+pub(super) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||) s.system_identifier::text OPERATOR(pg_catalog.||) ':' \
+     OPERATOR(pg_catalog.||) a.datid::int8::text OPERATOR(pg_catalog.||) ':' \
+     OPERATOR(pg_catalog.||) CASE WHEN pg_catalog.pg_is_in_recovery() THEN 'standby' ELSE 'primary' END, \
      pg_catalog.pg_backend_pid(), pg_catalog.current_database()::text \
      FROM pg_catalog.pg_control_system() s, pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) a";
 

@@ -195,9 +195,10 @@ async fn an_ssh_host_that_stops_answering_during_login_times_out() {
 
 #[tokio::test]
 async fn refused_and_unknown_hosts_say_which_machine_and_why() {
-    let closed = TcpListener::bind("127.0.0.1:0").await.expect("a port");
-    let port = closed.local_addr().expect("address").port();
-    drop(closed);
+    // Port 1 is below the range the system hands out to listeners, so no test running at the same
+    // time can be given it, and nothing here listens on it. A port that was only released can be
+    // handed to another test's listener, which accepts and then closes.
+    let port = 1;
     let pin = "SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s";
 
     let ssh = tunnel(port, pin, SshAuth::Agent);

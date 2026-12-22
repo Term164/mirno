@@ -11,7 +11,7 @@
 use mirno_contracts::{Cell, defaults};
 use mirno_drivers::{
     Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ReadScope, Secret,
-    ServerEndpoint, Session, SessionRole, TlsPolicy, connect,
+    ServerEndpoint, Session, SessionRole, StatementNames, TlsPolicy, connect,
 };
 use mirno_fixtures::{FixtureServer, Login, Servers};
 use std::{sync::OnceLock, time::Duration};
@@ -100,6 +100,16 @@ impl TestDb {
     /// leaves letters outside ASCII alone.
     pub async fn in_c_locale(setup: &str) -> Self {
         Self::create(setup, " TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'").await
+    }
+
+    /// As [`TestDb::new`], on a `SQL_ASCII` database, which stores any bytes as text and does not
+    /// convert them for the client.
+    pub async fn in_sql_ascii(setup: &str) -> Self {
+        Self::create(
+            setup,
+            " TEMPLATE template0 ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C'",
+        )
+        .await
     }
 
     async fn create(setup: &str, options: &str) -> Self {
@@ -227,8 +237,23 @@ impl Drop for TestDb {
     }
 }
 
+/// What the SQL check reads from the statement's words. A statement it refuses has none, which
+/// leaves the driver's own check to decide.
+pub fn names_of(sql: &str) -> StatementNames {
+    mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
+        .map(|statement| StatementNames {
+            all: statement.identifiers,
+            after_dot: statement.after_dot,
+        })
+        .unwrap_or_default()
+}
+
+/// A query as an agent's would be. The names are what the SQL check finds; text the check
+/// refuses is let through with no names, because the tests that use it replay what the check
+/// would stop to see what the engine's own controls do.
 pub fn read_query(sql: &str) -> ReadQuery {
     let limits = &defaults().limits;
+    let names = names_of(sql);
     ReadQuery {
         sql: sql.to_owned(),
         params: Vec::new(),
@@ -239,6 +264,7 @@ pub fn read_query(sql: &str) -> ReadQuery {
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
         scope: ReadScope::default(),
+        names: Some(names),
     }
 }
 

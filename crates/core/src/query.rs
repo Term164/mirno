@@ -16,6 +16,7 @@ use mirno_contracts::{
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
+    StatementNames,
 };
 use std::{
     collections::{BTreeMap, HashSet},
@@ -110,6 +111,9 @@ pub(crate) struct Prepared {
     pub rt: Arc<ConnRuntime>,
     pub auth: Authorization,
     pub tables: Vec<TableRef>,
+    /// Every name the SQL check read in the statement. The engine compares them with its own
+    /// functions for an agent, since a name could mean a function other than the built-in one.
+    pub names: StatementNames,
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
@@ -279,7 +283,7 @@ impl Service {
             .prepare_inner(actor, &rt, pinned_revision, sql, params, purpose)
             .await;
         match result {
-            Ok((auth, tables)) => Ok(Prepared {
+            Ok((auth, tables, names)) => Ok(Prepared {
                 target: rt.target(),
                 scope: if matches!(actor, Actor::Person) {
                     ReadScope::default()
@@ -289,6 +293,7 @@ impl Service {
                 rt,
                 auth,
                 tables,
+                names,
             }),
             Err(error) => {
                 let event = self.audit_event(
@@ -315,7 +320,7 @@ impl Service {
         sql: &str,
         params: &[QueryParam],
         purpose: &str,
-    ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
+    ) -> Result<(Authorization, Vec<TableRef>, StatementNames), ServiceError> {
         self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
@@ -347,19 +352,35 @@ impl Service {
             .with_action(NextAction::FillBindings));
         }
         if matches!(actor, Actor::Person) {
-            return Ok((Authorization::person(), statement.tables.clone()));
+            return Ok((
+                Authorization::person(),
+                statement.tables.clone(),
+                StatementNames {
+                    all: statement.identifiers,
+                    after_dot: statement.after_dot,
+                },
+            ));
         }
-        self.authorize_statement(
-            actor,
-            rt,
-            &statement,
-            &[
-                mirno_contracts::GrantAction::ReadMetadata,
-                mirno_contracts::GrantAction::RunQuery,
-            ],
-            purpose,
-        )
-        .await
+        let (auth, tables) = self
+            .authorize_statement(
+                actor,
+                rt,
+                &statement,
+                &[
+                    mirno_contracts::GrantAction::ReadMetadata,
+                    mirno_contracts::GrantAction::RunQuery,
+                ],
+                purpose,
+            )
+            .await?;
+        Ok((
+            auth,
+            tables,
+            StatementNames {
+                all: statement.identifiers,
+                after_dot: statement.after_dot,
+            },
+        ))
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
@@ -697,6 +718,7 @@ impl Service {
             batch_bytes: self.limits.batch.max_bytes,
             cell_preview_bytes: self.limits.cell_preview_bytes,
             scope: ctx.launch.prepared.scope.clone(),
+            names: Some(ctx.launch.prepared.names.clone()),
         }
     }
 

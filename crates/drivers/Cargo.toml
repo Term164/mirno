@@ -15,6 +15,7 @@ workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 file-id = "0.2.3"
+memchr = "2.8.4"
 mirno-contracts.workspace = true
 mysql_async.workspace = true
 percent-encoding = "2.3.2"
@@ -30,6 +31,7 @@ uuid.workspace = true
 webpki-roots.workspace = true
 
 [dev-dependencies]
+mirno-policy.workspace = true
 rcgen.workspace = true
 mirno-fixtures.workspace = true
 tempfile.workspace = true

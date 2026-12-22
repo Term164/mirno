@@ -19,9 +19,12 @@
 
 use super::{
     check, failure,
-    limits::{ROUTE_ACCEPT_RETRY, ROUTE_ACCEPT_TIMEOUT, ROUTE_REJECTED_PEERS_MAX},
+    limits::{
+        ROUTE_ACCEPT_RETRY, ROUTE_ACCEPT_TIMEOUT, ROUTE_REJECTED_PEERS_MAX, TCP_CONNECT_TIMEOUT,
+    },
     peer, ssh,
     stream::TunnelStream,
+    tcp,
 };
 use crate::{Credentials, DriverError, ServerEndpoint};
 use std::{
@@ -59,8 +62,23 @@ pub(crate) async fn local_address(
 ) -> Result<LocalRoute, DriverError> {
     check(server)?;
     let Some(tunnel) = &server.ssh else {
+        // Without encryption the client library gets an address that was checked here, not a
+        // name it would resolve again to whatever the resolver answers by then.
+        let host = match tcp::reach(server) {
+            tcp::Reach::Anywhere => server.host.clone(),
+            reach @ tcp::Reach::LoopbackOnly => {
+                let wait = TCP_CONNECT_TIMEOUT;
+                let found = tokio::time::timeout(
+                    wait,
+                    tcp::resolve(&server.host, server.port, failure::Hop::Server, reach),
+                )
+                .await
+                .map_err(|_| failure::timed_out(failure::Hop::Server))??;
+                found[0].ip().to_string()
+            }
+        };
         return Ok(LocalRoute {
-            host: server.host.clone(),
+            host,
             port: server.port,
             server_name: server.host.clone(),
             _task: None,

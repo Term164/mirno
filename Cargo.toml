@@ -62,5 +62,8 @@ strip = "debuginfo"
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
+[profile.dev.package.memchr]
+opt-level = 3
+
 [profile.dev.package.sqlparser]
 opt-level = 2

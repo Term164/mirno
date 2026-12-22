@@ -7,6 +7,7 @@ use sqlparser::dialect::{Dialect as SqlDialect, MySqlDialect, PostgreSqlDialect,
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 
+use crate::functions;
 use crate::limits::{
     MAX_NESTING, MAX_PARAMETERS, MAX_STATEMENT_BYTES, MAX_TOKENS, WORKER_STACK_BYTES,
 };
@@ -34,6 +35,11 @@ pub(crate) struct Review {
     pub assigns: bool,
     /// A placeholder that has a name instead of a position.
     pub named_parameter: bool,
+    /// Every name the statement spells, in any position, as PostgreSQL reads it. Empty for the
+    /// other engines.
+    pub identifiers: Vec<String>,
+    /// Names after a dot that may be a call. Empty for the other engines.
+    pub after_dot: Vec<String>,
 }
 
 pub(crate) fn not_understood(message: impl Into<String>) -> ServiceError {
@@ -129,6 +135,11 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
         ));
     }
 
+    let (identifiers, after_dot) = if dialect == Dialect::Postgres {
+        postgres_names(&tokens)?
+    } else {
+        (Vec::new(), Vec::new())
+    };
     let mut review = Review {
         parameters: 0,
         lead: String::new(),
@@ -136,6 +147,8 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
         locks: false,
         assigns: false,
         named_parameter: false,
+        identifiers,
+        after_dot,
     };
     let mut lead_found = false;
     let mut previous_colon = false;
@@ -222,6 +235,81 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
     }
 
     Ok(review)
+}
+
+/// Longest identifier PostgreSQL keeps. It cuts longer names to this many bytes, back to the
+/// start of the character it would split. Mirno only gives agents access to UTF-8 databases, where
+/// that is what the server does and where it folds the letters A to Z and nothing else.
+const POSTGRES_NAME_BYTES: usize = 63;
+
+/// The name as PostgreSQL stores it: unquoted words folded to lower case, quoted ones kept, both
+/// cut to the length PostgreSQL keeps.
+fn postgres_name(word: &sqlparser::tokenizer::Word) -> String {
+    let mut name = if word.quote_style.is_some() {
+        word.value.clone()
+    } else {
+        word.value.to_ascii_lowercase()
+    };
+    if name.len() > POSTGRES_NAME_BYTES {
+        let mut end = POSTGRES_NAME_BYTES;
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+    }
+    name
+}
+
+/// Every word of the statement, keywords included, however it is used, and the words after a dot.
+///
+/// The parser has a node for each special form (`ceil(x)`, `SUBSTRING(x FROM 1)`), and a form it
+/// does not know would go unseen, so the driver compares these names with the functions of the
+/// connection's schema instead of relying on what the tree shows.
+///
+/// `x.f` is a column of `x`. When `x` has no such column, PostgreSQL reads it as the call `f(x)`,
+/// for a table's row, for a value (`(1).pg_sleep`) and for the whole row that a function in `FROM`
+/// returns. The tree shows no call, so the words after a dot are reported separately, for the
+/// driver to compare with the real columns and functions. A name followed by `(` is a call the
+/// tree shows, and a name of an approved function that reads one value cannot reach anything the
+/// statement could not read, so both are left out.
+fn postgres_names(tokens: &[Token]) -> Result<(Vec<String>, Vec<String>), ServiceError> {
+    let mut names: Vec<String> = Vec::new();
+    let mut after_dot: Vec<String> = Vec::new();
+    let significant: Vec<(usize, &Token)> = tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| !matches!(token, Token::Whitespace(_)))
+        .collect();
+    for (position, (raw, token)) in significant.iter().enumerate() {
+        let Token::Word(word) = token else { continue };
+        let at = |offset: isize| {
+            position
+                .checked_add_signed(offset)
+                .and_then(|index| significant.get(index))
+                .map(|(_, token)| *token)
+        };
+        if word.quote_style.is_none()
+            && word.value.eq_ignore_ascii_case("u")
+            && matches!(tokens.get(raw + 1), Some(Token::Ampersand))
+            && matches!(tokens.get(raw + 2), Some(Token::Word(w)) if w.quote_style == Some('"'))
+        {
+            return Err(not_understood(
+                "A name written as U&\"...\" is not supported, so the statement was refused.",
+            ));
+        }
+        let name = postgres_name(word);
+        if matches!(at(-1), Some(Token::Period))
+            && !matches!(at(1), Some(Token::LParen))
+            && !functions::reads_one_value(&name)
+            && !after_dot.contains(&name)
+        {
+            after_dot.push(name.clone());
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok((names, after_dot))
 }
 
 /// Parses exactly one statement. More than one is refused as such.

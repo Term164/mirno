@@ -230,10 +230,11 @@ async fn explain_plans_without_running_anything() {
     // Planning is not running: this would take thirty seconds if it ran.
     let started = std::time::Instant::now();
     let (nodes, raw) = session
-        .explain(
+        .explain_with(
             "SELECT pg_sleep(30)".to_owned(),
             vec![],
             ReadScope::default(),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -242,7 +243,7 @@ async fn explain_plans_without_running_anything() {
     assert_eq!(nodes[0].label, "Result");
     assert!(raw.contains("\"Node Type\""));
     let (nodes, _) = session
-        .explain(
+        .explain_with(
             "SELECT * FROM child WHERE b = $1 AND a = $2".to_owned(),
             vec![
                 mirno_contracts::QueryParam {
@@ -257,6 +258,7 @@ async fn explain_plans_without_running_anything() {
                 },
             ],
             ReadScope::default(),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -272,10 +274,11 @@ async fn explain_plans_without_running_anything() {
         denied_columns: vec![],
     };
     let error = session
-        .explain(
+        .explain_with(
             "SELECT * FROM parent".to_owned(),
             vec![],
             scope.clone(),
+            Some(mirno_drivers::StatementNames::default()),
             TIMEOUT,
         )
         .await
@@ -283,7 +286,13 @@ async fn explain_plans_without_running_anything() {
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(
         session
-            .explain("SELECT * FROM child".to_owned(), vec![], scope, TIMEOUT)
+            .explain_with(
+                "SELECT * FROM child".to_owned(),
+                vec![],
+                scope,
+                Some(mirno_drivers::StatementNames::default()),
+                TIMEOUT
+            )
             .await
             .is_ok()
     );
@@ -295,7 +304,13 @@ async fn explain_plans_without_running_anything() {
     ] {
         assert!(
             session
-                .explain(sql.to_owned(), vec![], ReadScope::default(), TIMEOUT)
+                .explain_with(
+                    sql.to_owned(),
+                    vec![],
+                    ReadScope::default(),
+                    Some(mirno_drivers::StatementNames::default()),
+                    TIMEOUT
+                )
                 .await
                 .is_err(),
             "{sql}"

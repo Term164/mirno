@@ -29,6 +29,14 @@ pub struct ReadStatement {
     /// Lower-cased column identifiers mentioned anywhere, plus `*` for wildcards.
     pub columns: Vec<String>,
     pub functions: Vec<String>,
+    /// PostgreSQL only: every name the statement spells, keywords included, as the server reads
+    /// it. See `prepare::postgres_identifiers`. Empty for the other engines.
+    pub identifiers: Vec<String>,
+    /// PostgreSQL only: the names that directly follow a dot and are not followed by `(`. A name
+    /// written like that, `x.f`, is a column, or when there is no such column the call `f(x)`.
+    /// Names of approved functions that read one value are left out. See
+    /// `prepare::postgres_names`.
+    pub after_dot: Vec<String>,
 }
 
 /// Accepts exactly one understood, read-only statement. Anything uncertain is refused.
@@ -48,6 +56,32 @@ pub struct ReadStatement {
 /// not approved, or text that could not be understood.
 pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, ServiceError> {
     read::classify_read(dialect, sql)
+}
+
+/// Every function name approved for the dialect, in sorted order. Each is a function the engine
+/// has built in, or one of the names in [`grammar_functions`]; a test per engine checks that.
+#[must_use]
+pub fn approved_functions(dialect: Dialect) -> Vec<&'static str> {
+    functions::approved_names(dialect)
+}
+
+/// Approved names that the engine's grammar reads, so the engine has no function of that name.
+#[must_use]
+pub fn grammar_functions(dialect: Dialect) -> &'static [&'static str] {
+    functions::grammar_names(dialect)
+}
+
+/// Approved PostgreSQL functions that accept a row and return all of it, so `x.name` on a row `x`
+/// without a column `name` must not be allowed. See `functions::ROW_READERS`.
+#[must_use]
+pub fn row_reading_functions() -> &'static [&'static str] {
+    functions::ROW_READERS
+}
+
+/// Approved PostgreSQL functions that accept a row and return nothing of it.
+#[must_use]
+pub fn row_inert_functions() -> &'static [&'static str] {
+    functions::ROW_INERT
 }
 
 /// Splits a script for the editor. Offsets are UTF-8 bytes into `sql`.

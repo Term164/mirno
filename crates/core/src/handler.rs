@@ -986,9 +986,13 @@ impl Service {
         let timeout = Duration::from_millis(budget.timeout_ms);
         let planned = tokio::time::timeout(
             timeout + Duration::from_millis(self.limits.metadata.timeout_ms),
-            lease
-                .session()
-                .explain(sql.to_owned(), params, prepared.scope.clone(), timeout),
+            lease.session().explain_with(
+                sql.to_owned(),
+                params,
+                prepared.scope.clone(),
+                Some(prepared.names.clone()),
+                timeout,
+            ),
         )
         .await
         .map_err(|_| {
