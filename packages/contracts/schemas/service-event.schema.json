@@ -576,6 +576,7 @@
       ]
     },
     "AgentEvent": {
+      "description": "`change` numbers the changes to one message, from 1. `ActiveTurn` says which are in a snapshot.",
       "oneOf": [
         {
           "type": "object",
@@ -622,6 +623,11 @@
             "messageId": {
               "type": "string"
             },
+            "change": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
             "text": {
               "type": "string"
             }
@@ -632,6 +638,7 @@
             "turnId",
             "threadId",
             "messageId",
+            "change",
             "text"
           ]
         },
@@ -651,6 +658,11 @@
             "messageId": {
               "type": "string"
             },
+            "change": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
             "activity": {
               "$ref": "#/$defs/ToolActivity"
             }
@@ -661,6 +673,7 @@
             "turnId",
             "threadId",
             "messageId",
+            "change",
             "activity"
           ]
         },
@@ -681,6 +694,11 @@
             "messageId": {
               "type": "string"
             },
+            "change": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
             "part": {
               "$ref": "#/$defs/MessagePart"
             }
@@ -691,6 +709,7 @@
             "turnId",
             "threadId",
             "messageId",
+            "change",
             "part"
           ]
         },

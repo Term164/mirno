@@ -1618,6 +1618,17 @@
           "items": {
             "type": "string"
           }
+        },
+        "activeTurn": {
+          "description": "`None` means that every message is complete.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -1985,6 +1996,29 @@
         "allowed",
         "denied",
         "expired"
+      ]
+    },
+    "ActiveTurn": {
+      "description": "The answer an agent is writing. Its message in the thread holds every change up to `change`,\nso an event with a higher number still has to be applied and any other is already in it.",
+      "type": "object",
+      "properties": {
+        "turnId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "change": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "turnId",
+        "messageId",
+        "change"
       ]
     },
     "Artifact": {

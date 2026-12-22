@@ -77,7 +77,7 @@ export class ThreadsState {
   conversation(threadId: ThreadId): Conversation {
     let conversation = this.conversations.get(threadId);
     if (!conversation) {
-      conversation = new Conversation(threadId);
+      conversation = new Conversation(threadId, (id) => this.#host.provider(id)?.name ?? null);
       this.conversations.set(threadId, conversation);
     }
     return conversation;
@@ -144,9 +144,7 @@ export class ThreadsState {
     const conversation = this.conversation(threadId);
     if (conversation.loaded) return;
     try {
-      const { thread } = await this.#host.client.request({ kind: "getThread", threadId });
-      conversation.load(thread.messages);
-      this.#showAccessCards(thread);
+      const thread = await this.#fetch(conversation);
       for (const artifactId of thread.artifactIds) {
         if (workspace.tabs.find(artifactId)) continue;
         try {
@@ -172,23 +170,22 @@ export class ThreadsState {
     }
   }
 
+  async #fetch(conversation: Conversation): Promise<Thread> {
+    const { threadId } = conversation;
+    const thread = await conversation.load(
+      async () => (await this.#host.client.request({ kind: "getThread", threadId })).thread,
+    );
+    this.#showAccessCards(thread);
+    return thread;
+  }
+
   /**
    * After the link to the service came back, every conversation this window holds is fetched
-   * again. A stored thread does not say whether a turn is still running, so whether one ended while
-   * the link was down is left as it was. Returns the first failure, if any.
+   * again. Returns the first failure, if any.
    */
   async reloadOpen(): Promise<unknown> {
     const open = [...this.conversations.values()].filter((c) => c.loaded);
-    const results = await Promise.allSettled(
-      open.map(async (conversation) => {
-        const { thread } = await this.#host.client.request({
-          kind: "getThread",
-          threadId: conversation.threadId,
-        });
-        conversation.refresh(thread.messages);
-        this.#showAccessCards(thread);
-      }),
-    );
+    const results = await Promise.allSettled(open.map((c) => this.#fetch(c)));
     return results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason ?? null;
   }
 
@@ -321,11 +318,10 @@ export class ThreadsState {
   /* ---------- events ---------- */
 
   handleAgent(event: AgentEvent): void {
-    const providerName = (id: string): string | null => this.#host.provider(id)?.name ?? null;
     switch (event.kind) {
       case "accessRequested":
         this.#host.access.requested(event.request, event.threadId);
-        if (event.threadId) this.conversation(event.threadId).apply(event, providerName);
+        if (event.threadId) this.conversation(event.threadId).apply(event);
         return;
       case "accessResolved":
         this.#host.access.resolved(event.requestId, event.decision);
@@ -334,10 +330,10 @@ export class ThreadsState {
       case "textDelta":
       case "tool":
       case "part":
-        this.conversation(event.threadId).apply(event, providerName);
+        this.conversation(event.threadId).apply(event);
         return;
       case "turnFinished":
-        this.conversation(event.threadId).apply(event, providerName);
+        this.conversation(event.threadId).apply(event);
         if (event.outcome === "failed" && event.error) {
           announcer.say(event.error.message, "assertive");
         }

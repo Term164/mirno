@@ -3,7 +3,7 @@
 use crate::{
     Service,
     state::TurnCtx,
-    util::{Guard, internal, stamp},
+    util::{internal, stamp},
 };
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent};
 use mirno_contracts::{AgentEvent, MessagePart, ServiceError, ToolState, TurnOutcome};
@@ -59,11 +59,12 @@ impl Service {
             tokio::select! {
                 event = events_rx.recv() => match event {
                     Some(ProviderEvent::Text(text)) => {
-                        Self::append_text(&turn, &text);
+                        let change = Self::append_text(&turn, &text);
                         self.publish_agent(AgentEvent::TextDelta {
                             turn_id: turn.turn_id.clone(),
                             thread_id: turn.thread_id.clone(),
                             message_id: turn.message_id.clone(),
+                            change,
                             text,
                         })
                         .await;
@@ -107,18 +108,19 @@ impl Service {
 
     /// Nothing runs any more, so no tool is shown as running, and an error is part of the message.
     fn close_parts(turn: &TurnCtx, error: Option<&ServiceError>) {
-        let mut parts = turn.parts.guard();
-        for part in parts.iter_mut() {
-            if let MessagePart::Tool { activity } = part
-                && activity.state == ToolState::Running
-            {
-                activity.state = ToolState::Cancelled;
+        turn.draft.change(|parts| {
+            for part in parts.iter_mut() {
+                if let MessagePart::Tool { activity } = part
+                    && activity.state == ToolState::Running
+                {
+                    activity.state = ToolState::Cancelled;
+                }
             }
-        }
-        if let Some(error) = error {
-            parts.push(MessagePart::Notice {
-                text: error.message.clone(),
-            });
-        }
+            if let Some(error) = error {
+                parts.push(MessagePart::Notice {
+                    text: error.message.clone(),
+                });
+            }
+        });
     }
 }

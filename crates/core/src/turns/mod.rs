@@ -7,7 +7,7 @@ mod run;
 use crate::{
     Service,
     service::WorkGuard,
-    state::TurnCtx,
+    state::{Draft, TurnCtx},
     util::{invalid, not_found},
 };
 use mirno_agents::Prompt;
@@ -15,7 +15,7 @@ use mirno_contracts::{
     ArtifactId, ConnectionId, ErrorCode, Message, MessageId, NextAction, ProviderStatus,
     ServiceError, ThreadId, TurnId,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::sync::watch;
 
 /// The title until the first prompt gives a better one.
@@ -66,7 +66,7 @@ impl Service {
             message_id: message_id.clone(),
             provider_id: provider_id.to_owned(),
             stop,
-            parts: Mutex::new(Vec::new()),
+            draft: Draft::default(),
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = self

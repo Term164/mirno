@@ -2,4 +2,5 @@
 import type { ServiceError } from "./ServiceError";
 import type { SetupResponse } from "./SetupResponse";
 
-export type SetupOutcome = { "kind": "ok", response: SetupResponse, } | { "kind": "error", error: ServiceError, };
+export type SetupOutcome =
+  { kind: "ok"; response: SetupResponse } | { kind: "error"; error: ServiceError };

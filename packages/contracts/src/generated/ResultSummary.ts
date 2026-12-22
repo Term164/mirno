@@ -4,4 +4,13 @@ import type { ResultId } from "./ResultId";
 import type { Target } from "./Target";
 import type { TruncationReason } from "./TruncationReason";
 
-export type ResultSummary = { resultId: ResultId, target: Target, columns: Array<ResultColumn>, rows: number, pages: number, elapsedMs: number, truncated: TruncationReason | null, executedAt: string, };
+export type ResultSummary = {
+  resultId: ResultId;
+  target: Target;
+  columns: Array<ResultColumn>;
+  rows: number;
+  pages: number;
+  elapsedMs: number;
+  truncated: TruncationReason | null;
+  executedAt: string;
+};

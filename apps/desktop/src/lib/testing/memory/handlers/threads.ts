@@ -41,6 +41,7 @@ export const threadHandlers = {
       summary,
       messages: service.messages.get(summary.id) ?? [],
       artifactIds,
+      activeTurn: service.agent.activeTurn(summary.id),
     };
     return { kind: "getThread", thread };
   },

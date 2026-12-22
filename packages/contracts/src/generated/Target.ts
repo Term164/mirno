@@ -5,4 +5,10 @@ import type { ProjectId } from "./ProjectId";
 /**
  * Immutable reference carried by every tab, job, result, tool call and proposal.
  */
-export type Target = { projectId: ProjectId, connectionId: ConnectionId, revision: number, database: string, schema?: string, };
+export type Target = {
+  projectId: ProjectId;
+  connectionId: ConnectionId;
+  revision: number;
+  database: string;
+  schema?: string;
+};

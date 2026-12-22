@@ -8,14 +8,25 @@ import type { ProjectId } from "./ProjectId";
 /**
  * Everything the setup window may ask for.
  */
-export type SetupRequest = { "kind": "loadDraft", projectId: ProjectId | null, connectionId: ConnectionId | null, } | { "kind": "checkDraft", draft: ConnectionDraft, secrets: DraftSecrets, } | { "kind": "saveDraft", draft: ConnectionDraft, secrets: DraftSecrets, 
-/**
- * The `identityToken` of a report that showed another database, after the person
- * chose to use it. The service stores it as the database this connection expects, so
- * whichever database answers later is compared with the one that was shown.
- */
-acceptDatabase: string | null, 
-/**
- * Keep new secrets in memory only. Needed when the credential store is unavailable.
- */
-keepSecretsForSessionOnly: boolean, } | { "kind": "removeConnection", connectionId: ConnectionId, } | { "kind": "createProject", name: string, } | { "kind": "renameProject", projectId: ProjectId, name: string, } | { "kind": "chooseFile", purpose: FilePurpose, };
+export type SetupRequest =
+  | { kind: "loadDraft"; projectId: ProjectId | null; connectionId: ConnectionId | null }
+  | { kind: "checkDraft"; draft: ConnectionDraft; secrets: DraftSecrets }
+  | {
+      kind: "saveDraft";
+      draft: ConnectionDraft;
+      secrets: DraftSecrets;
+      /**
+       * The `identityToken` of a report that showed another database, after the person
+       * chose to use it. The service stores it as the database this connection expects, so
+       * whichever database answers later is compared with the one that was shown.
+       */
+      acceptDatabase: string | null;
+      /**
+       * Keep new secrets in memory only. Needed when the credential store is unavailable.
+       */
+      keepSecretsForSessionOnly: boolean;
+    }
+  | { kind: "removeConnection"; connectionId: ConnectionId }
+  | { kind: "createProject"; name: string }
+  | { kind: "renameProject"; projectId: ProjectId; name: string }
+  | { kind: "chooseFile"; purpose: FilePurpose };

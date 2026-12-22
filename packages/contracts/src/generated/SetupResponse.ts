@@ -12,14 +12,32 @@ import type { SetupLimits } from "./SetupLimits";
 /**
  * Each variant answers the request with the same `kind`.
  */
-export type SetupResponse = { "kind": "loadDraft", draft: ConnectionDraft, secrets: SecretStates, projects: Array<Project>, limits: SetupLimits, secureStorage: SecureStorage, } | { "kind": "checkDraft", report: CheckReport, } | { "kind": "saveDraft", connection: Connection, secrets: SecretStates, 
-/**
- * False for a rename: nothing was interrupted.
- */
-revisionChanged: boolean, 
-/**
- * `same` when the database Mirno expects is known after the save: it stayed, or it is
- * the one the person accepted. `willBeLearned` when the endpoint changed or nothing
- * was known yet, so the next connection decides which database this is.
- */
-identity: IdentityFinding, } | { "kind": "removeConnection", connectionId: ConnectionId, } | { "kind": "createProject", project: Project, } | { "kind": "renameProject", project: Project, } | { "kind": "chooseFile", path: string | null, };
+export type SetupResponse =
+  | {
+      kind: "loadDraft";
+      draft: ConnectionDraft;
+      secrets: SecretStates;
+      projects: Array<Project>;
+      limits: SetupLimits;
+      secureStorage: SecureStorage;
+    }
+  | { kind: "checkDraft"; report: CheckReport }
+  | {
+      kind: "saveDraft";
+      connection: Connection;
+      secrets: SecretStates;
+      /**
+       * False for a rename: nothing was interrupted.
+       */
+      revisionChanged: boolean;
+      /**
+       * `same` when the database Mirno expects is known after the save: it stayed, or it is
+       * the one the person accepted. `willBeLearned` when the endpoint changed or nothing
+       * was known yet, so the next connection decides which database this is.
+       */
+      identity: IdentityFinding;
+    }
+  | { kind: "removeConnection"; connectionId: ConnectionId }
+  | { kind: "createProject"; project: Project }
+  | { kind: "renameProject"; project: Project }
+  | { kind: "chooseFile"; path: string | null };

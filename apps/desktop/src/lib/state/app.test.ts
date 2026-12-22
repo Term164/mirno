@@ -763,34 +763,32 @@ describe("tabs and projects", () => {
 });
 
 describe("after the link to the service came back", () => {
-  it("loads the open conversations again and keeps the turn flags the window had", async () => {
+  it("loads the open conversations again and ends a turn that is over", async () => {
     const { app, transport } = await open("investigation");
     const thread = app.threads.list[0]!;
     await app.threads.open(thread.id);
     const conversation = app.threads.conversations.get(thread.id)!;
-    const before = conversation.messages.length;
-    conversation.apply(
-      {
-        kind: "turnStarted",
-        turnId: "turn_live",
-        threadId: thread.id,
-        messageId: "msg_live",
-        providerId: "codex",
-      },
-      () => "Codex",
-    );
     const stored = transport.service.messages.get(thread.id)!;
+    const missed = { ...stored[0]!, id: "msg_missed", role: "agent" as const };
+    conversation.apply({
+      kind: "turnStarted",
+      turnId: "turn_missed",
+      threadId: thread.id,
+      messageId: missed.id,
+      providerId: "codex",
+    });
+    expect(conversation.running).toBe(true);
     transport.service.messages.set(thread.id, [
       ...stored,
-      { ...stored[0]!, id: "msg_missed", parts: [{ kind: "text", text: "Said while away." }] },
+      { ...missed, parts: [{ kind: "text", text: "Said while away." }] },
     ]);
     await app.refetchAfterReconnect();
-    const ids = conversation.messages.map((m) => m.id);
-    expect(ids).toContain("msg_missed");
-    expect(conversation.messages.length).toBe(before + 2);
-    const live = conversation.messages.find((m) => m.id === "msg_live")!;
-    expect(live.streaming).toBe(true);
-    expect(conversation.running).toBe(true);
+    expect(conversation.running).toBe(false);
+    expect(conversation.messages.at(-1)).toMatchObject({
+      id: missed.id,
+      streaming: false,
+      parts: [{ kind: "text", text: "Said while away." }],
+    });
   });
 
   it("does not fetch a thread that was never opened", async () => {

@@ -65,7 +65,10 @@ bridge = spawn(binary, ["--origin", ORIGIN, "--data-dir", dataDir, "--port", "0"
   env: { ...process.env, MIRNO_BRIDGE_TOKEN: token },
   stdio: ["ignore", "inherit", "pipe"],
 });
-bridge.on("error", (error) => fail(`could not start the bridge: ${error.message}`));
+bridge.on("error", (error) => {
+  process.stderr.write(`test:parity: could not start the bridge: ${error.message}\n`);
+  finish(1);
+});
 bridge.on("exit", (code) => {
   if (!finished) {
     process.stderr.write(`test:parity: the bridge stopped early (code ${code ?? "none"})\n`);

@@ -2,12 +2,16 @@
 import type { Environment } from "./Environment";
 import type { Permission } from "./Permission";
 
-export type ViewTarget = { 
-/**
- * Connection name.
- */
-name: string, project: string | null, environment: Environment, permission: Permission, 
-/**
- * Replaces the permission text, for example "18 Dec snapshot".
- */
-detail: string | null, };
+export type ViewTarget = {
+  /**
+   * Connection name.
+   */
+  name: string;
+  project: string | null;
+  environment: Environment;
+  permission: Permission;
+  /**
+   * Replaces the permission text, for example "18 Dec snapshot".
+   */
+  detail: string | null;
+};

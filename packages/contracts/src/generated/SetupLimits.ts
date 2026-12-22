@@ -3,8 +3,16 @@
 /**
  * Limits the window enforces for early feedback. The service enforces them again.
  */
-export type SetupLimits = { nameMaxChars: number, projectNameMaxChars: number, hostMaxChars: number, identifierMaxChars: number, userMaxChars: number, pathMaxChars: number, 
-/**
- * Longest password or passphrase.
- */
-entryMaxChars: number, restrictedColumnsMax: number, };
+export type SetupLimits = {
+  nameMaxChars: number;
+  projectNameMaxChars: number;
+  hostMaxChars: number;
+  identifierMaxChars: number;
+  userMaxChars: number;
+  pathMaxChars: number;
+  /**
+   * Longest password or passphrase.
+   */
+  entryMaxChars: number;
+  restrictedColumnsMax: number;
+};

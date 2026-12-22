@@ -1,5 +1,5 @@
 use crate::{
-    AccessRequest, ArtifactId, MessageId, ProjectId, ProposalId, Target, ThreadId, contract,
+    AccessRequest, ArtifactId, MessageId, ProjectId, ProposalId, Target, ThreadId, TurnId, contract,
 };
 
 contract! {
@@ -71,6 +71,19 @@ contract! {
 }
 
 contract! {
+    /// The answer an agent is writing. Its message in the thread holds every change up to `change`,
+    /// so an event with a higher number still has to be applied and any other is already in it.
     #[derive(Eq)]
-    pub struct Thread { pub summary: ThreadSummary, pub messages: Vec<Message>, pub artifact_ids: Vec<ArtifactId> }
+    pub struct ActiveTurn { pub turn_id: TurnId, pub message_id: MessageId, pub change: u32 }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Thread {
+        pub summary: ThreadSummary,
+        pub messages: Vec<Message>,
+        pub artifact_ids: Vec<ArtifactId>,
+        /// `None` means that every message is complete.
+        pub active_turn: Option<ActiveTurn>,
+    }
 }

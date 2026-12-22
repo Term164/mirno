@@ -7,12 +7,20 @@ import type { ResultSummary } from "./ResultSummary";
 /**
  * One execution or authored revision. Versions never change once a run finishes.
  */
-export type ArtifactVersion = { version: number, sql: string, params: Array<QueryParam>, chart: ChartSpec | null, 
-/**
- * Timezone and date boundaries, or another short note about how to read the result.
- */
-note: string | null, messageId: MessageId | null, createdAt: string, result: ResultSummary | null, 
-/**
- * False once rows have been evicted or the session ended. The definition remains.
- */
-resultAvailable: boolean, };
+export type ArtifactVersion = {
+  version: number;
+  sql: string;
+  params: Array<QueryParam>;
+  chart: ChartSpec | null;
+  /**
+   * Timezone and date boundaries, or another short note about how to read the result.
+   */
+  note: string | null;
+  messageId: MessageId | null;
+  createdAt: string;
+  result: ResultSummary | null;
+  /**
+   * False once rows have been evicted or the session ended. The definition remains.
+   */
+  resultAvailable: boolean;
+};

@@ -2,6 +2,7 @@ export type { AccessDecision } from "./generated/AccessDecision";
 export type { AccessRequest } from "./generated/AccessRequest";
 export type { AccessRequestId } from "./generated/AccessRequestId";
 export type { AccessScript } from "./generated/AccessScript";
+export type { ActiveTurn } from "./generated/ActiveTurn";
 export type { Actor } from "./generated/Actor";
 export type { AgentAccess } from "./generated/AgentAccess";
 export type { AgentEvent } from "./generated/AgentEvent";

@@ -7,6 +7,7 @@ import {
   type MessagePart,
   type ServiceError,
   type Target,
+  type Thread,
   type ThreadId,
   type ToolActivity,
   type TurnId,
@@ -54,6 +55,11 @@ export function fromMessage(message: Message): UiMessage {
   };
 }
 
+type TurnEvent = AgentEvent & { messageId: MessageId };
+
+const hasMessage = (event: AgentEvent): event is TurnEvent =>
+  "messageId" in event && event.messageId !== null;
+
 /** One thread's messages, kept in the order the service sent events. */
 export class Conversation {
   readonly threadId: ThreadId;
@@ -61,39 +67,74 @@ export class Conversation {
   loaded = $state(false);
   activeTurn = $state.raw<{ turnId: TurnId; messageId: MessageId } | null>(null);
   stopping = $state(false);
+  /** The names of the providers, for the author of an answer that just started. */
+  readonly #providerName: (id: string) => string | null;
+  /** How many changes of each message the loaded thread holds. A finished message holds all. */
+  #held: ReadonlyMap<MessageId, number> = new Map();
+  /** One list for each load on its way, with the events since it was asked for. */
+  readonly #recordings = new Set<AgentEvent[]>();
 
-  constructor(threadId: ThreadId) {
+  constructor(threadId: ThreadId, providerName: (id: string) => string | null) {
     this.threadId = threadId;
+    this.#providerName = providerName;
   }
 
   get running(): boolean {
     return this.activeTurn !== null;
   }
 
-  /** Server messages replace stored ones. Messages still streaming in this window are kept. */
-  load(messages: readonly Message[]): void {
-    const live = new Map(this.messages.filter((m) => m.streaming).map((m) => [m.id, m]));
-    const merged = messages.map((m) => live.get(m.id) ?? fromMessage(m));
-    for (const [id, message] of live) if (!messages.some((m) => m.id === id)) merged.push(message);
-    this.messages = merged;
+  /**
+   * Shows the thread as the service has it. Events that arrive while it is fetched are applied
+   * again on top, and those the thread already holds are left out.
+   */
+  async load(fetch: () => Promise<Thread>): Promise<Thread> {
+    const arrived: AgentEvent[] = [];
+    const before = new Set(this.messages.map((m) => m.id));
+    this.#recordings.add(arrived);
+    try {
+      const thread = await fetch();
+      this.#show(thread, before);
+      for (const event of arrived) this.#change(event);
+      return thread;
+    } finally {
+      this.#recordings.delete(arrived);
+    }
+  }
+
+  #show({ messages, activeTurn }: Thread, before: ReadonlySet<MessageId>): void {
+    const known = new Map(this.messages.map((m) => [m.id, m]));
+    const shown = messages.map((message): UiMessage => {
+      const content = fromMessage(message);
+      if (activeTurn?.messageId === message.id)
+        return { ...content, streaming: true, turnId: activeTurn.turnId };
+      // The text of an error is part of the stored message. That a person stopped it is not.
+      const stopped = known.get(message.id)?.outcome === "stopped";
+      return stopped ? { ...content, outcome: "stopped" } : content;
+    });
+    // A question sent while the thread was on its way. The answer to it comes with the events.
+    const sent = this.messages.filter(
+      (m) => m.role === "user" && !before.has(m.id) && !messages.some((s) => s.id === m.id),
+    );
+    this.#held = new Map(
+      messages.map((m) => [
+        m.id,
+        activeTurn?.messageId === m.id ? activeTurn.change : Number.POSITIVE_INFINITY,
+      ]),
+    );
+    if (activeTurn?.turnId !== this.activeTurn?.turnId) this.stopping = false;
+    this.activeTurn = activeTurn && {
+      turnId: activeTurn.turnId,
+      messageId: activeTurn.messageId,
+    };
+    this.messages = [...shown, ...sent];
     this.loaded = true;
   }
 
-  /**
-   * Fetched again after the link to the service came back. The content comes from the service. A
-   * message this window was streaming keeps its turn flags, because the stored thread says nothing
-   * about whether a turn is still running.
-   */
-  refresh(messages: readonly Message[]): void {
-    const live = new Map(this.messages.filter((m) => m.streaming).map((m) => [m.id, m]));
-    const merged = messages.map((stored) => {
-      const content = fromMessage(stored);
-      const streaming = live.get(stored.id);
-      return streaming ? { ...streaming, parts: content.parts, author: content.author } : content;
-    });
-    for (const [id, message] of live) if (!messages.some((m) => m.id === id)) merged.push(message);
-    this.messages = merged;
-    this.loaded = true;
+  /** Whether the thread that was loaded last already has what this event says. */
+  #isHeld(event: TurnEvent): boolean {
+    const held = this.#held.get(event.messageId);
+    if (held === undefined) return false;
+    return held === Number.POSITIVE_INFINITY || ("change" in event && event.change <= held);
   }
 
   addUserMessage(message: Message): void {
@@ -127,14 +168,20 @@ export class Conversation {
     this.messages = this.messages.map((m) => (m.id === message.id ? copy : m));
   }
 
-  apply(event: AgentEvent, providerName: (id: string) => string | null): void {
+  apply(event: AgentEvent): void {
+    for (const recording of this.#recordings) recording.push(event);
+    this.#change(event);
+  }
+
+  #change(event: AgentEvent): void {
+    if (hasMessage(event) && this.#isHeld(event)) return;
     switch (event.kind) {
       case "turnStarted": {
         const message = this.#ensure(event.messageId);
         this.#replace(message, (m) => {
           m.turnId = event.turnId;
           m.streaming = true;
-          m.author = providerName(event.providerId) ?? m.author ?? event.providerId;
+          m.author = this.#providerName(event.providerId) ?? m.author ?? event.providerId;
         });
         this.activeTurn = { turnId: event.turnId, messageId: event.messageId };
         this.stopping = false;

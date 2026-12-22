@@ -4,4 +4,4 @@
  * A value the statement ran with. The model sees it, so a source leaves out every value the
  * agent did not give itself.
  */
-export type ViewParam = { label: string, value: string, };
+export type ViewParam = { label: string; value: string };

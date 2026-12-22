@@ -1,11 +1,11 @@
 //! The parts of an agent's message, kept as they arrive.
 
-use crate::{Service, state::TurnCtx, util::Guard};
+use crate::{Service, state::TurnCtx};
 use mirno_contracts::{AccessDecision, AccessRequestId, AgentEvent, MessagePart, ToolActivity};
 
 impl Service {
     pub(super) async fn persist_parts(&self, turn: &TurnCtx) {
-        let parts = turn.parts.guard().clone();
+        let (parts, _) = turn.draft.read();
         let id = turn.message_id.clone();
         if let Err(error) = self
             .store
@@ -17,12 +17,13 @@ impl Service {
     }
 
     pub(crate) async fn push_part(&self, turn: &TurnCtx, part: MessagePart) {
-        turn.parts.guard().push(part.clone());
+        let change = turn.draft.change(|parts| parts.push(part.clone()));
         self.persist_parts(turn).await;
         self.publish_agent(AgentEvent::Part {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
+            change,
             part,
         })
         .await;
@@ -30,8 +31,7 @@ impl Service {
 
     /// Adds or replaces the tool part with the same call id.
     pub(crate) async fn upsert_tool(&self, turn: &TurnCtx, activity: ToolActivity) {
-        {
-            let mut parts = turn.parts.guard();
+        let change = turn.draft.change(|parts| {
             let existing = parts.iter_mut().find(
                 |p| matches!(p, MessagePart::Tool { activity: a } if a.call_id == activity.call_id),
             );
@@ -45,12 +45,13 @@ impl Service {
                     activity: activity.clone(),
                 }),
             }
-        }
+        });
         self.persist_parts(turn).await;
         self.publish_agent(AgentEvent::Tool {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
+            change,
             activity,
         })
         .await;
@@ -62,8 +63,7 @@ impl Service {
         request: &AccessRequestId,
         decision: AccessDecision,
     ) {
-        {
-            let mut parts = turn.parts.guard();
+        turn.draft.change(|parts| {
             for part in parts.iter_mut() {
                 if let MessagePart::Access {
                     request: r,
@@ -74,17 +74,16 @@ impl Service {
                     *d = decision;
                 }
             }
-        }
+        });
         self.persist_parts(turn).await;
     }
 
-    pub(super) fn append_text(turn: &TurnCtx, text: &str) {
-        let mut parts = turn.parts.guard();
-        match parts.last_mut() {
+    pub(super) fn append_text(turn: &TurnCtx, text: &str) -> u32 {
+        turn.draft.change(|parts| match parts.last_mut() {
             Some(MessagePart::Text { text: existing }) => existing.push_str(text),
             _ => parts.push(MessagePart::Text {
                 text: text.to_owned(),
             }),
-        }
+        })
     }
 }

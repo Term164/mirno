@@ -278,9 +278,8 @@ export class AppState implements StateHost {
   }
 
   /**
-   * The link to the service came back. Everything that may have changed is fetched again, and the
-   * conversations this window holds are loaded again. A stored thread does not say whether a turn
-   * is still running, so a turn that ended while the link was down is not noticed.
+   * The link to the service came back. Everything that may have changed is fetched again, and so
+   * are the conversations this window holds.
    */
   async refetchAfterReconnect(): Promise<void> {
     if (this.phase !== "ready") {

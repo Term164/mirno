@@ -1,5 +1,6 @@
 import {
   assertNever,
+  type ActiveTurn,
   type Cell,
   type Message,
   type MessagePart,
@@ -12,6 +13,11 @@ import type { QueryEngine } from "./queries";
 import { fillText, scenarioFor, type Scenario, type ScenarioStep, type ToolSpec } from "./scenario";
 import type { MemoryState } from "./state";
 
+interface Turn {
+  readonly active: ActiveTurn;
+  stopped: boolean;
+}
+
 type Outcome = "completed" | "stopped" | "failed";
 
 /** Plays a scenario as an agent turn: events in order, the message kept as it grows. */
@@ -19,7 +25,7 @@ export class SimulatedAgent {
   readonly #state: MemoryState;
   readonly #queries: QueryEngine;
   readonly #access: AccessDesk;
-  readonly #turns = new Map<string, { stopped: boolean }>();
+  readonly #turns = new Map<string, Turn>();
   readonly #scenarios: readonly Scenario[] | undefined;
 
   constructor(
@@ -39,6 +45,12 @@ export class SimulatedAgent {
     if (turn) turn.stopped = true;
   }
 
+  /** The answer being written in a thread, as the service reports it. */
+  activeTurn(threadId: string): ActiveTurn | null {
+    const turn = this.#turns.get(threadId);
+    return turn ? { ...turn.active } : null;
+  }
+
   async converse(
     threadId: string,
     connectionId: string,
@@ -46,13 +58,12 @@ export class SimulatedAgent {
     text: string,
   ): Promise<void> {
     const state = this.#state;
-    const turn = { stopped: false };
-    this.#turns.set(threadId, turn);
     const connection = state.connectionOf(connectionId);
     const messageId = state.id("msg");
     const turnId = state.id("turn");
     const parts: MessagePart[] = [];
     const base = { turnId, threadId, messageId };
+    const turn: Turn = { active: { turnId, messageId, change: 0 }, stopped: false };
     const provider = state.providers.find((p) => p.id === providerId);
     const values: Record<string, string> = { connection: connection.name };
     let failure: ServiceError = { code: "INTERNAL", message: "The query failed." };
@@ -65,32 +76,44 @@ export class SimulatedAgent {
         role: "agent",
         author: provider?.name ?? providerId,
         target: state.targetOf(connection),
-        parts: [...parts],
+        parts: structuredClone(parts),
         createdAt: new Date().toISOString(),
       };
       state.messages.set(threadId, [...list.filter((m) => m.id !== messageId), message]);
     };
+    /** Changes the message and returns the number of the change. */
+    const change = (how: () => void): number => {
+      how();
+      record();
+      return ++turn.active.change;
+    };
     const say = async (words: string): Promise<void> => {
       for (const word of words.split(/(?<=\s)/)) {
         if (turn.stopped) return;
-        const last = parts.at(-1);
-        if (last?.kind === "text") last.text += word;
-        else parts.push({ kind: "text", text: word });
-        record();
-        state.emit({ kind: "agent", event: { kind: "textDelta", ...base, text: word } });
+        const number = change(() => {
+          const last = parts.at(-1);
+          if (last?.kind === "text") last.text += word;
+          else parts.push({ kind: "text", text: word });
+        });
+        state.emit({
+          kind: "agent",
+          event: { kind: "textDelta", ...base, change: number, text: word },
+        });
         if (state.options.agentDelayMs > 0) await sleep(state.options.agentDelayMs);
       }
     };
     const finish = (outcome: Outcome, error: ServiceError | null = null): void => {
       record();
-      state.emit({ kind: "agent", event: { kind: "turnFinished", ...base, outcome, error } });
       this.#turns.delete(threadId);
+      state.emit({ kind: "agent", event: { kind: "turnFinished", ...base, outcome, error } });
     };
     const showTool = (call: ToolSpec, callId: string, status: ToolActivity["state"]): void => {
       const activity: ToolActivity = { callId, ...call, state: status };
-      if (status === "running") parts.push({ kind: "tool", activity });
-      else parts[parts.length - 1] = { kind: "tool", activity };
-      state.emit({ kind: "agent", event: { kind: "tool", ...base, activity } });
+      const number = change(() => {
+        if (status === "running") parts.push({ kind: "tool", activity });
+        else parts[parts.length - 1] = { kind: "tool", activity };
+      });
+      state.emit({ kind: "agent", event: { kind: "tool", ...base, change: number, activity } });
     };
 
     const play = async (step: ScenarioStep): Promise<Outcome | null> => {
@@ -107,8 +130,7 @@ export class SimulatedAgent {
             providerId,
             step,
           );
-          parts.push({ kind: "access", request, decision: "pending" });
-          record();
+          change(() => parts.push({ kind: "access", request, decision: "pending" }));
           state.emit({ kind: "agent", event: { kind: "accessRequested", ...base, request } });
           const allowed = await Promise.race([
             decision,
@@ -122,8 +144,10 @@ export class SimulatedAgent {
             }),
           ]);
           const at = parts.findIndex((p) => p.kind === "access" && p.request.id === request.id);
-          if (at >= 0)
-            parts[at] = { kind: "access", request, decision: allowed ? "allowed" : "denied" };
+          change(() => {
+            if (at >= 0)
+              parts[at] = { kind: "access", request, decision: allowed ? "allowed" : "denied" };
+          });
           if (turn.stopped) return "stopped";
           if (allowed) return null;
           await say(fillText(step.refusedText, values));
@@ -156,8 +180,8 @@ export class SimulatedAgent {
             version: ran.version,
             title: step.title,
           };
-          parts.push(part);
-          state.emit({ kind: "agent", event: { kind: "part", ...base, part } });
+          const number = change(() => parts.push(part));
+          state.emit({ kind: "agent", event: { kind: "part", ...base, change: number, part } });
           Object.assign(values, firstRow(artifact.id, ran.version, state));
           return null;
         }
@@ -167,6 +191,8 @@ export class SimulatedAgent {
       }
     };
 
+    record();
+    this.#turns.set(threadId, turn);
     state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId } });
     await sleep(0);
     const scenario = scenarioFor(text, this.#scenarios);
