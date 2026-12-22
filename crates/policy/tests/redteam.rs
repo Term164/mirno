@@ -516,6 +516,83 @@ fn functions_that_can_allocate_without_bound_are_not_approved() {
     read(Mysql, "SELECT FORMAT(1234.5678, 2)");
 }
 
+#[test]
+fn padding_is_approved_only_up_to_a_fixed_written_size() {
+    for dialect in [Postgres, Mysql] {
+        for name in ["lpad", "RPAD"] {
+            read(dialect, &format!("SELECT {name}(code, 8, '0') FROM t"));
+            read(dialect, &format!("SELECT {name}(code, 10000, '0') FROM t"));
+            for size in [
+                "10001",
+                "99999999999999999999999",
+                "1e9",
+                "-1",
+                "n",
+                "4 * 4",
+                "(SELECT 5)",
+                "'5'",
+                "NULL",
+            ] {
+                let sql = format!("SELECT {name}(code, {size}, '0') FROM t");
+                let error = refusal(dialect, &sql);
+                assert_eq!(error.code, ErrorCode::SqlFunctionNotApproved, "{sql}");
+                assert!(error.message.contains("10000"), "{}", error.message);
+            }
+            refusal(dialect, &format!("SELECT {name}(code) FROM t"));
+            refusal(dialect, &format!("SELECT {name}() FROM t"));
+        }
+    }
+    read(Postgres, "SELECT lpad(code, 8) FROM t");
+    refusal(Postgres, "SELECT lpad(length => 8, string => code) FROM t");
+    // SQLite has neither function.
+    refusal(Sqlite, "SELECT lpad(code, 8, '0') FROM t");
+}
+
+#[test]
+fn postgres_format_is_approved_only_with_a_written_template_of_bounded_width() {
+    for template in [
+        "",
+        "%s of %s",
+        "100%% of %1$s",
+        "%-20s|%10s",
+        "Order 123456789: %s",
+        "%2$-9000s",
+    ] {
+        read(
+            Postgres,
+            &format!("SELECT format('{template}', a, b) FROM t"),
+        );
+    }
+    let many = "%9000s%9000s";
+    for template in [
+        "%1000000000s",
+        "%-1000000000s",
+        "%1$1000000000s",
+        "%*s",
+        "%1$*2$s",
+        "%-*s",
+        "%10001s",
+        "%99999999999999999999999s",
+        many,
+    ] {
+        let sql = format!("SELECT format('{template}', a, b) FROM t");
+        assert_eq!(
+            refusal(Postgres, &sql).code,
+            ErrorCode::SqlFunctionNotApproved,
+            "{sql}"
+        );
+    }
+    for sql in [
+        "SELECT format(template, a) FROM t",
+        "SELECT format('%' || n || 's', a) FROM t",
+        "SELECT format(E'%s', a) FROM t",
+        "SELECT format() FROM t",
+        "SELECT format(formatstr => '%s') FROM t",
+    ] {
+        refusal(Postgres, sql);
+    }
+}
+
 // 13 --------------------------------------------------------------------------------------
 
 #[test]

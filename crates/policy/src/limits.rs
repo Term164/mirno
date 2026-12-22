@@ -16,3 +16,5 @@ pub(crate) const WORKER_STACK_BYTES: usize = 96 << 20;
 pub(crate) const MAX_PARAMETERS: u32 = 65_535;
 /// Longest identifier echoed back in a message.
 pub(crate) const MAX_ECHOED_NAME: usize = 64;
+/// Most characters that `lpad`, `rpad` or the widths in a PostgreSQL `format` template may ask for.
+pub(crate) const MAX_PADDED_CHARACTERS: usize = 10_000;
