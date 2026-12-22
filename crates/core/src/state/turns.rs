@@ -1,5 +1,5 @@
 use crate::util::Guard;
-use mirno_contracts::{ErrorCode, MessageId, MessagePart, ServiceError, ThreadId, TurnId};
+use mirno_contracts::{Actor, ErrorCode, MessageId, MessagePart, ServiceError, ThreadId, TurnId};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -16,6 +16,14 @@ pub(crate) struct TurnCtx {
 }
 
 impl TurnCtx {
+    /// Who acts in this turn.
+    pub(crate) fn actor(&self) -> Actor {
+        Actor::Agent {
+            provider_id: self.provider_id.clone(),
+            thread_id: self.thread_id.clone(),
+        }
+    }
+
     pub(crate) fn stopped(&self) -> bool {
         *self.stop.borrow()
     }

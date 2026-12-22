@@ -116,6 +116,16 @@ fn cancelled_terminal(reason: CancelReason, confirmed: bool) -> Terminal {
     }
 }
 
+/// The engine's own task ended without an answer, so its session cannot be used again.
+fn engine_stopped(join: &tokio::task::JoinError) -> DriverError {
+    tracing::error!(panicked = join.is_panic(), "engine task ended abnormally");
+    DriverError::new(
+        ErrorCode::Internal,
+        "The query stopped unexpectedly. Nothing was changed.",
+    )
+    .session_lost()
+}
+
 impl Service {
     /// Starts the query and returns at once. Exactly one terminal event follows.
     pub(crate) fn launch(self: &Arc<Self>, launch: Launch) -> QueryHandle {
@@ -419,14 +429,7 @@ impl Service {
                 joined = &mut worker, if answer.is_none() => {
                     answer = Some(match joined {
                         Ok((result, lease)) => result.map(|stats| (stats, lease)),
-                        Err(join) => {
-                            tracing::error!(panicked = join.is_panic(), "engine task ended abnormally");
-                            Err(DriverError::new(
-                                ErrorCode::Internal,
-                                "The query stopped unexpectedly. Nothing was changed.",
-                            )
-                            .session_lost())
-                        }
+                        Err(join) => Err(engine_stopped(&join)),
                     });
                     None
                 }
@@ -477,22 +480,26 @@ impl Service {
         match answer {
             Some(Ok((stats, lease))) => {
                 lease.release();
-                Terminal::Finished(ResultSummary {
-                    result_id: ctx.result_id.clone(),
-                    target: ctx.launch.prepared.target.clone(),
-                    columns: sent.columns,
-                    rows: stats.rows,
-                    pages: sent.pages,
-                    elapsed_ms: millis(stats.elapsed),
-                    truncated: stats.truncated,
-                    executed_at: stamp(self.clock.now()),
-                })
+                Terminal::Finished(self.summary(ctx, sent, &stats))
             }
             Some(Err(error)) => Terminal::Failed(error.into()),
             None => Terminal::Failed(ServiceError::new(
                 ErrorCode::Internal,
                 "The query ended without an answer.",
             )),
+        }
+    }
+
+    fn summary(&self, ctx: &QueryCtx, sent: Delivered, stats: &QueryStats) -> ResultSummary {
+        ResultSummary {
+            result_id: ctx.result_id.clone(),
+            target: ctx.launch.prepared.target.clone(),
+            columns: sent.columns,
+            rows: stats.rows,
+            pages: sent.pages,
+            elapsed_ms: millis(stats.elapsed),
+            truncated: stats.truncated,
+            executed_at: stamp(self.clock.now()),
         }
     }
 }
