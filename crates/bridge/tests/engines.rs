@@ -6,7 +6,8 @@
 use mirno_agents::simulator::{SIMULATOR_ID, Simulator};
 use mirno_bridge::server::FixtureConfirmation;
 use mirno_contracts::*;
-use mirno_core::{ClientSession, Service};
+use mirno_core::{ClientSession, Service, ServiceConfig};
+use mirno_drivers::{Endpoint, Secret};
 use mirno_fixtures::{PRODUCTION_WEEKLY_SIGNUPS, PROJECT_LUMEN, Servers};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -35,9 +36,14 @@ struct Rig {
 
 impl Rig {
     async fn start(dialect: Dialect) -> Self {
+        Self::start_with(dialect, |_| {}).await
+    }
+
+    /// `change` can point the connections at something else before the service starts.
+    async fn start_with(dialect: Dialect, change: impl FnOnce(&mut ServiceConfig)) -> Self {
         let data = tempfile::tempdir().unwrap();
         let confirm = Arc::new(FixtureConfirmation::new(true));
-        let config = match dialect {
+        let mut config = match dialect {
             Dialect::Sqlite => mirno_bridge::sample_config(data.path(), "test", confirm),
             _ => mirno_bridge::server_config(
                 data.path(),
@@ -48,6 +54,7 @@ impl Rig {
             ),
         }
         .unwrap();
+        change(&mut config);
         let service = Service::start(config).await.unwrap();
         let (session, events) = service.open_session();
         Self {
@@ -635,6 +642,39 @@ async fn definitions_and_plan(dialect: Dialect) {
     rig.service.shutdown().await;
 }
 
+/// The account decides, not the grant: allowing access does not help an account that can write.
+async fn an_account_that_can_write_is_not_for_agents(dialect: Dialect) {
+    let admin = Servers::from_env()
+        .unwrap()
+        .server(dialect)
+        .unwrap()
+        .admin
+        .clone();
+    let mut rig = Rig::start_with(dialect, |config| {
+        for seed in &mut config.connections {
+            let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = &mut seed.endpoint else {
+                panic!("not a server");
+            };
+            server.user.clone_from(&admin.user);
+            seed.credentials.password = Some(Secret::new(admin.password.as_str()));
+        }
+    })
+    .await;
+    let sql = format!("SELECT count(*) AS n FROM {}", rig.table("accounts"));
+    let thread = rig.thread().await;
+    let error = rig.agent(&thread, &sql).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::CapabilityDisabled, "{error:?}");
+    assert!(
+        error.message.contains("account that can only read"),
+        "{error:?}"
+    );
+    assert!(!error.message.contains(&admin.user), "{error:?}");
+    // The person keeps their read-only console on the same account.
+    let (summary, _) = rig.person(&sql).await.unwrap();
+    assert_eq!(summary.rows, 1);
+    rig.service.shutdown().await;
+}
+
 macro_rules! on_engine {
     ($engine:ident, $dialect:expr $(, $ignored:meta)?) => {
         mod $engine {
@@ -661,3 +701,29 @@ macro_rules! on_engine {
 on_engine!(sqlite, Dialect::Sqlite);
 on_engine!(postgres, Dialect::Postgres, ignore = "needs a server");
 on_engine!(mysql, Dialect::Mysql, ignore = "needs a server");
+
+mod accounts {
+    use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a server"]
+    async fn postgres() {
+        tokio::time::timeout(
+            TEST_LIMIT,
+            an_account_that_can_write_is_not_for_agents(Dialect::Postgres),
+        )
+        .await
+        .expect("the test took too long");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs a server"]
+    async fn mysql() {
+        tokio::time::timeout(
+            TEST_LIMIT,
+            an_account_that_can_write_is_not_for_agents(Dialect::Mysql),
+        )
+        .await
+        .expect("the test took too long");
+    }
+}

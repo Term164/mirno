@@ -812,3 +812,85 @@ async fn a_denied_column_on_a_child_is_judged_where_postgresql_checks_it() {
         );
     }
 }
+
+const NON_ASCII: &str = r#"
+CREATE SCHEMA app;
+CREATE TABLE app.personnes (id integer, "ÉCOLE" text, "école" text, "naïve" text);
+CREATE TABLE app."Équipe" (id integer, nom text);
+INSERT INTO app.personnes VALUES (1, 'UP', 'low', 'n');
+INSERT INTO app."Équipe" VALUES (1, 'x');
+CREATE VIEW app.v_personnes AS SELECT id, "ÉCOLE" AS e FROM app.personnes;
+GRANT USAGE ON SCHEMA app TO {reader};
+GRANT SELECT (id, "école") ON app.personnes TO {reader};
+GRANT SELECT ON app.v_personnes, app."Équipe" TO {reader};
+"#;
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn names_outside_ascii_match_the_same_in_a_database_with_the_c_locale() {
+    let db = TestDb::in_c_locale(NON_ASCII).await;
+    let mut session = db.agent("app").await;
+    let s = &mut *session;
+    let denied = |table: Option<&str>, column: &str| {
+        vec![DeniedColumn {
+            table: table.map(t),
+            column: column.to_owned(),
+        }]
+    };
+    let scope = |denied| scope_of(&["personnes", "v_personnes", "Équipe"], denied);
+    // Each spelling of the name finds the column, whichever case the server would fold to.
+    for column in ["ÉCOLE", "école", "École"] {
+        for table in [None, Some("personnes"), Some("PERSONNES")] {
+            // Directly: the account can read "école", so a denial of the name is refused.
+            let error = read(
+                s,
+                scope(denied(table, column)),
+                "SELECT id FROM app.personnes",
+            )
+            .await
+            .expect_err(column);
+            assert_eq!(
+                error.code,
+                ErrorCode::PermissionDenied,
+                "{column}: {error:?}"
+            );
+            // Through a view, over the column the account cannot read.
+            assert!(
+                read(
+                    s,
+                    scope(denied(table, column)),
+                    "SELECT id FROM app.v_personnes"
+                )
+                .await
+                .is_err(),
+                "{column} through the view"
+            );
+        }
+    }
+    // Two spellings given together are both kept, and a name no table has refuses nothing.
+    let both = vec![
+        DeniedColumn {
+            table: None,
+            column: "ÉCOLE".to_owned(),
+        },
+        DeniedColumn {
+            table: None,
+            column: "école".to_owned(),
+        },
+    ];
+    assert!(
+        read(s, scope(both), "SELECT id FROM app.personnes")
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        read(
+            s,
+            scope(denied(None, "ÉCOLES")),
+            "SELECT nom FROM app.\"Équipe\""
+        )
+        .await
+        .expect("other name"),
+        1
+    );
+}
