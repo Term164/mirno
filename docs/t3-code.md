@@ -1,6 +1,6 @@
 # Mirno in T3 Code
 
-Mirno ships a stdio MCP server, `mirno-mcp`, that an agent host can start. In this milestone it is a spike. It proves two things: a host can register the server, and a host that supports MCP Apps can show a Mirno result inline.
+Mirno ships a stdio MCP server, `mirno-mcp`, that an agent host can start. This page is about hosts that start it themselves. For agents that Mirno starts, see [`agents.md`](agents.md). For other hosts it is a spike. It proves two things: a host can register the server, and a host that supports MCP Apps can show a Mirno result inline.
 
 Status of the live check: **the render inside T3 Code itself is not verified.** T3 Code 0.1.17 is installed on the development machine, but it was not opened for this work. What was tested is described under "What was tested".
 
@@ -11,7 +11,7 @@ Status of the live check: **the render inside T3 Code itself is not verified.** 
 | Default  | Every tool answers with an error result, code `APP_NOT_RUNNING`: "Mirno is not running. Open Mirno, then try again." The desktop app cannot be reached from the server yet. |
 | `--demo` | Serves synthetic data from a fictional project called Lumen. Every result is labelled "Sample data". It never reads a real database.                                        |
 
-Tools (two, fixed): `list_targets` and `show_result`. There is no tool to approve, commit, read credentials or grant access, and a test checks the list.
+Tools (two, fixed, unless Mirno started it): `list_targets` and `show_result`. There is no tool to approve, commit, read credentials or grant access, and a test checks the list.
 
 `show_result` takes a `resultId` and an optional `view` (`table` or `chart`). In demo mode the handles are `sample_signup_change`, `sample_weekly_signups` and `sample_accounts`.
 
@@ -60,7 +60,7 @@ Check the exact key names against the T3 Code version you run. The settings sche
 - **Host supports MCP Apps.** `show_result` opens a Mirno view inline: the target line ("Production · Read only" with a lock), the title, a compact table or chart, the SQL behind it, and a note about the dates. It follows the host's light or dark theme and works down to 320 px wide. The grid scrolls sideways inside its own frame. A table is always available next to a chart.
 - **Host does not support MCP Apps.** The server sees that the host did not offer the UI extension. It sends text only: the target, the title, the row and column counts and the column names. It says that the values are in the Mirno app. It does not send rows, and it hides the `ui://` resource.
 
-The text the model receives never contains row values. Rows travel in the result's `_meta`, and the display details travel in `structuredContent`. The spec says neither is meant for the model, but a host is free to pass them on, so the model-facing `content` carries only the safe summary. Database text is shown as inert text in the view and is never run as markup.
+`content` never contains row values. Rows travel in the result's `_meta`, and the display details travel in `structuredContent`. A host can pass on both. Claude Code gives the model `structuredContent` instead of `content` when there is one, so neither may hold anything a model must not see once real data is served. An agent that Mirno starts gets `content` only. Database text is shown as inert text in the view and is never run as markup.
 
 ## What was tested
 

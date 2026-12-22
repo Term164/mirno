@@ -54,6 +54,12 @@
   ol {
     padding-left: 20px;
   }
+  ul {
+    list-style: disc;
+  }
+  ol {
+    list-style: decimal;
+  }
   code {
     padding: 0 4px;
     border-radius: 3px;

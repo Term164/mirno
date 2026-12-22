@@ -240,6 +240,8 @@
     background: var(--mirno-review-wash, var(--mirno-header-fill));
   }
   .messages {
+    /* Hidden text in a message scrolls with it. */
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;
