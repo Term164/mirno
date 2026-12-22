@@ -179,6 +179,25 @@ impl Drop for TestDb {
                 return;
             };
             runtime.block_on(async move {
+                // Rights on shared objects (tablespaces, parameters) outlive the database, and
+                // block dropping the role, so they are taken back first.
+                if let Ok((client, connection)) = {
+                    let mut config = tokio_postgres::Config::new();
+                    config
+                        .host(&server().host)
+                        .port(server().port)
+                        .user(&server().admin.user)
+                        .password(&server().admin.password)
+                        .dbname(&name);
+                    config.connect(NoTls).await
+                } {
+                    tokio::spawn(connection);
+                    for role in &roles {
+                        let _ = client
+                            .batch_execute(&format!("DROP OWNED BY {role} CASCADE"))
+                            .await;
+                    }
+                }
                 let root = admin("postgres").await;
                 let _ = root
                     .batch_execute(&format!("DROP DATABASE IF EXISTS {name} WITH (FORCE)"))

@@ -13,6 +13,9 @@
 //!   refuses to create, and every temporary table dies with `DISCARD TEMP` after each statement.
 //!   Refusing it would refuse almost every stock database for no gain.
 //!
+//! Rights that reach beyond tables are refused too: an explicit grant on a system function (such as
+//! `pg_read_file`), a language, a foreign data wrapper or a foreign server.
+//!
 //! Predefined roles: only `pg_read_all_data` is accepted. The others reach settings, other
 //! sessions' statements, server files, programs or writes.
 
@@ -60,6 +63,7 @@ struct Findings {
     writes: bool,
     owns: bool,
     definer: bool,
+    reaches: bool,
 }
 
 fn scan_sql(version: i32) -> String {
@@ -100,7 +104,17 @@ fn scan_sql(version: i32) -> String {
                  WHERE p.prosecdef AND n.nspname NOT IN ('pg_catalog', 'information_schema')
                    AND n.nspname !~ '^pg_toast'
                    AND EXISTS (SELECT 1 FROM unnest($1::oid[]) r(oid)
-                               WHERE pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE'))) AS definer"
+                               WHERE pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE'))) AS definer,
+         (EXISTS (SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace,
+                         LATERAL pg_catalog.aclexplode(p.proacl) a
+                  WHERE n.nspname IN ('pg_catalog', 'information_schema')
+                    AND (a.grantee = ANY($1::oid[]) OR a.grantee = 0))
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_language l, LATERAL pg_catalog.aclexplode(l.lanacl) a
+                     WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper w, LATERAL pg_catalog.aclexplode(w.fdwacl) a
+                     WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)
+          OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server v, LATERAL pg_catalog.aclexplode(v.srvacl) a
+                     WHERE a.grantee = ANY($1::oid[]) OR a.grantee = 0)) AS reaches"
     )
 }
 
@@ -120,6 +134,7 @@ async fn scan(client: &Client, version: i32, roles: &[u32]) -> Option<Findings> 
         writes: row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true),
         owns: row.try_get::<_, Option<bool>>(1).ok()?.unwrap_or(true),
         definer: row.try_get::<_, Option<bool>>(2).ok()?.unwrap_or(true),
+        reaches: row.try_get::<_, Option<bool>>(3).ok()?.unwrap_or(true),
     })
 }
 
@@ -139,6 +154,11 @@ fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
         pick(
             "This account can run functions that use another account's rights.",
             "A role this account belongs to can run functions that use another account's rights.",
+        )
+    } else if findings.reaches {
+        pick(
+            "This account can use functions or servers that reach beyond reading tables.",
+            "A role this account belongs to can use functions or servers that reach beyond reading tables.",
         )
     } else {
         None
