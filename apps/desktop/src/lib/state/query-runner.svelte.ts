@@ -128,11 +128,10 @@ export class QueryRunner {
       });
       // The events may have come first, even all of them. Then the tab already has the run.
       const run = tab.results.get(response.version) ?? this.runs.obtain(response.queryId);
-      if (!run.ended)
-        this.runs.bind(response.queryId, {
-          artifactId: tab.artifactId,
-          version: response.version,
-        });
+      this.runs.bind(response.queryId, {
+        artifactId: tab.artifactId,
+        version: response.version,
+      });
       tab.results.set(response.version, run);
       tab.activeVersion = response.version;
       tab.view = "table";
@@ -206,7 +205,8 @@ export class QueryRunner {
       await this.#client.request({ kind: "cancelQuery", queryId });
     } catch (error) {
       run.cancelRequested = false;
-      tab.advanceRun({ kind: "stopFailed", queryId });
+      const again = tab.advanceRun({ kind: "stopFailed", queryId });
+      if (again) return this.cancelQuery(again);
       tab.runError = toServiceError(error);
     }
   }

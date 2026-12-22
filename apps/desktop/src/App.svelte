@@ -25,7 +25,6 @@
 
   let stopObserving: (() => void) | undefined;
   let stopWatchingClose: (() => void) | undefined;
-  let everConnected = false;
 
   async function begin(): Promise<void> {
     if (!app) return;
@@ -40,13 +39,7 @@
     if (!app) return;
     stopWatchingClose = watchWindowClose({ beforeClose: () => app.queries.beforeClose() });
     if (transport && observesConnection(transport)) {
-      stopObserving = transport.onState((state) => {
-        const previous = app.link;
-        app.link = state;
-        if (state === "connected" && everConnected && previous === "disconnected")
-          void app.refetchAfterReconnect();
-        if (state === "connected") everConnected = true;
-      });
+      stopObserving = transport.onState((state) => app.linkChanged(state));
     }
     void begin();
   });

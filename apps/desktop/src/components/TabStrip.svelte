@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Plus, X } from "@lucide/svelte";
+  import { tick } from "svelte";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { nextIndex } from "@mirno/views";
@@ -10,6 +11,7 @@
   const commands = useCommands();
   let renaming = $state<string | null>(null);
   let draft = $state("");
+  let strip: HTMLElement;
 
   const label = (tab: Tab): string => tab.label(app.tabLookup);
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
@@ -39,10 +41,22 @@
     const current = tabs[index];
     if (!current) return;
     if (event.key === "Delete") {
-      void app.queries.closeTab(current.id);
+      void close(current.id);
     } else if (event.key === "F2" && current.renamable) {
       startRename(current.id, label(current));
     }
+  }
+
+  /** Closes a tab. The focus that goes with it moves to the tab in front, or to "New SQL tab". */
+  async function close(id: string): Promise<void> {
+    const hadFocus = strip.contains(document.activeElement);
+    await app.queries.closeTab(id);
+    await tick();
+    if (!hadFocus || document.activeElement !== document.body) return;
+    const next =
+      strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      strip.querySelector<HTMLElement>(":scope > button");
+    next?.focus();
   }
 
   function startRename(id: string, title: string): void {
@@ -59,7 +73,7 @@
   }
 </script>
 
-<div class="strip">
+<div class="strip" bind:this={strip}>
   <div class="tabs" role="tablist" aria-label="Open tabs">
     {#each app.tabs.tabs as tab, index (tab.id)}
       {const active = $derived(tab.id === app.tabs.activeId)}
@@ -102,7 +116,7 @@
             aria-label="Close {label(tab)}"
             title="Close tab"
             tabindex="-1"
-            onclick={() => void app.queries.closeTab(tab.id)}
+            onclick={() => void close(tab.id)}
           >
             <X size={14} aria-hidden="true" />
           </button>

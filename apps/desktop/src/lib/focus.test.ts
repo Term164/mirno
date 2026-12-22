@@ -2,43 +2,32 @@ import { describe, expect, it, vi } from "vitest";
 import { FocusSignal } from "./focus.svelte";
 
 describe("FocusSignal", () => {
-  it("does nothing until someone asks", () => {
-    const listener = new FocusSignal().listener();
+  it("does nothing until somebody asks", () => {
     const focus = vi.fn();
-    listener.consume(focus);
+    new FocusSignal().consume(focus);
     expect(focus).not.toHaveBeenCalled();
   });
 
-  it("focuses once for any number of requests made since the last look", () => {
+  it("answers each request once, and several at a time as one", () => {
     const signal = new FocusSignal();
-    const listener = signal.listener();
     const focus = vi.fn();
     signal.request();
     signal.request();
-    listener.consume(focus);
-    listener.consume(focus);
+    signal.consume(focus);
+    signal.consume(focus);
     expect(focus).toHaveBeenCalledTimes(1);
     signal.request();
-    listener.consume(focus);
+    signal.consume(focus);
     expect(focus).toHaveBeenCalledTimes(2);
   });
 
-  it("answers a request made before the view existed", () => {
+  it("keeps a request for the view that appears next, but not for the one after it", () => {
     const signal = new FocusSignal();
+    const [first, second] = [vi.fn(), vi.fn()];
     signal.request();
-    const focus = vi.fn();
-    signal.listener().consume(focus);
-    expect(focus).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps a separate position for each listener", () => {
-    const signal = new FocusSignal();
-    const first = signal.listener();
-    const second = signal.listener();
-    const focus = vi.fn();
-    signal.request();
-    first.consume(focus);
-    second.consume(focus);
-    expect(focus).toHaveBeenCalledTimes(2);
+    signal.consume(first);
+    signal.consume(second);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
   });
 });

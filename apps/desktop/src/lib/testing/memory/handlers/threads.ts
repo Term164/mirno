@@ -1,9 +1,20 @@
-import type { Message, Thread, ThreadSummary } from "@mirno/contracts";
+import { defaults, type Message, type Thread, type ThreadSummary } from "@mirno/contracts";
 import { Failure } from "../failure";
 import type { Handlers } from "./types";
 
 const NEW_THREAD_TITLE = "New thread";
-const TITLE_FROM_PROMPT_CHARS = 48;
+
+const busy = (message: string) => new Failure({ code: "BUSY", message });
+
+/** The first line of a question, cut like the service does. */
+function titleFrom(text: string): string {
+  const line = text.split("\n").find((l) => l.trim() !== "") ?? "";
+  const characters = [...line.trim().replace(/\s+/g, " ")];
+  const most = defaults.limits.threadTitleMaxChars;
+  return characters.length <= most
+    ? characters.join("")
+    : `${characters.slice(0, most - 1).join("")}…`;
+}
 
 const missing = () => new Failure({ code: "NOT_FOUND", message: "That thread does not exist." });
 
@@ -59,6 +70,8 @@ export const threadHandlers = {
   },
   deleteThread: (service, request) => {
     if (!service.threads.some((t) => t.id === request.threadId)) throw missing();
+    if (service.agent.activeTurn(request.threadId))
+      throw busy("The agent is still answering in this thread. Stop it first.");
     service.threads = service.threads.filter((t) => t.id !== request.threadId);
     return { kind: "deleteThread" };
   },
@@ -66,6 +79,8 @@ export const threadHandlers = {
     const thread = service.threads.find((t) => t.id === request.threadId);
     if (!thread) throw missing();
     const connection = service.connectionOf(request.connectionId);
+    if (service.agent.activeTurn(thread.id))
+      throw busy("The agent is still answering. Stop it or wait for it to finish.");
     const message: Message = {
       id: service.id("msg"),
       threadId: thread.id,
@@ -79,7 +94,7 @@ export const threadHandlers = {
     if (thread.title === NEW_THREAD_TITLE) {
       const renamed = {
         ...thread,
-        title: request.text.slice(0, TITLE_FROM_PROMPT_CHARS),
+        title: titleFrom(request.text),
         updatedAt: new Date().toISOString(),
       };
       service.threads = service.threads.map((t) => (t.id === thread.id ? renamed : t));

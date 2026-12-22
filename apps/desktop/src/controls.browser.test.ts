@@ -22,6 +22,22 @@ describe("the shared controls", () => {
     ).toMatchObject({ borderTopStyle: "dashed", cursor: "not-allowed" });
   });
 
+  it("give every kind of disabled button the same muted look", () => {
+    const look = (kind: string) => {
+      const { color, borderTopColor, borderTopStyle } = getComputedStyle(
+        add(`<button class="m-btn ${kind}" disabled>A</button>`),
+      );
+      return { color, borderTopColor, borderTopStyle };
+    };
+    const plain = look("");
+    for (const kind of ["primary", "accent", "danger", "danger solid"])
+      expect(look(kind), kind).toEqual(plain);
+    const fill = (html: string) => getComputedStyle(add(html)).backgroundColor;
+    expect(fill(`<button class="m-btn danger solid" disabled>A</button>`)).toBe(
+      fill(`<button class="m-btn primary" disabled>A</button>`),
+    );
+  });
+
   it("let a component's own rule win without more specificity", () => {
     const button = add(
       `<div><style>.own{padding-left:40px}</style><button class="m-btn own">A</button></div>`,

@@ -180,7 +180,12 @@ export class Conversation {
   }
 
   #change(event: AgentEvent): void {
-    if (hasMessage(event) && this.#isHeld(event)) return;
+    if (hasMessage(event) && this.#isHeld(event)) {
+      // A stored message has everything but this.
+      if (event.kind === "turnFinished" && event.outcome === "stopped")
+        this.#replace(this.#ensure(event.messageId), (m) => (m.outcome = "stopped"));
+      return;
+    }
     switch (event.kind) {
       case "turnStarted": {
         // The reply that also brings the question can still be on its way.

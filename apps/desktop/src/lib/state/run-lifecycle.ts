@@ -10,7 +10,8 @@ export type RunState =
   | { kind: "idle" }
   | { kind: "starting"; abandoned: Abandoned }
   | { kind: "running"; queryId: QueryId }
-  | { kind: "stopping"; queryId: QueryId };
+  /** `closed` when nobody is left to press Stop again, should the request fail. */
+  | { kind: "stopping"; queryId: QueryId; closed: boolean };
 
 export type RunEvent =
   /** Run was pressed. */
@@ -61,7 +62,14 @@ function fromStarting(state: Extract<RunState, { kind: "starting" }>, event: Run
     case "named":
       if (event.ended) return stay({ kind: "idle" });
       if (state.abandoned === "none") return stay({ kind: "running", queryId: event.queryId });
-      return { state: { kind: "stopping", queryId: event.queryId }, cancel: event.queryId };
+      return {
+        state: {
+          kind: "stopping",
+          queryId: event.queryId,
+          closed: state.abandoned === "close",
+        },
+        cancel: event.queryId,
+      };
     case "abandoned":
       return stay({ kind: "idle" });
     case "begin":
@@ -74,7 +82,10 @@ function fromStarting(state: Extract<RunState, { kind: "starting" }>, event: Run
 function fromRunning(state: Extract<RunState, { kind: "running" }>, event: RunEvent): RunStep {
   switch (event.kind) {
     case "stop":
-      return { state: { kind: "stopping", queryId: state.queryId }, cancel: state.queryId };
+      return {
+        state: { kind: "stopping", queryId: state.queryId, closed: false },
+        cancel: state.queryId,
+      };
     case "close":
       return { state, cancel: state.queryId };
     case "ended":
@@ -93,11 +104,15 @@ function fromStopping(state: Extract<RunState, { kind: "stopping" }>, event: Run
       return event.queryId === state.queryId ? stay({ kind: "idle" }) : stay(state);
     case "stopFailed":
       return event.queryId === state.queryId
-        ? stay({ kind: "running", queryId: state.queryId })
+        ? {
+            state: { kind: "running", queryId: state.queryId },
+            cancel: state.closed ? state.queryId : null,
+          }
         : stay(state);
+    case "close":
+      return stay({ ...state, closed: true });
     case "begin":
     case "stop":
-    case "close":
     case "named":
     case "abandoned":
       return stay(state);

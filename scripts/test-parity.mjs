@@ -10,7 +10,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { createInterface } from "node:readline";
 import { dirname, join, resolve } from "node:path";
@@ -19,7 +19,9 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const LISTENING = "MIRNO_BRIDGE_LISTENING ";
 // The bridge only accepts this exact origin. The comparison sends the same one.
-const ORIGIN = "http://127.0.0.1:5177";
+const defaults = JSON.parse(readFileSync(join(root, "config", "defaults.json"), "utf8"));
+const ORIGIN = `http://127.0.0.1:${defaults.devServer.webPort}`;
+const START_TIMEOUT_MS = 30_000;
 
 function fail(message) {
   process.stderr.write(`test:parity: ${message}\n`);
@@ -44,10 +46,11 @@ if (!existsSync(binary)) fail(`missing ${binary}`);
 const dataDir = mkdtempSync(join(tmpdir(), "mirno-parity-"));
 const token = randomBytes(32).toString("hex");
 let bridge = null;
+let runner = null;
 let finished = false;
 
 function cleanup() {
-  if (bridge && bridge.exitCode === null) bridge.kill();
+  for (const child of [runner, bridge]) if (child && child.exitCode === null) child.kill();
   rmSync(dataDir, { recursive: true, force: true });
 }
 
@@ -77,6 +80,10 @@ bridge.on("exit", (code) => {
 });
 
 let started = false;
+const late = setTimeout(() => {
+  process.stderr.write("test:parity: the bridge did not say where it listens\n");
+  finish(1);
+}, START_TIMEOUT_MS);
 createInterface({ input: bridge.stderr }).on("line", (line) => {
   if (!line.startsWith(LISTENING)) {
     process.stderr.write(`${line}\n`);
@@ -84,8 +91,9 @@ createInterface({ input: bridge.stderr }).on("line", (line) => {
   }
   if (started) return;
   started = true;
+  clearTimeout(late);
   const { port } = JSON.parse(line.slice(LISTENING.length));
-  const runner = spawn(
+  runner = spawn(
     process.execPath,
     [
       join(root, "apps", "desktop", "node_modules", "vitest", "vitest.mjs"),

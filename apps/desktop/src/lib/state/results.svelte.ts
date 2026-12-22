@@ -92,7 +92,9 @@ export class QueryRuns {
     return this.#bindings.get(queryId) ?? { artifactId: null, version: null };
   }
 
+  /** Gives a run its place. A run that already has one and has ended is not followed any more. */
   bind(queryId: QueryId, binding: Partial<RunBinding>): void {
+    if (!this.#runs.has(queryId)) return;
     const current = this.binding(queryId);
     this.#bindings.set(queryId, {
       artifactId: binding.artifactId ?? current.artifactId,

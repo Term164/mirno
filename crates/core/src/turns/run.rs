@@ -117,8 +117,10 @@ impl Service {
         };
 
         let (outcome, error) = outcome_of(joined, turn.stopped());
-        Self::close_parts(&turn, error.as_ref());
-        self.persist_parts(&turn).await;
+        while let Ok(event) = events_rx.try_recv() {
+            self.take_event(&turn, event).await;
+        }
+        self.close_parts(&turn, error.as_ref()).await;
         let id = turn.thread_id.clone();
         let now = stamp(self.clock.now());
         let _ = self.store.call(move |db| db.touch_thread(&id, &now)).await;
@@ -154,20 +156,24 @@ impl Service {
     }
 
     /// Nothing runs any more, so no tool is shown as running, and an error is part of the message.
-    fn close_parts(turn: &TurnCtx, error: Option<&ServiceError>) {
-        turn.draft.change(|parts| {
-            for part in parts.iter_mut() {
-                if let MessagePart::Tool { activity } = part
-                    && activity.state == ToolState::Running
-                {
-                    activity.state = ToolState::Cancelled;
-                }
+    /// Windows get the error with the end of the turn.
+    async fn close_parts(&self, turn: &TurnCtx, error: Option<&ServiceError>) {
+        let (parts, _) = turn.draft.read();
+        for part in parts {
+            if let MessagePart::Tool { mut activity } = part
+                && activity.state == ToolState::Running
+            {
+                activity.state = ToolState::Cancelled;
+                self.upsert_tool(turn, activity).await;
             }
-            if let Some(error) = error {
+        }
+        if let Some(error) = error {
+            turn.draft.change(|parts| {
                 parts.push(MessagePart::Notice {
                     text: error.message.clone(),
                 });
-            }
-        });
+            });
+        }
+        self.persist_parts(turn).await;
     }
 }

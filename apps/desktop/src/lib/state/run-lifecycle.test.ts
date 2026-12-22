@@ -6,7 +6,7 @@ const starting = (abandoned: "none" | "stop" | "close" = "none"): RunState => ({
   abandoned,
 });
 const running: RunState = { kind: "running", queryId: "q1" };
-const stopping: RunState = { kind: "stopping", queryId: "q1" };
+const stopping: RunState = { kind: "stopping", queryId: "q1", closed: false };
 
 const play = (from: RunState, ...events: RunEvent[]) =>
   events.reduce((step, event) => nextRun(step.state, event), {
@@ -71,7 +71,7 @@ describe("a run", () => {
       const step = play(IDLE, { kind: "begin" }, { kind: "stop" });
       expect(step.state).toEqual(starting("stop"));
       expect(nextRun(step.state, { kind: "named", queryId: "q2", ended: false })).toEqual({
-        state: { kind: "stopping", queryId: "q2" },
+        state: { kind: "stopping", queryId: "q2", closed: false },
         cancel: "q2",
       });
     });
@@ -92,14 +92,22 @@ describe("a run", () => {
     });
 
     it("does not ask again for a query that is already being stopped", () => {
-      expect(nextRun(stopping, { kind: "close" })).toEqual({ state: stopping, cancel: null });
+      expect(nextRun(stopping, { kind: "close" })).toEqual({
+        state: { ...stopping, closed: true },
+        cancel: null,
+      });
+    });
+
+    it("asks again when that request failed, because nobody else can", () => {
+      const step = play(stopping, { kind: "close" }, { kind: "stopFailed", queryId: "q1" });
+      expect(step).toEqual({ state: running, cancel: "q1" });
     });
 
     it("is remembered until the service names the query, then stops it", () => {
       const step = play(IDLE, { kind: "begin" }, { kind: "close" });
       expect(step.state).toEqual(starting("close"));
       expect(nextRun(step.state, { kind: "named", queryId: "q3", ended: false })).toEqual({
-        state: { kind: "stopping", queryId: "q3" },
+        state: { kind: "stopping", queryId: "q3", closed: true },
         cancel: "q3",
       });
     });

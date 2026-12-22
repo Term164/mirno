@@ -209,6 +209,14 @@ describe("a conversation loaded from the service", () => {
     expect(c.messages.map((m) => [m.id, m.outcome])).toEqual([["m1", "stopped"]]);
   });
 
+  it("knows that an answer was stopped when the thread was read just before it heard so", async () => {
+    const c = new Conversation("th1", name);
+    await c.load(() => Promise.resolve(thread([question, message("m1", "Half")])));
+    c.apply({ ...finished, outcome: "stopped" } as AgentEvent);
+    expect(c.messages.at(-1)).toMatchObject({ outcome: "stopped", streaming: false });
+    expect(textOf(c)).toBe("Half");
+  });
+
   it("stays as it was when the thread cannot be fetched", async () => {
     const c = new Conversation("th1", name);
     c.apply(started);

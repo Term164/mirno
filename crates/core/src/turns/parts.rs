@@ -5,6 +5,8 @@ use mirno_contracts::{AccessDecision, AccessRequestId, AgentEvent, MessagePart, 
 
 impl Service {
     pub(super) async fn persist_parts(&self, turn: &TurnCtx) {
+        // One at a time, so that an older message is never written over a newer one.
+        let _storing = turn.storing.lock().await;
         let (parts, _) = turn.draft.read();
         let id = turn.message_id.clone();
         if let Err(error) = self

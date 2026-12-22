@@ -635,3 +635,36 @@ async fn the_start_of_an_answer_carries_the_question_that_was_stored() {
     assert_eq!(question, message);
     assert_eq!(thread_of(&h, &thread).await.messages[0], message);
 }
+
+#[tokio::test]
+async fn a_tool_that_was_running_when_its_turn_ended_is_shown_as_cancelled() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
+        Box::pin(async move {
+            // Production needs a permission that nobody gives, so this call is still open when
+            // the provider gives up on it.
+            let call = tools.call(ToolCall::DescribeTable {
+                connection_id: PROD.into(),
+                schema: None,
+                table: "accounts".into(),
+            });
+            let _ = tokio::time::timeout(Duration::from_millis(100), call).await;
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    let mut shown = Vec::new();
+    loop {
+        match h.rx.recv().await.unwrap() {
+            ServiceEvent::Agent {
+                event: AgentEvent::Tool { activity, .. },
+            } => shown.push(activity.state),
+            ServiceEvent::Agent {
+                event: AgentEvent::TurnFinished { .. },
+            } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(shown, [ToolState::Running, ToolState::Cancelled]);
+}

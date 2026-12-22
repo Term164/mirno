@@ -36,8 +36,7 @@
     return null;
   });
 
-  const focusRequests = ui.composerFocus.listener();
-  $effect(() => focusRequests.consume(() => area?.focus()));
+  $effect(() => ui.composerFocus.consume(() => area?.focus()));
 
   $effect(() => {
     void app.threads.composerText;

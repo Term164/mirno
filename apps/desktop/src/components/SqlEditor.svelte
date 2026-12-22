@@ -171,8 +171,7 @@
     });
   });
 
-  const focusRequests = $derived(focus.listener());
-  $effect(() => focusRequests.consume(() => view?.focus()));
+  $effect(() => focus.consume(() => view?.focus()));
 </script>
 
 <div class="editor" bind:this={host}></div>

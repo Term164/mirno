@@ -16,6 +16,8 @@ pub(crate) struct TurnCtx {
     pub provider_id: String,
     pub stop: watch::Sender<bool>,
     pub draft: Draft,
+    /// Held while the draft is read and stored.
+    pub storing: tokio::sync::Mutex<()>,
 }
 
 /// The message as far as it is written. Every change has a number, so whoever reads it in the

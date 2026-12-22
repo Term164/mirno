@@ -15,6 +15,7 @@ import {
 import { announcer } from "../announce.svelte";
 import { prefs } from "../prefs.svelte";
 import { openSetupPage, type SetupAddressTarget } from "../setup/open";
+import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { StateHost } from "./host";
@@ -26,7 +27,6 @@ import { ThreadsState } from "./threads.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
 export type Phase = "starting" | "ready" | "failed";
-export type Link = "connected" | "connecting" | "disconnected";
 
 /**
  * What the window shows. It starts up, follows the link to the service, sends each event to the
@@ -38,7 +38,7 @@ export class AppState implements StateHost {
   readonly client: MirnoClient;
   phase = $state<Phase>("starting");
   failure = $state.raw<ServiceError | null>(null);
-  link = $state<Link>("connected");
+  link = $state<ConnectionState>("connected");
   appVersion = $state("");
   /** What happens to conversations and SQL when Mirno closes. */
   contentStorage = $state.raw<ContentStorage>({ kind: "kept" });
@@ -69,6 +69,7 @@ export class AppState implements StateHost {
   setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
   #unsubscribe: (() => void) | null = null;
   #ticker: ReturnType<typeof setInterval> | null = null;
+  #linkLost = false;
 
   constructor(client: MirnoClient) {
     this.client = client;
@@ -212,10 +213,14 @@ export class AppState implements StateHost {
       : (provider.models[0] ?? null);
   }
 
-  /** The connection a prompt would read from: the visible tab's, else the project default. */
+  /**
+   * The connection a prompt would read from: the visible tab's, else the project default. A
+   * proposal does not count. Looking at a change is no reason to ask about its target.
+   */
   get promptConnection(): Connection | null {
     const tab = this.tabs.active;
-    return this.connection(tab?.connectionOf(this.tabLookup)) ?? this.defaultConnection;
+    const shown = tab && tab.kind !== "proposal" ? tab.connectionOf() : null;
+    return this.connection(shown) ?? this.defaultConnection;
   }
 
   async refreshProviders(): Promise<void> {
@@ -275,6 +280,18 @@ export class AppState implements StateHost {
     if (this.#ticker) clearInterval(this.#ticker);
     this.#ticker = null;
     this.queries.dispose();
+  }
+
+  /**
+   * Follows the link to the service. It passes through "connecting" on its way back, so that it
+   * was lost is remembered until it is up again.
+   */
+  linkChanged(state: ConnectionState): void {
+    if (state === "disconnected" && this.link === "connected") this.#linkLost = true;
+    this.link = state;
+    if (state !== "connected" || !this.#linkLost) return;
+    this.#linkLost = false;
+    void this.refetchAfterReconnect();
   }
 
   /**

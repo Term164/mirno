@@ -1,12 +1,12 @@
 import { unknownKind, type ConnectionStatus } from "@mirno/contracts";
-import type { Link } from "./state/app.svelte";
+import type { ConnectionState } from "./transport";
 
 /**
  * What the status bar says about the connection. While the service cannot be reached, the
  * database state is not known, so it is never reported as connected.
  */
 export function statusBarConnection(
-  link: Link,
+  link: ConnectionState,
   status: ConnectionStatus["kind"] | null,
 ): { text: string; warn: boolean } {
   if (link === "connecting") return { text: "Reaching the service", warn: true };

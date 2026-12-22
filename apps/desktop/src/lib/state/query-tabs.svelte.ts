@@ -259,6 +259,8 @@ export class QueryTabs {
         await tab.editor.flush();
       } catch (error) {
         tab.advanceClose("failed");
+        // The reason is shown with the tab, so the tab has to be the one in front.
+        workspace.tabs.activeId = id;
         this.#explainRefusal(tab, error, "Close the tab again to drop the last change.");
         return;
       }

@@ -67,6 +67,7 @@ impl Service {
             provider_id: provider_id.to_owned(),
             stop,
             draft: Draft::default(),
+            storing: tokio::sync::Mutex::default(),
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = self

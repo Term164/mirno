@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { fixture, type FixtureName } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { AppState } from "./app.svelte";
-import type { QueryTab } from "./tabs.svelte";
+import { ProposalTab, type QueryTab } from "./tabs.svelte";
 
 const opened: AppState[] = [];
 
@@ -370,8 +370,11 @@ describe("what a person typed", () => {
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
     tab.setSql("SELECT 2");
     saves.fail(lost);
+    await app.queries.newQueryTab({ sql: "SELECT 9" });
     await app.queries.closeTab(tab.id);
     expect(app.tabs.find(tab.id)).toBe(tab);
+    // The reason is shown with the tab, so it has to be in front.
+    expect(app.tabs.activeId).toBe(tab.id);
     expect(tab.sql).toBe("SELECT 2");
     expect(tab.saveError?.message).toContain("Close the tab again");
     await app.queries.closeTab(tab.id);
@@ -792,6 +795,21 @@ describe("after the link to the service came back", () => {
     });
   });
 
+  it("fetches once when the link is up again, which it reaches through connecting", async () => {
+    const { app, transport } = await open("fresh");
+    const boots = gate(transport, "bootstrap");
+    app.linkChanged("connected");
+    expect(boots.seen).toHaveLength(0);
+    for (const state of ["disconnected", "connecting", "disconnected", "connecting"] as const)
+      app.linkChanged(state);
+    expect(boots.seen).toHaveLength(0);
+    app.linkChanged("connected");
+    await until(() => boots.seen.length === 1);
+    app.linkChanged("connecting");
+    app.linkChanged("connected");
+    expect(boots.seen).toHaveLength(1);
+  });
+
   it("does not fetch a thread that was never opened", async () => {
     const { app, transport } = await open("investigation");
     const requests: string[] = [];
@@ -802,5 +820,17 @@ describe("after the link to the service came back", () => {
     };
     await app.refetchAfterReconnect();
     expect(requests).not.toContain("getThread");
+  });
+});
+
+describe("the connection a question is about", () => {
+  it("is the one of the tab in front, and the default while a proposal is", async () => {
+    const { app } = await open("investigation");
+    const local = app.projectConnections.find((c) => c.environment === "local")!;
+    const production = app.projectConnections.find((c) => c.environment === "production")!;
+    await app.setDefaultConnection(local.id);
+    expect(app.promptConnection?.id).toBe(production.id);
+    app.tabs.open(new ProposalTab("prop_1"));
+    expect(app.promptConnection?.id).toBe(local.id);
   });
 });
