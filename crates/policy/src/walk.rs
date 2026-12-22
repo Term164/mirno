@@ -3,12 +3,14 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::ops::ControlFlow;
+use std::rc::Rc;
 
 use mirno_contracts::{Dialect, ErrorCode, ServiceError, TableRef};
 use sqlparser::ast::{
     ArrayElemTypeDef, BinaryOperator, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
-    FunctionArguments, Ident, JoinConstraint, JoinOperator, ObjectName, Query, Select, SelectItem,
-    SetExpr, TableAlias, TableFactor, TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
+    FunctionArguments, Ident, InTarget, JoinConstraint, JoinOperator, ObjectName, OrderByExpr,
+    OrderBySort, Query, Select, SelectItem, SetExpr, TableAlias, TableFactor, TableWithJoins,
+    Value, ValueWithSpan, Visit, Visitor,
 };
 
 use crate::functions::{self, Position};
@@ -42,12 +44,75 @@ pub(crate) struct Touched {
     pub functions: Vec<String>,
 }
 
+/// The names one `WITH` clause defines, shared by every view of it.
+struct Frame {
+    /// First position of each name as written (after PostgreSQL folding).
+    exact: HashMap<String, usize>,
+    /// First position of each name ignoring case.
+    folded: HashMap<String, usize>,
+}
+
+/// What is visible at one point: the first `limit` names of a frame, then the enclosing view.
+/// Views are shared, so nesting costs one allocation per query and lookups stay cheap however
+/// many names a `WITH` defines.
+struct View {
+    frame: Rc<Frame>,
+    limit: usize,
+    parent: Option<Rc<View>>,
+}
+
+enum Lookup {
+    Hidden,
+    CaseOnly,
+    Absent,
+}
+
+fn lookup(view: Option<&Rc<View>>, key: &str, folded: Option<&str>) -> Lookup {
+    let mut found = Lookup::Absent;
+    let mut current = view;
+    while let Some(view) = current {
+        if view.frame.exact.get(key).is_some_and(|&at| at < view.limit) {
+            return Lookup::Hidden;
+        }
+        if let Some(folded) = folded
+            && view
+                .frame
+                .folded
+                .get(folded)
+                .is_some_and(|&at| at < view.limit)
+        {
+            found = Lookup::CaseOnly;
+        }
+        current = view.parent.as_ref();
+    }
+    found
+}
+
+/// Bare words the server reads as a call that names the session.
+fn reveals_session(dialect: Dialect, name: &str) -> bool {
+    match dialect {
+        Dialect::Postgres => matches!(
+            name,
+            "user"
+                | "current_user"
+                | "session_user"
+                | "current_role"
+                | "current_schema"
+                | "current_catalog"
+        ),
+        Dialect::Mysql => matches!(name, "current_user" | "session_user" | "system_user"),
+        Dialect::Sqlite => false,
+    }
+}
+
 pub(crate) struct Walker {
     dialect: Dialect,
-    /// Names of common table expressions visible at the current query.
-    scopes: Vec<HashSet<String>>,
-    /// Scopes for the queries inside `WITH`, keyed by the address of the inner query.
-    pending: HashMap<usize, HashSet<String>>,
+    /// Common table expressions visible at the current query.
+    scopes: Vec<Option<Rc<View>>>,
+    /// Views for the queries inside `WITH`, keyed by the address of the inner query.
+    pending: HashMap<usize, Rc<View>>,
+    /// The next relation name is a table function's name, not a table.
+    function_name_next: bool,
     /// Lower-cased names and aliases of every relation in the statement, for whole-row references.
     relations: HashSet<String>,
     tables: Ordered<TableRef>,
@@ -85,7 +150,8 @@ fn is_system_relation(dialect: Dialect, schema: &str, name: &str) -> bool {
         Dialect::Postgres => {
             matches!(schema.as_str(), "information_schema" | "pg_catalog")
                 || schema.starts_with("pg_")
-                || (schema.is_empty() && name.starts_with("pg_"))
+                // Extensions put pg_stat_statements and similar views in any schema.
+                || name.starts_with("pg_")
         }
         Dialect::Mysql => matches!(
             schema.as_str(),
@@ -118,6 +184,7 @@ impl Walker {
             dialect,
             scopes: Vec::new(),
             pending: HashMap::new(),
+            function_name_next: false,
             relations: HashSet::new(),
             tables: Ordered::new(),
             columns: Ordered::new(),
@@ -135,7 +202,7 @@ impl Walker {
             ControlFlow::Continue(()) => {
                 // PostgreSQL lets a relation name or alias stand for its whole row, which reads
                 // every column. Scope is not resolved, so any such name counts.
-                if self.dialect == Dialect::Postgres
+                if matches!(self.dialect, Dialect::Postgres | Dialect::Sqlite)
                     && self
                         .columns
                         .items
@@ -153,11 +220,46 @@ impl Walker {
         }
     }
 
-    fn column(&mut self, ident: &Ident) {
-        let name = ident.value.to_lowercase();
-        if !name.starts_with('@') {
-            self.columns.push(name);
+    /// Records a column reference given as the parts of a possibly qualified name.
+    fn column(&mut self, parts: &[Ident]) -> Flow {
+        let Some(last) = parts.last() else {
+            return ControlFlow::Continue(());
+        };
+        if self.dialect == Dialect::Mysql && parts.iter().any(|p| p.value.starts_with("@@")) {
+            return stop(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                "System variables cannot be read through a query.",
+            ));
         }
+        let name = last.value.to_lowercase();
+        // These bare words are calls that reveal the session, not columns. SQLite has none.
+        if parts.len() == 1 && last.quote_style.is_none() && reveals_session(self.dialect, &name) {
+            return stop(ServiceError::new(
+                ErrorCode::SqlFunctionNotApproved,
+                format!(
+                    "The word {name} reads the session, which is not allowed. Quote it to name a column."
+                ),
+            ));
+        }
+        if name.starts_with('@') {
+            return ControlFlow::Continue(());
+        }
+        // SQLite's row id aliases and the hidden `rank` column of a full-text table read data
+        // that no column name stands for.
+        if self.dialect == Dialect::Sqlite
+            && matches!(name.as_str(), "rowid" | "_rowid_" | "oid" | "rank")
+        {
+            self.star();
+        }
+        // PostgreSQL lets `rel.func` call `func(rel)`, which reads the whole row.
+        if self.dialect == Dialect::Postgres
+            && parts.len() >= 2
+            && functions::is_approved(self.dialect, &name)
+        {
+            self.star();
+        }
+        self.columns.push(name);
+        ControlFlow::Continue(())
     }
 
     fn data_type(&self, data_type: &DataType) -> Flow {
@@ -230,22 +332,24 @@ impl Walker {
         let reference = match parts.as_slice() {
             [table] => {
                 let key = ident_name(self.dialect, table);
-                if let Some(visible) = self.scopes.last() {
-                    if visible.contains(&key) {
+                let folded = (self.dialect != Dialect::Postgres).then(|| key.to_lowercase());
+                match lookup(
+                    self.scopes.last().and_then(Option::as_ref),
+                    &key,
+                    folded.as_deref(),
+                ) {
+                    Lookup::Hidden => {
                         self.relations.insert(key.to_lowercase());
                         return ControlFlow::Continue(());
                     }
                     // SQLite and MySQL fold case for these names, PostgreSQL's folding was done above.
-                    if self.dialect != Dialect::Postgres
-                        && visible
-                            .iter()
-                            .any(|v| v.to_lowercase() == key.to_lowercase())
-                    {
+                    Lookup::CaseOnly => {
                         return stop(not_understood(format!(
                             "The name {} matches a WITH name only by letter case, which is ambiguous, so the statement was refused.",
                             echo(&key)
                         )));
                     }
+                    Lookup::Absent => {}
                 }
                 TableRef {
                     schema: String::new(),
@@ -292,7 +396,7 @@ impl Walker {
             JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) => {
                 for name in names {
                     if let Some(ident) = plain_parts(name).and_then(|p| p.last().copied()) {
-                        self.column(ident);
+                        let _ = self.column(std::slice::from_ref(ident));
                     }
                 }
             }
@@ -364,13 +468,38 @@ impl Walker {
         }
     }
 
-    fn operator(op: &BinaryOperator) -> Flow {
+    /// Operators that call a function of the same name run that function, so it is checked and
+    /// reported like any other call.
+    fn operator_function(&mut self, name: &str) -> Flow {
+        if self.dialect == Dialect::Postgres {
+            return ControlFlow::Continue(());
+        }
+        match functions::operator(self.dialect, name) {
+            Ok(name) => {
+                self.functions.push(name);
+                ControlFlow::Continue(())
+            }
+            Err(error) => stop(error),
+        }
+    }
+
+    fn operator(&mut self, op: &BinaryOperator) -> Flow {
         match op {
             BinaryOperator::Assignment => stop(not_read_only(
                 "Assigning to a variable with := is not a read.",
             )),
             BinaryOperator::Custom(_) | BinaryOperator::PGCustomBinaryOperator(_) => {
                 stop(not_understood("Custom operators are not allowed."))
+            }
+            BinaryOperator::Match => {
+                // The search text can name any column, whatever stands on the left.
+                self.star();
+                self.operator_function("match")
+            }
+            BinaryOperator::Regexp => self.operator_function("regexp"),
+            BinaryOperator::Glob => self.operator_function("glob"),
+            BinaryOperator::Arrow | BinaryOperator::LongArrow => {
+                self.operator_function("json_extract")
             }
             _ => ControlFlow::Continue(()),
         }
@@ -382,11 +511,10 @@ impl Visitor for Walker {
 
     fn pre_visit_query(&mut self, query: &Query) -> Flow {
         let address = std::ptr::from_ref(query) as usize;
-        let mut visible = self
+        let base = self
             .pending
             .remove(&address)
-            .or_else(|| self.scopes.last().cloned())
-            .unwrap_or_default();
+            .or_else(|| self.scopes.last().cloned().flatten());
 
         if !query.locks.is_empty() {
             return stop(not_read_only(
@@ -403,21 +531,39 @@ impl Visitor for Walker {
             ));
         }
         Self::set_expr(&query.body)?;
-        if let Some(with) = &query.with {
-            for cte in &with.cte_tables {
-                let name = ident_name(self.dialect, &cte.alias.name);
-                self.relations.insert(name.to_lowercase());
-                // A name is in scope for later siblings. With RECURSIVE it is in scope for itself too.
-                if with.recursive {
-                    visible.insert(name.clone());
+        let current = match &query.with {
+            None => base,
+            Some(with) => {
+                let mut exact = HashMap::new();
+                let mut folded = HashMap::new();
+                for (at, cte) in with.cte_tables.iter().enumerate() {
+                    let name = ident_name(self.dialect, &cte.alias.name);
+                    self.relations.insert(name.to_lowercase());
+                    folded.entry(name.to_lowercase()).or_insert(at);
+                    exact.entry(name).or_insert(at);
                 }
-                let for_inner = visible.clone();
-                self.pending
-                    .insert(std::ptr::from_ref(cte.query.as_ref()) as usize, for_inner);
-                visible.insert(name);
+                let frame = Rc::new(Frame { exact, folded });
+                for (at, cte) in with.cte_tables.iter().enumerate() {
+                    // A name is in scope for later siblings. With RECURSIVE it is in scope for itself too.
+                    let limit = if with.recursive { at + 1 } else { at };
+                    let view = View {
+                        frame: Rc::clone(&frame),
+                        limit,
+                        parent: base.clone(),
+                    };
+                    self.pending.insert(
+                        std::ptr::from_ref(cte.query.as_ref()) as usize,
+                        Rc::new(view),
+                    );
+                }
+                Some(Rc::new(View {
+                    limit: with.cte_tables.len(),
+                    frame,
+                    parent: base,
+                }))
             }
-        }
-        self.scopes.push(visible);
+        };
+        self.scopes.push(current);
         ControlFlow::Continue(())
     }
 
@@ -470,15 +616,17 @@ impl Visitor for Walker {
             }
         }
         match factor {
-            TableFactor::Table {
-                name, args: None, ..
-            } => self.base_table(name),
+            // The name is checked as a relation when the walk reaches it.
+            TableFactor::Table { args: None, .. } => ControlFlow::Continue(()),
             TableFactor::Table {
                 name,
                 args: Some(_),
                 ..
+            } => {
+                self.function_name_next = true;
+                self.table_function(name)
             }
-            | TableFactor::Function { name, .. } => self.table_function(name),
+            TableFactor::Function { name, .. } => self.table_function(name),
             TableFactor::Derived { .. } | TableFactor::NestedJoin { .. } => {
                 ControlFlow::Continue(())
             }
@@ -500,13 +648,57 @@ impl Visitor for Walker {
         }
     }
 
+    fn pre_visit_relation(&mut self, relation: &ObjectName) -> Flow {
+        if std::mem::take(&mut self.function_name_next) {
+            return ControlFlow::Continue(());
+        }
+        self.base_table(relation)
+    }
+
+    fn pre_visit_order_by_expr(&mut self, order: &OrderByExpr) -> Flow {
+        if matches!(order.options.sort, Some(OrderBySort::Using(_))) || order.with_fill.is_some() {
+            return stop(not_understood(
+                "ORDER BY with USING or WITH FILL is not supported.",
+            ));
+        }
+        ControlFlow::Continue(())
+    }
+
     fn pre_visit_expr(&mut self, expr: &Expr) -> Flow {
         match expr {
-            Expr::Identifier(ident) => self.column(ident),
-            Expr::CompoundIdentifier(parts) => {
-                if let Some(last) = parts.last() {
-                    self.column(last);
+            Expr::Identifier(ident) => return self.column(std::slice::from_ref(ident)),
+            Expr::CompoundIdentifier(parts) => return self.column(parts),
+            Expr::In {
+                target: InTarget::Table { name, args },
+                ..
+            } => {
+                // SQLite reads `x IN table` as a subquery over every column of the table.
+                self.star();
+                if args.is_some() {
+                    self.function_name_next = true;
+                    return self.table_function(name);
                 }
+            }
+            Expr::In {
+                target: InTarget::Unnest(_),
+                ..
+            } => return stop(not_understood("IN UNNEST is not supported.")),
+            Expr::In {
+                target: InTarget::List(_) | InTarget::Subquery(_),
+                ..
+            } => {}
+            Expr::MatchAgainst { columns, .. } => {
+                for name in columns {
+                    let Some(parts) = plain_parts(name) else {
+                        return stop(not_understood("A column name is not a plain identifier."));
+                    };
+                    let parts: Vec<Ident> = parts.into_iter().cloned().collect();
+                    self.column(&parts)?;
+                }
+            }
+            Expr::Like { .. } => return self.operator_function("like"),
+            Expr::RLike { regexp, .. } => {
+                return self.operator_function(if *regexp { "regexp" } else { "rlike" });
             }
             Expr::Wildcard(_) | Expr::QualifiedWildcard(..) => self.star(),
             Expr::Function(function) => return self.function(function),
@@ -516,7 +708,7 @@ impl Visitor for Walker {
                 ..
             } => return self.data_type(data_type),
             Expr::TypedString(typed) => return self.data_type(&typed.data_type),
-            Expr::BinaryOp { op, .. } => return Self::operator(op),
+            Expr::BinaryOp { op, .. } => return self.operator(op),
             Expr::CompoundFieldAccess { .. }
             | Expr::IsFalse(_)
             | Expr::IsNotFalse(_)
@@ -530,12 +722,9 @@ impl Visitor for Walker {
             | Expr::IsNotDistinctFrom(..)
             | Expr::IsJson { .. }
             | Expr::IsNormalized { .. }
-            | Expr::In { .. }
             | Expr::Between { .. }
-            | Expr::Like { .. }
             | Expr::ILike { .. }
             | Expr::SimilarTo { .. }
-            | Expr::RLike { .. }
             | Expr::AnyOp { .. }
             | Expr::AllOp { .. }
             | Expr::UnaryOp { .. }
@@ -560,7 +749,6 @@ impl Visitor for Walker {
             | Expr::Tuple(_)
             | Expr::Array(_)
             | Expr::Interval(_)
-            | Expr::MatchAgainst { .. }
             | Expr::MemberOf(_) => {}
             _ => return stop(not_understood("This expression is not supported.")),
         }

@@ -32,6 +32,16 @@ pub struct ReadStatement {
 
 /// Accepts exactly one understood, read-only statement. Anything uncertain is refused.
 ///
+/// The classifier has no catalog. It cannot expand a view into the tables and columns behind it,
+/// and it cannot know that a generated column is computed from other columns. A query on a view
+/// therefore reports the view as a table and nothing else. The driver's scope check in the engine
+/// is what enforces table and column rules for views and generated columns, so a grant that
+/// restricts them must not rely on this function alone.
+///
+/// Names are reported as written for SQLite and MySQL, and folded for PostgreSQL. Constructs
+/// that read columns without naming them (wildcards, `NATURAL JOIN`, whole-row references,
+/// `rowid`, `MATCH`-style table names) are reported as `*`.
+///
 /// # Errors
 /// Returns the reason the text was refused: more than one statement, a change, a function that is
 /// not approved, or text that could not be understood.

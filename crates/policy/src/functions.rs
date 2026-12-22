@@ -78,8 +78,6 @@ const COMMON: &[&str] = &[
     "concat",
     "concat_ws",
     "reverse",
-    "lpad",
-    "rpad",
     "instr",
     "locate",
     "position",
@@ -87,7 +85,6 @@ const COMMON: &[&str] = &[
     "char",
     "hex",
     "unhex",
-    "format",
     "quote",
     "strcmp",
     "soundex",
@@ -378,6 +375,11 @@ const POSTGRES_ONLY: &[&str] = &[
 ];
 
 const MYSQL_ONLY: &[&str] = &[
+    // Operators that run the function of the same name, and a safe number formatter.
+    "like",
+    "regexp",
+    "rlike",
+    "format",
     "ifnull",
     "field",
     "find_in_set",
@@ -414,12 +416,19 @@ const MYSQL_ONLY: &[&str] = &[
 ];
 
 const SQLITE_ONLY: &[&str] = &[
+    // The engine's length and memory limits bound what these two can build.
+    "format",
+    "printf",
+    // Full-text search. Each use also counts as reading every column of the table.
+    "match",
+    "bm25",
+    "highlight",
+    "snippet",
     "glob",
     "like",
     "likelihood",
     "likely",
     "unlikely",
-    "printf",
     "typeof",
     "sqlite_version",
     "json",
@@ -431,8 +440,6 @@ const SQLITE_ONLY: &[&str] = &[
     "jsonb_insert",
     "jsonb_replace",
     "jsonb_remove",
-    "jsonb_patch",
-    "json_patch",
     "jsonb_group_array",
     "jsonb_group_object",
     "json_tree",
@@ -440,9 +447,6 @@ const SQLITE_ONLY: &[&str] = &[
     "jsonb_each",
     "jsonb_tree",
     "generate_series",
-    "bm25",
-    "highlight",
-    "snippet",
 ];
 
 const POSTGRES_TABLE: &[&str] = &[
@@ -526,6 +530,23 @@ fn is_pg_catalog(schema: &Ident) -> bool {
         schema.value == "pg_catalog"
     } else {
         schema.value.eq_ignore_ascii_case("pg_catalog")
+    }
+}
+
+/// Whether `name` is an approved scalar function for the dialect.
+pub(crate) fn is_approved(dialect: Dialect, name: &str) -> bool {
+    SCALAR[index(dialect)].contains(name)
+}
+
+/// Checks the function an operator calls (`LIKE`, `REGEXP`, `GLOB`, `MATCH`, `->`).
+pub(crate) fn operator(dialect: Dialect, name: &str) -> Result<String, ServiceError> {
+    if is_approved(dialect, name) {
+        Ok(name.to_owned())
+    } else {
+        Err(refused(
+            name,
+            "the operator that calls it is not on the approved list",
+        ))
     }
 }
 

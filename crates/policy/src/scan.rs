@@ -110,6 +110,15 @@ fn skip_quoted(bytes: &[u8], open: usize, backslash: bool) -> usize {
     bytes.len()
 }
 
+/// PostgreSQL ends a `--` comment at a carriage return, while the parser reads to the line feed.
+/// A bare carriage return inside the comment therefore hides text from one of them.
+fn cr_ends_comment(comment: &[u8]) -> bool {
+    comment
+        .iter()
+        .enumerate()
+        .any(|(i, &b)| b == b'\r' && comment.get(i + 1).is_some_and(|&n| n != b'\n'))
+}
+
 fn skip_line(bytes: &[u8], from: usize) -> usize {
     bytes[from..]
         .iter()
@@ -202,14 +211,18 @@ pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
                 at += 1;
                 raw_start = at;
             }
-            b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c => at += 1,
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0c => at += 1,
             b'-' if next == Some(b'-')
                 && (!rules.dash_comment_needs_space
                     || bytes
                         .get(at + 2)
                         .is_none_or(|b| b.is_ascii_whitespace() || b.is_ascii_control())) =>
             {
+                let from = at;
                 at = skip_line(bytes, at + 2);
+                if dialect == Dialect::Postgres && cr_ends_comment(&bytes[from..at]) {
+                    lexer_difference.get_or_insert("a carriage return inside a comment");
+                }
             }
             b'#' if rules.hash_comment => at = skip_line(bytes, at + 1),
             b'/' if next == Some(b'*') => {
@@ -276,6 +289,17 @@ pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
                     significant!(at, at + 1);
                     at += 1;
                 }
+            }
+            0x00..=0x1f | 0x7f => {
+                lexer_difference.get_or_insert("a control character");
+                significant!(at, at + 1);
+                at += 1;
+            }
+            0xef if bytes[at..].starts_with(&[0xef, 0xbb, 0xbf]) => {
+                // SQLite reads a byte-order mark at the start of a token as a space.
+                lexer_difference.get_or_insert("an invisible byte-order mark (U+FEFF)");
+                significant!(at, at + 3);
+                at += 3;
             }
             _ => {
                 significant!(at, at + 1);
