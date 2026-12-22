@@ -106,6 +106,11 @@ impl Guard {
         }
     }
 
+    /// The schema version the live scope was built under, if a scope is live.
+    pub fn scope_schema_version(&self) -> Option<i64> {
+        self.scope().map(|scope| scope.schema_version())
+    }
+
     fn scope(&self) -> Option<Arc<ActiveScope>> {
         self.scope.lock().ok().and_then(|slot| slot.clone())
     }
@@ -273,6 +278,7 @@ const SETUP_PRAGMAS: &[&str] = &[
 const INTERNAL_PRAGMAS: &[&str] = &[
     "table_xinfo",
     "table_list",
+    "schema_version",
     "table_info",
     "index_list",
     "index_xinfo",

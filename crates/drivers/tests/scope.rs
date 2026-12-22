@@ -159,7 +159,6 @@ const ALLOWED: &[&str] = &[
     "SELECT a.id, b.label FROM t a JOIN u b ON a.id = b.tid ORDER BY a.id",
     "WITH c AS (SELECT id, name FROM t) SELECT * FROM c ORDER BY id",
     "SELECT name, (SELECT count(*) FROM u WHERE u.tid = t.id) FROM t ORDER BY id",
-    "SELECT * FROM sqlite_schema WHERE name = 'safe'",
 ];
 
 #[tokio::test]

@@ -27,6 +27,10 @@ pub(crate) struct ActiveScope {
     generated: Vec<(String, String)>,
     /// Lowercase names of the real views in `main`. Only filled when a table list applies.
     views: HashSet<String>,
+    /// Lowercase names of views whose definition uses `USING` or `NATURAL`, or cannot be read.
+    unreportable: HashSet<String>,
+    /// `PRAGMA schema_version` the facts above were read under.
+    schema_version: i64,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -62,20 +66,42 @@ impl ActiveScope {
         let mut blocked = HashSet::new();
         let mut generated = Vec::new();
         let mut views = HashSet::new();
-        if scope.tables.is_some() {
+        let mut unreportable = HashSet::new();
+        let schema_version: i64 = db
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .map_err(failed)?;
+        {
+            // A view body compares columns the same way a statement does, so a definition that
+            // uses USING or NATURAL can read a restricted column or table with nothing reported.
             let mut statement = db
-                .prepare("SELECT name FROM main.sqlite_schema WHERE type = 'view'")
+                .prepare("SELECT name, sql FROM main.sqlite_schema WHERE type = 'view'")
                 .map_err(failed)?;
-            let names = statement
-                .query_map([], |row| row.get::<_, String>(0))
+            let rows = statement
+                .query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+                })
                 .map_err(failed)?;
-            for name in names {
-                views.insert(name.map_err(failed)?.to_ascii_lowercase());
+            for row in rows {
+                let (name, definition) = row.map_err(failed)?;
+                let name = name.to_ascii_lowercase();
+                if definition.as_deref().is_none_or(uses_unreported_join) {
+                    unreportable.insert(name.clone());
+                }
+                views.insert(name);
             }
-            if shadows_a_view(sql, &views) {
+        }
+        if scope.tables.is_some() {
+            // The authorizer reports reads inside a CTE exactly as it reports reads inside a view of
+            // the same name, so a CTE could borrow a listed view's exemption. Names cannot be lexed
+            // reliably (a string literal is accepted as a CTE name), so with any listed view the
+            // keyword is refused outright.
+            let listed_view = scope.tables.iter().flatten().any(|t| {
+                t.schema.eq_ignore_ascii_case(MAIN) && views.contains(&t.name.to_ascii_lowercase())
+            });
+            if listed_view && contains_word(sql, "with") {
                 return Err(DriverError::new(
                     ErrorCode::PermissionDenied,
-                    "A WITH name may not reuse the name of a view while tables are restricted.",
+                    "WITH cannot be combined with granted views. Use a subquery instead.",
                 ));
             }
         }
@@ -127,7 +153,13 @@ impl ActiveScope {
             blocked,
             generated,
             views,
+            unreportable,
+            schema_version,
         }))
+    }
+
+    pub fn schema_version(&self) -> i64 {
+        self.schema_version
     }
 
     pub fn check_read(
@@ -142,7 +174,14 @@ impl ActiveScope {
         if !same(schema, MAIN) {
             return Err(table_denied());
         }
-        if same(table, "dbstat") {
+        // Statistics tables hold sampled values, the schema table holds SQL text with literals,
+        // and the eponymous modules expose engine internals.
+        let lower = table.to_ascii_lowercase();
+        if lower.starts_with("sqlite_") || lower.starts_with("pragma_") || lower == "dbstat" {
+            return Err(table_denied());
+        }
+        let hidden = |name: &str| self.unreportable.contains(&name.to_ascii_lowercase());
+        if hidden(table) || accessor.is_some_and(hidden) {
             return Err(table_denied());
         }
         if let Some(tables) = &self.tables {
@@ -189,116 +228,17 @@ pub(crate) fn uses_unreported_join(sql: &str) -> bool {
         .any(|word| word.eq_ignore_ascii_case("using") || word.eq_ignore_ascii_case("natural"))
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum Token {
-    /// An identifier, unquoted and lowercased, and whether it was written with quotes.
-    Name(String, bool),
-    Punct(char),
-}
-
-/// Splits SQL the way the engine does: `--` and `/* */` comments, and `'`, `"`, `` ` `` and `[ ]`
-/// quoting, where an unterminated quote or comment runs to the end.
-fn tokens(sql: &str) -> Vec<Token> {
-    let chars: Vec<char> = sql.chars().collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    let quoted = |start: usize, close: char| -> (String, usize) {
-        let mut text = String::new();
-        let mut j = start + 1;
-        while j < chars.len() {
-            if chars[j] == close {
-                if chars.get(j + 1) == Some(&close) && close != ']' {
-                    text.push(close);
-                    j += 2;
-                    continue;
-                }
-                return (text, j + 1);
-            }
-            text.push(chars[j]);
-            j += 1;
-        }
-        (text, j)
-    };
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '-' && chars.get(i + 1) == Some(&'-') {
-            while i < chars.len() && chars[i] != '\n' {
-                i += 1;
-            }
-        } else if c == '/' && chars.get(i + 1) == Some(&'*') {
-            i += 2;
-            while i < chars.len() && !(chars[i] == '*' && chars.get(i + 1) == Some(&'/')) {
-                i += 1;
-            }
-            i = (i + 2).min(chars.len());
-        } else if c == '\'' {
-            // String literals are not names; they only need to be skipped.
-            i = quoted(i, '\'').1;
-            out.push(Token::Punct('\''));
-        } else if c == '"' || c == '`' || c == '[' {
-            let (text, next) = quoted(i, if c == '[' { ']' } else { c });
-            out.push(Token::Name(text.to_ascii_lowercase(), true));
-            i = next;
-        } else if c.is_alphanumeric() || c == '_' || c == '$' {
-            let start = i;
-            while i < chars.len()
-                && (chars[i].is_alphanumeric() || chars[i] == '_' || chars[i] == '$')
-            {
-                i += 1;
-            }
-            let word: String = chars[start..i].iter().collect();
-            out.push(Token::Name(word.to_ascii_lowercase(), false));
-        } else {
-            if !c.is_whitespace() {
-                out.push(Token::Punct(c));
-            }
-            i += 1;
-        }
-    }
-    out
-}
-
-/// True when a `WITH` clause could define a name equal to a real view: the name follows `WITH`,
-/// `RECURSIVE` or a comma and is followed by `AS` or a column list. The authorizer reports reads
-/// inside a CTE exactly as it reports reads inside a view of that name, so the two cannot be told
-/// apart afterwards. Over-refusing here is fine; an alias after a comma is the only false alarm.
-fn shadows_a_view(sql: &str, views: &HashSet<String>) -> bool {
-    let all = tokens(sql);
-    if !all
-        .iter()
-        .any(|t| matches!(t, Token::Name(n, false) if n == "with"))
-    {
-        return false;
-    }
-    all.iter().enumerate().any(|(i, token)| {
-        let Token::Name(name, _) = token else {
-            return false;
-        };
-        if !views.contains(name) || i == 0 {
-            return false;
-        }
-        let after_with = match &all[i - 1] {
-            Token::Name(before, false) => before == "with" || before == "recursive",
-            Token::Punct(',') => true,
-            _ => false,
-        };
-        let defines = match all.get(i + 1) {
-            Some(Token::Name(next, false)) => next == "as",
-            Some(Token::Punct('(')) => true,
-            _ => false,
-        };
-        after_with && defines
-    })
+/// True when the bare word appears anywhere in the text, ignoring quoting and comments. Non-ASCII
+/// letters, digits, `_` and `$` belong to a word, as they do in the engine's identifiers.
+pub(crate) fn contains_word(sql: &str, word: &str) -> bool {
+    sql.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+        .any(|found| found.eq_ignore_ascii_case(word))
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
-
-    fn views(names: &[&str]) -> HashSet<String> {
-        names.iter().map(|n| (*n).to_owned()).collect()
-    }
 
     #[test]
     fn join_words_are_found_whatever_surrounds_them() {
@@ -316,34 +256,18 @@ mod tests {
     }
 
     #[test]
-    fn with_names_are_found_through_comments_and_quotes() {
-        let v = views(&["va"]);
+    fn with_is_found_whatever_surrounds_it() {
         for sql in [
-            "WITH va AS (SELECT 1) SELECT * FROM va",
-            "with \"VA\" as (select 1) select 1",
-            "WITH [va] AS (SELECT 1) SELECT 1",
-            "WITH `va` AS (SELECT 1) SELECT 1",
-            "WITH va /* ' */ AS (SELECT 1) SELECT 1",
-            "WITH va -- '\nAS (SELECT 1) SELECT 1",
-            "WITH /* ' */ va AS (SELECT 1) SELECT 1",
-            "WITH va (a, b) AS (SELECT 1, 2) SELECT 1",
-            "WITH x AS (SELECT 1), va AS (SELECT 2) SELECT 1",
-            "WITH RECURSIVE va(n) AS (SELECT 1) SELECT 1",
-            "WITH \"v\"\"a\" AS (SELECT 1) SELECT 1"
-                .replace("v\"\"a", "va")
-                .as_str(),
+            "WITH 'va' AS (SELECT 1) SELECT 1",
+            "with x as (select 1) select 1",
+            "SELECT 1 /* ' */ WITH",
+            "--\nWITH",
+            "(WITH x AS (SELECT 1) SELECT 1)",
         ] {
-            assert!(shadows_a_view(sql, &v), "{sql}");
+            assert!(contains_word(sql, "with"), "{sql}");
         }
-        for sql in [
-            "SELECT * FROM va",
-            "WITH x AS (SELECT * FROM va) SELECT * FROM x",
-            "SELECT 'WITH va AS' FROM va",
-            "SELECT 1 -- WITH va AS (\n FROM va",
-            "WITH x AS (SELECT 1) SELECT 1 FROM x AS va",
-        ] {
-            assert!(!shadows_a_view(sql, &v), "{sql}");
-        }
+        let sql = "SELECT withdrawn, without, with_x, \u{e9}with FROM t";
+        assert!(!contains_word(sql, "with"), "{sql}");
     }
 
     #[test]

@@ -230,6 +230,28 @@ impl Worker {
 }
 
 impl Ctx {
+    /// Fails when the schema changed after the scope's facts were read. The facts (which views
+    /// use `USING`, which names are views) describe one schema; a statement prepared or
+    /// re-prepared against another one is refused. Once the first step has run, the statement
+    /// holds a read transaction, so the schema cannot change again under it.
+    fn verify_schema(&self, db: &Connection) -> Result<(), DriverError> {
+        let Some(expected) = self.guard.scope_schema_version() else {
+            return Ok(());
+        };
+        self.guard.set_mode(Mode::Internal);
+        let found: Result<i64, rusqlite::Error> =
+            db.query_row("PRAGMA schema_version", [], |row| row.get(0));
+        self.guard.set_mode(Mode::User);
+        if found.is_ok_and(|version| version == expected) {
+            Ok(())
+        } else {
+            Err(DriverError::new(
+                ErrorCode::DatabaseError,
+                "The database schema changed while the statement was being prepared. Run it again.",
+            ))
+        }
+    }
+
     /// Runs `work` with the progress handler watching the deadline, the stop flags and, for
     /// queries, the receiver.
     fn supervised<T>(
@@ -384,6 +406,7 @@ impl Ctx {
             let mut statement = db
                 .prepare(&text)
                 .map_err(|error| self.map_prepare(&error))?;
+            self.verify_schema(db)?;
             for (index, param) in params.iter().enumerate().take(statement.parameter_count()) {
                 if let Some(cell) = &param.value {
                     let bound = to_value(cell)?;
@@ -394,7 +417,11 @@ impl Ctx {
             }
             let mut rows = statement.raw_query();
             let mut flat: Vec<(i64, i64, String)> = Vec::new();
+            let mut first = true;
             while let Some(row) = rows.next().map_err(|error| self.map_error(&error))? {
+                if std::mem::take(&mut first) {
+                    self.verify_schema(db)?;
+                }
                 flat.push((
                     row.get(0).map_err(|error| self.map_error(&error))?,
                     row.get(1).map_err(|error| self.map_error(&error))?,
@@ -437,6 +464,7 @@ impl Ctx {
         let mut statement = db
             .prepare(&query.sql)
             .map_err(|error| self.map_prepare(&error))?;
+        self.verify_schema(db)?;
         if statement.column_count() == 0 || !statement.readonly() {
             return Err(DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -492,6 +520,7 @@ impl Ctx {
         let mut total_bytes = 0_usize;
         let mut emitted = 0_u64;
         let mut truncated = None;
+        let mut first = true;
         loop {
             if let Some(stop) = self.control.check(deadline) {
                 return Err(stop_error(stop));
@@ -499,6 +528,9 @@ impl Ctx {
             let Some(row) = rows.next().map_err(|error| self.map_error(&error))? else {
                 break;
             };
+            if std::mem::take(&mut first) {
+                self.verify_schema(db)?;
+            }
             if emitted >= max_rows {
                 truncated = Some(TruncationReason::RowLimit);
                 break;
