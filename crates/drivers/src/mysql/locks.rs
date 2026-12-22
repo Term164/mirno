@@ -5,7 +5,7 @@
 //! the driver what a statement really touched, whatever its text looked like. This module is
 //! the decision only; it does no I/O.
 
-use super::grants::{Access, Rights, Violation};
+use super::grants::{Access, ProvenColumns, Rights, Violation};
 use super::guard::engine;
 use super::names::{Names, maybe_same, same_column};
 use crate::{DeniedColumn, DriverError, ReadScope};
@@ -259,6 +259,8 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
     if !probe {
         return Outcome::Refused(Refusal::ListUnavailable);
     }
+    // The lock list has no order of its own. The answer must not depend on it.
+    tables.sort_unstable();
 
     let in_scope = |table: &str| match &scope.tables {
         None => true,
@@ -302,6 +304,9 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
     let Some(generated) = facts.generated else {
         return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
     };
+    // Letting a table through depends on what the account is certain to hold. What it could
+    // reach, with roles it has not activated and names matched loosely, is only used to refuse.
+    let proven = facts.rights.proven(facts.names);
     for table in &denied_tables {
         for denied in scope.denied_columns.iter().filter(|d| applies(d, table)) {
             let refuse = |why| {
@@ -311,48 +316,41 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                     why,
                 })
             };
-            match facts.rights.select_access(facts.database, table) {
-                Access::Full => {
-                    // The list holds what the active rights see. It is complete, and a column
-                    // missing from it does not exist here, only when the whole table comes
-                    // from rights that are active now. A role that is granted but not active
-                    // can give the whole table, and then the list proves nothing.
-                    if !facts
-                        .rights
-                        .sees_every_column(facts.names, facts.database, table)
-                    {
-                        return refuse(ColumnWhy::WholeTable);
-                    }
-                    let Some(columns) = facts.columns else {
-                        return Outcome::NeedColumns;
-                    };
-                    let exists = columns.iter().any(|c| {
-                        maybe_same(&c.table, table) && same_column(&c.column, &denied.column)
-                    });
-                    if exists {
-                        return refuse(ColumnWhy::WholeTable);
-                    }
-                    continue;
+            let loose = facts.rights.select_access(facts.database, table);
+            if let Access::Columns(granted) = &loose
+                && granted.iter().any(|g| same_column(g, &denied.column))
+            {
+                return refuse(ColumnWhy::ColumnRight);
+            }
+            if proven.reads_whole_table(facts.database, table) {
+                // The list holds what the active rights see, and those rights give the whole
+                // table, so it is complete. A column that is not in it does not exist here.
+                let Some(columns) = facts.columns else {
+                    return Outcome::NeedColumns;
+                };
+                let exists = columns
+                    .iter()
+                    .any(|c| maybe_same(&c.table, table) && same_column(&c.column, &denied.column));
+                if exists {
+                    return refuse(ColumnWhy::WholeTable);
                 }
-                Access::Columns(granted) => {
-                    if granted.iter().any(|g| same_column(g, &denied.column)) {
-                        return refuse(ColumnWhy::ColumnRight);
-                    }
-                    // The list of a differently written name can only be longer, so the shorter
-                    // list that the server's rule gives is judged as well.
-                    let exact = facts
-                        .rights
-                        .exact_column_grants(facts.names, facts.database, table);
-                    if let Some(column) =
-                        tainted_column(&granted, generated, table, &denied.column, facts.names)
-                            .or_else(|| {
-                                tainted_column(&exact, generated, table, &denied.column, facts.names)
-                            })
-                    {
-                        return refuse(ColumnWhy::Generated(column));
-                    }
-                }
-                Access::None => {}
+                continue;
+            }
+            // Not proven to be read in full. A table that could be read in full, or that nothing
+            // proves is absent from the account's own view, may have the column.
+            if loose == Access::Full {
+                return refuse(ColumnWhy::WholeTable);
+            }
+            let columns = proven.column_grants(facts.database, table);
+            if let Some(column) =
+                tainted_column(&columns, generated, table, &denied.column, facts.names)
+            {
+                return refuse(ColumnWhy::Generated(column));
+            }
+            // The account holds no right on this table of its own, so the statement reached it
+            // with the rights of a view or routine, and that can show anything.
+            if loose == Access::None {
+                return refuse(ColumnWhy::ThroughView);
             }
             if tables.iter().any(|t| is_view(t)) {
                 return refuse(ColumnWhy::ThroughView);
@@ -366,6 +364,17 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
 /// generated column. A generated column that mentions a column the account cannot see is treated
 /// as tainted, because that hidden column may itself be generated from `denied`.
 fn tainted_column(
+    granted: &ProvenColumns,
+    generated: &[GeneratedColumn],
+    table: &str,
+    denied: &str,
+    names: Names,
+) -> Option<String> {
+    let granted = granted.as_slice();
+    tainted_among(granted, generated, table, denied, names)
+}
+
+fn tainted_among(
     granted: &[String],
     generated: &[GeneratedColumn],
     table: &str,
@@ -864,7 +873,154 @@ mod tests {
             // Where the server ignores case the same grant is the table's own.
             assert_eq!(judge(&locks, &scope, &facts(1)), Outcome::Allowed);
         }
-        assert!(!rights.sees_every_column(Names::from_variable(0).expect("names"), "APP", "x"));
+        assert!(
+            !rights
+                .proven(Names::from_variable(0).expect("names"))
+                .reads_whole_table("APP", "x")
+        );
+    }
+
+    fn column_scope(table: Option<TableRef>, column: &str) -> ReadScope {
+        ReadScope {
+            tables: None,
+            denied_columns: vec![DeniedColumn {
+                table,
+                column: column.to_owned(),
+            }],
+        }
+    }
+
+    #[test]
+    fn only_a_schema_grant_that_names_the_schema_proves_the_whole_table() {
+        let names = Names::from_variable(0).expect("names");
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        let scope = column_scope(None, "not_a_column");
+        for (grant, proven) in [
+            ("GRANT SELECT ON `app`.* TO `r`@`%`", true),
+            ("GRANT SELECT ON `ap%`.* TO `r`@`%`", false),
+            ("GRANT SELECT ON `a_p`.* TO `r`@`%`", false),
+            ("GRANT SELECT ON `%`.* TO `r`@`%`", false),
+            ("GRANT SELECT ON `a\\_p`.* TO `r`@`%`", false),
+        ] {
+            let rights = rights(&[grant, LOCK_GRANT]);
+            let outcome = decide_with(&locks, &scope, &rights, names);
+            assert_eq!(outcome == Outcome::Allowed, proven, "{grant}: {outcome:?}");
+        }
+        // Escapes stand for the characters themselves.
+        let escaped = rights(&["GRANT SELECT ON `a\\_p`.* TO `r`@`%`", LOCK_GRANT]);
+        assert!(escaped.proven(names).reads_whole_table("a_p", "t"));
+        assert!(!escaped.proven(names).reads_whole_table("axp", "t"));
+    }
+
+    fn decide_with(locks: &[LockRow], scope: &ReadScope, rights: &Rights, names: Names) -> Outcome {
+        let columns: Vec<ColumnRef> = COLUMNS
+            .iter()
+            .map(|(t, c)| ColumnRef {
+                table: (*t).to_owned(),
+                column: (*c).to_owned(),
+            })
+            .collect();
+        let facts = Facts {
+            database: "app",
+            probe: "probe",
+            names,
+            rights,
+            views: Some(&[]),
+            generated: Some(&[]),
+            columns: Some(&columns),
+        };
+        judge(locks, scope, &facts)
+    }
+
+    #[test]
+    fn a_hidden_column_from_an_inactive_role_is_still_hidden_for_a_generated_column() {
+        // `shadow` is generated from the denied `ssn`, but the account's own view does not list
+        // it, because only an inactive role grants it. `visible` is generated from `shadow`.
+        let generated = [GeneratedColumn {
+            table: "accounts".to_owned(),
+            column: "visible".to_owned(),
+            expression: "`shadow`".to_owned(),
+        }];
+        let every = [
+            "GRANT SELECT (`id`, `visible`) ON `app`.`accounts` TO `r`@`%`",
+            "GRANT SELECT (`shadow`) ON `app`.`accounts` TO `role`@`%`",
+            LOCK_GRANT,
+        ];
+        let now = [
+            "GRANT SELECT (`id`, `visible`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ];
+        let parse = |lines: &[&str]| -> Vec<_> {
+            lines
+                .iter()
+                .map(|l| parse_line(l).expect("parse"))
+                .collect()
+        };
+        let inactive = assess(&parse(&every), true)
+            .0
+            .with_active(assess(&parse(&now), true).0);
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        for table in [None, Some(table("accounts"))] {
+            let scope = column_scope(table, "ssn");
+            let facts = |rights| Facts {
+                database: "app",
+                probe: "probe",
+                names: Names::from_variable(0).expect("names"),
+                rights,
+                views: Some(&[]),
+                generated: Some(&generated),
+                columns: Some(&[]),
+            };
+            assert!(matches!(
+                judge(&locks, &scope, &facts(&inactive)),
+                Outcome::Refused(Refusal::Column {
+                    why: ColumnWhy::Generated(_),
+                    ..
+                })
+            ));
+            // With the role active the account's own view lists `shadow` with its expression,
+            // which mentions the denied column, and the answer is the same.
+            let active = assess(&parse(&every), true).0.all_active();
+            let mut listed = generated.to_vec();
+            listed.push(GeneratedColumn {
+                table: "accounts".to_owned(),
+                column: "shadow".to_owned(),
+                expression: "`ssn`".to_owned(),
+            });
+            let facts_listed = Facts {
+                generated: Some(&listed),
+                ..facts(&active)
+            };
+            assert!(matches!(
+                judge(&locks, &scope, &facts_listed),
+                Outcome::Refused(Refusal::Column {
+                    why: ColumnWhy::Generated(_),
+                    ..
+                })
+            ));
+        }
+    }
+
+    #[test]
+    fn a_table_the_account_has_no_right_on_is_reached_with_someone_elses_rights() {
+        // A routine runs with its owner's rights and can read a table the account cannot, with
+        // no view among the locks.
+        let mut locks = base();
+        locks.push(read("app", "events"));
+        locks.push(read("app", "accounts"));
+        let rights = rights(&["GRANT SELECT ON `app`.`events` TO `r`@`%`", LOCK_GRANT]);
+        let names = Names::from_variable(0).expect("names");
+        for table in [None, Some(table("accounts"))] {
+            assert!(matches!(
+                decide_with(&locks, &column_scope(table, "ssn"), &rights, names),
+                Outcome::Refused(Refusal::Column {
+                    why: ColumnWhy::ThroughView,
+                    ..
+                })
+            ));
+        }
     }
 
     #[test]

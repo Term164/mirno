@@ -313,18 +313,6 @@ enum Piece {
 /// Matches a schema name against a grant's schema pattern, ignoring case. Only for decisions that
 /// refuse: doubt counts as a match.
 fn pattern_matches(pattern: &str, name: &str) -> bool {
-    pattern_matches_with(pattern, name, true)
-}
-
-/// Matches a schema name against a grant's schema pattern by the server's own rule.
-fn pattern_matches_with(pattern: &str, name: &str, ignore_case: bool) -> bool {
-    let fold = |text: &str| {
-        if ignore_case {
-            text.to_lowercase()
-        } else {
-            text.to_owned()
-        }
-    };
     let mut pieces = Vec::new();
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -338,11 +326,11 @@ fn pattern_matches_with(pattern: &str, name: &str, ignore_case: bool) -> bool {
             other => pieces.push(Piece::Literal(other)),
         }
     }
-    let name: Vec<char> = fold(name).chars().collect();
+    let name: Vec<char> = name.to_lowercase().chars().collect();
     let folded: Vec<Piece> = pieces
         .into_iter()
         .map(|p| match p {
-            Piece::Literal(c) => Piece::Literal(fold(&c.to_string()).chars().next().unwrap_or(c)),
+            Piece::Literal(c) => Piece::Literal(c.to_lowercase().next().unwrap_or(c)),
             other => other,
         })
         .collect();
@@ -421,40 +409,24 @@ impl Rights {
         self.with_active(active)
     }
 
-    /// True when the account sees every column of this table through rights that are active now,
-    /// which is what `information_schema` lists columns for. This is a proof that lets a
-    /// statement through, so it follows the server's own rules for names: a grant on `Accounts`
-    /// says nothing about `accounts` when the server tells them apart, and a role that is granted
-    /// but not active gives nothing.
-    pub fn sees_every_column(&self, names: Names, schema: &str, table: &str) -> bool {
-        self.active.as_deref().is_some_and(|active| {
-            !active.unknown
-                && (active.global_select
-                    || active
-                        .schemas
-                        .iter()
-                        .any(|p| pattern_matches_with(p, schema, names.ignores_case()))
-                    || active
-                        .tables
-                        .iter()
-                        .any(|(s, t)| names.same(s, schema) && names.same(t, table)))
-        })
-    }
-
-    /// The columns of one table that column grants name, by the server's rule for names. The
-    /// lenient list of `select_access` can only be longer.
-    pub fn exact_column_grants(&self, names: Names, schema: &str, table: &str) -> Vec<String> {
-        let mut granted: Vec<String> = Vec::new();
-        for (s, t, columns) in &self.columns {
-            if names.same(s, schema) && names.same(t, table) {
-                for column in columns {
-                    if !granted.iter().any(|g| same_column(g, column)) {
-                        granted.push(column.clone());
-                    }
-                }
-            }
+    /// What the account is known to hold right now, for decisions that let something through.
+    /// Built only from the rights that are active and were fully understood, and read with the
+    /// server's own rules for names. Nothing is proven when those rights are not known.
+    pub fn proven(&self, names: Names) -> Proven {
+        let Some(active) = self.active.as_deref().filter(|a| !a.unknown) else {
+            return Proven::default();
+        };
+        Proven {
+            names: Some(names),
+            global_select: active.global_select,
+            schemas: active
+                .schemas
+                .iter()
+                .filter_map(|pattern| literal_schema(pattern))
+                .collect(),
+            tables: active.tables.clone(),
+            columns: active.columns.clone(),
         }
-        granted
     }
 
     /// What the account can read of one table, ignoring case so that doubt counts as access.
@@ -486,6 +458,84 @@ impl Rights {
             Access::Columns(granted)
         }
     }
+}
+
+/// Column names that the active rights grant, by exact matching. The only column list that a
+/// check which lets something through may rely on.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct ProvenColumns(Vec<String>);
+
+impl ProvenColumns {
+    pub fn as_slice(&self) -> &[String] {
+        &self.0
+    }
+}
+
+/// The rights an account is known to hold. It has no lenient matching and no inactive roles, so
+/// code that lets a statement through cannot be handed more than was proven. The lenient
+/// [`Rights`] answers "could this be reached?" and may only be used to refuse. Everything here
+/// answers "is this certain?", and answers no when it is not.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Proven {
+    /// `None` when nothing is known, and then nothing is proven.
+    names: Option<Names>,
+    global_select: bool,
+    /// Schema grants that name one schema literally. A grant with a wildcard is left out,
+    /// because the server may apply another entry to the schema, and with `partial_revokes` the
+    /// characters are not wildcards at all.
+    schemas: Vec<String>,
+    tables: Vec<(String, String)>,
+    columns: Vec<(String, String, Vec<String>)>,
+}
+
+impl Proven {
+    /// True when an active grant gives every column of this table, which is what
+    /// `information_schema` then lists completely.
+    pub fn reads_whole_table(&self, schema: &str, table: &str) -> bool {
+        let Some(names) = self.names else {
+            return false;
+        };
+        self.global_select
+            || self.schemas.iter().any(|s| names.same(s, schema))
+            || self
+                .tables
+                .iter()
+                .any(|(s, t)| names.same(s, schema) && names.same(t, table))
+    }
+
+    /// The columns of one table that active column grants name. Empty when nothing is known, and
+    /// then every column that a generated column mentions counts as hidden.
+    pub fn column_grants(&self, schema: &str, table: &str) -> ProvenColumns {
+        let Some(names) = self.names else {
+            return ProvenColumns::default();
+        };
+        let mut granted: Vec<String> = Vec::new();
+        for (s, t, columns) in &self.columns {
+            if names.same(s, schema) && names.same(t, table) {
+                for column in columns {
+                    if !granted.iter().any(|g| same_column(g, column)) {
+                        granted.push(column.clone());
+                    }
+                }
+            }
+        }
+        ProvenColumns(granted)
+    }
+}
+
+/// The schema a grant names, when it names exactly one: `\_` and `\%` stand for themselves and
+/// any other `_` or `%` is a wildcard.
+fn literal_schema(pattern: &str) -> Option<String> {
+    let mut name = String::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => name.push(chars.next()?),
+            '_' | '%' => return None,
+            other => name.push(other),
+        }
+    }
+    Some(name)
 }
 
 /// Why an account is not a verified reader. Ordered by how much it matters.
@@ -674,9 +724,8 @@ mod tests {
         let (rights, violation) = assess_text(&[LOCKS]);
         assert!(rights.can_read_lock_list());
         assert_eq!(violation, None);
-        let (rights, violation) = assess_text(&[
-            "GRANT SELECT ON `Performance_Schema`.`Metadata_Locks` TO `r`@`%`",
-        ]);
+        let (rights, violation) =
+            assess_text(&["GRANT SELECT ON `Performance_Schema`.`Metadata_Locks` TO `r`@`%`"]);
         assert!(!rights.can_read_lock_list());
         assert_eq!(violation, Some(Violation::SystemSchema));
     }

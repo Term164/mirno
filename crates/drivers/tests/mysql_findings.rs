@@ -465,7 +465,11 @@ async fn a_whole_table_that_only_an_inactive_role_gives_does_not_make_a_column_a
     let active = scratch
         .admin_text("SELECT @@global.activate_all_roles_on_login")
         .await;
-    assert_eq!(active[0][0].as_deref(), Some("0"), "the fixture needs roles to stay inactive");
+    assert_eq!(
+        active[0][0].as_deref(),
+        Some("0"),
+        "the fixture needs roles to stay inactive"
+    );
     let mut session = scratch.agent().await;
     for table_name in [None, Some("t")] {
         let denied = |column: &str| {
@@ -479,16 +483,32 @@ async fn a_whole_table_that_only_an_inactive_role_gives_does_not_make_a_column_a
         let error = go(session.as_mut(), "SELECT shown FROM v", &denied("ssn"))
             .await
             .expect_err("the view shows ssn");
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
         let error = go(session.as_mut(), "SELECT id FROM t", &denied("ssn"))
             .await
             .expect_err("the table has ssn");
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
         // A name that no list can show is no different: nothing proves it is absent.
-        let error = go(session.as_mut(), "SELECT id FROM t", &denied("not_a_column"))
-            .await
-            .expect_err("absence is not proven");
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        let error = go(
+            session.as_mut(),
+            "SELECT id FROM t",
+            &denied("not_a_column"),
+        )
+        .await
+        .expect_err("absence is not proven");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
     }
     drop(session);
     scratch.cleanup().await;
@@ -498,7 +518,9 @@ async fn a_whole_table_that_only_an_inactive_role_gives_does_not_make_a_column_a
 #[ignore = "needs a server"]
 async fn a_whole_table_from_an_active_role_still_proves_a_column_absent() {
     let scratch = inactive_role_fixture().await;
-    scratch.grant("SET DEFAULT ROLE '{user}_r' TO '{user}'@'%'").await;
+    scratch
+        .grant("SET DEFAULT ROLE '{user}_r' TO '{user}'@'%'")
+        .await;
     let mut session = scratch.agent().await;
     for table_name in [None, Some("t")] {
         let denied = |column: &str| {
@@ -508,15 +530,23 @@ async fn a_whole_table_from_an_active_role_still_proves_a_column_absent() {
             }])
         };
         assert!(
-            go(session.as_mut(), "SELECT id FROM t", &denied("not_a_column"))
-                .await
-                .is_ok(),
+            go(
+                session.as_mut(),
+                "SELECT id FROM t",
+                &denied("not_a_column")
+            )
+            .await
+            .is_ok(),
             "{table_name:?}"
         );
         let error = go(session.as_mut(), "SELECT id FROM t", &denied("ssn"))
             .await
             .expect_err("the table has ssn");
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
     }
     drop(session);
     scratch.cleanup().await;
@@ -560,7 +590,11 @@ async fn a_full_grant_on_a_table_named_in_another_case_does_not_make_a_column_ab
         let error = go(session.as_mut(), "SELECT shown FROM v", &denied)
             .await
             .expect_err("the view shows ssn");
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
     }
     // The table that the account does read in full is still judged by what it lists.
     let denied = scope_of(vec![DeniedColumn {
@@ -572,6 +606,101 @@ async fn a_full_grant_on_a_table_named_in_another_case_does_not_make_a_column_ab
             .await
             .is_ok()
     );
+    drop(session);
+    scratch.cleanup().await;
+}
+
+// ---- 7. Proofs need rights that are certain: literal schema grants, active columns only --------
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_schema_grant_with_a_wildcard_does_not_prove_the_whole_table() {
+    let scratch = Scratch::bare().await;
+    scratch
+        .admin_script(
+            "CREATE TABLE t (id INT PRIMARY KEY, name VARCHAR(10));;\
+             INSERT INTO t VALUES (1, 'a')",
+        )
+        .await;
+    scratch
+        .grant("GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'")
+        .await;
+    let denied = scope_of(vec![DeniedColumn {
+        table: None,
+        column: "not_a_column".to_owned(),
+    }]);
+    // The database name has underscores, which are wildcards in a grant unless escaped. The
+    // escaped form names the schema, and the others only match it.
+    let literal = scratch.database.replace('_', "\\_");
+    let wildcard_tail = format!("{}%", &scratch.database[..scratch.database.len() - 4]);
+    let wildcard_one = format!("{}_", &scratch.database[..scratch.database.len() - 1]);
+    let plain = scratch.database.clone();
+    for (pattern, proves) in [
+        (literal, true),
+        (plain, false),
+        (wildcard_tail, false),
+        (wildcard_one, false),
+    ] {
+        scratch
+            .grant(&format!("GRANT SELECT ON `{pattern}`.* TO '{{user}}'@'%'"))
+            .await;
+        let mut session = scratch.agent().await;
+        let result = go(session.as_mut(), "SELECT id FROM t", &denied).await;
+        if proves {
+            assert!(result.is_ok(), "{pattern}: {result:?}");
+        } else {
+            let error = result.expect_err(&pattern);
+            assert_eq!(
+                error.code,
+                ErrorCode::PermissionDenied,
+                "{pattern}: {error:?}"
+            );
+        }
+        drop(session);
+        scratch
+            .grant(&format!(
+                "REVOKE SELECT ON `{pattern}`.* FROM '{{user}}'@'%'"
+            ))
+            .await;
+    }
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_hidden_column_that_only_an_inactive_role_grants_hides_what_a_generated_column_shows() {
+    let scratch = Scratch::bare().await;
+    scratch
+        .admin_script(
+            "CREATE TABLE t (id INT PRIMARY KEY, ssn VARCHAR(20), \
+             shadow VARCHAR(20) AS (ssn) VIRTUAL, shown VARCHAR(20) AS (shadow) VIRTUAL);;\
+             INSERT INTO t (id, ssn) VALUES (1, 'S-1')",
+        )
+        .await;
+    for grant in [
+        "GRANT SELECT (id, shown) ON `{db}`.t TO '{user}'@'%'",
+        "GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'",
+        "CREATE ROLE '{user}_r'",
+        "GRANT SELECT (shadow) ON `{db}`.t TO '{user}_r'",
+        "GRANT '{user}_r' TO '{user}'@'%'",
+    ] {
+        scratch.grant(grant).await;
+    }
+    let mut session = scratch.agent().await;
+    for table_name in [None, Some("t")] {
+        let denied = scope_of(vec![DeniedColumn {
+            table: table_name.map(|name| table(&scratch, name)),
+            column: "ssn".to_owned(),
+        }]);
+        let error = go(session.as_mut(), "SELECT shown FROM t", &denied)
+            .await
+            .expect_err("shown is computed from ssn through a column the account cannot see");
+        assert_eq!(
+            error.code,
+            ErrorCode::PermissionDenied,
+            "{table_name:?}: {error:?}"
+        );
+    }
     drop(session);
     scratch.cleanup().await;
 }
