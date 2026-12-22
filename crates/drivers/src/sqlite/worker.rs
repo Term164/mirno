@@ -32,8 +32,6 @@ use tokio::sync::{
 const PROGRESS_INTERVAL: i32 = 1_000;
 /// Longest pause between attempts to hand a batch to a slow consumer.
 const MAX_BACKPRESSURE_PAUSE: Duration = Duration::from_millis(4);
-/// Longest engine message kept in an error.
-const MAX_ENGINE_MESSAGE: usize = 240;
 
 pub(crate) enum Job {
     Query {
@@ -609,7 +607,7 @@ fn engine_message(message: Option<&str>) -> String {
     let clean: String = first
         .chars()
         .filter(|c| !c.is_control())
-        .take(MAX_ENGINE_MESSAGE)
+        .take(crate::limits::MAX_ENGINE_MESSAGE_CHARS)
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {

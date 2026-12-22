@@ -30,9 +30,9 @@ fn startup_options() -> String {
     format!(
         "-c default_transaction_read_only=on -c search_path=pg_catalog,pg_temp \
          -c statement_timeout={} -c lock_timeout={} -c idle_in_transaction_session_timeout={}",
-        limits::CHECK_TIMEOUT_MS,
+        crate::limits::CHECK_TIMEOUT_MS,
         limits::LOCK_TIMEOUT_MS,
-        limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
+        crate::limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
     )
 }
 
@@ -82,7 +82,7 @@ fn effective_schema(server: &ServerEndpoint) -> Result<String, DriverError> {
 async fn ask<T>(
     work: impl std::future::Future<Output = Result<T, tokio_postgres::Error>>,
 ) -> Result<T, DriverError> {
-    match tokio::time::timeout(Duration::from_millis(limits::CHECK_TIMEOUT_MS), work).await {
+    match tokio::time::timeout(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS), work).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(error::query_error(&error, error::Cause::NONE)),
         Err(_) => Err(DriverError::new(
@@ -280,7 +280,9 @@ impl PgSession {
                     client.batch_execute(RESET_SQL)
                 )
             };
-            let window = Duration::from_millis(limits::CLEANUP_TIMEOUT_MS + limits::STOP_GRACE_MS);
+            let window = Duration::from_millis(
+                limits::CLEANUP_TIMEOUT_MS + crate::limits::SERVER_STOP_GRACE_MS,
+            );
             match tokio::time::timeout(window, cleanup).await {
                 Ok(Ok(_)) => {
                     client.clear_type_cache();

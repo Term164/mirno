@@ -1,0 +1,19 @@
+//! Numbers that mean the same in every engine.
+//!
+//! A number that differs between engines on purpose stays with its engine, with the reason next
+//! to it: `postgres/limits.rs`, `mysql/guard.rs` and `sqlite/guard.rs`. The network layer keeps
+//! its own in `net/limits.rs`.
+
+/// Whole connection setup to a server: transport, TLS, login and the first questions.
+pub(crate) const CONNECT_TIMEOUT_MS: u64 = 10_000;
+
+/// One question the driver asks a server about itself or about the account: identity, locks,
+/// rights, a kill. Longer than that and the answer is treated as missing.
+pub(crate) const CHECK_TIMEOUT_MS: u64 = 5_000;
+
+/// How long after a deadline, a cancel or a kill a caller waits for a server before it gives the
+/// session up. SQLite has its own, shorter one, because its engine runs on this machine.
+pub(crate) const SERVER_STOP_GRACE_MS: u64 = 2_000;
+
+/// Longest engine message that is forwarded after it was cleaned.
+pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;

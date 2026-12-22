@@ -2,6 +2,7 @@
 
 mod endpoint;
 mod error;
+mod limits;
 mod mysql;
 mod net;
 mod postgres;

@@ -27,6 +27,7 @@ mod transport;
 mod value;
 mod worker;
 
+use crate::limits;
 use crate::net::{LocalRoute, local_address};
 use crate::stop::closed;
 use crate::{
@@ -72,7 +73,7 @@ async fn open(
     let route = local_address(server, credentials).await?;
     let opts = build_opts(server, credentials, &route);
     let attempt = tokio::time::timeout(
-        Duration::from_millis(engine::CONNECT_TIMEOUT_MS),
+        Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
         Conn::new(opts),
     )
     .await;
@@ -81,7 +82,7 @@ async fn open(
             // The same fixed settings on every connection, so no list is cut by a default that
             // an administrator chose for the server.
             let settled = tokio::time::timeout(
-                Duration::from_millis(engine::CONNECT_TIMEOUT_MS),
+                Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
                 conn.query_drop(engine::fixed_session_settings()),
             )
             .await;

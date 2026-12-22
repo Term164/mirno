@@ -4,11 +4,10 @@ use crate::mysql::{
     catalog::{self, Listed},
     errors::ends_connection,
     grants::{Rights, Violation},
-    guard::engine,
     locks::{ColumnRef, GeneratedColumn, LockRow},
     rows,
 };
-use crate::{Credentials, ServerEndpoint, net::LocalRoute};
+use crate::{Credentials, ServerEndpoint, limits, net::LocalRoute};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     future::Future,
@@ -140,7 +139,7 @@ impl Shared {
                 }
             };
             let attempt = tokio::time::timeout(
-                Duration::from_millis(engine::CONTROL_TIMEOUT_MS),
+                Duration::from_millis(limits::CHECK_TIMEOUT_MS),
                 work(&mut control.conn),
             )
             .await;
@@ -290,7 +289,7 @@ impl Shared {
     pub(super) async fn close_control(&self) {
         if let Some(control) = self.control.lock().await.take() {
             let _ = tokio::time::timeout(
-                Duration::from_millis(engine::STOP_GRACE_MS),
+                Duration::from_millis(limits::SERVER_STOP_GRACE_MS),
                 control.conn.disconnect(),
             )
             .await;

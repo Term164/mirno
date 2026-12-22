@@ -2,7 +2,7 @@ use super::{Ctx, Worker};
 use crate::mysql::{
     account,
     catalog::Listed,
-    errors::Phase,
+    errors::{Phase, is_not_explainable, number},
     grants::Rights,
     guard::engine,
     locks::{self, ColumnRef, Facts, GeneratedColumn, Outcome, probe_sql},
@@ -260,14 +260,14 @@ impl Worker {
             None => return Err(gave_up()),
             Some(Ok(statement)) => statement,
             // Statements that cannot be explained are not reads.
-            Some(Err(mysql_async::Error::Server(failure)))
-                if matches!(failure.code, 1064 | 1235 | 1295) =>
-            {
+            Some(Err(mysql_async::Error::Server(failure))) if is_not_explainable(failure.code) => {
                 return Err(locks::Refusal::NotARead.into_error());
             }
             // The server will not explain a view over tables the account cannot read, and holds
             // no lock for it, so the tables it touches cannot be checked.
-            Some(Err(mysql_async::Error::Server(failure))) if failure.code == 1345 => {
+            Some(Err(mysql_async::Error::Server(failure)))
+                if failure.code == number::ER_VIEW_NO_EXPLAIN =>
+            {
                 return Err(locks::Refusal::UnreadableView.into_error());
             }
             Some(Err(error)) => {

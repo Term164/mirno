@@ -135,7 +135,7 @@ fn unavailable() -> Failure {
 async fn bounded<T>(
     work: impl std::future::Future<Output = Result<T, tokio_postgres::Error>>,
 ) -> Result<T, Failure> {
-    match tokio::time::timeout(Duration::from_millis(limits::CHECK_TIMEOUT_MS), work).await {
+    match tokio::time::timeout(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS), work).await {
         Ok(Ok(value)) => Ok(value),
         _ => Err(unavailable()),
     }
@@ -231,7 +231,7 @@ impl Locks {
 
     /// Follows an index to its table, and a TOAST table to its owner.
     fn base(&self, mut oid: i64) -> i64 {
-        for _ in 0..8 {
+        for _ in 0..limits::MAX_BASE_HOPS {
             let hop = self.parents.get(&oid).and_then(|parents| {
                 parents
                     .iter()
@@ -270,7 +270,7 @@ impl Locks {
     fn with_partition_ancestors(&self, oid: i64) -> Vec<i64> {
         let mut found = vec![oid];
         let mut at = 0;
-        while at < found.len() && found.len() < 64 {
+        while at < found.len() && found.len() < limits::MAX_HIERARCHY {
             if let Some(parents) = self.parents.get(&found[at]) {
                 for (parent, edge) in parents {
                     if *edge == Edge::Partition && !found.contains(parent) {

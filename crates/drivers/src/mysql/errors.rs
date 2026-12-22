@@ -4,8 +4,7 @@
 //! being prepared may be forwarded, and only for codes that quote nothing but the SQL text and
 //! schema names. Everything else becomes a fixed sentence chosen by the error code.
 
-use super::guard::engine;
-use crate::{DriverError, FailureCategory, stop};
+use crate::{DriverError, FailureCategory, limits, stop};
 use mirno_contracts::ErrorCode;
 use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
@@ -31,6 +30,23 @@ const FORWARDED_AT_PREPARE: &[u16] = &[
 const FORWARDED_WHEN_CHECKED: &[u16] =
     &[1064, 1066, 1111, 1241, 1247, 1248, 1250, 1582, 1583, 3065];
 
+/// Server error numbers the worker acts on by name, as the server's manual calls them.
+pub(crate) mod number {
+    pub const ER_PARSE_ERROR: u16 = 1064;
+    pub const ER_NOT_SUPPORTED_YET: u16 = 1235;
+    pub const ER_UNSUPPORTED_PS: u16 = 1295;
+    pub const ER_VIEW_NO_EXPLAIN: u16 = 1345;
+}
+
+/// The server will not explain a statement that is not a read: it does not parse, or it is of a
+/// kind that cannot be prepared or explained.
+pub(crate) fn is_not_explainable(code: u16) -> bool {
+    matches!(
+        code,
+        number::ER_PARSE_ERROR | number::ER_NOT_SUPPORTED_YET | number::ER_UNSUPPORTED_PS
+    )
+}
+
 /// Server errors that come with the end of the connection that got them. The connection is not
 /// usable after one of these, whatever the statement was.
 pub(crate) fn ends_connection(code: u16) -> bool {
@@ -42,7 +58,7 @@ fn first_line(message: &str) -> String {
     let clean: String = first
         .chars()
         .filter(|c| !c.is_control())
-        .take(engine::MAX_ENGINE_MESSAGE)
+        .take(limits::MAX_ENGINE_MESSAGE_CHARS)
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {
@@ -309,7 +325,7 @@ mod tests {
     fn prepare_errors_forward_a_cleaned_first_line_for_known_codes_only() {
         let long = format!("line one {}\nline two SENTINEL", "x".repeat(500));
         let mapped = map(&failure(1064, &long), Phase::Prepare);
-        assert!(mapped.message.chars().count() <= engine::MAX_ENGINE_MESSAGE + 1);
+        assert!(mapped.message.chars().count() <= limits::MAX_ENGINE_MESSAGE_CHARS + 1);
         assert!(!mapped.message.contains("SENTINEL"));
         assert!(mapped.message.ends_with('.'));
         let other = map(

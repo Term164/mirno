@@ -1,5 +1,6 @@
 use super::Shared;
-use crate::mysql::{Established, guard::engine, names::Names};
+use crate::limits;
+use crate::mysql::{Established, names::Names};
 use crate::{
     DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, SessionRole,
     net::LocalRoute,
@@ -88,7 +89,7 @@ impl Worker {
             names: established.names,
             lock_list_ok: established.lock_list_ok,
             probe: established.probe,
-            grace: Duration::from_millis(engine::STOP_GRACE_MS),
+            grace: Duration::from_millis(limits::SERVER_STOP_GRACE_MS),
         }
     }
 
@@ -109,7 +110,7 @@ impl Worker {
                     .start(
                         id,
                         &flags,
-                        Duration::from_millis(engine::CONTROL_TIMEOUT_MS),
+                        Duration::from_millis(limits::CHECK_TIMEOUT_MS),
                         None,
                     )
                     .await

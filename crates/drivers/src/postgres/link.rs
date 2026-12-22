@@ -131,7 +131,9 @@ impl Shared {
         let handle = self.pending.lock().ok().and_then(|mut slot| slot.take());
         if let Some(handle) = handle {
             let _ = tokio::time::timeout(
-                Duration::from_millis(limits::CANCEL_TIMEOUT_MS + limits::STOP_GRACE_MS),
+                Duration::from_millis(
+                    limits::CANCEL_TIMEOUT_MS + crate::limits::SERVER_STOP_GRACE_MS,
+                ),
                 handle,
             )
             .await;
@@ -193,7 +195,7 @@ pub(super) struct Sup<'a> {
 
 impl Sup<'_> {
     fn grace() -> Duration {
-        Duration::from_millis(limits::STOP_GRACE_MS)
+        Duration::from_millis(crate::limits::SERVER_STOP_GRACE_MS)
     }
 
     pub(super) fn cause(&self) -> Cause {

@@ -33,7 +33,7 @@
 //! created between the question and the statement, by an account other than the agent's, is not
 //! seen.
 
-use super::{code_paths, limits};
+use super::code_paths;
 use crate::{DriverError, StatementNames};
 use mirno_contracts::ErrorCode;
 use std::time::Duration;
@@ -86,7 +86,7 @@ pub(super) async fn check(
         ));
     };
     let asked = tokio::time::timeout(
-        budget.min(Duration::from_millis(limits::CHECK_TIMEOUT_MS)),
+        budget.min(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS)),
         client.query_one(
             question().as_str(),
             &[&names.all, &schema, &names.after_dot],
