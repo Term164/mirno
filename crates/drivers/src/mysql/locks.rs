@@ -65,7 +65,8 @@ pub(crate) fn judge_counters(
     }
 }
 
-/// Statements of its own that the check before a statement runs, counted as selects.
+/// Statements of its own that the check before a statement runs (the `EXPLAIN`), counted as
+/// selects.
 pub(crate) const PRECHECK_SELECTS: u64 = 1;
 
 /// Takes a named user lock before every checked statement. The lock list must show it. A server
@@ -116,6 +117,8 @@ pub(crate) struct Facts<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Refusal {
+    /// The statement uses a view over tables the account cannot read.
+    UnreadableView,
     /// The lock list did not show the probe, so it cannot be trusted.
     ListUnavailable,
     TooManyLocks,
@@ -159,6 +162,10 @@ impl Refusal {
             Self::ListUnavailable => DriverError::new(
                 ErrorCode::CapabilityDisabled,
                 "The server did not report the locks of this connection, so the statement cannot be checked.",
+            ),
+            Self::UnreadableView => DriverError::new(
+                ErrorCode::PermissionDenied,
+                "This query uses a view over tables this account cannot read, so Mirno cannot check which tables it touches. Query the tables directly, or ask an administrator to give the account SELECT on the tables behind the view.",
             ),
             Self::TooManyLocks => DriverError::new(
                 ErrorCode::PermissionDenied,

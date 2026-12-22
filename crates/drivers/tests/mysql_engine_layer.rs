@@ -401,14 +401,16 @@ async fn data_dictionary_tables_fail_on_the_server_and_say_nothing() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn a_view_over_an_unreadable_table_is_allowed_when_the_view_is_in_scope() {
+async fn a_view_over_an_unreadable_table_is_refused_with_a_reason_even_when_it_is_in_scope() {
+    // The server will not explain such a view, so the tables behind it cannot be checked.
     let mut p = pair().await;
     for side in [&mut p.a, &mut p.b] {
-        let rows = side
+        let error = side
             .go("SELECT * FROM v_hidden ORDER BY id")
             .await
-            .expect("view");
-        assert_eq!(rows.len(), 2);
+            .expect_err("view");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{error:?}");
+        assert!(error.message.contains("view"), "{}", error.message);
     }
     p.clean().await;
 }
