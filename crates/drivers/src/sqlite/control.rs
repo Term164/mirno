@@ -1,5 +1,6 @@
 //! Shared stop flags for the worker thread, usable from any thread while a job runs.
 
+use crate::stop::Stop;
 use rusqlite::InterruptHandle;
 use std::{
     sync::{
@@ -23,27 +24,6 @@ enum Life {
     Running,
     Abandoned,
     Finished,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
-pub(crate) enum Stop {
-    Cancel = 1,
-    Shutdown = 2,
-    Timeout = 3,
-    ReceiverGone = 4,
-}
-
-impl Stop {
-    fn from_raw(raw: u8) -> Option<Self> {
-        match raw {
-            1 => Some(Self::Cancel),
-            2 => Some(Self::Shutdown),
-            3 => Some(Self::Timeout),
-            4 => Some(Self::ReceiverGone),
-            _ => None,
-        }
-    }
 }
 
 pub(crate) struct Control {
@@ -102,7 +82,7 @@ impl Control {
     /// Called by the worker when it picks a job up.
     pub fn begin(&self, id: u64) {
         if let Ok(mut active) = self.active.lock() {
-            if self.stop.load(Ordering::SeqCst) != Stop::Shutdown as u8 {
+            if self.stop.load(Ordering::SeqCst) != Stop::Shutdown.raw() {
                 self.stop.store(0, Ordering::SeqCst);
             }
             *active = Some(id);
@@ -133,7 +113,7 @@ impl Control {
             Some(running) if id.is_none_or(|wanted| wanted == running) => {
                 let _ = self.stop.compare_exchange(
                     0,
-                    Stop::Cancel as u8,
+                    Stop::Cancel.raw(),
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 );
@@ -147,7 +127,7 @@ impl Control {
 
     /// Ends the session: stops whatever is running and refuses further work.
     pub fn shutdown(&self) {
-        self.stop.store(Stop::Shutdown as u8, Ordering::SeqCst);
+        self.stop.store(Stop::Shutdown.raw(), Ordering::SeqCst);
         self.interrupt.interrupt();
     }
 
@@ -155,7 +135,7 @@ impl Control {
     pub fn record(&self, stop: Stop) {
         let _ = self
             .stop
-            .compare_exchange(0, stop as u8, Ordering::SeqCst, Ordering::SeqCst);
+            .compare_exchange(0, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
     }
 
     pub fn stopped(&self) -> Option<Stop> {

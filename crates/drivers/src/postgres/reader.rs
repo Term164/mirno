@@ -21,7 +21,7 @@
 
 use tokio_postgres::Client;
 
-use super::{code_paths, limits};
+use super::code_paths;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,7 +124,7 @@ fn scan_sql(version: i32) -> String {
 async fn ask<T>(
     work: impl std::future::Future<Output = Result<T, tokio_postgres::Error>>,
 ) -> Option<T> {
-    tokio::time::timeout(Duration::from_millis(limits::CHECK_TIMEOUT_MS), work)
+    tokio::time::timeout(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS), work)
         .await
         .ok()?
         .ok()

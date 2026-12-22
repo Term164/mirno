@@ -297,10 +297,12 @@ impl Dial {
                 .await
                 .map_err(|error| super::error::connect_error(&error))
         };
-        let (client, connection) =
-            tokio::time::timeout(Duration::from_millis(limits::CONNECT_TIMEOUT_MS), attempt)
-                .await
-                .map_err(|_| refused("The server did not answer in time."))??;
+        let (client, connection) = tokio::time::timeout(
+            Duration::from_millis(crate::limits::CONNECT_TIMEOUT_MS),
+            attempt,
+        )
+        .await
+        .map_err(|_| refused("The server did not answer in time."))??;
         Ok((client, drive(connection)))
     }
 

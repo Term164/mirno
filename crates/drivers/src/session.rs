@@ -1,7 +1,7 @@
 use crate::{Credentials, DriverError, Endpoint};
 use async_trait::async_trait;
 use mirno_contracts::{
-    Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
+    Capabilities, Capability, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
     TruncationReason,
 };
 use std::{sync::Arc, time::Duration};
@@ -149,6 +149,20 @@ pub trait Session: Send {
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
     /// Plans the statement. Never executes it.
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
+}
+
+/// What every session can do: read, plan, list and cancel. Nothing here changes data. Only
+/// `safe_reads` differs, because an engine may be unable to prove the account only reads.
+pub(crate) fn read_only_capabilities(safe_reads: Capability) -> Capabilities {
+    let reviewed_changes = "Reviewed changes are not available in this build.";
+    Capabilities {
+        introspection: Capability::Available,
+        cancellation: Capability::Available,
+        safe_reads,
+        explain: Capability::Available,
+        transactional_writes: Capability::disabled(reviewed_changes),
+        recovery: Capability::disabled(reviewed_changes),
+    }
 }
 
 /// Opens a read-only session. Fails when read-only enforcement cannot be established.

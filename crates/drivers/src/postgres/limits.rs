@@ -1,14 +1,7 @@
 //! Every number that tunes the PostgreSQL driver. Nothing else in this folder repeats them.
 
-/// Whole connection setup: transport, TLS, login and the first questions.
-pub(super) const CONNECT_TIMEOUT_MS: u64 = 10_000;
 /// A cancel request needs its own connection; it gets this long.
 pub(super) const CANCEL_TIMEOUT_MS: u64 = 3_000;
-/// How long after a deadline or a cancel the caller waits for the server before giving the
-/// session up. The server's own `statement_timeout` fires first in every healthy case.
-pub(super) const STOP_GRACE_MS: u64 = 2_000;
-/// One question the driver asks about itself (identity, lock list, account rights).
-pub(super) const CHECK_TIMEOUT_MS: u64 = 5_000;
 /// Rolling back and resetting the session after a statement.
 pub(super) const CLEANUP_TIMEOUT_MS: u64 = 5_000;
 /// Added to the query timeout for `idle_in_transaction_session_timeout`, so a slow consumer does
@@ -34,12 +27,15 @@ pub(super) const MAX_SERVER_TEXT_CELLS: usize = 500;
 /// Largest value sent back to the server to be rendered.
 pub(super) const MAX_SERVER_TEXT_BYTES: usize = 1024 * 1024;
 
-/// Relations and columns one catalog read may return.
+/// Relations and columns one catalog read may return. PostgreSQL bounds each list on its own,
+/// MySQL bounds the sum of its lists (`engine::MAX_CATALOG_ROWS`), so the numbers differ.
 pub(super) const MAX_CATALOG_RELATIONS: usize = 20_000;
 pub(super) const MAX_CATALOG_ROWS: usize = 400_000;
 /// Plan nesting kept from an `EXPLAIN`.
 pub(super) const MAX_PLAN_DEPTH: usize = 64;
-/// Locked relations one statement may hold before it is refused as too large to check.
+/// Locked relations one statement may hold before it is refused as too large to check. The lock
+/// list has a row per relation here and a row per object and kind of lock on MySQL
+/// (`engine::MAX_LOCK_ROWS`), so the numbers differ.
 pub(super) const MAX_LOCKED_RELATIONS: usize = 5_000;
 
 /// Longest name or label copied into a message.
@@ -55,8 +51,14 @@ pub(super) const APPLICATION_NAME: &str = "mirno";
 pub(super) const MAX_NESTING: usize = 16;
 
 /// How many tables a partition or inheritance hierarchy may have above one relation. A deeper one
-/// is refused, because a denied column could be missed.
+/// is refused when denied columns are checked, because one could be missed. When tables are
+/// compared with the scope, the walk stops here and the tables it did not reach count as not
+/// listed, so a table whose only listed ancestor lies beyond it is refused.
 pub(super) const MAX_HIERARCHY: usize = 64;
+
+/// Hops from an index to its table or from a TOAST table to its owner. Two are possible; a walk
+/// that has not ended by this many ends on a relation that is neither, and that is refused.
+pub(super) const MAX_BASE_HOPS: usize = 8;
 
 /// How many columns of the tables a statement uses are read to find a denied one. More is refused.
 pub(super) const MAX_ATTRIBUTES: usize = 20_000;

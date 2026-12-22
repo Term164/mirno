@@ -5,12 +5,12 @@
 //! short grace after any of them, the caller is answered anyway and the session is given up.
 
 use super::{
-    error::{Cause, Failed, Stop},
+    error::{Cause, Failed},
     limits,
     transport::{Dial, Task},
 };
+use crate::stop::{Peer, Stop};
 use crate::{DriverError, DriverEvent};
-use mirno_contracts::ErrorCode;
 use std::{
     future::Future,
     pin::pin,
@@ -28,8 +28,6 @@ use tokio::{
 use tokio_postgres::{CancelToken, Client};
 
 const NO_STOP: u8 = 0;
-const CANCELLED: u8 = 1;
-const RECEIVER_GONE: u8 = 2;
 
 /// A connection to the server and the task that reads from it.
 pub(super) struct Link {
@@ -105,22 +103,14 @@ impl Shared {
     }
 
     fn stop(&self) -> Option<Stop> {
-        match self.stop.load(Ordering::SeqCst) {
-            CANCELLED => Some(Stop::Cancel),
-            RECEIVER_GONE => Some(Stop::ReceiverGone),
-            _ => None,
-        }
+        Stop::from_raw(self.stop.load(Ordering::SeqCst))
     }
 
     /// Records why the statement is being stopped. The first reason stays.
     fn set_stop(&self, stop: Stop) {
-        let value = match stop {
-            Stop::Cancel => CANCELLED,
-            Stop::ReceiverGone => RECEIVER_GONE,
-        };
         let _ = self
             .stop
-            .compare_exchange(NO_STOP, value, Ordering::SeqCst, Ordering::SeqCst);
+            .compare_exchange(NO_STOP, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
     }
 
     /// Asks the server to stop whatever the connection is running, without waiting for the answer.
@@ -141,7 +131,9 @@ impl Shared {
         let handle = self.pending.lock().ok().and_then(|mut slot| slot.take());
         if let Some(handle) = handle {
             let _ = tokio::time::timeout(
-                Duration::from_millis(limits::CANCEL_TIMEOUT_MS + limits::STOP_GRACE_MS),
+                Duration::from_millis(
+                    limits::CANCEL_TIMEOUT_MS + crate::limits::SERVER_STOP_GRACE_MS,
+                ),
                 handle,
             )
             .await;
@@ -189,22 +181,6 @@ impl Drop for Abandon {
     }
 }
 
-fn stopped(stop: Stop) -> DriverError {
-    match stop {
-        Stop::Cancel => DriverError::new(ErrorCode::Cancelled, "The query was cancelled."),
-        Stop::ReceiverGone => {
-            DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
-        }
-    }
-}
-
-fn timed_out() -> DriverError {
-    DriverError::new(
-        ErrorCode::TimedOut,
-        "The query took longer than the time allowed and was stopped.",
-    )
-}
-
 /// Slack for clock differences when deciding that a cancel was the deadline.
 const OVERDUE_SLACK: Duration = Duration::from_millis(50);
 
@@ -219,7 +195,7 @@ pub(super) struct Sup<'a> {
 
 impl Sup<'_> {
     fn grace() -> Duration {
-        Duration::from_millis(limits::STOP_GRACE_MS)
+        Duration::from_millis(crate::limits::SERVER_STOP_GRACE_MS)
     }
 
     pub(super) fn cause(&self) -> Cause {
@@ -235,24 +211,10 @@ impl Sup<'_> {
     fn gave_up(&self) -> DriverError {
         self.shared.dirty.store(true, Ordering::SeqCst);
         self.shared.cancel_in_background();
-        match self.shared.stop() {
-            Some(stop) => DriverError::new(
-                ErrorCode::Cancelled,
-                match stop {
-                    Stop::Cancel => {
-                        "The query was cancelled, but the server did not stop in time, so the connection was closed."
-                    }
-                    Stop::ReceiverGone => {
-                        "The result is no longer wanted, and the server did not stop in time, so the connection was closed."
-                    }
-                },
-            ),
-            None => DriverError::new(
-                ErrorCode::TimedOut,
-                "The query took longer than the time allowed and the server did not stop in time, so the connection was closed.",
-            ),
-        }
-        .session_lost()
+        self.shared
+            .stop()
+            .unwrap_or(Stop::Timeout)
+            .not_obeyed(Peer::Server)
     }
 
     /// Waits for the server. Returns early, with the session given up, when the server does not
@@ -262,7 +224,7 @@ impl Sup<'_> {
         work: impl Future<Output = Result<T, E>>,
     ) -> Result<T, DriverError> {
         if let Some(stop) = self.shared.stop() {
-            return Err(stopped(stop));
+            return Err(stop.error());
         }
         let mut work = pin!(work);
         let mut hard = self.deadline + Self::grace();
@@ -300,7 +262,7 @@ impl Sup<'_> {
             return Ok(());
         };
         if let Some(stop) = self.shared.stop() {
-            return Err(stopped(stop));
+            return Err(stop.error());
         }
         let send = sink.send(event);
         let mut send = pin!(send);
@@ -309,13 +271,13 @@ impl Sup<'_> {
                 sent = &mut send => {
                     return sent.map_err(|_| {
                         self.shared.set_stop(Stop::ReceiverGone);
-                        stopped(Stop::ReceiverGone)
+                        Stop::ReceiverGone.error()
                     });
                 }
-                () = tokio::time::sleep_until(self.deadline) => return Err(timed_out()),
+                () = tokio::time::sleep_until(self.deadline) => return Err(Stop::Timeout.error()),
                 () = self.shared.cancelled.notified() => {
                     if let Some(stop) = self.shared.stop() {
-                        return Err(stopped(stop));
+                        return Err(stop.error());
                     }
                 }
             }

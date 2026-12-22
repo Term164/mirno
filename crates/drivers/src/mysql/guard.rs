@@ -7,20 +7,13 @@ pub(crate) mod engine {
     /// The oldest server this driver was written for. The lock list functions and `EXPLAIN
     /// FORMAT=TREE` arrive in 8.0.16. Enforcement was checked on 8.4 only.
     pub const MIN_VERSION: (u32, u32, u32) = (8, 0, 16);
-    /// Largest packet the connection will read, which bounds one row. A larger row ends the
+    /// Largest packet the connection will read, which bounds one row. PostgreSQL counts a row
+    /// and MySQL a packet, so the numbers differ (`limits::MAX_ROW_BYTES`). A larger row ends the
     /// statement with a clear error instead of being held in memory.
     pub const MAX_ROW_PACKET: usize = 32 * 1024 * 1024;
-    /// How long a caller waits for the server to stop a statement after it was killed. Past this
-    /// the connection is given up.
-    pub const STOP_GRACE_MS: u64 = 2_000;
-    /// One round trip on the control connection: a lock list read or a kill.
-    pub const CONTROL_TIMEOUT_MS: u64 = 5_000;
-    /// Opening a connection, including the TLS handshake.
-    pub const CONNECT_TIMEOUT_MS: u64 = 10_000;
-    /// A statement that holds more metadata locks than this is refused rather than judged.
+    /// A statement that holds more metadata locks than this is refused rather than judged. A row
+    /// is an object and a kind of lock, not a relation as on PostgreSQL.
     pub const MAX_LOCK_ROWS: usize = 2_000;
-    /// Longest server message that is forwarded after it was cleaned.
-    pub const MAX_ENGINE_MESSAGE: usize = 240;
     /// Longest wait for a metadata lock held by another session, in seconds.
     pub const MAX_LOCK_WAIT_SECS: u64 = 5;
     /// Schemas that belong to the server. No connection may use one as its database.

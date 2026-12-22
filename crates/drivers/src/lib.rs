@@ -1,12 +1,15 @@
 //! Database access. Only the service holds sessions; nothing here decides policy.
 
+mod batching;
 mod endpoint;
 mod error;
+mod limits;
 mod mysql;
 mod net;
 mod postgres;
 mod session;
 mod sqlite;
+mod stop;
 
 pub use endpoint::*;
 pub use error::{DriverError, FailureCategory};
