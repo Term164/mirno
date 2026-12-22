@@ -201,8 +201,34 @@ async fn prepare(env: &Env<'_>, tx: &Transaction<'_>, sql: &str) -> Result<State
     Ok(statement)
 }
 
-fn refusal(check: Check) -> DriverError {
-    check.into_error()
+/// Opens the transaction, prepares `sql`, binds the values and compares what the statement
+/// locked with the scope. Only then is `work` handed the transaction, the statement and the
+/// bound values.
+///
+/// The driver library looks a type up in the catalogs the first time it meets it, and takes locks
+/// of its own doing so. When only catalogs were refused and the statement uses such a type, the
+/// types are cached by now and the whole sequence is tried once more without that noise.
+async fn checked<T>(
+    env: &Env<'_>,
+    client: &mut Client,
+    sql: &str,
+    given: &[QueryParam],
+    work: impl AsyncFnOnce(&Transaction<'_>, &Statement, &[params::TextParam]) -> Result<T, DriverError>,
+) -> Result<T, DriverError> {
+    for attempt in 0..2 {
+        let tx = env.open(client, false).await?;
+        let statement = prepare(env, &tx, sql).await?;
+        let bound = params::bind(statement.params().len(), given)?;
+        match env.check().await {
+            Ok(()) => return work(&tx, &statement, &bound).await,
+            Err(Check::Refused {
+                only_catalogs: true,
+                ..
+            }) if attempt == 0 && needs_type_lookup(&statement) => {}
+            Err(other) => return Err(other.into_error()),
+        }
+    }
+    Err(unexpected())
 }
 
 pub(super) async fn query(
@@ -211,23 +237,14 @@ pub(super) async fn query(
     query: &ReadQuery,
     started: Instant,
 ) -> Result<QueryStats, DriverError> {
-    for attempt in 0..2 {
-        let tx = env.open(client, false).await?;
-        let statement = prepare(env, &tx, &query.sql).await?;
-        let bound = params::bind(statement.params().len(), &query.params)?;
-        match env.check().await {
-            Ok(()) => return stream(env, &tx, &statement, &bound, query, started).await,
-            Err(Check::Refused {
-                only_catalogs: true,
-                ..
-            }) if attempt == 0 && needs_type_lookup(&statement) => {
-                // The driver library's own type lookup locked catalogs. It has cached the types
-                // now, so the same statement is tried once more without that noise.
-            }
-            Err(other) => return Err(refusal(other)),
-        }
-    }
-    Err(unexpected())
+    checked(
+        env,
+        client,
+        &query.sql,
+        &query.params,
+        async |tx, statement, bound| stream(env, tx, statement, bound, query, started).await,
+    )
+    .await
 }
 
 /// Renders the values the driver cannot decode, by asking the server.
@@ -321,7 +338,7 @@ async fn stream(
 ) -> Result<QueryStats, DriverError> {
     let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
     let portal = env.sup.run(tx.bind(statement, &refs)).await?;
-    env.check().await.map_err(refusal)?;
+    env.check().await.map_err(Check::into_error)?;
 
     let types: Vec<Type> = statement
         .columns()
@@ -397,7 +414,7 @@ async fn stream(
             }
         }
         // The rows leave the driver only after the server's lock list has been compared again.
-        env.check().await.map_err(refusal)?;
+        env.check().await.map_err(Check::into_error)?;
         for rows in outgoing {
             env.sup.deliver(DriverEvent::Rows(rows)).await?;
         }
@@ -424,32 +441,18 @@ pub(super) async fn explain(
     sql: &str,
     given: &[QueryParam],
 ) -> Result<Plan, DriverError> {
-    for attempt in 0..2 {
-        let tx = env.open(client, false).await?;
-        let inner = prepare(env, &tx, sql).await?;
-        let bound = params::bind(inner.params().len(), given)?;
-        let first = env.check().await;
-        if let Err(Check::Refused {
-            only_catalogs: true,
-            ..
-        }) = &first
-            && attempt == 0
-            && needs_type_lookup(&inner)
-        {
-            continue;
-        }
-        first.map_err(refusal)?;
+    checked(env, client, sql, given, async |tx, inner, bound| {
         let wrapped = env
             .sup
             .run(tx.prepare_typed(&format!("EXPLAIN (FORMAT JSON) {sql}"), inner.params()))
             .await?;
-        env.check().await.map_err(refusal)?;
+        env.check().await.map_err(Check::into_error)?;
         let refs: Vec<&(dyn ToSql + Sync)> =
             bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let portal = env.sup.run(tx.bind(&wrapped, &refs)).await?;
-        env.check().await.map_err(refusal)?;
+        env.check().await.map_err(Check::into_error)?;
         let rows = env.sup.run(tx.query_portal(&portal, 2)).await?;
-        env.check().await.map_err(refusal)?;
+        env.check().await.map_err(Check::into_error)?;
         let [row] = rows.as_slice() else {
             return Err(unexpected());
         };
@@ -462,9 +465,9 @@ pub(super) async fn explain(
             _ => return Err(unexpected()),
         };
         let text = std::str::from_utf8(json).map_err(|_| unexpected())?;
-        return explain::parse(text).ok_or_else(unexpected);
-    }
-    Err(unexpected())
+        explain::parse(text).ok_or_else(unexpected)
+    })
+    .await
 }
 
 pub(super) async fn catalog(
