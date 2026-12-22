@@ -1,4 +1,19 @@
 //! The task that owns the connection, and the control connection that stops statements.
+//!
+//! What a client can still measure about a statement that is checked before it is judged:
+//!
+//! - A statement that was evaluated by the check and then refused or failed is answered at one
+//!   fixed time after the check began (`PRECHECK_MS` plus `PRECHECK_KILL_MS`), with the refusal
+//!   when its locks are outside the scope and otherwise one fixed error. The time and the error
+//!   say nothing about the data.
+//! - A statement refused by its shape, before the server evaluated anything, is answered at once.
+//!   That depends on the text only.
+//! - The server is busy for up to the check's limit, and longer when it stops slowly. Other
+//!   sessions on the same server can see that as load.
+//! - A connection that did not stop in time is dropped and replaced. The statement after it waits
+//!   for the new connection, or gets a connection error when none can be made.
+//! - Statements that the server evaluates while it plans, and that are allowed, run twice: once
+//!   in the check and once for real.
 
 use super::{
     Established, account, catalog,
@@ -406,6 +421,9 @@ struct Ctx {
     sink: Option<mpsc::Sender<DriverEvent>>,
     stop: AtomicU8,
     killed_at: Mutex<Option<Instant>>,
+    /// The connection may be in the middle of an exchange, or gone, and is replaced after the
+    /// job instead of being cleaned.
+    replace: AtomicBool,
 }
 
 impl Ctx {
@@ -469,6 +487,9 @@ impl Ctx {
 pub(super) struct Worker {
     conn: Option<Conn>,
     _route: LocalRoute,
+    /// A new connection is on its way, because the old one was dropped in the middle of a check.
+    replacing: bool,
+    replacement: Option<tokio::task::JoinHandle<Result<(Conn, LocalRoute), DriverError>>>,
     shared: Arc<Shared>,
     role: SessionRole,
     database: String,
@@ -536,6 +557,8 @@ impl Worker {
         Self {
             conn: Some(conn),
             _route: route,
+            replacing: false,
+            replacement: None,
             shared,
             role,
             database: established.identity.database,
@@ -648,6 +671,17 @@ impl Worker {
         timeout: Duration,
         sink: Option<mpsc::Sender<DriverEvent>>,
     ) -> Result<(Conn, Ctx), DriverError> {
+        if self.conn.is_none() && self.replacing {
+            let opened = match self.replacement.take() {
+                Some(task) => task.await.unwrap_or_else(|_| Err(closed())),
+                None => super::open(&self.shared.server, &self.shared.credentials).await,
+            };
+            // A failure leaves the replacement pending, so the next statement tries again.
+            let (conn, route) = opened?;
+            self.conn = Some(conn);
+            self._route = route;
+            self.replacing = false;
+        }
         let conn = self.conn.take().ok_or_else(closed)?;
         if flags.abandoned.load(Ordering::SeqCst) {
             self.conn = Some(conn);
@@ -662,6 +696,7 @@ impl Worker {
             sink,
             stop: AtomicU8::new(0),
             killed_at: Mutex::new(None),
+            replace: AtomicBool::new(false),
         };
         Ok((conn, ctx))
     }
@@ -674,6 +709,19 @@ impl Worker {
         ctx: &Ctx,
         outcome: Result<T, DriverError>,
     ) -> Result<T, DriverError> {
+        if ctx.replace.load(Ordering::SeqCst) {
+            // The connection was left in the middle of an exchange or is gone. A new one is
+            // opened in the background, and the session does not report a loss.
+            self.shared.finish(ctx.id).await;
+            drop(conn);
+            let (server, credentials) =
+                (self.shared.server.clone(), self.shared.credentials.clone());
+            self.replacing = true;
+            self.replacement = Some(tokio::spawn(async move {
+                super::open(&server, &credentials).await
+            }));
+            return outcome;
+        }
         let mut healthy = !outcome.as_ref().is_err_and(|e| e.session_lost);
         if healthy {
             healthy = self.cleanup(&mut conn).await;
@@ -719,17 +767,19 @@ impl Worker {
         self.drive_until(ctx, future, None).await
     }
 
-    /// As [`Self::drive`], and kills the statement at `limit` as well, without ending the job. The
-    /// statement then fails like any killed one, and the caller decides what that means.
+    /// As [`Self::drive`], and kills the statement at the limit as well, without ending the job.
+    /// The limit's kill is kept apart from the job's: it is not recorded on the job, so a cancel
+    /// or the job's deadline still sends its own. `fired` says that the limit was reached.
     async fn drive_until<F: Future>(
         &self,
         ctx: &Ctx,
         future: F,
-        limit: Option<Instant>,
+        limit: Option<(Instant, &AtomicBool)>,
     ) -> Option<F::Output> {
         let mut future = std::pin::pin!(future);
+        let mut limit_killed: Option<Instant> = None;
         loop {
-            let give_up_at = ctx.killed_at().map(|at| at + self.grace);
+            let give_up_at = ctx.killed_at().or(limit_killed).map(|at| at + self.grace);
             let live = give_up_at.is_none();
             tokio::select! {
                 biased;
@@ -755,11 +805,15 @@ impl Worker {
                 }
                 () = async {
                     match limit {
-                        Some(at) => tokio::time::sleep_until(at).await,
+                        Some((at, _)) => tokio::time::sleep_until(at).await,
                         None => std::future::pending().await,
                     }
                 }, if live => {
-                    self.kill(ctx).await;
+                    if let Some((_, fired)) = limit {
+                        fired.store(true, Ordering::SeqCst);
+                    }
+                    self.shared.kill_running(ctx.id).await;
+                    limit_killed = Some(Instant::now());
                 }
                 output = &mut future => return Some(output),
             }
@@ -987,31 +1041,63 @@ impl Worker {
         check: &Precheck<'_>,
     ) -> Result<Rights, DriverError> {
         let started = Instant::now();
+        let answer_at =
+            started + Duration::from_millis(engine::PRECHECK_MS + engine::PRECHECK_KILL_MS);
         let wrapped = format!("({}\n) LIMIT 0", check.sql);
         let limit = Duration::from_millis(engine::PRECHECK_MS).min(check.timeout);
         let evaluated = AtomicBool::new(false);
-        let ran = self
-            .plan_wrapped(conn, ctx, &wrapped, check, limit, &evaluated)
-            .await;
-        let answer = match ran {
-            Ok(()) => self
-                .judge_locks(conn.id(), check.scope)
-                .await
-                .map_err(Verdict::into_error),
-            Err(Failed::Refuse(error)) => Err(error),
-            Err(Failed::Lost) => Err(self.unjudged(ctx, true)),
-            Err(Failed::Alive) => Err(match self.judge_locks(conn.id(), check.scope).await {
-                Err(Verdict::Refused(refusal)) => refusal,
-                Ok(_) | Err(Verdict::Unjudged) => self.unjudged(ctx, false),
-            }),
+        let id = conn.id();
+        // One deadline for everything up to the judgment. A server that stops slowly cannot push
+        // the answer past it.
+        let work = async {
+            let ran = self
+                .plan_wrapped(conn, ctx, &wrapped, check, limit, &evaluated)
+                .await;
+            match ran {
+                Ok(()) => self
+                    .judge_locks(id, check.scope)
+                    .await
+                    .map_err(Verdict::into_error),
+                Err(Failed::Refuse(error)) => Err(error),
+                Err(Failed::Lost) => {
+                    ctx.replace.store(true, Ordering::SeqCst);
+                    Err(self.unjudged(ctx))
+                }
+                Err(Failed::Alive) => Err(match self.judge_locks(id, check.scope).await {
+                    Err(Verdict::Refused(refusal)) => refusal,
+                    Ok(_) | Err(Verdict::Unjudged) => self.unjudged(ctx),
+                }),
+            }
         };
-        if answer.is_err() && evaluated.load(Ordering::SeqCst) {
+        let answer = match tokio::time::timeout_at(answer_at, work).await {
+            Ok(answer) => answer,
+            Err(_) => {
+                // The statement has not stopped. The connection is dropped and replaced.
+                ctx.replace.store(true, Ordering::SeqCst);
+                Err(self.unjudged(ctx))
+            }
+        };
+        if answer.is_err()
+            && (evaluated.load(Ordering::SeqCst) || ctx.replace.load(Ordering::SeqCst))
+        {
             // How long the server worked depends on data that was not judged yet. Whatever it was,
             // the answer comes at the same time.
-            let minimum = Duration::from_millis(engine::PRECHECK_MS + engine::PRECHECK_KILL_MS);
-            self.wait_until(ctx, started + minimum).await;
+            self.wait_until(ctx, answer_at).await;
         }
         answer
+    }
+
+    /// The one answer for a statement that failed before it was judged. A stop that the caller
+    /// asked for keeps its own answer. Every other cause, a timeout and a lost connection
+    /// included, looks the same, and none of them ends the session: a lost connection is replaced.
+    fn unjudged(&self, ctx: &Ctx) -> DriverError {
+        match ctx.pending_stop() {
+            Some(stop) if stop != Stop::Timeout => stop_error(stop),
+            _ => DriverError::new(
+                ErrorCode::DatabaseError,
+                "The statement could not be completed.",
+            ),
+        }
     }
 
     /// Waits until `at`, or until the person cancels or the job runs out of time.
@@ -1026,20 +1112,6 @@ impl Worker {
                 () = ctx.sink_closed() => return,
             }
         }
-    }
-
-    /// The one answer for a statement that failed before it was judged. A stop that the caller
-    /// asked for keeps its own answer. Every other cause, a timeout included, looks the same.
-    fn unjudged(&self, ctx: &Ctx, lost: bool) -> DriverError {
-        let mut error = match ctx.pending_stop() {
-            Some(stop) if stop != Stop::Timeout => stop_error(stop),
-            _ => DriverError::new(
-                ErrorCode::DatabaseError,
-                "The statement could not be completed.",
-            ),
-        };
-        error.session_lost = lost;
-        error
     }
 
     /// Prepares and runs the wrapped statement under the short limit, and puts the job's own limit
@@ -1086,15 +1158,19 @@ impl Worker {
         let result = match bound {
             Ok(bound) => {
                 evaluated.store(true, Ordering::SeqCst);
+                let fired = AtomicBool::new(false);
                 let ran = self
                     .drive_until(
                         ctx,
                         conn.exec_drop(&prepared, bound),
-                        Some(Instant::now() + limit),
+                        Some((Instant::now() + limit, &fired)),
                     )
                     .await;
                 match ran {
                     None => Err(Failed::Lost),
+                    // The limit was reached, so the statement may have been cut short or may have
+                    // finished a moment later. Either way it is not judged complete.
+                    Some(_) if fired.load(Ordering::SeqCst) => Err(Failed::Alive),
                     Some(Ok(())) => Ok(()),
                     Some(Err(error)) => Err(Failed::from(&error)),
                 }

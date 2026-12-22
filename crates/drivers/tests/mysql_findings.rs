@@ -898,3 +898,98 @@ async fn every_refusal_after_the_server_worked_takes_the_same_time() {
     drop(session);
     scratch.cleanup().await;
 }
+
+fn open_scope(scratch: &Scratch) -> ReadScope {
+    ReadScope {
+        tables: Some(vec![table(scratch, "pub"), table(scratch, "open_t")]),
+        denied_columns: Vec::new(),
+    }
+}
+
+const SLOW_PLAN: &str = "SELECT * FROM (SELECT MAX(s) AS m FROM open_t WHERE SLEEP(5) = 0) d";
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_check_that_reaches_its_limit_never_leads_to_the_statement() {
+    let scratch = hidden_fixture(1).await;
+    let mut session = scratch.agent().await;
+    let scope = open_scope(&scratch);
+    // In scope, so nothing refuses it, and the check is cut at its limit. The statement itself
+    // would take fifteen seconds, and it is not run.
+    let started = std::time::Instant::now();
+    let error = go(session.as_mut(), SLOW_PLAN, &scope)
+        .await
+        .expect_err("cut short");
+    let took = started.elapsed();
+    assert_eq!(error.code, ErrorCode::DatabaseError, "{error:?}");
+    assert_eq!(error.message, "The statement could not be completed.");
+    assert!(!error.session_lost);
+    assert!(
+        took >= std::time::Duration::from_millis(2_000)
+            && took < std::time::Duration::from_millis(3_300),
+        "{took:?}"
+    );
+    // The same connection carries on, and cancel and timeout still work on a normal check.
+    assert!(
+        go(session.as_mut(), "SELECT id FROM pub", &scope)
+            .await
+            .is_ok()
+    );
+    let mut query = read_query("SELECT SLEEP(10) FROM pub");
+    query.scope = scope.clone();
+    query.timeout = std::time::Duration::from_millis(1_000);
+    let started = std::time::Instant::now();
+    let error = run_query(session.as_mut(), query)
+        .await
+        .expect_err("timeout");
+    assert_eq!(error.code, ErrorCode::TimedOut, "{error:?}");
+    assert!(started.elapsed() < std::time::Duration::from_millis(3_000));
+    assert!(
+        go(session.as_mut(), "SELECT id FROM pub", &scope)
+            .await
+            .is_ok()
+    );
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_connection_lost_during_the_check_answers_at_the_same_time_and_is_replaced() {
+    let scratch = hidden_fixture(1).await;
+    let mut session = scratch.agent().await;
+    let scope = open_scope(&scratch);
+    let scope_for_task = scope.clone();
+    let task = tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        let result = go(session.as_mut(), SLOW_PLAN, &scope_for_task).await;
+        (session, result, started.elapsed())
+    });
+    // Kill the session's connection from outside while the server plans.
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let rows = scratch
+        .admin_text(
+            "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '{user}' AND INFO LIKE '%SLEEP(5)%'",
+        )
+        .await;
+    let id = rows[0][0].clone().expect("thread id");
+    scratch.admin_script(&format!("KILL {id}")).await;
+    let (mut session, result, took) = task.await.expect("task");
+    let error = result.expect_err("connection lost");
+    assert_eq!(error.code, ErrorCode::DatabaseError, "{error:?}");
+    assert_eq!(error.message, "The statement could not be completed.");
+    assert!(!error.session_lost);
+    assert!(
+        took >= std::time::Duration::from_millis(2_300)
+            && took < std::time::Duration::from_millis(3_300),
+        "{took:?}"
+    );
+    // The next statement gets a clean connection.
+    assert!(
+        go(session.as_mut(), "SELECT id FROM pub", &scope)
+            .await
+            .is_ok()
+    );
+    drop(session);
+    scratch.cleanup().await;
+}
