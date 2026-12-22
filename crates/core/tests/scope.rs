@@ -129,24 +129,47 @@ async fn the_engine_receives_the_grants_tables_and_the_resolved_denied_columns()
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].name, "events");
     assert_eq!(tables[0].schema, "main");
-    let denied: Vec<String> = scope
-        .denied_columns
-        .iter()
-        .map(|d| format!("{}.{}", d.table.name, d.column))
-        .collect();
+    let denied = denied_names(&scope.denied_columns);
     assert!(
-        denied.contains(&"accounts.recovery_code".to_owned()),
+        denied.contains(&"main.accounts.recovery_code".to_owned()),
         "{denied:?}"
     );
-    assert!(
-        denied.contains(&"accounts.country".to_owned()),
-        "{denied:?}"
-    );
+    assert!(denied.contains(&"*.country".to_owned()), "{denied:?}");
 
     let person = h.artifact(PROD).await;
     h.run(&person.id, "select id from events").await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.db(PROD).scopes.lock().unwrap().last().unwrap().is_open());
+}
+
+fn denied_names(columns: &[mirno_drivers::DeniedColumn]) -> Vec<String> {
+    columns
+        .iter()
+        .map(|d| match &d.table {
+            Some(t) => format!("{}.{}.{}", t.schema, t.name, d.column),
+            None => format!("*.{}", d.column),
+        })
+        .collect()
+}
+
+/// An account that may not read a table or column often does not see it in the definitions
+/// either. A view can still show it, so the engine must hear about it.
+#[tokio::test]
+async fn a_denied_column_the_account_cannot_see_still_reaches_the_engine() {
+    let mut h = Harness::new().await;
+    h.db(PROD).hide_table("accounts");
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &["salary"]).await;
+    call.await.unwrap().unwrap();
+    let scope = h.db(PROD).scopes.lock().unwrap().last().cloned().unwrap();
+    let denied = denied_names(&scope.denied_columns);
+    assert!(
+        denied.contains(&"main.accounts.recovery_code".to_owned()),
+        "{denied:?}"
+    );
+    assert!(denied.contains(&"*.salary".to_owned()), "{denied:?}");
 }
 
 #[tokio::test]

@@ -314,7 +314,7 @@ async fn denied_columns_hide_behind_no_keyword_trick() {
     let scope = ReadScope {
         tables: None,
         denied_columns: vec![DeniedColumn {
-            table: table("g"),
+            table: Some(table("g")),
             column: "s".to_owned(),
         }],
     };
@@ -375,7 +375,7 @@ async fn statistics_and_schema_tables_are_never_readable_under_a_scope() {
     let denied = ReadScope {
         tables: None,
         denied_columns: vec![DeniedColumn {
-            table: table("g"),
+            table: Some(table("g")),
             column: "s".to_owned(),
         }],
     };
@@ -438,7 +438,7 @@ async fn views_that_join_with_using_or_natural_are_refused_even_when_listed() {
     let columns = ReadScope {
         tables: None,
         denied_columns: vec![DeniedColumn {
-            table: table("g"),
+            table: Some(table("g")),
             column: "k".to_owned(),
         }],
     };
