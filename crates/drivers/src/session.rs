@@ -91,11 +91,9 @@ pub async fn connect(
     endpoint: &Endpoint,
     role: SessionRole,
 ) -> Result<Box<dyn Session>, DriverError> {
+    // Every role is read-only today; roles only matter once writers exist.
     let _ = role;
     match endpoint {
-        Endpoint::Sqlite { .. } => Err(DriverError::new(
-            mirno_contracts::ErrorCode::CapabilityDisabled,
-            "SQLite support is not built yet.",
-        )),
+        Endpoint::Sqlite { path } => crate::sqlite::connect(path).await,
     }
 }

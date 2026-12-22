@@ -2,6 +2,7 @@
 
 mod error;
 mod session;
+mod sqlite;
 
 pub use error::DriverError;
 pub use session::*;

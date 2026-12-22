@@ -13,4 +13,5 @@ Updated 2026-12-22.
 
 ## Known gaps
 
-- Grants compare table names without regard to case. PostgreSQL can hold both `"Users"` and `users`, so M2 must resolve references against the catalog before authorizing. Until then PostgreSQL stays unavailable.
+- Policy, found in review on 2026-12-22 and being fixed before anything uses it: whole-row references and `TABLE t` were not reported as reading every column; an unqualified table name could match a grant in another schema; table names were compared without regard to case.
+- Also from review, same fix: `TABLE t` inside set operations escaped the table scope; `t.*` as a function argument and `NATURAL JOIN` escaped the column check; PostgreSQL `U&"..."` names were not decoded; a MySQL CTE could hide a table that differs only in case.

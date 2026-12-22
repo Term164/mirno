@@ -1,0 +1,516 @@
+//! Read-only enforcement inside the driver, independent of the policy crate.
+//!
+//! Layers: the file is opened `SQLITE_OPEN_READ_ONLY` with `mode=ro`; `query_only` is on; the schema
+//! is untrusted; SQLite's own limits are tightened; an authorizer allows only reads and an allowlist
+//! of functions; and statements that return no rows (for example `VACUUM INTO`, which the authorizer
+//! cannot see) are never stepped.
+
+use crate::DriverError;
+use mirno_contracts::ErrorCode;
+use rusqlite::{
+    Connection,
+    config::DbConfig,
+    hooks::{AuthAction, AuthContext, Authorization},
+    limits::Limit,
+};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
+    time::Duration,
+};
+
+/// Engine hardening values. They bound hostile statements; they are not product limits.
+pub(crate) mod engine {
+    pub const SQL_LENGTH: i32 = 1_000_000;
+    pub const EXPR_DEPTH: i32 = 200;
+    pub const COMPOUND_SELECT: i32 = 100;
+    pub const FUNCTION_ARG: i32 = 32;
+    pub const LIKE_PATTERN_LENGTH: i32 = 10_000;
+    pub const VARIABLE_NUMBER: i32 = 1_000;
+    pub const COLUMN: i32 = 2_000;
+    pub const VDBE_OP: i32 = 250_000;
+    /// Largest string or blob the engine will build.
+    pub const LENGTH: i32 = 256 * 1024 * 1024;
+    pub const BUSY_TIMEOUT_MS: u64 = 1_500;
+}
+
+/// What the authorizer currently permits beyond plain reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Mode {
+    /// The driver's own start-up pragmas.
+    Setup = 0,
+    /// Catalog and plan queries run by the driver.
+    Internal = 1,
+    /// Text that came from a caller.
+    User = 2,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Denial {
+    Function,
+    Statement,
+}
+
+/// Shared between the authorizer callback and the worker.
+pub(crate) struct Guard {
+    mode: AtomicU8,
+    last_denial: Mutex<Option<Denial>>,
+}
+
+impl Guard {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            mode: AtomicU8::new(Mode::Setup as u8),
+            last_denial: Mutex::new(None),
+        })
+    }
+
+    pub fn set_mode(&self, mode: Mode) {
+        self.mode.store(mode as u8, Ordering::SeqCst);
+        self.record(None);
+    }
+
+    fn mode(&self) -> Mode {
+        match self.mode.load(Ordering::SeqCst) {
+            0 => Mode::Setup,
+            1 => Mode::Internal,
+            _ => Mode::User,
+        }
+    }
+
+    fn record(&self, denial: Option<Denial>) {
+        if let Ok(mut slot) = self.last_denial.lock() {
+            *slot = denial;
+        }
+    }
+
+    pub fn last_denial(&self) -> Option<Denial> {
+        self.last_denial.lock().ok().and_then(|slot| *slot)
+    }
+}
+
+/// Functions a read may call. Anything else, including `load_extension`, `readfile`, `writefile`,
+/// `fts3_tokenizer` and `edit`, is refused.
+const ALLOWED_FUNCTIONS: &[&str] = &[
+    // core
+    "abs",
+    "char",
+    "coalesce",
+    "concat",
+    "concat_ws",
+    "format",
+    "glob",
+    "hex",
+    "ifnull",
+    "iif",
+    "if",
+    "instr",
+    "length",
+    "like",
+    "likelihood",
+    "likely",
+    "lower",
+    "ltrim",
+    "max",
+    "min",
+    "nullif",
+    "octet_length",
+    "printf",
+    "quote",
+    "random",
+    "randomblob",
+    "replace",
+    "round",
+    "rtrim",
+    "sign",
+    "soundex",
+    "sqlite_version",
+    "substr",
+    "substring",
+    "trim",
+    "typeof",
+    "subtype",
+    "unhex",
+    "unicode",
+    "unistr",
+    "unistr_quote",
+    "unlikely",
+    "upper",
+    "zeroblob",
+    // aggregates
+    "avg",
+    "count",
+    "group_concat",
+    "string_agg",
+    "sum",
+    "total",
+    "median",
+    "percentile",
+    "percentile_cont",
+    "percentile_disc",
+    "mode",
+    // windows
+    "row_number",
+    "rank",
+    "dense_rank",
+    "percent_rank",
+    "cume_dist",
+    "ntile",
+    "lag",
+    "lead",
+    "first_value",
+    "last_value",
+    "nth_value",
+    // date and time
+    "date",
+    "time",
+    "datetime",
+    "julianday",
+    "unixepoch",
+    "strftime",
+    "timediff",
+    // math
+    "acos",
+    "acosh",
+    "asin",
+    "asinh",
+    "atan",
+    "atan2",
+    "atanh",
+    "ceil",
+    "ceiling",
+    "cos",
+    "cosh",
+    "degrees",
+    "exp",
+    "floor",
+    "ln",
+    "log",
+    "log10",
+    "log2",
+    "mod",
+    "pi",
+    "pow",
+    "power",
+    "radians",
+    "sin",
+    "sinh",
+    "sqrt",
+    "tan",
+    "tanh",
+    "trunc",
+    // json
+    "json",
+    "json_array",
+    "json_array_length",
+    "json_error_position",
+    "json_extract",
+    "json_insert",
+    "json_object",
+    "json_patch",
+    "json_pretty",
+    "json_quote",
+    "json_remove",
+    "json_replace",
+    "json_set",
+    "json_type",
+    "json_valid",
+    "json_group_array",
+    "json_group_object",
+    "json_each",
+    "json_tree",
+    "jsonb",
+    "jsonb_array",
+    "jsonb_extract",
+    "jsonb_insert",
+    "jsonb_object",
+    "jsonb_patch",
+    "jsonb_remove",
+    "jsonb_replace",
+    "jsonb_set",
+    "jsonb_group_array",
+    "jsonb_group_object",
+    "jsonb_each",
+    "jsonb_tree",
+    // full-text helpers
+    "bm25",
+    "highlight",
+    "snippet",
+];
+
+fn function_allowed(name: &str) -> bool {
+    ALLOWED_FUNCTIONS
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(name))
+}
+
+const SETUP_PRAGMAS: &[&str] = &[
+    "query_only",
+    "trusted_schema",
+    "mmap_size",
+    "cell_size_check",
+];
+const INTERNAL_PRAGMAS: &[&str] = &[
+    "table_xinfo",
+    "table_info",
+    "index_list",
+    "index_xinfo",
+    "index_info",
+    "foreign_key_list",
+];
+
+fn pragma_allowed(mode: Mode, name: &str) -> bool {
+    let list = match mode {
+        Mode::Setup => SETUP_PRAGMAS,
+        Mode::Internal => INTERNAL_PRAGMAS,
+        Mode::User => return false,
+    };
+    list.iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(name))
+}
+
+fn authorize(guard: &Guard, context: &AuthContext<'_>) -> Authorization {
+    let mode = guard.mode();
+    let verdict = match context.action {
+        AuthAction::Select | AuthAction::Read { .. } | AuthAction::Recursive => Ok(()),
+        AuthAction::Function { function_name } => {
+            if function_allowed(function_name) {
+                Ok(())
+            } else {
+                Err(Denial::Function)
+            }
+        }
+        AuthAction::Pragma { pragma_name, .. } => {
+            if pragma_allowed(mode, pragma_name) {
+                Ok(())
+            } else {
+                Err(Denial::Statement)
+            }
+        }
+        _ => Err(Denial::Statement),
+    };
+    match verdict {
+        Ok(()) => Authorization::Allow,
+        Err(denial) => {
+            guard.record(Some(denial));
+            Authorization::Deny
+        }
+    }
+}
+
+/// Applies every in-engine control. Fails closed: if one cannot be set, the session is not opened.
+pub(crate) fn harden(db: &mut Connection, guard: &Arc<Guard>) -> Result<(), DriverError> {
+    let failed = |_: rusqlite::Error| {
+        DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "Read-only protection could not be established, so the connection was not opened.",
+        )
+    };
+    let callback_guard = Arc::clone(guard);
+    db.authorizer(Some(move |context: AuthContext<'_>| {
+        authorize(&callback_guard, &context)
+    }))
+    .map_err(failed)?;
+    db.busy_timeout(Duration::from_millis(engine::BUSY_TIMEOUT_MS))
+        .map_err(failed)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
+        .map_err(failed)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
+        .map_err(failed)?;
+    for (limit, value) in [
+        (Limit::SQLITE_LIMIT_ATTACHED, 0),
+        (Limit::SQLITE_LIMIT_SQL_LENGTH, engine::SQL_LENGTH),
+        (Limit::SQLITE_LIMIT_EXPR_DEPTH, engine::EXPR_DEPTH),
+        (Limit::SQLITE_LIMIT_COMPOUND_SELECT, engine::COMPOUND_SELECT),
+        (Limit::SQLITE_LIMIT_FUNCTION_ARG, engine::FUNCTION_ARG),
+        (
+            Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH,
+            engine::LIKE_PATTERN_LENGTH,
+        ),
+        (Limit::SQLITE_LIMIT_VARIABLE_NUMBER, engine::VARIABLE_NUMBER),
+        (Limit::SQLITE_LIMIT_COLUMN, engine::COLUMN),
+        (Limit::SQLITE_LIMIT_VDBE_OP, engine::VDBE_OP),
+        (Limit::SQLITE_LIMIT_LENGTH, engine::LENGTH),
+        (Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 0),
+        (Limit::SQLITE_LIMIT_WORKER_THREADS, 0),
+    ] {
+        db.set_limit(limit, value).map_err(failed)?;
+    }
+    db.execute_batch(
+        "PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;",
+    )
+    .map_err(failed)?;
+    let query_only: i64 = db
+        .query_row("PRAGMA query_only", [], |row| row.get(0))
+        .map_err(failed)?;
+    if query_only != 1 {
+        return Err(DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "Read-only protection could not be established, so the connection was not opened.",
+        ));
+    }
+    Ok(())
+}
+
+/// Rejects empty text and anything after the first statement, so a read cannot smuggle a second
+/// statement. Understands quotes, brackets and both comment styles.
+pub(crate) fn require_single_statement(sql: &str) -> Result<(), DriverError> {
+    let bytes = sql.as_bytes();
+    let mut seen_code = false;
+    let mut ended = false;
+    let mut index = 0;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        let next = bytes.get(index + 1).copied();
+        match byte {
+            b if b.is_ascii_whitespace() => index += 1,
+            b';' => {
+                ended |= seen_code;
+                index += 1;
+            }
+            b'-' if next == Some(b'-') => {
+                index = bytes[index..]
+                    .iter()
+                    .position(|&b| b == b'\n')
+                    .map_or(bytes.len(), |offset| index + offset + 1);
+            }
+            b'/' if next == Some(b'*') => {
+                index = sql[index + 2..]
+                    .find("*/")
+                    .map_or(bytes.len(), |offset| index + 2 + offset + 2);
+            }
+            _ => {
+                if ended {
+                    return Err(DriverError::new(
+                        ErrorCode::SqlMultipleStatements,
+                        "Run one statement at a time.",
+                    ));
+                }
+                seen_code = true;
+                index = match byte {
+                    quote @ (b'\'' | b'"' | b'`') => skip_quoted(bytes, index + 1, quote),
+                    b'[' => bytes[index..]
+                        .iter()
+                        .position(|&b| b == b']')
+                        .map_or(bytes.len(), |offset| index + offset + 1),
+                    _ => index + 1,
+                };
+            }
+        }
+    }
+    if seen_code {
+        Ok(())
+    } else {
+        Err(DriverError::new(
+            ErrorCode::InvalidRequest,
+            "Enter a statement to run.",
+        ))
+    }
+}
+
+/// A plan is only offered for statements that begin like a read. `EXPLAIN QUERY PLAN` never runs
+/// the statement, but a plan for a write or `VACUUM` is not something this connection offers.
+pub(crate) fn require_read_keyword(sql: &str) -> Result<(), DriverError> {
+    let mut rest = sql.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after
+                .split_once('\n')
+                .map_or("", |(_, tail)| tail)
+                .trim_start();
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after
+                .split_once("*/")
+                .map_or("", |(_, tail)| tail)
+                .trim_start();
+        } else {
+            break;
+        }
+    }
+    let word: String = rest.chars().take_while(char::is_ascii_alphabetic).collect();
+    if ["select", "with", "values"]
+        .iter()
+        .any(|k| word.eq_ignore_ascii_case(k))
+    {
+        Ok(())
+    } else {
+        Err(DriverError::new(
+            ErrorCode::SqlNotReadOnly,
+            "Only reads are allowed on this connection.",
+        ))
+    }
+}
+
+/// Returns the index after the closing quote. A doubled quote is an escaped quote.
+fn skip_quoted(bytes: &[u8], mut index: usize, quote: u8) -> usize {
+    while index < bytes.len() {
+        if bytes[index] == quote {
+            if bytes.get(index + 1) == Some(&quote) {
+                index += 2;
+                continue;
+            }
+            return index + 1;
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn code(sql: &str) -> Option<ErrorCode> {
+        require_single_statement(sql).err().map(|e| e.code)
+    }
+
+    #[test]
+    fn one_statement_is_fine() {
+        for sql in [
+            "SELECT 1",
+            "SELECT 1;",
+            "  SELECT 1 ;  ",
+            "SELECT ';' ; -- done",
+            "SELECT 1; /* nothing */",
+            "SELECT \"a;b\" FROM [t;x] -- ; \n",
+            "SELECT 'it''s; fine'",
+            "-- lead\nSELECT 1",
+            "SELECT 1 /* ; */",
+        ] {
+            assert_eq!(code(sql), None, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_second_statement_is_refused() {
+        for sql in [
+            "SELECT 1; SELECT 2",
+            "SELECT 1;DROP TABLE accounts",
+            "SELECT 1; -- c\nSELECT 2",
+            "SELECT 1;;SELECT 2",
+            "SELECT 1; 'x'",
+            "SELECT 1; \"x\"",
+        ] {
+            assert_eq!(code(sql), Some(ErrorCode::SqlMultipleStatements), "{sql}");
+        }
+    }
+
+    #[test]
+    fn empty_text_is_refused() {
+        for sql in ["", "   ", ";", "-- only a comment", "/* x */ ;"] {
+            assert_eq!(code(sql), Some(ErrorCode::InvalidRequest), "{sql}");
+        }
+    }
+
+    #[test]
+    fn function_allowlist_is_case_insensitive() {
+        assert!(function_allowed("COUNT"));
+        assert!(function_allowed("json_extract"));
+        assert!(!function_allowed("load_extension"));
+        assert!(!function_allowed("readfile"));
+        assert!(!function_allowed("fts3_tokenizer"));
+    }
+}
