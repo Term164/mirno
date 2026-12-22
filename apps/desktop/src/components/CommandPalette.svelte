@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
+  import { nextIndex } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { paletteTargets } from "../lib/commands/targets";
@@ -51,12 +52,13 @@
   }
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "ArrowDown") {
+    const moved =
+      event.key === "ArrowDown" || event.key === "ArrowUp"
+        ? nextIndex(active, event.key, { count: filtered.length, axis: "vertical" })
+        : null;
+    if (moved !== null) {
       event.preventDefault();
-      active = Math.min(filtered.length - 1, active + 1);
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      active = Math.max(0, active - 1);
+      active = moved;
     } else if (event.key === "Enter") {
       event.preventDefault();
       void execute(filtered[active]);

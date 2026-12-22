@@ -2,6 +2,7 @@
   import { Plus, X } from "@lucide/svelte";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
+  import { nextIndex } from "@mirno/views";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
 
@@ -22,24 +23,25 @@
 
   function onKey(event: KeyboardEvent, index: number): void {
     const tabs = app.tabs.tabs;
-    let target: Tab | undefined;
-    if (event.key === "ArrowRight") target = tabs[(index + 1) % tabs.length];
-    else if (event.key === "ArrowLeft") target = tabs[(index - 1 + tabs.length) % tabs.length];
-    else if (event.key === "Home") target = tabs[0];
-    else if (event.key === "End") target = tabs.at(-1);
-    else if (event.key === "Delete") {
-      const current = tabs[index];
-      if (current) void app.queries.closeTab(current.id);
-      return;
-    } else if (event.key === "F2") {
-      const current = tabs[index];
-      if (current?.renamable) startRename(current.id, label(current));
-      return;
-    } else return;
-    event.preventDefault();
-    if (target) {
+    const moved = nextIndex(index, event.key, {
+      count: tabs.length,
+      axis: "horizontal",
+      wrap: true,
+    });
+    if (moved !== null) {
+      event.preventDefault();
+      const target = tabs[moved];
+      if (!target) return;
       app.tabs.activeId = target.id;
       queueMicrotask(() => document.getElementById(`tab-${target.id}`)?.focus());
+      return;
+    }
+    const current = tabs[index];
+    if (!current) return;
+    if (event.key === "Delete") {
+      void app.queries.closeTab(current.id);
+    } else if (event.key === "F2" && current.renamable) {
+      startRename(current.id, label(current));
     }
   }
 

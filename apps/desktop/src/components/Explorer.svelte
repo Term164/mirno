@@ -10,10 +10,11 @@
     SquarePen,
     TableProperties,
   } from "@lucide/svelte";
-  import type { CatalogTable } from "@mirno/contracts";
-  import { StateNotice, TargetBadge, formatCount } from "@mirno/views";
+  import { assertNever, type CatalogTable } from "@mirno/contracts";
+  import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
+  import { buildTree, firstSchemaId, treeKey, type TreeNode } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
   import { previewQuery } from "../lib/sql";
   import IconButton from "./IconButton.svelte";
@@ -34,99 +35,12 @@
       void app.connections.loadCatalog(connection.id);
   });
 
-  interface Node {
-    id: string;
-    level: number;
-    kind: "schema" | "table" | "column" | "index" | "fk";
-    label: string;
-    detail: string;
-    expandable: boolean;
-    table?: CatalogTable;
-    badges: string[];
-  }
-
-  const nodes = $derived.by((): Node[] => {
-    const out: Node[] = [];
-    if (!catalog) return out;
-    const schemas = [...new Set(catalog.tables.map((t) => t.schema))];
-    for (const schema of schemas) {
-      const sid = `s:${schema}`;
-      out.push({
-        id: sid,
-        level: 1,
-        kind: "schema",
-        label: schema,
-        detail: "",
-        expandable: true,
-        badges: [],
-      });
-      if (!open.has(sid)) continue;
-      for (const table of catalog.tables.filter((t) => t.schema === schema)) {
-        const tid = `t:${schema}.${table.name}`;
-        out.push({
-          id: tid,
-          level: 2,
-          kind: "table",
-          label: table.name,
-          detail:
-            table.kind !== "table"
-              ? table.kind
-              : table.approximateRows !== null
-                ? `~${formatCount(table.approximateRows)}`
-                : "",
-          expandable: true,
-          table,
-          badges: [],
-        });
-        if (!open.has(tid)) continue;
-        for (const column of table.columns) {
-          const badges: string[] = [];
-          if (column.primaryKeyPosition !== null) badges.push("key");
-          if (column.restricted) badges.push("restricted");
-          if (column.generated) badges.push("generated");
-          out.push({
-            id: `${tid}.c.${column.name}`,
-            level: 3,
-            kind: "column",
-            label: column.name,
-            detail: `${column.databaseType}${column.nullable ? "" : " · not null"}`,
-            expandable: false,
-            badges,
-          });
-        }
-        for (const index of table.indexes) {
-          out.push({
-            id: `${tid}.i.${index.name}`,
-            level: 3,
-            kind: "index",
-            label: index.name,
-            detail: `(${index.columns.join(", ")})${index.unique ? " unique" : ""}`,
-            expandable: false,
-            badges: [],
-          });
-        }
-        for (const fk of table.foreignKeys) {
-          out.push({
-            id: `${tid}.f.${fk.columns.join(",")}`,
-            level: 3,
-            kind: "fk",
-            label: `${fk.columns.join(", ")} → ${fk.referencedTable}`,
-            detail: `(${fk.referencedColumns.join(", ")})`,
-            expandable: false,
-            badges: [],
-          });
-        }
-      }
-    }
-    return out;
-  });
+  const nodes = $derived(buildTree(catalog, open));
 
   $effect(() => {
     // Open the first schema once the catalog arrives.
-    if (catalog && open.size === 0) {
-      const first = catalog.tables[0]?.schema;
-      if (first) open = new Set([`s:${first}`]);
-    }
+    const first = firstSchemaId(catalog);
+    if (first && open.size === 0) open = new Set([first]);
   });
 
   function toggle(id: string): void {
@@ -136,40 +50,29 @@
     open = next;
   }
 
-  function onKey(event: KeyboardEvent, node: Node, index: number): void {
-    const move = (target: Node | undefined) => {
-      if (!target) return;
-      focused = target.id;
-      queueMicrotask(() => document.getElementById(`node-${CSS.escape(target.id)}`)?.focus());
-    };
-    switch (event.key) {
-      case "ArrowDown":
-        event.preventDefault();
-        move(nodes[index + 1]);
+  function onKey(event: KeyboardEvent, index: number): void {
+    const action = treeKey(nodes, index, event.key, open);
+    if (action.kind === "none") return;
+    event.preventDefault();
+    switch (action.kind) {
+      case "focus": {
+        const id = action.id;
+        focused = id;
+        queueMicrotask(() => document.getElementById(`node-${CSS.escape(id)}`)?.focus());
         break;
-      case "ArrowUp":
-        event.preventDefault();
-        move(nodes[index - 1]);
+      }
+      case "toggle":
+        toggle(action.id);
         break;
-      case "ArrowRight":
-        event.preventDefault();
-        if (node.expandable && !open.has(node.id)) toggle(node.id);
-        else move(nodes[index + 1]?.level === node.level + 1 ? nodes[index + 1] : undefined);
+      case "activate":
+        activate(action.node);
         break;
-      case "ArrowLeft":
-        event.preventDefault();
-        if (node.expandable && open.has(node.id)) toggle(node.id);
-        else move([...nodes.slice(0, index)].reverse().find((n) => n.level === node.level - 1));
-        break;
-      case "Enter":
-      case " ":
-        event.preventDefault();
-        activate(node);
-        break;
+      default:
+        assertNever(action, "explorer key action");
     }
   }
 
-  function activate(node: Node): void {
+  function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
       void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`);
     } else if (node.expandable) {
@@ -306,7 +209,7 @@
             style:padding-left="{(node.level - 1) * 14 + 4}px"
             title={node.table?.comment ?? undefined}
             onfocus={() => (focused = node.id)}
-            onkeydown={(e) => onKey(e, node, index)}
+            onkeydown={(e) => onKey(e, index)}
             onclick={() => {
               focused = node.id;
               activate(node);
