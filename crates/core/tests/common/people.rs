@@ -1,0 +1,191 @@
+//! Stand-ins for the clock, the person who confirms, the host and the agent.
+
+use super::PROVIDER;
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use mirno_contracts::{
+    FilePurpose, Provider, ProviderCapabilities, ProviderStatus, ServiceError, TurnOutcome,
+};
+use mirno_core::{
+    AccessPrompt, Clock, HostKeyProbe, LoweringPrompt, ObservedHostKey, RemovalPrompt, SetupHost,
+    SetupTarget, TrustedConfirmation,
+};
+use mirno_drivers::DriverError;
+use std::{
+    collections::VecDeque,
+    future::Future,
+    path::PathBuf,
+    pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::{
+    sync::Notify,
+    sync::{mpsc, watch},
+};
+
+pub struct TestClock(pub Mutex<DateTime<Utc>>);
+
+impl TestClock {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new("2026-12-22T09:00:00Z".parse().unwrap())))
+    }
+    pub fn advance(&self, seconds: i64) {
+        let mut now = self.0.lock().unwrap();
+        *now += chrono::Duration::seconds(seconds);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().unwrap()
+    }
+}
+
+pub struct TestConfirmation {
+    pub answer: AtomicBool,
+    pub gated: AtomicBool,
+    pub release: Notify,
+    pub entered: Notify,
+    pub prompts: Mutex<Vec<AccessPrompt>>,
+    /// Answer to removals and to lowering an environment.
+    pub allow_changes: AtomicBool,
+    pub removals: Mutex<Vec<RemovalPrompt>>,
+    pub lowerings: Mutex<Vec<LoweringPrompt>>,
+}
+
+impl TestConfirmation {
+    pub fn new(answer: bool) -> Arc<Self> {
+        Arc::new(Self {
+            answer: AtomicBool::new(answer),
+            gated: AtomicBool::new(false),
+            release: Notify::new(),
+            entered: Notify::new(),
+            prompts: Mutex::new(Vec::new()),
+            allow_changes: AtomicBool::new(true),
+            removals: Mutex::new(Vec::new()),
+            lowerings: Mutex::new(Vec::new()),
+        })
+    }
+    pub fn prompt_count(&self) -> usize {
+        self.prompts.lock().unwrap().len()
+    }
+}
+
+#[async_trait]
+impl TrustedConfirmation for TestConfirmation {
+    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
+        self.prompts.lock().unwrap().push(prompt);
+        if self.gated.load(Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.release.notified().await;
+        }
+        self.answer.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
+        self.removals.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
+        self.lowerings.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Default)]
+pub struct TestSetupHost {
+    pub opened: Mutex<Vec<SetupTarget>>,
+    pub chosen: Mutex<VecDeque<Option<PathBuf>>>,
+}
+
+#[async_trait]
+impl SetupHost for TestSetupHost {
+    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
+        self.opened.lock().unwrap().push(target);
+        Ok(())
+    }
+    async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
+        Ok(self.chosen.lock().unwrap().pop_front().flatten())
+    }
+}
+
+pub struct TestProbe {
+    pub answer: Mutex<Result<ObservedHostKey, DriverError>>,
+    pub calls: AtomicUsize,
+}
+
+impl TestProbe {
+    pub const FINGERPRINT: &'static str = "SHA256:AbCdEfGhIjKlMnOpQrStUvWxYz0123456789+/AbCdE";
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            answer: Mutex::new(Ok(ObservedHostKey {
+                algorithm: "ssh-ed25519".into(),
+                fingerprint: Self::FINGERPRINT.into(),
+            })),
+            calls: AtomicUsize::new(0),
+        })
+    }
+}
+
+#[async_trait]
+impl HostKeyProbe for TestProbe {
+    async fn probe(&self, _host: &str, _port: u16) -> Result<ObservedHostKey, DriverError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.answer.lock().unwrap().clone()
+    }
+}
+
+pub type Script = Arc<
+    dyn Fn(
+            Prompt,
+            Arc<dyn ToolHost>,
+            mpsc::Sender<ProviderEvent>,
+            watch::Receiver<bool>,
+        ) -> Pin<Box<dyn Future<Output = Result<TurnOutcome, ServiceError>> + Send>>
+        + Send
+        + Sync,
+>;
+
+pub struct ScriptProvider {
+    pub script: Mutex<Script>,
+    pub leaves_device: bool,
+}
+
+#[async_trait]
+impl AgentProvider for ScriptProvider {
+    async fn discover(&self) -> Provider {
+        Provider {
+            id: PROVIDER.into(),
+            name: "Script".into(),
+            status: ProviderStatus::Ready {
+                version: "1".into(),
+            },
+            capabilities: ProviderCapabilities {
+                resume: false,
+                partial_text: true,
+                interrupt: true,
+                isolated: true,
+            },
+            leaves_device: self.leaves_device,
+            models: vec![],
+            disclosure: None,
+        }
+    }
+    async fn prompt(
+        &self,
+        prompt: Prompt,
+        tools: Arc<dyn ToolHost>,
+        events: mpsc::Sender<ProviderEvent>,
+        stop: watch::Receiver<bool>,
+    ) -> Result<TurnOutcome, ServiceError> {
+        let script = self.script.lock().unwrap().clone();
+        script(prompt, tools, events, stop).await
+    }
+    async fn shutdown(&self) {}
+}

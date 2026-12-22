@@ -1,0 +1,390 @@
+//! A database that answers as a test tells it to.
+
+use async_trait::async_trait;
+use mirno_contracts::{
+    Capabilities, Capability, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Cell,
+    ColumnType, ErrorCode, ExplainNode, RelationKind, ResultColumn, TruncationReason,
+};
+use mirno_core::Connector;
+use mirno_drivers::{
+    CancelHandle, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
+    ServerIdentity, Session, SessionRole,
+};
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
+use tokio::sync::{Notify, mpsc};
+
+#[derive(Clone)]
+pub enum Behavior {
+    /// `delay` before the first batch, then `rows` rows of `[id, name]`.
+    Rows {
+        rows: usize,
+        delay: Duration,
+    },
+    Hang,
+    /// Ignores cancellation for this long, like an engine that is slow to stop.
+    Deaf(Duration),
+    Panic,
+    Fail(DriverError),
+}
+
+pub type BehaviorFn = Box<dyn Fn(&str) -> Behavior + Send + Sync>;
+
+pub struct FakeDb {
+    pub fingerprint: Mutex<String>,
+    pub behavior: Mutex<BehaviorFn>,
+    pub catalog: Mutex<Vec<CatalogTable>>,
+    pub executed: Mutex<Vec<String>>,
+    pub scopes: Mutex<Vec<mirno_drivers::ReadScope>>,
+    pub connects: AtomicUsize,
+    /// Sessions that are open right now.
+    pub open: AtomicUsize,
+    /// The server has closed every session up to this one.
+    pub closed_up_to: AtomicUsize,
+    pub tag: String,
+    pub safe_reads: Mutex<Capability>,
+}
+
+impl FakeDb {
+    pub fn new(tag: &str) -> Arc<Self> {
+        Arc::new(Self {
+            fingerprint: Mutex::new(format!("fp-{tag}")),
+            behavior: Mutex::new(Box::new(|_| Behavior::Rows {
+                rows: 3,
+                delay: Duration::ZERO,
+            })),
+            catalog: Mutex::new(default_catalog()),
+            executed: Mutex::new(Vec::new()),
+            scopes: Mutex::new(Vec::new()),
+            connects: AtomicUsize::new(0),
+            open: AtomicUsize::new(0),
+            closed_up_to: AtomicUsize::new(0),
+            tag: tag.to_owned(),
+            safe_reads: Mutex::new(Capability::Available),
+        })
+    }
+    pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
+        *self.behavior.lock().unwrap() = Box::new(f);
+    }
+    /// Leaves a table out of the definitions, as an engine does when the account may not read it.
+    pub fn hide_table(&self, name: &str) {
+        self.catalog.lock().unwrap().retain(|t| t.name != name);
+    }
+    pub fn executed(&self) -> Vec<String> {
+        self.executed.lock().unwrap().clone()
+    }
+}
+
+pub fn column(name: &str, ty: &str) -> CatalogColumn {
+    CatalogColumn {
+        name: name.into(),
+        database_type: ty.into(),
+        nullable: true,
+        primary_key_position: None,
+        generated: false,
+        restricted: false,
+        comment: None,
+    }
+}
+
+pub fn default_catalog() -> Vec<CatalogTable> {
+    let table = |name: &str, kind: RelationKind, cols: Vec<CatalogColumn>| CatalogTable {
+        schema: "main".into(),
+        name: name.into(),
+        kind,
+        columns: cols,
+        indexes: Vec::<CatalogIndex>::new(),
+        foreign_keys: Vec::<CatalogForeignKey>::new(),
+        triggers: vec![],
+        approximate_rows: Some(10),
+        comment: None,
+    };
+    vec![
+        table(
+            "accounts",
+            RelationKind::Table,
+            vec![
+                column("id", "INTEGER"),
+                column("email", "TEXT"),
+                column("country", "TEXT"),
+                column("recovery_code", "TEXT"),
+            ],
+        ),
+        table(
+            "events",
+            RelationKind::Table,
+            vec![column("id", "INTEGER"), column("account_id", "INTEGER")],
+        ),
+        table(
+            "v_accounts",
+            RelationKind::View,
+            vec![column("id", "INTEGER"), column("code", "TEXT")],
+        ),
+    ]
+}
+
+fn on() -> Capability {
+    Capability::Available
+}
+
+pub struct FakeSession {
+    /// Counts from one, in the order the sessions were opened.
+    number: usize,
+    db: Arc<FakeDb>,
+    identity: ServerIdentity,
+    cancel: Arc<CancelNotify>,
+}
+
+impl Drop for FakeSession {
+    fn drop(&mut self) {
+        self.db.open.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+pub struct CancelNotify {
+    notify: Notify,
+    flag: AtomicBool,
+}
+
+#[async_trait]
+impl CancelHandle for CancelNotify {
+    async fn cancel(&self) -> bool {
+        self.flag.store(true, Ordering::SeqCst);
+        self.notify.notify_waiters();
+        true
+    }
+}
+
+impl CancelNotify {
+    async fn cancelled(&self) {
+        if self.flag.load(Ordering::SeqCst) {
+            return;
+        }
+        let waiting = self.notify.notified();
+        tokio::pin!(waiting);
+        waiting.as_mut().enable();
+        if self.flag.load(Ordering::SeqCst) {
+            return;
+        }
+        waiting.await;
+    }
+}
+
+fn stopped() -> DriverError {
+    DriverError::new(ErrorCode::Cancelled, "Stopped.")
+}
+
+#[async_trait]
+impl Session for FakeSession {
+    fn identity(&self) -> &ServerIdentity {
+        &self.identity
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities {
+            introspection: on(),
+            cancellation: on(),
+            safe_reads: self.db.safe_reads.lock().unwrap().clone(),
+            explain: on(),
+            transactional_writes: Capability::disabled("Not in this build."),
+            recovery: Capability::disabled("Not in this build."),
+        }
+    }
+    fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
+        self.cancel.clone()
+    }
+    async fn verify_identity(&mut self) -> Result<(), DriverError> {
+        if self.number <= self.db.closed_up_to.load(Ordering::SeqCst) {
+            return Err(
+                DriverError::new(ErrorCode::ConnectionFailed, "The server closed it.")
+                    .session_lost(),
+            );
+        }
+        let current = self.db.fingerprint.lock().unwrap().clone();
+        if current == self.identity.fingerprint {
+            Ok(())
+        } else {
+            Err(
+                DriverError::new(ErrorCode::IdentityMismatch, "The database changed.")
+                    .session_lost(),
+            )
+        }
+    }
+    async fn query(
+        &mut self,
+        query: ReadQuery,
+        sink: mpsc::Sender<DriverEvent>,
+    ) -> Result<QueryStats, DriverError> {
+        self.db.executed.lock().unwrap().push(query.sql.clone());
+        self.db.scopes.lock().unwrap().push(query.scope.clone());
+        let behavior = (self.db.behavior.lock().unwrap())(&query.sql);
+        let started = std::time::Instant::now();
+        match behavior {
+            Behavior::Panic => panic!("fake driver panic"),
+            Behavior::Fail(error) => Err(error),
+            Behavior::Deaf(duration) => {
+                sink.send(DriverEvent::Columns(result_columns()))
+                    .await
+                    .map_err(|_| stopped())?;
+                tokio::time::sleep(duration).await;
+                Err(stopped())
+            }
+            Behavior::Hang => {
+                sink.send(DriverEvent::Columns(result_columns()))
+                    .await
+                    .map_err(|_| stopped())?;
+                self.cancel.cancelled().await;
+                Err(stopped())
+            }
+            Behavior::Rows { rows, delay } => {
+                if !delay.is_zero() {
+                    tokio::select! {
+                        () = tokio::time::sleep(delay) => {}
+                        () = self.cancel.cancelled() => return Err(stopped()),
+                    }
+                }
+                sink.send(DriverEvent::Columns(result_columns()))
+                    .await
+                    .map_err(|_| stopped())?;
+                let per = query.batch_rows.max(1) as usize;
+                let tag = self.db.tag.clone();
+                let all: Vec<Vec<Cell>> = (0..rows)
+                    .map(|i| vec![Cell::int(i as i64), Cell::text(format!("{tag}-{i}"))])
+                    .collect();
+                let mut sent = 0u32;
+                for chunk in all.chunks(per) {
+                    tokio::select! {
+                        r = sink.send(DriverEvent::Rows(chunk.to_vec())) => r.map_err(|_| stopped())?,
+                        () = self.cancel.cancelled() => return Err(stopped()),
+                    }
+                    sent += chunk.len() as u32;
+                }
+                let truncated =
+                    (rows as u32 > query.max_rows).then_some(TruncationReason::RowLimit);
+                Ok(QueryStats {
+                    rows: sent,
+                    elapsed: started.elapsed(),
+                    truncated,
+                })
+            }
+        }
+    }
+    async fn catalog(&mut self, _timeout: Duration) -> Result<Vec<CatalogTable>, DriverError> {
+        Ok(self.db.catalog.lock().unwrap().clone())
+    }
+    async fn explain(
+        &mut self,
+        request: mirno_drivers::ExplainRequest,
+    ) -> Result<mirno_drivers::Plan, DriverError> {
+        let node = ExplainNode {
+            label: "SCAN".into(),
+            detail: Some(request.sql),
+            estimated_cost: None,
+            estimated_rows: None,
+            children: vec![],
+        };
+        Ok(mirno_drivers::Plan {
+            nodes: vec![node],
+            raw: "SCAN accounts".into(),
+        })
+    }
+}
+
+pub fn result_columns() -> Vec<ResultColumn> {
+    vec![
+        ResultColumn {
+            id: "c0".into(),
+            name: "id".into(),
+            column_type: ColumnType::Int,
+            database_type: "INTEGER".into(),
+        },
+        ResultColumn {
+            id: "c1".into(),
+            name: "name".into(),
+            column_type: ColumnType::Text,
+            database_type: "TEXT".into(),
+        },
+    ]
+}
+
+/// Finds a fake database by the file path or by `host:port`.
+pub fn endpoint_key(endpoint: &Endpoint) -> String {
+    match endpoint {
+        Endpoint::Sqlite { path } => path.to_string_lossy().to_string(),
+        Endpoint::Postgres(server) | Endpoint::Mysql(server) => {
+            format!("{}:{}", server.host, server.port)
+        }
+    }
+}
+
+pub struct FakeConnector {
+    pub dbs: Mutex<HashMap<String, Arc<FakeDb>>>,
+    /// Connection attempts to these keys fail with the given error.
+    pub failures: Mutex<HashMap<String, DriverError>>,
+    /// What every attempt saw: the key, the role and the password, for tests that check it.
+    pub attempts: Mutex<Vec<(String, SessionRole, Option<String>)>>,
+    /// Connecting waits for this many milliseconds first.
+    pub delay_ms: AtomicUsize,
+}
+
+impl FakeConnector {
+    pub fn new(dbs: HashMap<String, Arc<FakeDb>>) -> Arc<Self> {
+        Arc::new(Self {
+            dbs: Mutex::new(dbs),
+            failures: Mutex::new(HashMap::new()),
+            attempts: Mutex::new(Vec::new()),
+            delay_ms: AtomicUsize::new(0),
+        })
+    }
+    pub fn add(&self, key: &str, db: Arc<FakeDb>) {
+        self.dbs.lock().unwrap().insert(key.to_owned(), db);
+    }
+}
+
+#[async_trait]
+impl Connector for FakeConnector {
+    async fn connect(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        role: SessionRole,
+    ) -> Result<Box<dyn Session>, DriverError> {
+        let key = endpoint_key(endpoint);
+        self.attempts.lock().unwrap().push((
+            key.clone(),
+            role,
+            credentials.password.as_ref().map(|p| p.expose().to_owned()),
+        ));
+        let delay = self.delay_ms.load(Ordering::SeqCst);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay as u64)).await;
+        }
+        if let Some(error) = self.failures.lock().unwrap().get(&key) {
+            return Err(error.clone());
+        }
+        let db = self.dbs.lock().unwrap().get(&key).cloned().ok_or_else(|| {
+            DriverError::new(ErrorCode::ConnectionFailed, "No such fake database.")
+        })?;
+        let number = db.connects.fetch_add(1, Ordering::SeqCst) + 1;
+        db.open.fetch_add(1, Ordering::SeqCst);
+        let identity = ServerIdentity {
+            fingerprint: db.fingerprint.lock().unwrap().clone(),
+            server_version: "fake 1".into(),
+            database: "main".into(),
+        };
+        Ok(Box::new(FakeSession {
+            number,
+            db: Arc::clone(&db),
+            identity,
+            cancel: Arc::new(CancelNotify {
+                notify: Notify::new(),
+                flag: AtomicBool::new(false),
+            }),
+        }))
+    }
+}
