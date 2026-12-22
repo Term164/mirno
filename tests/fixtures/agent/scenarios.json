@@ -2,33 +2,23 @@
   "scenarios": [
     {
       "id": "signupGain",
-      "prompts": [
-        "Which country gained the most signups last week?"
-      ]
+      "prompts": ["Which country gained the most signups last week?"]
     },
     {
       "id": "signupSeries",
-      "prompts": [
-        "Show weekly signups by country for the last eight complete weeks."
-      ]
+      "prompts": ["Show weekly signups by country for the last eight complete weeks."]
     },
     {
       "id": "disableTestAccounts",
-      "prompts": [
-        "Disable the three test accounts."
-      ]
+      "prompts": ["Disable the three test accounts."]
     },
     {
       "id": "slowCount",
-      "prompts": [
-        "Run a slow count over activity samples"
-      ]
+      "prompts": ["Run a slow count over activity samples"]
     },
     {
       "id": "failingQuery",
-      "prompts": [
-        "Run a query that fails"
-      ]
+      "prompts": ["Run a query that fails"]
     }
   ],
   "weeks": 8,
