@@ -54,43 +54,53 @@ export type Parsed =
   | { kind: "error"; message: string; code: string | null }
   | { kind: "unsupported"; message: string };
 
-const ENVIRONMENTS: readonly string[] = [
-  "local",
-  "sandbox",
-  "productionDump",
-  "production",
-  "unclassified",
-];
-const PERMISSIONS: readonly string[] = ["readOnly", "reviewChanges", "restricted"];
-const COLUMN_TYPES: readonly string[] = [
-  "bool",
-  "int",
-  "decimal",
-  "float",
-  "text",
-  "json",
-  "date",
-  "time",
-  "timestamp",
-  "uuid",
-  "bytes",
-  "unknown",
-];
-const CELL_TAGS: readonly string[] = [
-  "null",
-  "bool",
-  "int",
-  "decimal",
-  "float",
-  "text",
-  "json",
-  "date",
-  "time",
-  "timestamp",
-  "uuid",
-  "bytes",
-  "unsupported",
-];
+/** A `Record` over the generated type, so a new variant fails the type check until it is listed. */
+const ENVIRONMENTS: Record<Environment, true> = {
+  local: true,
+  sandbox: true,
+  productionDump: true,
+  production: true,
+  unclassified: true,
+};
+const PERMISSIONS: Record<Permission, true> = {
+  readOnly: true,
+  reviewChanges: true,
+  restricted: true,
+};
+const COLUMN_TYPES: Record<ColumnType, true> = {
+  bool: true,
+  int: true,
+  decimal: true,
+  float: true,
+  text: true,
+  json: true,
+  date: true,
+  time: true,
+  timestamp: true,
+  uuid: true,
+  bytes: true,
+  unknown: true,
+};
+const CELL_TAGS: Record<Cell["t"], true> = {
+  null: true,
+  bool: true,
+  int: true,
+  decimal: true,
+  float: true,
+  text: true,
+  json: true,
+  date: true,
+  time: true,
+  timestamp: true,
+  uuid: true,
+  bytes: true,
+  unsupported: true,
+};
+const NUMERIC_COLUMN_TYPES: readonly ColumnType[] = ["int", "decimal", "float"];
+
+function isMember<T extends string>(set: Record<T, true>, value: string): value is T {
+  return Object.hasOwn(set, value);
+}
 
 type Obj = Record<string, unknown>;
 
@@ -105,7 +115,7 @@ function str(value: unknown): string | null {
 export function isCell(value: unknown): value is Cell {
   if (!isObject(value)) return false;
   const tag = value["t"];
-  if (typeof tag !== "string" || !CELL_TAGS.includes(tag)) return false;
+  if (typeof tag !== "string" || !isMember(CELL_TAGS, tag)) return false;
   switch (tag) {
     case "null":
       return true;
@@ -138,9 +148,9 @@ function parseColumns(value: unknown): ViewColumn[] | null {
     const name = str(item["name"]);
     const type = str(item["type"]);
     if (id === null || name === null || type === null) return null;
-    if (!COLUMN_TYPES.includes(type) || seen.has(id)) return null;
+    if (!isMember(COLUMN_TYPES, type) || seen.has(id)) return null;
     seen.add(id);
-    columns.push({ id, name, type: type as ColumnType });
+    columns.push({ id, name, type });
   }
   return columns;
 }
@@ -184,7 +194,7 @@ function parseChart(value: unknown, columns: ViewColumn[]): ChartSpec | null {
   const byId = new Map(columns.map((c) => [c.id, c]));
   const yColumn = byId.get(y);
   if (!byId.has(x) || yColumn === undefined) return null;
-  if (!["int", "decimal", "float"].includes(yColumn.type)) return null;
+  if (!NUMERIC_COLUMN_TYPES.includes(yColumn.type)) return null;
   if (series !== undefined && (typeof series !== "string" || !byId.has(series))) return null;
   const spec: ChartSpec = { chart, xColumnId: x, yColumnId: y, title, measure };
   if (typeof series === "string") spec.seriesColumnId = series;
@@ -232,7 +242,9 @@ export function parseToolResult(result: unknown): Parsed {
   const environment = str(target["environment"]);
   const permission = str(target["permission"]);
   if (name === null || environment === null || permission === null) return unreadable;
-  if (!ENVIRONMENTS.includes(environment) || !PERMISSIONS.includes(permission)) return unreadable;
+  if (!isMember(ENVIRONMENTS, environment) || !isMember(PERMISSIONS, permission)) {
+    return unreadable;
+  }
 
   const meta = result["_meta"];
   const rows = parseRows(isObject(meta) ? meta[ROWS_META_KEY] : undefined, columns.length);
@@ -249,8 +261,8 @@ export function parseToolResult(result: unknown): Parsed {
       target: {
         name,
         project: str(target["project"]),
-        environment: environment as Environment,
-        permission: permission as Permission,
+        environment,
+        permission,
         detail: str(target["detail"]),
       },
       sql,
