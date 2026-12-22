@@ -3,11 +3,18 @@ use crate::batching::{Batcher, result_column};
 use crate::mysql::{errors::Phase, value};
 use crate::stop::Stop;
 use crate::{DriverError, DriverEvent, ReadQuery};
-use mirno_contracts::{Cell, ColumnType, ErrorCode, ResultColumn, TruncationReason};
+use mirno_contracts::{Cell, ErrorCode, ResultColumn, TruncationReason};
 use mysql_async::{BinaryProtocol, Column, QueryResult, Row};
 use tokio::{sync::mpsc, time::Instant};
 
 pub(super) type Streamed<'a> = QueryResult<'a, 'static, BinaryProtocol>;
+
+/// Where the rows of a job go, and the limits they are held to.
+#[derive(Clone, Copy)]
+pub(super) struct Delivery<'a> {
+    pub(super) query: &'a ReadQuery,
+    pub(super) sink: &'a mpsc::Sender<DriverEvent>,
+}
 
 pub(super) struct Collected {
     pub(super) columns: Vec<ResultColumn>,
@@ -48,10 +55,10 @@ impl Worker {
         &self,
         ctx: &Ctx,
         mut result: Streamed<'_>,
-        query: &ReadQuery,
-        sink: &mpsc::Sender<DriverEvent>,
+        delivery: Delivery<'_>,
         hold: bool,
     ) -> Result<Collected, DriverError> {
+        let Delivery { query, sink } = delivery;
         let Some(shape) = result.columns() else {
             return Err(DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -228,9 +235,3 @@ pub(super) fn convert(columns: &[Column], row: Row, preview_bytes: usize) -> Vec
         .map(|(column, value)| value::to_cell(column, value, preview_bytes))
         .collect()
 }
-
-#[allow(
-    dead_code,
-    reason = "keeps the contract type in view for the column mapping"
-)]
-pub(super) fn _column_type_is_contract(_: ColumnType) {}

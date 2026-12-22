@@ -1,4 +1,4 @@
-use super::Shared;
+use super::{Delivery, Shared};
 use crate::limits;
 use crate::mysql::{Established, names::Names};
 use crate::{
@@ -136,7 +136,16 @@ impl Worker {
                 {
                     Err(error) => Err(error),
                     Ok((mut conn, ctx)) => {
-                        let outcome = self.query(&mut conn, &ctx, &query, &sink).await;
+                        let outcome = self
+                            .query(
+                                &mut conn,
+                                &ctx,
+                                Delivery {
+                                    query: &query,
+                                    sink: &sink,
+                                },
+                            )
+                            .await;
                         self.finish(conn, &ctx, outcome).await
                     }
                 };

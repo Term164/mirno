@@ -1,17 +1,15 @@
-use super::{Baseline, Collected, Ctx, Worker};
+use super::{Admitted, Check, Collected, Ctx, Delivery, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
-    grants::Rights,
     guard::engine,
     locks::{self},
     plan, rows,
 };
-use crate::{DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery};
+use crate::{DriverError, DriverEvent, ExplainRequest, Plan, QueryStats};
 use mirno_contracts::{CatalogTable, ErrorCode};
 use mysql_async::{Conn, Row, Statement, prelude::Queryable};
 use std::time::Duration;
-use tokio::sync::mpsc;
 
 impl Worker {
     pub(super) async fn catalog(
@@ -66,12 +64,13 @@ impl Worker {
         let statement = self
             .prepare(conn, ctx, &format!("EXPLAIN FORMAT=TREE {sql}"), scope)
             .await?;
-        let checks = match &baseline {
-            Some(base) => match self.precheck(conn, ctx, sql, params, scope, base).await {
-                Ok(found) => Some(found),
+        let check = Check::of(scope, baseline.as_ref());
+        let admitted = match check {
+            Some(check) => match self.precheck(conn, ctx, check, sql, params).await {
+                Ok(admitted) => Some(admitted),
                 Err(error) => {
                     let _ = conn.close(statement).await;
-                    return Err(self.mask_failure(conn, scope, base, error).await);
+                    return Err(self.mask_failure(conn, check, error).await);
                 }
             },
             None => None,
@@ -81,16 +80,15 @@ impl Worker {
             .step(ctx, Phase::Run, conn.exec(&statement, bound))
             .await;
         let _ = conn.close(statement).await;
-        let fetched = match (fetched, &baseline) {
+        let fetched = match (fetched, check) {
             (Ok(fetched), _) => fetched,
-            (Err(error), Some(base)) => {
-                return Err(self.mask_failure(conn, scope, base, error).await);
+            (Err(error), Some(check)) => {
+                return Err(self.mask_failure(conn, check, error).await);
             }
             (Err(error), None) => return Err(error),
         };
-        if let (Some(base), Some((rights, own_selects))) = (&baseline, &checks) {
-            self.verify(conn, ctx, scope, base, rights, *own_selects)
-                .await?;
+        if let Some(admitted) = &admitted {
+            self.verify(conn, ctx, admitted).await?;
         }
         if let Some(stop) = ctx.pending_stop() {
             return Err(stop.error());
@@ -115,16 +113,17 @@ impl Worker {
         &self,
         conn: &mut Conn,
         ctx: &Ctx,
-        query: &ReadQuery,
-        sink: &mpsc::Sender<DriverEvent>,
+        delivery: Delivery<'_>,
     ) -> Result<QueryStats, DriverError> {
+        let query = delivery.query;
         let checked = self.needs_check(&query.scope);
         let baseline = self.begin(conn, ctx, query.timeout, false, checked).await?;
         let statement = self
             .prepare(conn, ctx, query.sql.as_str(), &query.scope)
             .await?;
+        let check = Check::of(&query.scope, baseline.as_ref());
         let outcome = self
-            .run_statement(conn, ctx, &statement, query, sink, baseline.as_ref())
+            .run_statement(conn, ctx, &statement, delivery, check)
             .await;
         let _ = conn.close(statement).await;
         outcome
@@ -135,29 +134,22 @@ impl Worker {
         conn: &mut Conn,
         ctx: &Ctx,
         statement: &Statement,
-        query: &ReadQuery,
-        sink: &mpsc::Sender<DriverEvent>,
-        baseline: Option<&Baseline>,
+        delivery: Delivery<'_>,
+        check: Option<Check<'_>>,
     ) -> Result<QueryStats, DriverError> {
-        let Some(base) = baseline else {
-            return self.execute(conn, ctx, statement, query, sink, None).await;
+        let Some(check) = check else {
+            return self.execute(conn, ctx, statement, delivery, None).await;
         };
-        let (rights, own_selects) = match self
-            .precheck(conn, ctx, &query.sql, &query.params, &query.scope, base)
+        let query = delivery.query;
+        let admitted = match self
+            .precheck(conn, ctx, check, &query.sql, &query.params)
             .await
         {
-            Ok(found) => found,
-            Err(error) => return Err(self.mask_failure(conn, &query.scope, base, error).await),
+            Ok(admitted) => admitted,
+            Err(error) => return Err(self.mask_failure(conn, check, error).await),
         };
-        self.execute(
-            conn,
-            ctx,
-            statement,
-            query,
-            sink,
-            Some((base, &rights, own_selects)),
-        )
-        .await
+        self.execute(conn, ctx, statement, delivery, Some(&admitted))
+            .await
     }
 
     pub(super) async fn execute(
@@ -165,11 +157,11 @@ impl Worker {
         conn: &mut Conn,
         ctx: &Ctx,
         statement: &Statement,
-        query: &ReadQuery,
-        sink: &mpsc::Sender<DriverEvent>,
-        checks: Option<(&Baseline, &Rights, u64)>,
+        delivery: Delivery<'_>,
+        admitted: Option<&Admitted<'_>>,
     ) -> Result<QueryStats, DriverError> {
-        let baseline = checks.map(|(baseline, _, _)| baseline);
+        let Delivery { query, sink } = delivery;
+        let check = admitted.map(|admitted| admitted.check);
         if statement.columns().is_empty() {
             return Err(DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -202,23 +194,21 @@ impl Worker {
             let result = self
                 .step(ctx, Phase::Run, conn.exec_iter(statement, params))
                 .await?;
-            self.stream(ctx, result, query, sink, baseline.is_some())
-                .await
+            self.stream(ctx, result, delivery, check.is_some()).await
         }
         .await;
         let collected = match ran {
             Ok(collected) => collected,
             // A failed statement is judged by its locks before its error is shown.
             Err(error) => {
-                return Err(match baseline {
-                    Some(base) => self.mask_failure(conn, &query.scope, base, error).await,
+                return Err(match check {
+                    Some(check) => self.mask_failure(conn, check, error).await,
                     None => error,
                 });
             }
         };
-        if let Some((baseline, rights, own_selects)) = checks {
-            self.verify(conn, ctx, &query.scope, baseline, rights, own_selects)
-                .await?;
+        if let Some(admitted) = admitted {
+            self.verify(conn, ctx, admitted).await?;
         }
         if let Some(stop) = ctx.pending_stop() {
             return Err(stop.error());
@@ -229,7 +219,7 @@ impl Worker {
             emitted,
             truncated,
         } = collected;
-        if baseline.is_some() {
+        if check.is_some() {
             self.emit(ctx, sink, DriverEvent::Columns(columns)).await?;
             for batch in held {
                 self.emit(ctx, sink, DriverEvent::Rows(batch)).await?;

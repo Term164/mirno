@@ -166,8 +166,7 @@ impl Worker {
                     }
                 } => return None,
                 () = ctx.flags.wake.notified(), if live => {
-                    if let Some(stop) = ctx.pending_stop() {
-                        let _ = stop;
+                    if ctx.pending_stop().is_some() {
                         self.kill(ctx).await;
                     }
                 }

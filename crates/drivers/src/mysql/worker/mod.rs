@@ -29,9 +29,9 @@ mod statements;
 mod streaming;
 mod task;
 
-use checked::Baseline;
+use checked::{Admitted, Check};
 use lifecycle::Ctx;
-use streaming::Collected;
+use streaming::{Collected, Delivery};
 
 pub(super) use control::Shared;
 pub(super) use task::{Job, JobFlags, Worker};

@@ -40,6 +40,31 @@ pub(super) struct Baseline {
     pub(super) roles: String,
 }
 
+/// The scope a checked job is held to, with what was true when it began. Every check of a
+/// checked job takes these two together.
+#[derive(Clone, Copy)]
+pub(super) struct Check<'a> {
+    pub(super) scope: &'a ReadScope,
+    pub(super) base: &'a Baseline,
+}
+
+impl<'a> Check<'a> {
+    /// The check of a job that began with `baseline`. A job without one is not checked.
+    pub(super) fn of(scope: &'a ReadScope, baseline: Option<&'a Baseline>) -> Option<Self> {
+        baseline.map(|base| Self { scope, base })
+    }
+}
+
+/// A statement whose locks were judged before it ran, and what it was allowed under. The checks
+/// after it compare with this.
+pub(super) struct Admitted<'a> {
+    pub(super) check: Check<'a>,
+    /// The account's rights as they were when the locks were judged.
+    rights: Rights,
+    /// `SELECT`s the driver itself issued that the counters must allow for.
+    own_selects: u64,
+}
+
 impl Worker {
     pub(super) fn settings_sql(timeout: Duration, fresh_statistics: bool) -> String {
         let millis = timeout.as_millis().clamp(1, u128::from(u32::MAX));
@@ -138,12 +163,8 @@ impl Worker {
     /// Judges the locks connection `id` holds against the scope, with the account's rights as they
     /// are now, read on the control connection under the roles of connection `id` itself. Returns
     /// those rights.
-    pub(super) async fn judge_locks(
-        &self,
-        id: u32,
-        scope: &ReadScope,
-        base: &Baseline,
-    ) -> Result<Rights, Verdict> {
+    pub(super) async fn judge_locks(&self, id: u32, check: Check<'_>) -> Result<Rights, Verdict> {
+        let Check { scope, base } = check;
         if !self.lock_list_ok {
             return Err(Verdict::Unjudged);
         }
@@ -230,15 +251,14 @@ impl Worker {
     /// cannot say which table a node is. It can say whether the node is an engine table, and a
     /// node that is not one is refused. A view over tables the account cannot read cannot be
     /// explained and is refused, and every other failure gets one fixed answer.
-    pub(super) async fn precheck(
+    pub(super) async fn precheck<'a>(
         &self,
         conn: &mut Conn,
         ctx: &Ctx,
+        check: Check<'a>,
         sql: &str,
         params: &[QueryParam],
-        scope: &ReadScope,
-        base: &Baseline,
-    ) -> Result<(Rights, u64), DriverError> {
+    ) -> Result<Admitted<'a>, DriverError> {
         let fixed = |lost: bool| {
             let mut error = DriverError::new(
                 ErrorCode::DatabaseError,
@@ -298,7 +318,7 @@ impl Worker {
                 if let Some(stop) = ctx.pending_stop() {
                     return Err(stop.error());
                 }
-                return Err(match self.judge_locks(conn.id(), scope, base).await {
+                return Err(match self.judge_locks(conn.id(), check).await {
                     Err(Verdict::Refused(refusal)) => refusal,
                     Ok(_) if !error.is_fatal() => locks::Refusal::PlanNotProven.into_error(),
                     Ok(_) | Err(Verdict::Unjudged) => fixed(error.is_fatal()),
@@ -306,37 +326,38 @@ impl Worker {
             }
         };
         let rights = self
-            .judge_locks(conn.id(), scope, base)
+            .judge_locks(conn.id(), check)
             .await
             .map_err(Verdict::into_error)?;
         if !plan.as_deref().is_some_and(plan::only_engine_tables) {
             return Err(locks::Refusal::PlanNotProven.into_error());
         }
-        Ok((rights, locks::PRECHECK_SELECTS))
+        Ok(Admitted {
+            check,
+            rights,
+            own_selects: locks::PRECHECK_SELECTS,
+        })
     }
 
     /// Compares what the statement did with the scope. Reads the lock list on the control
-    /// connection and the counters on the connection that ran it, after it finished. `before` are
-    /// the rights the statement was allowed under, and they must be the rights it ran under.
+    /// connection and the counters on the connection that ran it, after it finished. The rights it
+    /// was admitted under must be the rights it ran under.
     pub(super) async fn verify(
         &self,
         conn: &mut Conn,
         ctx: &Ctx,
-        scope: &ReadScope,
-        base: &Baseline,
-        before: &Rights,
-        own_selects: u64,
+        admitted: &Admitted<'_>,
     ) -> Result<(), DriverError> {
         // The lock list comes first: reading the counters takes a lock of its own.
         let now = self
-            .judge_locks(conn.id(), scope, base)
+            .judge_locks(conn.id(), admitted.check)
             .await
             .map_err(Verdict::into_error)?;
-        if &now != before {
+        if now != admitted.rights {
             return Err(locks::Refusal::RightsChanged.into_error());
         }
         let after = self.counters(conn, ctx).await?;
-        locks::judge_counters(&base.counters, &after, own_selects)
+        locks::judge_counters(&admitted.check.base.counters, &after, admitted.own_selects)
             .map_err(locks::Refusal::into_error)
     }
 
@@ -347,14 +368,13 @@ impl Worker {
     pub(super) async fn mask_failure(
         &self,
         conn: &Conn,
-        scope: &ReadScope,
-        base: &Baseline,
+        check: Check<'_>,
         error: DriverError,
     ) -> DriverError {
         if error.session_lost || error.code == ErrorCode::Cancelled {
             return error;
         }
-        match self.judge_locks(conn.id(), scope, base).await {
+        match self.judge_locks(conn.id(), check).await {
             Ok(_) => error,
             Err(Verdict::Refused(refusal)) => refusal,
             Err(Verdict::Unjudged) => DriverError::new(
