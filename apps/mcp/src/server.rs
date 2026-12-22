@@ -1,8 +1,8 @@
-//! The protocol layer. Holds no state beyond the mode: what the host offered is read from the
+//! The protocol layer. Holds no state beyond its source of results: what the host offered is read from the
 //! connection on every request.
 
-use crate::tools::{self, Mode};
-use crate::view;
+use crate::backend::Backend;
+use crate::{tools, view};
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
     model::{
@@ -13,16 +13,17 @@ use rmcp::{
     service::RequestContext,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct MirnoServer {
-    mode: Mode,
+    backend: Arc<dyn Backend>,
 }
 
 impl MirnoServer {
     #[must_use]
-    pub fn new(mode: Mode) -> Self {
-        Self { mode }
+    pub fn new(backend: Arc<dyn Backend>) -> Self {
+        Self { backend }
     }
 
     /// Whether the connected host offered MCP Apps views during `initialize`.
@@ -58,17 +59,11 @@ impl ServerHandler for MirnoServer {
             .enable_tools()
             .enable_resources()
             .build();
-        let instructions = match self.mode {
-            Mode::Offline => "Mirno tools need the Mirno desktop app. Open Mirno, then try again.",
-            Mode::Demo => {
-                "Demo mode. Every result is sample data from the fictional Lumen project. Nothing here reads a real database."
-            }
-        };
         let mut identity = Implementation::new("mirno-mcp", env!("CARGO_PKG_VERSION"));
         identity.title = Some("Mirno".to_owned());
         ServerConfig::new(capabilities)
             .with_server_info(identity)
-            .with_instructions(instructions)
+            .with_instructions(self.backend.instructions())
     }
 
     async fn list_tools(
@@ -76,7 +71,7 @@ impl ServerHandler for MirnoServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = tools::definitions(self.mode, Self::ui_supported(&context));
+        let tools = tools::definitions(self.backend.as_ref(), Self::ui_supported(&context));
         serde_json::from_value(json!({ "tools": tools }))
             .map_err(|_| internal("Tool definitions could not be built."))
     }
@@ -87,8 +82,12 @@ impl ServerHandler for MirnoServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let ui = Self::ui_supported(&context);
-        let Some(result) = tools::call(self.mode, &request.name, request.arguments.as_ref(), ui)
-        else {
+        let Some(result) = tools::call(
+            self.backend.as_ref(),
+            &request.name,
+            request.arguments.as_ref(),
+            ui,
+        ) else {
             return Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

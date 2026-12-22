@@ -4,8 +4,8 @@
 //! `APP_NOT_RUNNING`. `--demo` serves synthetic Lumen data built into the binary, labelled
 //! "Sample data", to prove that the view renders in a host.
 
+pub mod backend;
 pub mod demo;
-pub mod error;
 pub mod payload;
 pub mod server;
 pub mod tools;

@@ -3,10 +3,10 @@
 //! There is no approve, commit, credential or grant tool, and none can be added here by accident:
 //! the list of names is fixed in [`TOOL_NAMES`] and a test checks it.
 
-use crate::demo;
-use crate::error::{ToolError, ToolErrorCode};
-use crate::payload::ROWS_META_KEY;
+use crate::backend::Backend;
+use crate::payload::{ROWS_META_KEY, target_label};
 use crate::view;
+use mirno_contracts::{ErrorCode, ServiceError, ViewChoice};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -15,35 +15,19 @@ pub const SHOW_RESULT: &str = "show_result";
 /// Every tool this server offers.
 pub const TOOL_NAMES: [&str; 2] = [LIST_TARGETS, SHOW_RESULT];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// The desktop app is the only source of data, and in this build it cannot be reached.
-    Offline,
-    /// Synthetic sample data built into the binary.
-    Demo,
-}
-
 /// Tool definitions for `tools/list`. UI metadata is added only when the host offers MCP Apps.
 #[must_use]
-pub fn definitions(mode: Mode, ui: bool) -> Vec<Value> {
-    let handles_note = match mode {
-        Mode::Demo => format!(
-            " Sample result handles: {}. All data is sample data.",
-            demo::HANDLES.join(", ")
-        ),
-        Mode::Offline => String::new(),
-    };
-    let result_id = match mode {
-        Mode::Demo => json!({
-            "type": "string",
-            "description": "Handle of the result to show.",
-            "enum": demo::HANDLES,
-        }),
-        Mode::Offline => json!({
-            "type": "string",
-            "description": "Handle of the result to show.",
-        }),
-    };
+pub fn definitions(backend: &dyn Backend, ui: bool) -> Vec<Value> {
+    let known = backend.known_results();
+    let mut result_id = json!({
+        "type": "string",
+        "description": "Handle of the result to show.",
+    });
+    let mut handles_note = String::new();
+    if !known.is_empty() {
+        result_id["enum"] = json!(known);
+        handles_note = format!(" Results you can show: {}.", known.join(", "));
+    }
     let mut show = json!({
         "name": SHOW_RESULT,
         "title": "Show result",
@@ -88,88 +72,87 @@ struct ShowArgs {
     view: Option<ViewChoice>,
 }
 
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-enum ViewChoice {
-    Table,
-    Chart,
-}
-
 /// Runs a tool. Returns the `CallToolResult` as JSON, or `None` when the tool does not exist.
 /// Failures a person or a model can act on come back as an error result, not a protocol error.
 #[must_use]
 pub fn call(
-    mode: Mode,
+    backend: &dyn Backend,
     name: &str,
     arguments: Option<&Map<String, Value>>,
     ui: bool,
 ) -> Option<Value> {
     let outcome = match name {
-        LIST_TARGETS => list_targets(mode, arguments),
-        SHOW_RESULT => show_result(mode, arguments, ui),
+        LIST_TARGETS => list_targets(backend, arguments),
+        SHOW_RESULT => show_result(backend, arguments, ui),
         _ => return None,
     };
     Some(outcome.unwrap_or_else(|error| error_result(&error)))
 }
 
+/// Only the code and the sentence. A service error may also name a next step inside the app, which
+/// means nothing to an agent host.
 #[must_use]
-pub fn error_result(error: &ToolError) -> Value {
+pub fn error_result(error: &ServiceError) -> Value {
     json!({
         "content": [{ "type": "text", "text": error.message }],
-        "structuredContent": error.structured(),
+        "structuredContent": { "error": { "code": error.code, "message": error.message } },
         "isError": true
     })
 }
 
-fn invalid(message: impl Into<String>) -> ToolError {
-    ToolError::new(ToolErrorCode::InvalidRequest, message)
+fn invalid(message: impl Into<String>) -> ServiceError {
+    ServiceError::new(ErrorCode::InvalidRequest, message)
 }
 
-fn require_demo(mode: Mode) -> Result<(), ToolError> {
-    match mode {
-        Mode::Demo => Ok(()),
-        Mode::Offline => Err(ToolError::app_not_running()),
-    }
-}
-
-fn list_targets(mode: Mode, arguments: Option<&Map<String, Value>>) -> Result<Value, ToolError> {
+fn list_targets(
+    backend: &dyn Backend,
+    arguments: Option<&Map<String, Value>>,
+) -> Result<Value, ServiceError> {
     if arguments.is_some_and(|a| !a.is_empty()) {
         return Err(invalid("list_targets takes no arguments."));
     }
-    require_demo(mode)?;
-    let targets: Vec<Value> = demo::TARGETS
+    let targets = backend.targets()?;
+    let sample = targets.iter().any(|t| t.sample);
+    let lines: Vec<String> = targets
+        .iter()
+        .map(|t| format!("{} ({})", t.view.name, target_label(&t.view)))
+        .collect();
+    let views: Vec<Value> = targets
         .iter()
         .map(|t| {
-            let view = t.view_target();
             json!({
                 "connectionId": t.connection_id,
-                "name": t.name,
-                "project": view.project,
-                "environment": view.environment,
-                "permission": view.permission,
+                "name": t.view.name,
+                "project": t.view.project,
+                "environment": t.view.environment,
+                "permission": t.view.permission,
                 "dialect": t.dialect,
-                "label": view.label(),
+                "label": target_label(&t.view),
             })
         })
         .collect();
-    let lines: Vec<String> = demo::TARGETS
-        .iter()
-        .map(|t| format!("{} ({})", t.name, t.view_target().label()))
-        .collect();
+    let text = format!(
+        "{}{} {}: {}.",
+        if sample { "Sample data. " } else { "" },
+        lines.len(),
+        if lines.len() == 1 {
+            "target"
+        } else {
+            "targets"
+        },
+        lines.join("; ")
+    );
     Ok(json!({
-        "content": [{
-            "type": "text",
-            "text": format!("Sample data. {} targets in the Lumen project: {}.", lines.len(), lines.join("; "))
-        }],
-        "structuredContent": { "sample": true, "targets": targets }
+        "content": [{ "type": "text", "text": text }],
+        "structuredContent": { "sample": sample, "targets": views }
     }))
 }
 
 fn show_result(
-    mode: Mode,
+    backend: &dyn Backend,
     arguments: Option<&Map<String, Value>>,
     ui: bool,
-) -> Result<Value, ToolError> {
+) -> Result<Value, ServiceError> {
     let empty = Map::new();
     let args: ShowArgs = serde_json::from_value(Value::Object(arguments.unwrap_or(&empty).clone()))
         .map_err(|e| {
@@ -177,29 +160,20 @@ fn show_result(
                 "show_result needs a resultId and may take a view. {e}"
             ))
         })?;
-    require_demo(mode)?;
-    let mut result = demo::result(&args.result_id).ok_or_else(|| {
-        ToolError::new(
-            ToolErrorCode::NotFound,
-            format!(
-                "No sample result has that handle. Try one of: {}.",
-                demo::HANDLES.join(", ")
-            ),
-        )
-    })?;
+    let mut result = backend.result(&args.result_id)?;
     match args.view {
-        Some(ViewChoice::Table) => result.preferred = crate::payload::Preferred::Table,
+        Some(ViewChoice::Table) => result.preferred = ViewChoice::Table,
         Some(ViewChoice::Chart) if result.chart.is_none() => {
             return Err(invalid("This result has no chart. Ask for the table."));
         }
-        Some(ViewChoice::Chart) => result.preferred = crate::payload::Preferred::Chart,
+        Some(ViewChoice::Chart) => result.preferred = ViewChoice::Chart,
         None => {}
     }
     let mut out = json!({
         "content": [{ "type": "text", "text": result.summary(ui) }]
     });
     if ui {
-        out["structuredContent"] = result.envelope();
+        out["structuredContent"] = json!(result.envelope());
         out["_meta"] = json!({ ROWS_META_KEY: result.rows_json() });
     }
     Ok(out)
@@ -209,6 +183,7 @@ fn show_result(
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::{backend::Offline, demo::Demo};
 
     fn args(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
@@ -222,7 +197,7 @@ mod tests {
                 assert!(!name.contains(word), "{name}");
             }
         }
-        let names: Vec<String> = definitions(Mode::Demo, true)
+        let names: Vec<String> = definitions(&Demo, true)
             .iter()
             .filter_map(|d| d["name"].as_str().map(str::to_owned))
             .collect();
@@ -232,12 +207,12 @@ mod tests {
     #[test]
     fn ui_metadata_only_with_ui() {
         assert!(
-            definitions(Mode::Demo, false)
+            definitions(&Demo, false)
                 .iter()
                 .all(|d| d.get("_meta").is_none())
         );
         assert!(
-            definitions(Mode::Demo, true)
+            definitions(&Demo, true)
                 .iter()
                 .any(|d| d["_meta"]["ui"]["resourceUri"] == view::URI)
         );
@@ -249,7 +224,7 @@ mod tests {
             (LIST_TARGETS, json!({})),
             (SHOW_RESULT, json!({ "resultId": "x" })),
         ] {
-            let out = call(Mode::Offline, name, Some(&args(a)), true).expect("known tool");
+            let out = call(&Offline, name, Some(&args(a)), true).expect("known tool");
             assert_eq!(out["isError"], true);
             assert_eq!(out["structuredContent"]["error"]["code"], "APP_NOT_RUNNING");
         }
@@ -257,13 +232,13 @@ mod tests {
 
     #[test]
     fn unknown_tool_is_none() {
-        assert!(call(Mode::Demo, "approve_change", None, true).is_none());
+        assert!(call(&Demo, "approve_change", None, true).is_none());
     }
 
     #[test]
     fn rows_stay_out_of_model_visible_fields() {
         let out = call(
-            Mode::Demo,
+            &Demo,
             SHOW_RESULT,
             Some(&args(json!({ "resultId": "sample_accounts" }))),
             true,
@@ -277,7 +252,7 @@ mod tests {
     #[test]
     fn no_ui_means_no_structured_content_or_rows() {
         let out = call(
-            Mode::Demo,
+            &Demo,
             SHOW_RESULT,
             Some(&args(json!({ "resultId": "sample_accounts" }))),
             false,
@@ -295,7 +270,7 @@ mod tests {
             json!({ "resultId": "sample_accounts", "x": 1 }),
             json!({ "resultId": "nope" }),
         ] {
-            let out = call(Mode::Demo, SHOW_RESULT, Some(&args(a)), true).expect("known");
+            let out = call(&Demo, SHOW_RESULT, Some(&args(a)), true).expect("known");
             assert_eq!(out["isError"], true);
         }
     }

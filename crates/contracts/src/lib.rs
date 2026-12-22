@@ -24,6 +24,7 @@ pub mod query;
 pub mod setup;
 pub mod thread;
 pub mod value;
+pub mod view;
 
 pub use agent::*;
 pub use artifact::*;
@@ -39,6 +40,7 @@ pub use query::*;
 pub use setup::*;
 pub use thread::*;
 pub use value::*;
+pub use view::*;
 
 /// Bumped on any incompatible change. Requests carrying another version are refused.
 pub const PROTOCOL_VERSION: u32 = 1;

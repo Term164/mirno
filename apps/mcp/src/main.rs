@@ -1,8 +1,10 @@
+use mirno_mcp::backend::{Backend, Offline};
+use mirno_mcp::demo::Demo;
 use mirno_mcp::server::MirnoServer;
-use mirno_mcp::tools::Mode;
 use rmcp::{ServiceExt, transport::stdio};
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 const USAGE: &str = "mirno-mcp [--demo]\n\n\
 Stdio MCP server for Mirno.\n\n\
@@ -13,16 +15,16 @@ Without --demo every tool answers APP_NOT_RUNNING until the Mirno desktop app is
 Logs go to standard error. Set MIRNO_LOG to change the level.";
 
 enum Command {
-    Run(Mode),
+    Run(Arc<dyn Backend>),
     Print(String),
     Refuse(String),
 }
 
 fn parse<I: Iterator<Item = String>>(args: I) -> Command {
-    let mut mode = Mode::Offline;
+    let mut backend: Arc<dyn Backend> = Arc::new(Offline);
     for arg in args {
         match arg.as_str() {
-            "--demo" => mode = Mode::Demo,
+            "--demo" => backend = Arc::new(Demo),
             "--help" | "-h" => return Command::Print(USAGE.to_owned()),
             "--version" | "-V" => {
                 return Command::Print(format!("mirno-mcp {}", env!("CARGO_PKG_VERSION")));
@@ -30,13 +32,13 @@ fn parse<I: Iterator<Item = String>>(args: I) -> Command {
             other => return Command::Refuse(format!("Unknown argument: {other}\n\n{USAGE}")),
         }
     }
-    Command::Run(mode)
+    Command::Run(backend)
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let mode = match parse(std::env::args().skip(1)) {
-        Command::Run(mode) => mode,
+    let backend = match parse(std::env::args().skip(1)) {
+        Command::Run(backend) => backend,
         Command::Print(text) => {
             return if writeln!(std::io::stdout(), "{text}").is_ok() {
                 ExitCode::SUCCESS
@@ -59,9 +61,9 @@ async fn main() -> ExitCode {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("mirno_mcp=info,rmcp=warn")),
         )
         .init();
-    tracing::info!(demo = mode == Mode::Demo, "mirno-mcp starting");
+    tracing::info!(source = ?backend, "mirno-mcp starting");
 
-    let service = match MirnoServer::new(mode).serve(stdio()).await {
+    let service = match MirnoServer::new(backend).serve(stdio()).await {
         Ok(service) => service,
         Err(error) => {
             tracing::error!(%error, "could not start the MCP session");
