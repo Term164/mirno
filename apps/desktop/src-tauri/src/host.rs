@@ -113,10 +113,14 @@ impl Host {
 
     /// Ends the window's session and its event forwarder.
     pub async fn close_window_session(&self) {
-        if let Some(old) = self.window.lock().await.take() {
-            if let Some(task) = old.forwarder {
-                task.abort();
-            }
+        if let Some(task) = self
+            .window
+            .lock()
+            .await
+            .take()
+            .and_then(|old| old.forwarder)
+        {
+            task.abort();
         }
     }
 }
@@ -174,10 +178,8 @@ pub async fn subscribe(
     let events = match slot.as_mut().and_then(|existing| existing.events.take()) {
         Some(events) => events,
         None => {
-            if let Some(old) = slot.take() {
-                if let Some(task) = old.forwarder {
-                    task.abort();
-                }
+            if let Some(task) = slot.take().and_then(|old| old.forwarder) {
+                task.abort();
             }
             let (session, events) = service.open_session();
             *slot = Some(WindowSession {

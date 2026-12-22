@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
 //! The bridge refuses anything that is not the dev page with the right token, and answers
 //! bootstrap for the one that is.
 

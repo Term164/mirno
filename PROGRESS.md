@@ -17,3 +17,4 @@ Updated 2026-12-22.
 - The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
 - Windows code paths have not been run on Windows.
+- The native access dialog has not been seen on screen on any platform. Its text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.

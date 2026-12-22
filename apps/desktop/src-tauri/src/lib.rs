@@ -1,4 +1,5 @@
 //! The native shell. It owns the window and the service and exposes two commands to the webview.
+#![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 
 mod confirm;
 mod host;
@@ -32,8 +33,6 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main(app)
         }))
-        // Used from Rust for the trusted confirmation. No capability grants it to a webview.
-        .plugin(tauri_plugin_dialog::init())
         .manage(host)
         .invoke_handler(tauri::generate_handler![host::request, host::subscribe])
         .setup({
@@ -70,10 +69,8 @@ pub fn run() {
         }
         // The system can quit the app (for example Cmd+Q on macOS) without an exit request.
         // Stop the service here, still bounded by the same grace period.
-        RunEvent::Exit => {
-            if !exiting.swap(true, Ordering::SeqCst) {
-                tauri::async_runtime::block_on(stop_service(handle, &control));
-            }
+        RunEvent::Exit if !exiting.swap(true, Ordering::SeqCst) => {
+            tauri::async_runtime::block_on(stop_service(handle, &control));
         }
         _ => {}
     });
@@ -93,10 +90,10 @@ fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     if let Some(dev) = dev_url {
         return url.origin() == dev.origin();
     }
-    match (url.scheme(), url.host_str()) {
-        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost")) => true,
-        _ => false,
-    }
+    matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
+    )
 }
 
 fn create_main_window(app: &mut App) -> tauri::Result<()> {
