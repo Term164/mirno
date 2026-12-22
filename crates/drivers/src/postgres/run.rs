@@ -14,8 +14,9 @@ use super::{
     params::{self, Raw, RawParam},
     value::{self, Decoded},
 };
+use crate::batching::{Batcher, result_column};
 use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope};
-use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn, TruncationReason};
+use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
@@ -331,19 +332,19 @@ async fn stream(
         .columns()
         .iter()
         .enumerate()
-        .map(|(index, column)| ResultColumn {
-            id: format!("c{index}"),
-            name: column.name().to_owned(),
-            column_type: value::column_type(column.type_()),
-            database_type: value::type_name(column.type_()),
+        .map(|(index, column)| {
+            result_column(
+                index,
+                column.name().to_owned(),
+                value::column_type(column.type_()),
+                value::type_name(column.type_()),
+            )
         })
         .collect();
     env.sup.deliver(DriverEvent::Columns(columns)).await?;
 
-    let batch_rows = usize::try_from(query.batch_rows)
-        .unwrap_or(usize::MAX)
-        .max(1);
-    let max_rows = u64::from(query.max_rows);
+    let mut batcher = Batcher::new(query);
+    let batch_rows = batcher.batch_rows();
     let mut chunk_rows = if types.iter().all(value::is_bounded) {
         batch_rows
     } else {
@@ -353,15 +354,11 @@ async fn stream(
         statements: HashMap::new(),
         used: 0,
     };
-    let mut batch: Vec<Vec<Cell>> = Vec::new();
-    let mut batch_bytes = 0_usize;
-    let mut total_bytes = 0_usize;
-    let mut emitted = 0_u64;
     let mut truncated = None;
     let mut exhausted = false;
     while !exhausted && truncated.is_none() {
         // One row more than allowed shows whether the limit cut anything off.
-        let want = (chunk_rows as u64).min(max_rows - emitted + 1);
+        let want = (chunk_rows as u64).min(batcher.rows_to_ask());
         let want = i32::try_from(want).unwrap_or(i32::MAX).max(1);
         let remaining = env.sup.deadline.saturating_duration_since(Instant::now());
         let timeout_sql = set_timeout(remaining);
@@ -389,25 +386,15 @@ async fn stream(
 
         let mut outgoing: Vec<Vec<Vec<Cell>>> = Vec::new();
         for cells in decoded {
-            if emitted >= max_rows {
-                truncated = Some(TruncationReason::RowLimit);
-                break;
-            }
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            if total_bytes.saturating_add(weight) > query.max_bytes {
-                truncated = Some(TruncationReason::ByteLimit);
-                break;
+            match batcher.push(cells, weight) {
+                Ok(Some(full)) => outgoing.push(full),
+                Ok(None) => {}
+                Err(reason) => {
+                    truncated = Some(reason);
+                    break;
+                }
             }
-            if !batch.is_empty()
-                && (batch.len() >= batch_rows || batch_bytes + weight > query.batch_bytes)
-            {
-                outgoing.push(std::mem::take(&mut batch));
-                batch_bytes = 0;
-            }
-            batch.push(cells);
-            batch_bytes += weight;
-            total_bytes += weight;
-            emitted += 1;
         }
         // The rows leave the driver only after the server's lock list has been compared again.
         env.check().await.map_err(refusal)?;
@@ -421,11 +408,11 @@ async fn stream(
             .max(1);
         chunk_rows = batch_rows.min(fit).min(chunk_rows.saturating_mul(2).max(1));
     }
-    if !batch.is_empty() {
+    if let Some(batch) = batcher.finish() {
         env.sup.deliver(DriverEvent::Rows(batch)).await?;
     }
     Ok(QueryStats {
-        rows: u32::try_from(emitted).unwrap_or(u32::MAX),
+        rows: u32::try_from(batcher.emitted()).unwrap_or(u32::MAX),
         elapsed: started.elapsed(),
         truncated,
     })

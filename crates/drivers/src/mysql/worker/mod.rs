@@ -31,7 +31,7 @@ mod task;
 
 use checked::Baseline;
 use lifecycle::Ctx;
-use streaming::{Batcher, Collected};
+use streaming::Collected;
 
 pub(super) use control::Shared;
 pub(super) use task::{Job, JobFlags, Worker};

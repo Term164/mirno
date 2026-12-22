@@ -1,4 +1,4 @@
-use super::{Baseline, Batcher, Collected, Ctx, Worker};
+use super::{Baseline, Collected, Ctx, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
@@ -8,7 +8,7 @@ use crate::mysql::{
     plan, rows,
 };
 use crate::{DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery};
-use mirno_contracts::{CatalogTable, Cell, ErrorCode};
+use mirno_contracts::{CatalogTable, ErrorCode};
 use mysql_async::{Conn, Row, Statement, prelude::Queryable};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -231,14 +231,7 @@ impl Worker {
         } = collected;
         if baseline.is_some() {
             self.emit(ctx, sink, DriverEvent::Columns(columns)).await?;
-            let mut batcher = Batcher::new(query.batch_rows, query.batch_bytes);
-            for cells in held {
-                let weight = cells.iter().map(Cell::weight).sum();
-                if let Some(batch) = batcher.push(cells, weight) {
-                    self.emit(ctx, sink, DriverEvent::Rows(batch)).await?;
-                }
-            }
-            if let Some(batch) = batcher.finish() {
+            for batch in held {
                 self.emit(ctx, sink, DriverEvent::Rows(batch)).await?;
             }
         }

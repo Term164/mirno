@@ -9,6 +9,7 @@ use super::{
     scope::ActiveScope,
     uri, value,
 };
+use crate::batching::{Batcher, result_column};
 use crate::stop::{self, Stop};
 use crate::{
     DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
@@ -504,24 +505,19 @@ impl Ctx {
             .columns()
             .zip(&types)
             .enumerate()
-            .map(|(index, (column, column_type))| ResultColumn {
-                id: format!("c{index}"),
-                name: column.name().to_owned(),
-                column_type: *column_type,
-                database_type: column.decl_type().unwrap_or_default().to_owned(),
+            .map(|(index, (column, column_type))| {
+                result_column(
+                    index,
+                    column.name().to_owned(),
+                    *column_type,
+                    column.decl_type().unwrap_or_default().to_owned(),
+                )
             })
             .collect();
         self.send(sink, DriverEvent::Columns(columns), deadline)?;
 
-        let batch_rows = usize::try_from(query.batch_rows)
-            .unwrap_or(usize::MAX)
-            .max(1);
-        let max_rows = u64::from(query.max_rows);
         let mut rows = statement.raw_query();
-        let mut batch: Vec<Vec<Cell>> = Vec::new();
-        let mut batch_bytes = 0_usize;
-        let mut total_bytes = 0_usize;
-        let mut emitted = 0_u64;
+        let mut batcher = Batcher::new(query);
         let mut truncated = None;
         let mut first = true;
         loop {
@@ -534,7 +530,7 @@ impl Ctx {
             if std::mem::take(&mut first) {
                 self.verify_schema(db)?;
             }
-            if emitted >= max_rows {
+            if batcher.row_limit_reached() {
                 truncated = Some(TruncationReason::RowLimit);
                 break;
             }
@@ -544,30 +540,20 @@ impl Ctx {
                 cells.push(value::to_cell(raw, *column_type, query.cell_preview_bytes));
             }
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            if total_bytes.saturating_add(weight) > query.max_bytes {
-                truncated = Some(TruncationReason::ByteLimit);
-                break;
+            match batcher.push(cells, weight) {
+                Ok(Some(batch)) => self.send(sink, DriverEvent::Rows(batch), deadline)?,
+                Ok(None) => {}
+                Err(reason) => {
+                    truncated = Some(reason);
+                    break;
+                }
             }
-            if !batch.is_empty()
-                && (batch.len() >= batch_rows || batch_bytes + weight > query.batch_bytes)
-            {
-                self.send(
-                    sink,
-                    DriverEvent::Rows(std::mem::take(&mut batch)),
-                    deadline,
-                )?;
-                batch_bytes = 0;
-            }
-            batch.push(cells);
-            batch_bytes += weight;
-            total_bytes += weight;
-            emitted += 1;
         }
-        if !batch.is_empty() {
+        if let Some(batch) = batcher.finish() {
             self.send(sink, DriverEvent::Rows(batch), deadline)?;
         }
         Ok(QueryStats {
-            rows: u32::try_from(emitted).unwrap_or(u32::MAX),
+            rows: u32::try_from(batcher.emitted()).unwrap_or(u32::MAX),
             elapsed: started.elapsed(),
             truncated,
         })

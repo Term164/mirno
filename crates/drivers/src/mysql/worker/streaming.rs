@@ -1,4 +1,5 @@
 use super::{Ctx, Worker};
+use crate::batching::{Batcher, result_column};
 use crate::mysql::{errors::Phase, value};
 use crate::stop::Stop;
 use crate::{DriverError, DriverEvent, ReadQuery};
@@ -8,46 +9,10 @@ use tokio::{sync::mpsc, time::Instant};
 
 pub(super) type Streamed<'a> = QueryResult<'a, 'static, BinaryProtocol>;
 
-/// Splits rows into batches by count and by weight.
-pub(super) struct Batcher {
-    pub(super) rows: usize,
-    pub(super) bytes: usize,
-    pub(super) batch: Vec<Vec<Cell>>,
-    pub(super) weight: usize,
-}
-
-impl Batcher {
-    pub(super) fn new(rows: u32, bytes: usize) -> Self {
-        Self {
-            rows: usize::try_from(rows).unwrap_or(usize::MAX).max(1),
-            bytes,
-            batch: Vec::new(),
-            weight: 0,
-        }
-    }
-
-    /// Adds a row. Returns the batch that was full, if any.
-    pub(super) fn push(&mut self, cells: Vec<Cell>, weight: usize) -> Option<Vec<Vec<Cell>>> {
-        let full = !self.batch.is_empty()
-            && (self.batch.len() >= self.rows || self.weight + weight > self.bytes);
-        let out = full.then(|| {
-            self.weight = 0;
-            std::mem::take(&mut self.batch)
-        });
-        self.batch.push(cells);
-        self.weight += weight;
-        out
-    }
-
-    pub(super) fn finish(&mut self) -> Option<Vec<Vec<Cell>>> {
-        (!self.batch.is_empty()).then(|| std::mem::take(&mut self.batch))
-    }
-}
-
 pub(super) struct Collected {
     pub(super) columns: Vec<ResultColumn>,
-    /// Held back until the checks pass. Empty when rows were streamed.
-    pub(super) held: Vec<Vec<Cell>>,
+    /// Batches held back until the checks pass. Empty when rows were streamed.
+    pub(super) held: Vec<Vec<Vec<Cell>>>,
     pub(super) emitted: u64,
     pub(super) truncated: Option<TruncationReason>,
 }
@@ -96,11 +61,13 @@ impl Worker {
         let columns: Vec<ResultColumn> = shape
             .iter()
             .enumerate()
-            .map(|(index, column)| ResultColumn {
-                id: format!("c{index}"),
-                name: column.name_str().into_owned(),
-                column_type: value::column_type(column),
-                database_type: value::type_name(column),
+            .map(|(index, column)| {
+                result_column(
+                    index,
+                    column.name_str().into_owned(),
+                    value::column_type(column),
+                    value::type_name(column),
+                )
             })
             .collect();
         if !hold {
@@ -112,11 +79,8 @@ impl Worker {
             )
             .await?;
         }
-        let max_rows = u64::from(query.max_rows);
-        let mut batcher = Batcher::new(query.batch_rows, query.batch_bytes);
-        let mut held: Vec<Vec<Cell>> = Vec::new();
-        let mut emitted = 0_u64;
-        let mut total_bytes = 0_usize;
+        let mut batcher = Batcher::new(query);
+        let mut held: Vec<Vec<Vec<Cell>>> = Vec::new();
         let mut truncated = None;
         let mut cut_at = None;
         loop {
@@ -133,25 +97,25 @@ impl Worker {
                 Ok(None) => break,
                 Err(error) => return Err(self.failure(ctx, &error, Phase::Run)),
             };
-            if emitted >= max_rows {
+            if batcher.row_limit_reached() {
                 truncated = Some(TruncationReason::RowLimit);
                 cut_at = Some(self.cut(ctx).await);
                 break;
             }
             let cells = convert(&shape, row, query.cell_preview_bytes);
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            if total_bytes.saturating_add(weight) > query.max_bytes {
-                truncated = Some(TruncationReason::ByteLimit);
-                cut_at = Some(self.cut(ctx).await);
-                break;
-            }
-            total_bytes += weight;
-            emitted += 1;
-            if hold {
-                held.push(cells);
-            } else if let Some(batch) = batcher.push(cells, weight) {
-                self.emit_stop(ctx, &mut result, sink, DriverEvent::Rows(batch))
-                    .await?;
+            match batcher.push(cells, weight) {
+                Err(reason) => {
+                    truncated = Some(reason);
+                    cut_at = Some(self.cut(ctx).await);
+                    break;
+                }
+                Ok(None) => {}
+                Ok(Some(batch)) if hold => held.push(batch),
+                Ok(Some(batch)) => {
+                    self.emit_stop(ctx, &mut result, sink, DriverEvent::Rows(batch))
+                        .await?;
+                }
             }
         }
         if let Some(cut_at) = cut_at
@@ -159,15 +123,19 @@ impl Worker {
         {
             return Err(self.gave_up(ctx));
         }
-        if !hold && let Some(batch) = batcher.finish() {
-            self.emit_stop(ctx, &mut result, sink, DriverEvent::Rows(batch))
-                .await?;
+        if let Some(batch) = batcher.finish() {
+            if hold {
+                held.push(batch);
+            } else {
+                self.emit_stop(ctx, &mut result, sink, DriverEvent::Rows(batch))
+                    .await?;
+            }
         }
         drop(result);
         Ok(Collected {
             columns,
             held,
-            emitted,
+            emitted: batcher.emitted(),
             truncated,
         })
     }
