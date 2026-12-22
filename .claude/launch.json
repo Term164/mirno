@@ -7,6 +7,20 @@
       "runtimeArgs": ["dev:web", "--fresh"],
       "port": 5177,
       "url": "http://127.0.0.1:5177"
+    },
+    {
+      "name": "mirno-web-postgres",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["dev:web", "--fresh", "--engine", "postgres"],
+      "port": 5177,
+      "url": "http://127.0.0.1:5177"
+    },
+    {
+      "name": "mirno-web-mysql",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["dev:web", "--fresh", "--engine", "mysql"],
+      "port": 5177,
+      "url": "http://127.0.0.1:5177"
     }
   ]
 }
