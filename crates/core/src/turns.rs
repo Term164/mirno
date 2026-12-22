@@ -2,6 +2,7 @@
 
 use crate::{
     Service,
+    restricted::Lookup,
     service::WorkGuard,
     util::{
         Guard, internal, invalid, not_found, quote, stamp, store_error, title_from_prompt,
@@ -12,7 +13,7 @@ use mirno_agents::{AgentProvider, Prompt, ProviderEvent};
 use mirno_contracts::{
     AccessDecision, AccessRequestId, Actor, AgentEvent, ArtifactId, ConnectionId, ErrorCode,
     GrantAction, Message, MessageId, MessagePart, MessageRole, NextAction, ProviderStatus,
-    ServiceError, ServiceEvent, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
+    ServiceError, ServiceEvent, TableRef, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -243,38 +244,28 @@ impl Service {
             }
             // Everything below follows the attached tab's own connection, not the current one.
             let own = self.runtime(&artifact.target.connection_id)?;
-            let shared = if self.actor_provider(&actor).0 {
-                self.check_grants(
-                    &actor,
-                    &own,
-                    &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
-                    &[],
-                    &[],
-                )
-                .await?
-                .is_ok()
-            } else {
-                true
-            };
-            let columns = if !shared {
-                "not shared with this provider".to_owned()
-            } else {
-                let names: Vec<String> = artifact
-                    .versions
-                    .last()
-                    .and_then(|v| v.result.as_ref())
-                    .map(|s| {
-                        s.columns
-                            .iter()
-                            .filter(|c| !self.is_restricted_name(&own, &c.name))
-                            .map(|c| c.name.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    untrusted(&serde_json::to_string(&names).unwrap_or_default())
+            let last = artifact.versions.iter().rfind(|v| v.result.is_some());
+            let columns = match last {
+                None => "none".to_owned(),
+                Some(version)
+                    if self.actor_provider(&actor).0
+                        && !self.may_share_columns(&actor, &own, &version.sql).await? =>
+                {
+                    "not shared with this provider".to_owned()
+                }
+                Some(version) => {
+                    let names: Vec<&str> = version
+                        .result
+                        .iter()
+                        .flat_map(|summary| &summary.columns)
+                        .map(|c| c.name.as_str())
+                        .filter(|name| !self.is_restricted_name(&own, name))
+                        .collect();
+                    if names.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        untrusted(&serde_json::to_string(&names).unwrap_or_default())
+                    }
                 }
             };
             context.push(format!(
@@ -327,6 +318,50 @@ impl Service {
                 .await;
         }
         Ok((user_message, context))
+    }
+
+    /// Whether a provider that leaves the device may be told the column names `sql` produced. Its
+    /// grants must already cover every table and column the statement reads. Anything Mirno cannot
+    /// trace is withheld, and nobody is asked: attaching a tab never widens a grant.
+    async fn may_share_columns(
+        &self,
+        actor: &Actor,
+        rt: &Arc<crate::runtime::ConnRuntime>,
+        sql: &str,
+    ) -> Result<bool, ServiceError> {
+        let Ok(statement) = mirno_policy::classify_read(rt.seed.dialect, sql) else {
+            return Ok(false);
+        };
+        let tables: Vec<TableRef> = self
+            .lookup_tables(rt, &statement.tables)
+            .await?
+            .into_iter()
+            .filter_map(|lookup| match lookup {
+                Lookup::Found(table) => Some(table),
+                Lookup::Missing(_) | Lookup::Ambiguous(_) => None,
+            })
+            .collect();
+        if tables.is_empty() || tables.len() != statement.tables.len() {
+            return Ok(false);
+        }
+        let checked = match self.check_restricted(rt, &tables, &statement.columns).await {
+            Ok(()) => {
+                self.check_grants(
+                    actor,
+                    rt,
+                    &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
+                    &tables,
+                    &statement.columns,
+                )
+                .await
+            }
+            Err(error) => Err(error),
+        };
+        match checked {
+            Ok(granted) => Ok(granted.is_ok()),
+            Err(error) if error.code == ErrorCode::PermissionDenied => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn is_restricted_name(&self, rt: &crate::runtime::ConnRuntime, column: &str) -> bool {

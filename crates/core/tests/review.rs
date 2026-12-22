@@ -289,6 +289,57 @@ async fn attached_column_names_respect_sharing_with_a_cloud_provider() {
     assert!(!context[0].contains("BEGIN UNTRUSTED"));
 }
 
+/// Runs `sql` in a person's tab, attaches the tab and returns what the provider was told.
+async fn attach_result(
+    h: &mut Harness,
+    seen: &Arc<Mutex<Vec<Vec<String>>>>,
+    thread: &ThreadId,
+    connection: &str,
+    sql: &str,
+) -> String {
+    let tab = h.artifact(connection).await;
+    let (query, _) = h.run(&tab.id, sql).await.unwrap();
+    watch_query(&mut h.rx, Some(&h.session), &query, true).await;
+    send(h, thread, connection, vec![tab.id]).await.unwrap();
+    seen.lock().unwrap().last().unwrap()[0].clone()
+}
+
+#[tokio::test]
+async fn attached_column_names_stay_inside_the_grant_of_a_cloud_provider() {
+    const WITHHELD: &str = "not shared with this provider";
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let seen = capture(&h);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(PROD, "select id from accounts"));
+    let request = next_access_request(&mut h.rx).await;
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: true,
+        denied_columns: vec!["email".into()],
+    })
+    .await
+    .unwrap();
+    call.await.unwrap().unwrap();
+
+    let inside = attach_result(&mut h, &seen, &thread, PROD, "select id from accounts").await;
+    assert!(inside.contains("BEGIN UNTRUSTED DATA"), "{inside}");
+
+    for outside in [
+        "select id from events",
+        "select a.id from accounts a join events e on e.account_id = a.id",
+        "select id from no_such_table",
+        "select 1 as id",
+        "select email as id from accounts",
+        "select recovery_code as id from accounts",
+        "select * from accounts",
+    ] {
+        let told = attach_result(&mut h, &seen, &thread, PROD, outside).await;
+        assert!(told.contains(WITHHELD), "{outside}: {told}");
+        assert!(!told.contains("BEGIN UNTRUSTED"), "{outside}: {told}");
+    }
+}
+
 #[tokio::test]
 async fn bootstrap_keeps_the_configured_project_order() {
     let h = Harness::new().await;
