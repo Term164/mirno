@@ -318,6 +318,61 @@ enum Handle {
     Setup(Arc<SetupSession>),
 }
 
+/// The requests of one socket that are still being answered.
+struct Requests {
+    in_flight: Arc<Semaphore>,
+    responses: mpsc::Sender<Answer>,
+    tasks: JoinSet<()>,
+}
+
+/// What a text frame asked for, once it was allowed.
+enum Accepted {
+    Subscribe,
+    Started,
+}
+
+impl Requests {
+    /// Starts what one text frame asks for. The error is the reason the socket is closed with.
+    fn accept(&mut self, text: &str, handle: &Handle) -> Result<Accepted, &'static str> {
+        match (serde_json::from_str::<Inbound>(text), handle) {
+            (Ok(Inbound::Subscribe), Handle::Main(_)) => return Ok(Accepted::Subscribe),
+            (Ok(Inbound::Request { envelope }), Handle::Main(session)) => {
+                let session = Arc::clone(session);
+                self.start(async move { Answer::Main(session.handle(*envelope).await) })?;
+            }
+            (Ok(Inbound::SetupRequest { envelope }), Handle::Setup(session)) => {
+                let session = Arc::clone(session);
+                self.start(async move { Answer::Setup(session.handle(*envelope).await) })?;
+            }
+            _ => return Err("unexpected message"),
+        }
+        Ok(Accepted::Started)
+    }
+
+    fn start(
+        &mut self,
+        work: impl Future<Output = Answer> + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let permit = Arc::clone(&self.in_flight)
+            .try_acquire_owned()
+            .map_err(|_| "too many requests in flight")?;
+        let responses = self.responses.clone();
+        self.tasks.spawn(async move {
+            let _ = responses.send(work.await).await;
+            drop(permit);
+        });
+        Ok(())
+    }
+}
+
+/// The next event, or never on a socket that has none.
+async fn next_event(events: &mut Option<mpsc::Receiver<ServiceEvent>>) -> Option<ServiceEvent> {
+    match events {
+        Some(events) => events.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
     let Some(surface) = authenticate(&mut socket, &shared).await else {
         return;
@@ -332,89 +387,52 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
             None,
         ),
     };
-    let in_flight = Arc::new(Semaphore::new(shared.options.max_in_flight_per_connection));
-    let (responses, mut responses_rx) = mpsc::channel::<Answer>(OUTBOUND_QUEUE);
-    let mut tasks: JoinSet<()> = JoinSet::new();
+    let (responses, mut answers) = mpsc::channel::<Answer>(OUTBOUND_QUEUE);
+    let mut requests = Requests {
+        in_flight: Arc::new(Semaphore::new(shared.options.max_in_flight_per_connection)),
+        responses,
+        tasks: JoinSet::new(),
+    };
     let mut subscribed = false;
 
-    if !send(&mut socket, &Outbound::Ready).await {
-        return;
+    let mut open = send(&mut socket, &Outbound::Ready).await;
+    while open {
+        open = tokio::select! {
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Text(text))) => match requests.accept(&text, &handle) {
+                    Ok(Accepted::Started) => true,
+                    Ok(Accepted::Subscribe) => {
+                        subscribed = true;
+                        send(&mut socket, &Outbound::Subscribed).await
+                    }
+                    Err(reason) => {
+                        close(&mut socket, CLOSE_POLICY, reason).await;
+                        false
+                    }
+                },
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => true,
+                Some(Ok(Message::Binary(_))) => {
+                    close(&mut socket, CLOSE_POLICY, "text frames only").await;
+                    false
+                }
+                Some(Ok(Message::Close(_)) | Err(_)) | None => false,
+            },
+            Some(answer) = answers.recv() => match &answer {
+                Answer::Main(envelope) => send(&mut socket, &Outbound::Response { envelope }).await,
+                Answer::Setup(envelope) => {
+                    send(&mut socket, &Outbound::SetupResponse { envelope }).await
+                }
+            },
+            event = next_event(&mut events), if subscribed => match event {
+                Some(event) => send(&mut socket, &Outbound::Event { event: &event }).await,
+                None => {
+                    close(&mut socket, CLOSE_NORMAL, "service stopped").await;
+                    false
+                }
+            },
+            Some(_) = requests.tasks.join_next(), if !requests.tasks.is_empty() => true,
+        };
     }
-    loop {
-        tokio::select! {
-            incoming = socket.recv() => {
-                let Some(Ok(message)) = incoming else { break };
-                match message {
-                    Message::Text(text) => match (serde_json::from_str::<Inbound>(&text), &handle) {
-                        (Ok(Inbound::Subscribe), Handle::Main(_)) => {
-                            subscribed = true;
-                            if !send(&mut socket, &Outbound::Subscribed).await { break }
-                        }
-                        (Ok(Inbound::Request { envelope }), Handle::Main(session)) => {
-                            let Ok(permit) = in_flight.clone().try_acquire_owned() else {
-                                close(&mut socket, CLOSE_POLICY, "too many requests in flight").await;
-                                break;
-                            };
-                            let session = session.clone();
-                            let responses = responses.clone();
-                            tasks.spawn(async move {
-                                let answer = session.handle(*envelope).await;
-                                let _ = responses.send(Answer::Main(answer)).await;
-                                drop(permit);
-                            });
-                        }
-                        (Ok(Inbound::SetupRequest { envelope }), Handle::Setup(session)) => {
-                            let Ok(permit) = in_flight.clone().try_acquire_owned() else {
-                                close(&mut socket, CLOSE_POLICY, "too many requests in flight").await;
-                                break;
-                            };
-                            let session = session.clone();
-                            let responses = responses.clone();
-                            tasks.spawn(async move {
-                                let answer = session.handle(*envelope).await;
-                                let _ = responses.send(Answer::Setup(answer)).await;
-                                drop(permit);
-                            });
-                        }
-                        _ => {
-                            close(&mut socket, CLOSE_POLICY, "unexpected message").await;
-                            break;
-                        }
-                    },
-                    Message::Close(_) => break,
-                    Message::Ping(_) | Message::Pong(_) => {}
-                    Message::Binary(_) => {
-                        close(&mut socket, CLOSE_POLICY, "text frames only").await;
-                        break;
-                    }
-                }
-            }
-            Some(answer) = responses_rx.recv() => {
-                let sent = match &answer {
-                    Answer::Main(envelope) => send(&mut socket, &Outbound::Response { envelope }).await,
-                    Answer::Setup(envelope) => send(&mut socket, &Outbound::SetupResponse { envelope }).await,
-                };
-                if !sent { break }
-            }
-            event = async {
-                match events.as_mut() {
-                    Some(events) => events.recv().await,
-                    None => std::future::pending().await,
-                }
-            }, if subscribed => {
-                match event {
-                    Some(event) => {
-                        if !send(&mut socket, &Outbound::Event { event: &event }).await { break }
-                    }
-                    None => {
-                        close(&mut socket, CLOSE_NORMAL, "service stopped").await;
-                        break;
-                    }
-                }
-            }
-            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
-        }
-    }
-    tasks.abort_all();
+    requests.tasks.abort_all();
     tracing::debug!("bridge connection closed");
 }
