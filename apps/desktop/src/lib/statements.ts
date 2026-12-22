@@ -52,35 +52,45 @@ export interface Caret {
 export interface ChosenStatement {
   sql: string;
   parameters: number;
+  /**
+   * The text is a part of a statement that has more placeholders than the part. Plain `?` marks
+   * then do not say which values belong to them.
+   */
+  unclearValues: boolean;
 }
 
-const parametersOf = (statement: LocatedStatement): number =>
-  statement.classification.kind === "read" ? statement.classification.parameters : 0;
+const parametersOf = (statement: LocatedStatement | null): number =>
+  statement?.classification.kind === "read" ? statement.classification.parameters : 0;
 
-/**
- * Picks what to run: the whole text, the selection, or the statement the caret is in. `held` is how
- * many values the tab has, used where the text alone does not say how many are needed.
- */
-export function chooseStatement(
+const total = (statements: readonly LocatedStatement[]): number =>
+  statements.reduce((sum, statement) => sum + parametersOf(statement), 0);
+
+/** How many values the statement at the caret takes. */
+export const parametersAt = (statements: readonly LocatedStatement[], caret: Caret): number =>
+  parametersOf(statementAt(statements, caret.cursor));
+
+/** Picks what to run: the whole text, the selection, or the statement the caret is in. */
+export async function chooseStatement(
   text: string,
-  statements: readonly LocatedStatement[],
   caret: Caret,
   scope: "statement" | "script",
-  held: number,
-): ChosenStatement | null {
+  statementsOf: (sql: string) => Promise<readonly LocatedStatement[]>,
+): Promise<ChosenStatement | null> {
   if (text.trim() === "") return null;
-  if (scope === "script") {
-    return { sql: text, parameters: statements.reduce((sum, s) => sum + parametersOf(s), 0) };
-  }
+  const statements = await statementsOf(text);
+  if (scope === "script") return { sql: text, parameters: total(statements), unclearValues: false };
   if (caret.from !== caret.to) {
     const sql = text.slice(caret.from, caret.to);
     if (sql.trim() === "") return null;
-    const within = statements.find((s) => s.from <= caret.from && s.to >= caret.to);
-    const known = within?.classification.kind === "read";
-    return { sql, parameters: within && known ? parametersOf(within) : held };
+    // The selection is counted as the text it is, because that text alone is sent.
+    const parameters = total(await statementsOf(sql));
+    const around = statements.find((s) => s.from <= caret.from && s.to >= caret.to) ?? null;
+    return { sql, parameters, unclearValues: parameters > 0 && parametersOf(around) > parameters };
   }
   const located = statementAt(statements, caret.cursor);
-  return located
-    ? { sql: located.sql, parameters: parametersOf(located) }
-    : { sql: text, parameters: held };
+  return {
+    sql: located?.sql ?? text,
+    parameters: parametersOf(located),
+    unclearValues: false,
+  };
 }
