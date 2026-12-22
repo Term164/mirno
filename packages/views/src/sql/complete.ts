@@ -171,31 +171,42 @@ function insertable(dialect: Dialect, name: string): string {
     : quoteIdentifier(dialect, name);
 }
 
-/** Every table, schema and column name in the schema, as the database spells it. */
-function namesIn(schema: SQLNamespace, names = new Set<string>()): Set<string> {
-  if (Array.isArray(schema)) {
-    for (const column of schema) names.add(typeof column === "string" ? column : column.label);
-  } else if (!("self" in schema) && !("children" in schema)) {
+/** Column names by table, optionally grouped by schema. Every key is a name, whatever it says. */
+export type SchemaNames = Columns | { readonly [name: string]: SchemaNames };
+
+const isColumns = (node: SchemaNames): node is Columns => Array.isArray(node);
+
+/** Every table, schema and column name, as the database spells it. */
+function namesIn(schema: SchemaNames, names = new Set<string>()): Set<string> {
+  if (isColumns(schema)) {
+    for (const column of schema) names.add(column);
+  } else {
     for (const [name, child] of Object.entries(schema)) {
       names.add(name);
-      namesIn(child as SQLNamespace, names);
+      namesIn(child, names);
     }
   }
   return names;
 }
 
-function flatten(schema: SQLNamespace, defaultSchema?: string): Map<string, Columns> {
+/** The library splits keys at dots, so a dot that belongs to a name is escaped first. */
+function forLibrary(schema: SchemaNames): SQLNamespace {
+  if (isColumns(schema)) return [...schema];
+  return Object.fromEntries(
+    Object.entries(schema).map(([name, child]) => [name.replace(/\./g, "\\."), forLibrary(child)]),
+  );
+}
+
+function flatten(schema: SchemaNames, defaultSchema?: string): Map<string, Columns> {
   const tables = new Map<string, Columns>();
-  const visit = (node: SQLNamespace, path: string[]): void => {
-    if (Array.isArray(node)) {
-      const names = node.map((c) => (typeof c === "string" ? c : c.label));
-      tables.set(path.join(".").toLowerCase(), names);
+  const visit = (node: SchemaNames, path: string[]): void => {
+    if (isColumns(node)) {
+      tables.set(path.join(".").toLowerCase(), node);
       if (path.length > 1 && path[0] === defaultSchema)
-        tables.set(path.slice(1).join(".").toLowerCase(), names);
+        tables.set(path.slice(1).join(".").toLowerCase(), node);
       return;
     }
-    if (typeof node !== "object" || node === null || "children" in node || "self" in node) return;
-    for (const [name, child] of Object.entries(node)) visit(child as SQLNamespace, [...path, name]);
+    for (const [name, child] of Object.entries(node)) visit(child, [...path, name]);
   };
   visit(schema, []);
   return tables;
@@ -225,12 +236,12 @@ export function tablesInScope(text: string, pos: number, known: Map<string, Colu
  */
 export function sqlCompletion(
   dialect: Dialect,
-  schema: SQLNamespace,
+  schema: SchemaNames,
   defaultSchema?: string,
 ): CompletionSource {
   const entities = schemaCompletionSource({
     dialect: sqlDialect(dialect),
-    schema,
+    schema: forLibrary(schema),
     ...(defaultSchema ? { defaultSchema } : {}),
   });
   const known = flatten(schema, defaultSchema);
@@ -250,18 +261,17 @@ export function sqlCompletion(
     const withWords = (result: CompletionResult | null): CompletionResult | null => {
       const open = result ? context.state.sliceDoc(result.from, result.from + 1) : "";
       const quote = /["`]/.test(open) ? open : "";
-      // Inside an open quote the library wraps each label in that quote. Names are taken from the
-      // schema again so that the text inserted is always quoted by one rule.
-      const nameOf = (label: string): string | null => {
-        if (names.has(label)) return label;
-        const inner = quote ? label.slice(1, -1) : "";
-        return names.has(inner) ? inner : null;
-      };
+      // Inside an open quote the library wraps each label in that quote without escaping it. The
+      // wrapping is taken off again, so the text inserted is always quoted by one rule.
+      const nameOf = (label: string): string =>
+        quote && !names.has(label) ? label.slice(1, -1) : label;
       const options: Completion[] = (result?.options ?? []).map((o) => {
         const name = nameOf(o.label);
+        // An alias comes from the query itself. Everything else is a name from the database.
+        const alias = o.type === "constant" && !names.has(name);
         return {
           ...o,
-          ...(name === null
+          ...(alias
             ? {}
             : { apply: quote ? quoteIdentifier(dialect, name) : insertable(dialect, name) }),
           boost: (o.boost ?? 0) + SCHEMA_RANK,

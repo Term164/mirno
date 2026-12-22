@@ -120,6 +120,29 @@ describe("keyword lists", () => {
     expect(dotted).toContain('"Mixed"');
   });
 
+  it("keeps a hostile name with a dot in one piece", async () => {
+    const hostile = 'a"; DROP TABLE y; --.b';
+    const { texts } = await inserted("SELECT * FROM ", "postgres", { [hostile]: ["c"] });
+    expect(texts).toContain('"a""; DROP TABLE y; --.b"');
+    expect(texts.filter((t) => t.includes("DROP TABLE y"))).toHaveLength(1);
+  });
+
+  it("quotes names when tables are called self or children", async () => {
+    const tables = { self: ["a b"], children: ['c"d'], label: ["e"] };
+    const own = (await inserted("SELECT x FROM self", "sqlite", tables, 8)).texts;
+    expect(own).toEqual(expect.arrayContaining(["self", "children", "label", '"a b"']));
+    const dotted = (await inserted("SELECT children.", "sqlite", tables)).texts;
+    expect(dotted).toEqual(['"c""d"']);
+  });
+
+  it("quotes names inside a schema and one that already looks quoted", async () => {
+    const tables = { public: { 'x"y': ['"z"'], plain: ["b c"] } } as never;
+    const inside = (await inserted("SELECT * FROM public.", "postgres", tables)).texts;
+    expect(inside).toEqual(expect.arrayContaining(['"x""y"', "plain"]));
+    const open = (await inserted('SELECT "x""y"', "postgres", { t: ['"z"'] }, 8)).texts;
+    expect(open).not.toContain('"z"');
+  });
+
   it("completes inside an open quote without leaving a stray quote or offering keywords", async () => {
     const tables = { t: ["two words", 'a"b'] };
     const { result, texts } = await inserted('SELECT "tw" FROM t', "sqlite", tables, 10);

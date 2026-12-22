@@ -72,9 +72,7 @@
   function languageExtension() {
     return sqlSupport({
       dialect: sqlDialect(dialect),
-      schema,
       upperCaseKeywords: true,
-      ...(defaultSchema ? { defaultSchema } : {}),
     });
   }
 
