@@ -1,12 +1,12 @@
 //! The session: connecting, the checks that gate it, and the work it hands to [`super::run`].
 
 use super::{
-    error::{self, closed},
-    limits,
+    error, limits,
     link::{Abandon, Link, Shared, Sup},
     reader, run, shadow,
     transport::Dial,
 };
+use crate::stop::{self, closed};
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
@@ -296,7 +296,7 @@ impl PgSession {
                 }
                 _ => {
                     self.lost = true;
-                    return Err(error::lost());
+                    return Err(stop::lost());
                 }
             }
         }

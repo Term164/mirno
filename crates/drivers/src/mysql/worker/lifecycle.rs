@@ -1,7 +1,7 @@
 use super::{JobFlags, Worker};
 use crate::mysql::errors::{Phase, map};
+use crate::stop::{Peer, Stop, closed, not_stopped};
 use crate::{DriverError, DriverEvent, SessionRole};
-use mirno_contracts::ErrorCode;
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     future::Future,
@@ -12,38 +12,6 @@ use std::{
     time::Duration,
 };
 use tokio::{sync::mpsc, time::Instant};
-
-/// Why a job is ending early.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
-    Cancel = 1,
-    Timeout = 2,
-    Abandoned = 3,
-    ReceiverGone = 4,
-}
-
-pub(super) fn stop_error(stop: Stop) -> DriverError {
-    match stop {
-        Stop::Cancel | Stop::Abandoned => {
-            DriverError::new(ErrorCode::Cancelled, "The query was cancelled.")
-        }
-        Stop::ReceiverGone => {
-            DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
-        }
-        Stop::Timeout => DriverError::new(
-            ErrorCode::TimedOut,
-            "The query took longer than the time allowed and was stopped.",
-        ),
-    }
-}
-
-pub(super) fn closed() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
-}
 
 /// Everything one job needs to know about its own life.
 pub(super) struct Ctx {
@@ -58,19 +26,13 @@ pub(super) struct Ctx {
 
 impl Ctx {
     pub(super) fn recorded(&self) -> Option<Stop> {
-        match self.stop.load(Ordering::SeqCst) {
-            1 => Some(Stop::Cancel),
-            2 => Some(Stop::Timeout),
-            3 => Some(Stop::Abandoned),
-            4 => Some(Stop::ReceiverGone),
-            _ => None,
-        }
+        Stop::from_raw(self.stop.load(Ordering::SeqCst))
     }
 
     pub(super) fn record(&self, stop: Stop) {
         let _ = self
             .stop
-            .compare_exchange(0, stop as u8, Ordering::SeqCst, Ordering::SeqCst);
+            .compare_exchange(0, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
     }
 
     /// The reason to stop, if there is one. A deadline that has passed counts even when the
@@ -126,7 +88,7 @@ impl Worker {
         let conn = self.conn.take().ok_or_else(closed)?;
         if flags.abandoned.load(Ordering::SeqCst) {
             self.conn = Some(conn);
-            return Err(stop_error(Stop::Abandoned));
+            return Err(Stop::Abandoned.error());
         }
         self.shared.begin(id, conn.id(), Arc::clone(flags)).await;
         let ctx = Ctx {
@@ -224,20 +186,9 @@ impl Worker {
 
     pub(super) fn gave_up(&self, ctx: &Ctx) -> DriverError {
         match ctx.pending_stop() {
-            Some(Stop::Timeout) => DriverError::new(
-                ErrorCode::TimedOut,
-                "The query took longer than the time allowed and the server did not stop in time, so the connection was closed.",
-            ),
-            Some(_) => DriverError::new(
-                ErrorCode::Cancelled,
-                "The query was cancelled, but the server did not stop in time, so the connection was closed.",
-            ),
-            None => DriverError::new(
-                ErrorCode::DatabaseError,
-                "The server did not stop the statement in time, so the connection was closed.",
-            ),
+            Some(stop) => stop.not_obeyed(Peer::Server),
+            None => not_stopped(Peer::Server),
         }
-        .session_lost()
     }
 
     /// A failure while a stop was pending is that stop, whatever the server said.
@@ -249,7 +200,7 @@ impl Worker {
     ) -> DriverError {
         match ctx.pending_stop() {
             Some(stop) => {
-                let mut mapped = stop_error(stop);
+                let mut mapped = stop.error();
                 mapped.session_lost = error.is_fatal();
                 mapped
             }
@@ -268,7 +219,7 @@ impl Worker {
         F: Future<Output = mysql_async::Result<T>>,
     {
         if let Some(stop) = ctx.pending_stop() {
-            return Err(stop_error(stop));
+            return Err(stop.error());
         }
         match self.drive(ctx, future).await {
             None => Err(self.gave_up(ctx)),

@@ -1,5 +1,6 @@
-use super::{Ctx, Stop, Worker, stop_error};
+use super::{Ctx, Worker};
 use crate::mysql::{errors::Phase, value};
+use crate::stop::Stop;
 use crate::{DriverError, DriverEvent, ReadQuery};
 use mirno_contracts::{Cell, ColumnType, ErrorCode, ResultColumn, TruncationReason};
 use mysql_async::{BinaryProtocol, Column, QueryResult, Row};
@@ -60,18 +61,18 @@ impl Worker {
         event: DriverEvent,
     ) -> Result<(), DriverError> {
         if let Some(stop) = ctx.pending_stop() {
-            return Err(stop_error(stop));
+            return Err(stop.error());
         }
         tokio::select! {
             biased;
-            sent = sink.send(event) => sent.map_err(|_| stop_error(Stop::ReceiverGone)),
+            sent = sink.send(event) => sent.map_err(|_| Stop::ReceiverGone.error()),
             // The send owns the event, so a wake-up ends the job.
             () = ctx.flags.wake.notified() => {
-                Err(stop_error(ctx.pending_stop().unwrap_or(Stop::Cancel)))
+                Err(ctx.pending_stop().unwrap_or(Stop::Cancel).error())
             }
             () = tokio::time::sleep_until(ctx.deadline) => {
                 ctx.record(Stop::Timeout);
-                Err(stop_error(Stop::Timeout))
+                Err(Stop::Timeout.error())
             }
         }
     }
@@ -230,7 +231,7 @@ impl Worker {
         if self.drain(ctx, &mut result).await {
             Err(ctx
                 .pending_stop()
-                .map_or_else(|| self.gave_up(ctx), stop_error))
+                .map_or_else(|| self.gave_up(ctx), Stop::error))
         } else {
             Err(self.gave_up(ctx))
         }

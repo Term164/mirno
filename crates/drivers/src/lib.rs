@@ -7,6 +7,7 @@ mod net;
 mod postgres;
 mod session;
 mod sqlite;
+mod stop;
 
 pub use endpoint::*;
 pub use error::{DriverError, FailureCategory};

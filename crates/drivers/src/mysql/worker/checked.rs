@@ -1,4 +1,4 @@
-use super::{Ctx, Stop, Worker, stop_error};
+use super::{Ctx, Worker};
 use crate::mysql::{
     account,
     catalog::Listed,
@@ -8,6 +8,7 @@ use crate::mysql::{
     locks::{self, ColumnRef, Facts, GeneratedColumn, Outcome, probe_sql},
     plan, rows, value,
 };
+use crate::stop::Stop;
 use crate::{DriverError, ReadScope, SessionRole};
 use mirno_contracts::{ErrorCode, QueryParam};
 use mysql_async::{Conn, Params, Row, Statement, prelude::Queryable};
@@ -271,7 +272,7 @@ impl Worker {
             }
             Some(Err(error)) => {
                 return Err(match ctx.pending_stop() {
-                    Some(stop) => stop_error(stop),
+                    Some(stop) => stop.error(),
                     None => fixed(error.is_fatal()),
                 });
             }
@@ -295,7 +296,7 @@ impl Worker {
             // gets, so that neither says what a constant subquery found.
             Some(Err(error)) => {
                 if let Some(stop) = ctx.pending_stop() {
-                    return Err(stop_error(stop));
+                    return Err(stop.error());
                 }
                 return Err(match self.judge_locks(conn.id(), scope, base).await {
                     Err(Verdict::Refused(refusal)) => refusal,

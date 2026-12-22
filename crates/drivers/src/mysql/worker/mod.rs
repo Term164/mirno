@@ -30,7 +30,7 @@ mod streaming;
 mod task;
 
 use checked::Baseline;
-use lifecycle::{Ctx, Stop, stop_error};
+use lifecycle::Ctx;
 use streaming::{Batcher, Collected};
 
 pub(super) use control::Shared;

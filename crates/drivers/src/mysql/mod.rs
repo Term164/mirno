@@ -28,6 +28,7 @@ mod value;
 mod worker;
 
 use crate::net::{LocalRoute, local_address};
+use crate::stop::closed;
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole,
@@ -253,14 +254,6 @@ impl Drop for JobGuard {
             self.flags.wake.notify_one();
         }
     }
-}
-
-fn closed() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
 }
 
 struct MysqlCancel {

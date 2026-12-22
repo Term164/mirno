@@ -3,12 +3,13 @@
 
 use super::{
     catalog,
-    control::{Control, Stop},
+    control::Control,
     guard::{self, Denial, Guard, Mode},
     identity::{self, Fingerprint},
     scope::ActiveScope,
     uri, value,
 };
+use crate::stop::{self, Stop};
 use crate::{
     DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
     ServerIdentity,
@@ -160,28 +161,6 @@ fn open(path: &Path) -> Result<Worker, DriverError> {
         configured: path.to_path_buf(),
         fingerprint,
     })
-}
-
-fn disconnected() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
-}
-
-fn stop_error(stop: Stop) -> DriverError {
-    match stop {
-        Stop::Cancel => DriverError::new(ErrorCode::Cancelled, "The query was cancelled."),
-        Stop::ReceiverGone => {
-            DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
-        }
-        Stop::Timeout => DriverError::new(
-            ErrorCode::TimedOut,
-            "The query took longer than the time allowed and was stopped.",
-        ),
-        Stop::Shutdown => disconnected(),
-    }
 }
 
 impl Worker {
@@ -343,8 +322,8 @@ impl Ctx {
             ),
             (_, Some(failure)) => match failure.code {
                 Sq::OperationInterrupted => match self.control.stopped() {
-                    Some(stop) => stop_error(stop),
-                    None => DriverError::new(ErrorCode::Cancelled, "The query was interrupted."),
+                    Some(stop) => stop.error(),
+                    None => stop::interrupted(),
                 },
                 Sq::AuthorizationForStatementDenied => self.denied(),
                 Sq::DatabaseBusy | Sq::DatabaseLocked => DriverError::new(
@@ -549,7 +528,7 @@ impl Ctx {
         let mut first = true;
         loop {
             if let Some(stop) = self.control.check(deadline) {
-                return Err(stop_error(stop));
+                return Err(stop.error());
             }
             let Some(row) = rows.next().map_err(|error| self.map_error(&error))? else {
                 break;
@@ -608,11 +587,11 @@ impl Ctx {
         loop {
             match sink.try_send(event) {
                 Ok(()) => return Ok(()),
-                Err(TrySendError::Closed(_)) => return Err(stop_error(Stop::ReceiverGone)),
+                Err(TrySendError::Closed(_)) => return Err(Stop::ReceiverGone.error()),
                 Err(TrySendError::Full(returned)) => event = returned,
             }
             if let Some(stop) = self.control.check(deadline) {
-                return Err(stop_error(stop));
+                return Err(stop.error());
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(MAX_BACKPRESSURE_PAUSE);

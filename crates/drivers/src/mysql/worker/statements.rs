@@ -1,4 +1,4 @@
-use super::{Baseline, Batcher, Collected, Ctx, Worker, stop_error};
+use super::{Baseline, Batcher, Collected, Ctx, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
@@ -25,7 +25,7 @@ impl Worker {
             .step(ctx, Phase::Run, catalog::load(conn, &self.database))
             .await?;
         if let Some(stop) = ctx.pending_stop() {
-            return Err(stop_error(stop));
+            return Err(stop.error());
         }
         match listed {
             Listed::Complete(tables) => Ok(tables),
@@ -93,7 +93,7 @@ impl Worker {
                 .await?;
         }
         if let Some(stop) = ctx.pending_stop() {
-            return Err(stop_error(stop));
+            return Err(stop.error());
         }
         let raw = fetched
             .first()
@@ -221,7 +221,7 @@ impl Worker {
                 .await?;
         }
         if let Some(stop) = ctx.pending_stop() {
-            return Err(stop_error(stop));
+            return Err(stop.error());
         }
         let Collected {
             columns,

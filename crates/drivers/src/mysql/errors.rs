@@ -5,7 +5,7 @@
 //! schema names. Everything else becomes a fixed sentence chosen by the error code.
 
 use super::guard::engine;
-use crate::{DriverError, FailureCategory};
+use crate::{DriverError, FailureCategory, stop};
 use mirno_contracts::ErrorCode;
 use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
@@ -97,11 +97,8 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
             ErrorCode::SqlNotReadOnly,
             "Only reads are allowed on this connection.",
         ),
-        3024 | 1969 => DriverError::new(
-            ErrorCode::TimedOut,
-            "The query took longer than the time allowed.",
-        ),
-        1317 => DriverError::new(ErrorCode::Cancelled, "The query was interrupted."),
+        3024 | 1969 => stop::timed_out(),
+        1317 => stop::interrupted(),
         1205 | 3572 => database("Another session holds a lock on a table this needs. Try again."),
         1213 => database("The server stopped the query to resolve a deadlock. Try again."),
         code if ends_connection(code) => DriverError::new(

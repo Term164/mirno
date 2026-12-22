@@ -23,17 +23,11 @@
 //!    as any statement does.
 
 use super::limits;
+use crate::stop::{self, Stop};
 use crate::{DriverError, FailureCategory};
 use mirno_contracts::ErrorCode;
 use std::error::Error as _;
 use tokio_postgres::error::{DbError, ErrorPosition};
-
-/// Why the driver itself stopped a statement, which the server reports as a plain cancel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stop {
-    Cancel,
-    ReceiverGone,
-}
 
 /// What the caller knows that the server's error does not say.
 #[derive(Debug, Clone, Copy)]
@@ -55,22 +49,6 @@ impl Cause {
         checked: false,
         oversize: false,
     };
-}
-
-pub(super) fn lost() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The connection to the server was lost.",
-    )
-    .session_lost()
-}
-
-pub(super) fn closed() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
 }
 
 /// A name or label from the database, made safe to put in a sentence.
@@ -313,7 +291,7 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
             )
             .session_lost();
         }
-        return lost();
+        return stop::lost();
     };
     let code = db.code().code();
     let ours = cause.stop.is_some() && code == "57014"
@@ -331,24 +309,13 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
     }
     if code == "57014" {
         return match cause.stop {
-            Some(Stop::Cancel) => {
-                DriverError::new(ErrorCode::Cancelled, "The query was cancelled.")
-            }
-            Some(Stop::ReceiverGone) => {
-                DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
-            }
-            None if cause.overdue => DriverError::new(
-                ErrorCode::TimedOut,
-                "The query took longer than the time allowed and was stopped.",
-            ),
-            None => DriverError::new(ErrorCode::Cancelled, "The query was interrupted."),
+            Some(stop) => stop.error(),
+            None if cause.overdue => stop::timed_out(),
+            None => stop::interrupted(),
         };
     }
     if code == "55P03" && cause.overdue {
-        return DriverError::new(
-            ErrorCode::TimedOut,
-            "The query took longer than the time allowed and was stopped.",
-        );
+        return stop::timed_out();
     }
     let (kind, sentence, session_lost) = describe(code);
     let mut message = sentence.to_owned();
