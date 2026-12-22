@@ -22,7 +22,10 @@ mirno-fixtures = { path = "crates/fixtures" }
 
 async-trait = "0.1.92"
 chrono = { version = "0.4.46", features = ["serde"] }
+mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "ring"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "column_decltype", "functions"] }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
@@ -30,9 +33,12 @@ sqlparser = { version = "0.64.0", features = ["visitor"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = { version = "1.55.0", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "io-std", "process", "net", "fs", "signal"] }
+tokio-postgres = { version = "0.7.19", features = ["with-chrono-0_4", "with-serde_json-1", "with-uuid-1"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 ts-rs = { version = "12.0.1", features = ["serde-json-impl", "no-serde-warnings"] }
+webpki-roots = "1"
 uuid = { version = "1.29.3", features = ["v7", "v4"] }
 
 [workspace.lints.rust]

@@ -1,17 +1,11 @@
-use crate::DriverError;
+use crate::{Credentials, DriverError, Endpoint};
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
     TruncationReason,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
-
-/// Where to connect. Secrets are resolved by the store just before use.
-#[derive(Debug, Clone)]
-pub enum Endpoint {
-    Sqlite { path: PathBuf },
-}
 
 /// Stable fingerprint of the server or file actually reached. Compared at every execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +27,9 @@ pub enum SessionRole {
 
 /// Limits enforced by the engine itself, whatever the SQL text looks like.
 ///
-/// Table references use the schema name the engine reports, which is `main` for SQLite
-/// (the same name `Session::catalog` returns). Names compare the way SQLite compares them.
+/// Table references use the schema name the engine reports, which is the same name
+/// `Session::catalog` returns: `main` for SQLite, the schema for PostgreSQL and the database for
+/// MySQL. Names compare the way the engine compares them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReadScope {
     /// `None` allows every ordinary table and view. When listed, a view must be listed itself;
@@ -125,13 +120,17 @@ pub trait Session: Send {
 }
 
 /// Opens a read-only session. Fails when read-only enforcement cannot be established.
+///
+/// A server session for [`SessionRole::AgentReader`] also fails when the account can do more than
+/// read, because an agent must not depend on the SQL text alone.
 pub async fn connect(
     endpoint: &Endpoint,
+    credentials: &Credentials,
     role: SessionRole,
 ) -> Result<Box<dyn Session>, DriverError> {
-    // Every role is read-only today; roles only matter once writers exist.
-    let _ = role;
     match endpoint {
         Endpoint::Sqlite { path } => crate::sqlite::connect(path).await,
+        Endpoint::Postgres(server) => crate::postgres::connect(server, credentials, role).await,
+        Endpoint::Mysql(server) => crate::mysql::connect(server, credentials, role).await,
     }
 }

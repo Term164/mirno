@@ -4,7 +4,7 @@ use std::sync::Arc;
 use mirno_agents::AgentProvider;
 use mirno_agents::simulator::{Simulator, SimulatorConfig};
 use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig, SystemClock, TrustedConfirmation};
-use mirno_drivers::Endpoint;
+use mirno_drivers::{Credentials, Endpoint};
 use mirno_fixtures::{
     ACTIVITY_SAMPLE_ROWS, add_activity_samples, build_sqlite, clock_now, connections, path_for,
     projects,
@@ -54,6 +54,7 @@ pub fn sample_config(
             endpoint: Endpoint::Sqlite {
                 path: sample_dir.join(&fixture.file_name),
             },
+            credentials: Credentials::default(),
             endpoint_label: fixture.file_name,
             database: fixture.database,
             schema: fixture.schema,

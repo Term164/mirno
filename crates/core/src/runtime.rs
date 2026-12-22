@@ -237,20 +237,23 @@ impl Service {
             .with_action(NextAction::Reconnect));
         }
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
-        let session =
-            match tokio::time::timeout(timeout, self.connector.connect(&rt.seed.endpoint, role))
-                .await
-            {
-                Ok(Ok(session)) => session,
-                Ok(Err(error)) => return Err(error.into()),
-                Err(_) => {
-                    return Err(ServiceError::new(
-                        ErrorCode::ConnectionFailed,
-                        format!("{} did not answer in time.", rt.seed.name),
-                    )
-                    .with_action(NextAction::Retry));
-                }
-            };
+        let session = match tokio::time::timeout(
+            timeout,
+            self.connector
+                .connect(&rt.seed.endpoint, &rt.seed.credentials, role),
+        )
+        .await
+        {
+            Ok(Ok(session)) => session,
+            Ok(Err(error)) => return Err(error.into()),
+            Err(_) => {
+                return Err(ServiceError::new(
+                    ErrorCode::ConnectionFailed,
+                    format!("{} did not answer in time.", rt.seed.name),
+                )
+                .with_action(NextAction::Retry));
+            }
+        };
         self.check_identity(rt, session.identity().fingerprint.clone())
             .await?;
         rt.state.guard().capabilities = session.capabilities();

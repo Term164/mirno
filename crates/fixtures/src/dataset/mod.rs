@@ -1,6 +1,6 @@
 //! The logical dataset, independent of any database engine.
 //!
-//! Writers for SQLite (and later PostgreSQL and MySQL) render these rows. Nothing here
+//! Writers for SQLite, PostgreSQL and MySQL render these rows. Nothing here
 //! touches a database, the wall clock or a global random source.
 
 pub mod harbor;

@@ -47,3 +47,13 @@ Signups in **Production**, excluding deleted and test accounts:
 The eight complete weeks start on Monday 26 October 2026. The week of 16 November has no signups in any country and must appear as zero. The other weeks are in `crates/fixtures` as `PRODUCTION_WEEKLY_SIGNUPS`.
 
 Accounts 104, 118 and 203 are the only active test accounts in Production and in the dump. Local and Sandbox have small, different data sets.
+
+## Servers
+
+`pnpm servers up` starts disposable PostgreSQL 18 and MySQL 8.4 containers with the same data, and `pnpm servers down` removes them with everything they held. It needs Docker. `pnpm test:servers` starts them if needed and runs the tests that need a server; those tests are marked ignored in a plain `cargo test`.
+
+- Each fixture database has its own reader account that cannot read `accounts.recovery_code`. An administrator account exists for tests that build their own tables.
+- Passwords and certificates are random for each start and live in `.mirno/servers`, which Git ignores. Data is kept in memory, and the ports are open to this machine only.
+- The certificate names `localhost`, so connecting to `127.0.0.1` must fail the host name check.
+- On PostgreSQL the tables are in the schemas `core` and `ops`. On MySQL the schema is the database.
+- `import_log` uses MyISAM on MySQL, as the example of a table without transactions.

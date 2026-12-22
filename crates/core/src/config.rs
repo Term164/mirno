@@ -5,10 +5,10 @@ use mirno_contracts::{
     AccessRequest, ConnectionId, Dialect, Environment, Project, ProjectId,
     defaults::{Grants, Limits, defaults},
 };
-use mirno_drivers::{Endpoint, Session, SessionRole};
+use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use std::{path::PathBuf, sync::Arc};
 
-/// Configuration of one connection. Secrets never appear here.
+/// Configuration of one connection. Secrets print as a placeholder and are never stored.
 #[derive(Debug, Clone)]
 pub struct ConnectionSeed {
     pub connection_id: ConnectionId,
@@ -17,6 +17,7 @@ pub struct ConnectionSeed {
     pub environment: Environment,
     pub dialect: Dialect,
     pub endpoint: Endpoint,
+    pub credentials: Credentials,
     /// File name or host and port, safe to show.
     pub endpoint_label: String,
     pub database: String,
@@ -63,6 +64,7 @@ pub trait Connector: Send + Sync {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError>;
 }
@@ -74,9 +76,10 @@ impl Connector for DriverConnector {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError> {
-        mirno_drivers::connect(endpoint, role).await
+        mirno_drivers::connect(endpoint, credentials, role).await
     }
 }
 

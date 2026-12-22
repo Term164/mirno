@@ -21,8 +21,8 @@ use mirno_core::{
     ServiceOptions, TrustedConfirmation,
 };
 use mirno_drivers::{
-    CancelHandle, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ServerIdentity,
-    Session, SessionRole,
+    CancelHandle, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
+    ServerIdentity, Session, SessionRole,
 };
 use std::{
     collections::HashMap,
@@ -342,9 +342,15 @@ impl Connector for FakeConnector {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        _credentials: &Credentials,
         _role: SessionRole,
     ) -> Result<Box<dyn Session>, DriverError> {
-        let Endpoint::Sqlite { path } = endpoint;
+        let Endpoint::Sqlite { path } = endpoint else {
+            return Err(DriverError::new(
+                ErrorCode::ConnectionFailed,
+                "The fake connector only knows files.",
+            ));
+        };
         let key = path.to_string_lossy().to_string();
         let db = self.dbs.get(&key).ok_or_else(|| {
             DriverError::new(ErrorCode::ConnectionFailed, "No such fake database.")
@@ -479,6 +485,7 @@ pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
         endpoint: Endpoint::Sqlite {
             path: PathBuf::from(id),
         },
+        credentials: Credentials::default(),
         endpoint_label: format!("{id}.db"),
         database: "main".into(),
         schema: None,
