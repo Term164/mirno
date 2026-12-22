@@ -21,6 +21,14 @@
     "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
   },
   "simulator": { "chunkDelayMs": 40 },
+  "memoryService": {
+    "confirmDelayMs": 400,
+    "agentDelayMs": 30,
+    "resultsKept": 8,
+    "slowResultRows": 1000000,
+    "answerTimeMs": 24,
+    "gallery": { "streamDelayMs": 30, "confirmDelayMs": 1200, "agentDelayMs": 25 }
+  },
   "grants": {
     "defaultTtlSeconds": 3600,
     "maximumTtlSeconds": 86400,
@@ -58,6 +66,8 @@
     "scriptHostPlaceholder": "<CLIENT_HOST>"
   },
   "windows": { "closeAnswerMs": 5000 },
+  "devServer": { "webPort": 5177 },
+  "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
   "charts": { "maxRows": 10000 },
