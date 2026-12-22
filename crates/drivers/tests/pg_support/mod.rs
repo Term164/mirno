@@ -93,6 +93,16 @@ impl TestDb {
     /// Creates the database and a reader role, and runs `setup` in the database as the
     /// administrator. `{reader}` in `setup` stands for the reader role's name.
     pub async fn new(setup: &str) -> Self {
+        Self::create(setup, "").await
+    }
+
+    /// As [`TestDb::new`], on a database created with the C locale, where the server's `lower()`
+    /// leaves letters outside ASCII alone.
+    pub async fn in_c_locale(setup: &str) -> Self {
+        Self::create(setup, " TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'").await
+    }
+
+    async fn create(setup: &str, options: &str) -> Self {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let name = format!("mirno_t_{}", &id[..16]);
         let reader = Login {
@@ -105,7 +115,7 @@ impl TestDb {
             roles: vec![reader.user.clone()],
         };
         let root = admin("postgres").await;
-        root.batch_execute(&format!("CREATE DATABASE {name}"))
+        root.batch_execute(&format!("CREATE DATABASE {name}{options}"))
             .await
             .expect("create database");
         root.batch_execute(&format!(

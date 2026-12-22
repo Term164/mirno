@@ -57,3 +57,6 @@ pub(super) const MAX_NESTING: usize = 16;
 /// How many tables a partition or inheritance hierarchy may have above one relation. A deeper one
 /// is refused, because a denied column could be missed.
 pub(super) const MAX_HIERARCHY: usize = 64;
+
+/// How many columns of the tables a statement uses are read to find a denied one. More is refused.
+pub(super) const MAX_ATTRIBUTES: usize = 20_000;

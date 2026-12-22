@@ -3,6 +3,24 @@
 //! The server's own message, detail, hint and context can quote values (`invalid input syntax for
 //! type integer: "secret"`), so none of them is ever forwarded. The SQLSTATE code picks a fixed
 //! sentence, and the position in the statement is added when the server gives one.
+//!
+//! What a checked statement can still reveal through its error, and nothing more:
+//!
+//! 1. An error raised or passed on by a function (a class `P0` code, or any error with a function
+//!    context) gives one fixed sentence with no code and no position. It shows that some function
+//!    in the statement failed. It does not show which function, why, or what it read.
+//! 2. An error with no function context gives a sentence chosen by its SQLSTATE and, for the
+//!    generic sentence, the code itself, plus the character position in the statement's own text.
+//!    Whether such an error happens can depend on data, for example a division by zero or a value
+//!    that does not convert. It shows one bit about the rows the statement read, and those tables
+//!    have passed the scope check. The value is never shown.
+//! 3. A cancel, a time limit or a lost connection is reported as such only when the driver itself
+//!    stopped the work, or the deadline passed, or the connection ended. A function cannot raise
+//!    one of those codes and be mistaken for them.
+//! 4. A refusal by the scope check names the schema, table and column of the scope or of what the
+//!    statement locked, cleaned and capped. It never carries a row value.
+//! 5. A statement that is slow, or that runs out of rows or bytes, shows its timing and its size,
+//!    as any statement does.
 
 use super::limits;
 use crate::DriverError;
