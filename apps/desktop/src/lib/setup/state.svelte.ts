@@ -18,8 +18,10 @@ import {
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import type { SetupClient } from "./client";
+import { checkedNote, checkSummary } from "./text";
 import {
   blankValues,
+  fieldInUse,
   fromDraft,
   isLowering,
   newRestrictedRow,
@@ -293,24 +295,23 @@ export class SetupState {
       : false;
   }
 
+  /** Only a problem with a field in use can block. A hidden field's old answer waits for its return. */
   errors: FieldErrors = $derived.by(() => {
+    const inUse = Object.fromEntries(
+      Object.entries(this.fieldProblems).filter(([field]) => fieldInUse(this.values, field)),
+    );
     return {
       ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
-      ...validateSecrets(
-        this.values,
-        this.password,
-        this.passphrase,
-        this.secretStates,
-        this.original,
-        this.limits,
-      ),
-      ...this.fieldProblems,
+      ...validateSecrets(this.values, this.password, this.passphrase, this.limits),
+      ...inUse,
     };
   });
 
   /** The problem to show beside a field: after the person leaves it or tries to continue. */
   problem(field: string): string | null {
-    if (!(this.attempted || this.touched[field])) return this.fieldProblems[field] ?? null;
+    if (!(this.attempted || this.touched[field])) {
+      return fieldInUse(this.values, field) ? (this.fieldProblems[field] ?? null) : null;
+    }
     return this.errors[field] ?? null;
   }
 
@@ -350,6 +351,20 @@ export class SetupState {
       secretTouched(this.password) ||
       secretTouched(this.passphrase),
   );
+
+  /** Whether exactly the values in the form were checked, in words for the footer. */
+  get checkNote(): { checked: boolean; text: string } {
+    const fresh = this.freshReport;
+    return {
+      checked: fresh !== null,
+      text: checkedNote(fresh, this.report !== null),
+    };
+  }
+
+  /** A changed connection can be loaded again. A taken name cannot be helped that way. */
+  get reloadOffered(): boolean {
+    return this.saveError?.code === "CONFLICT" && this.editing;
+  }
 
   get busy(): boolean {
     return this.saving || this.removing || this.checking;
@@ -413,6 +428,7 @@ export class SetupState {
 
   typeSecret(kind: SecretKind, text: string): void {
     const input = this.secret(kind);
+    this.clearProblem(kind);
     input.text = text;
     if (input.change === "clear") return;
     input.change = text === "" && this.secretState(kind) === "notSet" ? "keep" : "set";
@@ -420,6 +436,7 @@ export class SetupState {
 
   chooseSecretOption(kind: SecretKind, change: "keep" | "clear" | "set"): void {
     const input = this.secret(kind);
+    this.clearProblem(kind);
     input.change = change;
     if (change !== "set") input.text = "";
   }
@@ -536,8 +553,36 @@ export class SetupState {
     return false;
   }
 
+  /**
+   * The service says when a stored secret belongs to something else now. The window does not
+   * work that out itself: the answer lands beside the secret, which then asks for a new one.
+   */
+  #secretRefused(detail: ServiceError): boolean {
+    const kind: SecretKind | null =
+      detail.code === "PASSWORD_NEEDED"
+        ? "password"
+        : detail.code === "PASSPHRASE_NEEDED"
+          ? "sshPassphrase"
+          : null;
+    if (!kind) return false;
+    this.fieldProblems = { ...this.fieldProblems, [kind]: detail.message };
+    this.touched[kind] = true;
+    this.secret(kind).change = "set";
+    this.attempted = true;
+    this.focusProblem += 1;
+    announcer.say(detail.message, "assertive");
+    return true;
+  }
+
+  /** The service decides again at every attempt, so an earlier refusal never lingers. */
+  #forgetSecretProblems(): void {
+    const { password: _p, sshPassphrase: _s, ...rest } = this.fieldProblems;
+    this.fieldProblems = rest;
+  }
+
   async check(): Promise<void> {
     if (this.checkBlocker) return;
+    this.#forgetSecretProblems();
     if (!this.#validateOrFocus()) return;
     this.checking = true;
     this.checkError = null;
@@ -555,28 +600,19 @@ export class SetupState {
       this.keyChangeConfirmed = false;
       this.serviceGone = false;
       announcer.say(
-        this.#summary(response.report),
+        checkSummary(response.report),
         response.report.outcome === "failed" ? "assertive" : "polite",
       );
       this.focusResults += 1;
     } catch (error) {
       const detail = errorOf(error);
       this.#noteFailure(detail);
-      this.checkError = detail;
-      announcer.say(detail.message, "assertive");
+      if (!this.#secretRefused(detail)) {
+        this.checkError = detail;
+        announcer.say(detail.message, "assertive");
+      }
     } finally {
       this.checking = false;
-    }
-  }
-
-  #summary(report: CheckReport): string {
-    switch (report.outcome) {
-      case "connected":
-        return "The check finished. Mirno connected and read the tables.";
-      case "needsHostKey":
-        return "The check stopped. Compare the SSH host key before going on.";
-      case "failed":
-        return "The check failed. The steps show where it stopped.";
     }
   }
 
@@ -598,6 +634,7 @@ export class SetupState {
       announcer.say(this.saveBlocker, "assertive");
       return;
     }
+    this.#forgetSecretProblems();
     if (!this.#validateOrFocus()) return;
     this.saving = true;
     this.saveError = null;
@@ -605,6 +642,7 @@ export class SetupState {
     this.wait = this.lowering ? "lowering" : "none";
     const wasNew = !this.editing;
     const fresh = this.freshReport;
+    const accepted = fresh?.identity === "different" && this.differentChoice === "use";
     // Everything the request carries is taken now. The form stays editable while it runs, and
     // only what was sent counts as saved afterwards.
     const sentValues = cloneValues(this.values);
@@ -616,7 +654,11 @@ export class SetupState {
         kind: "saveDraft",
         draft: this.draft,
         secrets: secretChanges(sentValues, sentPassword, sentPassphrase, this.secretStates),
-        acceptDifferentDatabase: fresh?.identity === "different" && this.differentChoice === "use",
+        // What the report showed, so only that database is accepted.
+        acceptDatabase:
+          fresh?.identity === "different" && this.differentChoice === "use"
+            ? fresh.identityToken
+            : null,
         keepSecretsForSessionOnly: this.sessionOnly || !this.secureStorage.available,
       });
       const connection = response.connection;
@@ -635,15 +677,30 @@ export class SetupState {
         created: wasNew,
         identity: response.identity,
       };
+      if (accepted) {
+        // The decision was made for this report and is carried out. Another check says what
+        // answers now.
+        this.report = null;
+        this.#reportKey = null;
+      }
       this.differentChoice = null;
       this.serviceGone = false;
       announcer.say(`Saved ${connection.name}.`);
     } catch (error) {
       const detail = errorOf(error);
       this.#noteFailure(detail);
-      this.saveError = detail;
-      this.focusAlert += 1;
-      announcer.say(detail.message, "assertive");
+      if (!this.#secretRefused(detail)) {
+        this.saveError = detail;
+        if (detail.code === "NAME_TAKEN") {
+          this.fieldProblems = { ...this.fieldProblems, name: detail.message };
+          this.touched["name"] = true;
+          this.attempted = true;
+          this.focusProblem += 1;
+        } else {
+          this.focusAlert += 1;
+        }
+        announcer.say(detail.message, "assertive");
+      }
     } finally {
       this.saving = false;
       this.wait = "none";

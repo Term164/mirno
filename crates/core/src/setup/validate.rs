@@ -229,19 +229,16 @@ impl Rules<'_> {
     }
 }
 
-/// Mirno's own files. A connection to one of them would let a person read Mirno's metadata
-/// through an agent, and a writer-capable engine open it twice.
+/// Mirno's own files: everything in the data folder that is named after the metadata file, with its
+/// journals and the copies the store sets aside. A connection to one of them would let a person
+/// read Mirno's metadata through an agent, and a writer-capable engine open it twice.
 pub(crate) fn is_own_file(path: &Path, data_dir: &Path) -> bool {
-    use crate::service::DATABASE_FILE;
-    let names: Vec<String> = ["", "-wal", "-shm", "-journal"]
-        .iter()
-        .map(|suffix| format!("{DATABASE_FILE}{suffix}"))
-        .collect();
-    let named_like_ours = path.file_name().is_some_and(|file_name| {
-        let file_name = file_name.to_string_lossy();
-        names.iter().any(|own| file_name.eq_ignore_ascii_case(own))
-    });
-    if named_like_ours
+    let stem = Path::new(crate::service::DATABASE_FILE)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let ours = |name: &std::ffi::OsStr| name.to_string_lossy().to_lowercase().starts_with(&stem);
+    if path.file_name().is_some_and(ours)
         && path
             .parent()
             .is_some_and(|parent| same_dir(parent, data_dir))
@@ -249,7 +246,11 @@ pub(crate) fn is_own_file(path: &Path, data_dir: &Path) -> bool {
         return true;
     }
     // A link or a second hard link to one of our files.
-    names.iter().any(|own| same_file(path, &data_dir.join(own)))
+    std::fs::read_dir(data_dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| ours(&entry.file_name()) && same_file(path, &entry.path()))
+    })
 }
 
 fn same_dir(a: &Path, b: &Path) -> bool {

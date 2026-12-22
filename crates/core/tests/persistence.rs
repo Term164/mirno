@@ -33,7 +33,7 @@ async fn bound_artifact(h: &Harness, connection: &str) -> Artifact {
 async fn definitions_survive_a_restart_results_do_not_and_production_values_are_never_stored() {
     let tmp = tempfile::tempdir().unwrap();
     let path = tmp.path().to_path_buf();
-    let (local_id, prod_id, thread_id, grant_id) = {
+    let (local_id, prod_id, thread_id, grant_id, secrets) = {
         let mut h = Harness::build(Some(path.clone()), |_| {}, false).await;
         let thread = h.thread().await;
         h.req(Request::UpdateThread {
@@ -101,10 +101,10 @@ async fn definitions_survive_a_restart_results_do_not_and_production_values_are_
         };
         call.await.unwrap().unwrap();
         h.service.shutdown().await;
-        (local.id, prod.id, thread, grant.id)
+        (local.id, prod.id, thread, grant.id, h.secrets.clone())
     };
 
-    let h = Harness::build(Some(path.clone()), |_| {}, false).await;
+    let h = Harness::build_with(Some(path.clone()), |_| {}, false, Some(secrets)).await;
     let Response::GetArtifact { artifact: local } = h
         .req(Request::GetArtifact {
             artifact_id: local_id,
@@ -118,6 +118,7 @@ async fn definitions_survive_a_restart_results_do_not_and_production_values_are_
         local.draft_params[0].value.is_some(),
         "local values may persist"
     );
+    assert!(local.versions[0].params[0].value.is_some());
     assert!(
         !local.versions[0].result_available,
         "rows never survive a restart"
@@ -169,21 +170,16 @@ async fn definitions_survive_a_restart_results_do_not_and_production_values_are_
         .unwrap_err();
     assert_eq!(page.code, ErrorCode::ResultExpired);
 
-    // Nothing sensitive reached disk: not the production bound value, not row values.
+    // Nothing people wrote is readable on disk. The stored records above show the rest: the local
+    // value is kept, the production one is not even kept encrypted.
     let mut bytes = Vec::new();
     for entry in std::fs::read_dir(&path).unwrap() {
         bytes.extend(std::fs::read(entry.unwrap().path()).unwrap());
     }
     let text = String::from_utf8_lossy(&bytes).to_string();
-    assert!(
-        text.contains("SENTINEL-BOUND-VALUE-8842"),
-        "local values are stored"
-    );
-    let prod_hits = text.matches(SENTINEL_VALUE).count();
-    assert_eq!(
-        prod_hits, 2,
-        "only the local draft and local version hold the value"
-    );
+    assert!(text.contains(PROD), "the check reads the right files");
+    assert!(!text.contains(SENTINEL_VALUE));
+    assert!(!text.contains("where id > ?"));
     assert!(!text.contains("con_prod-0"), "row values are never stored");
     assert!(!text.contains("con_local-0"), "row values are never stored");
 }
@@ -240,6 +236,53 @@ async fn audit_events_hold_no_sql_literals_or_bound_values() {
     assert_eq!(query.authorization, "person");
     let refused = events.iter().filter(|e| e.kind == "refused").count();
     assert!(refused >= 1);
+}
+
+async fn storage(h: &Harness) -> ContentStorage {
+    let Response::Bootstrap {
+        content_storage, ..
+    } = h.req(Request::Bootstrap).await.unwrap()
+    else {
+        panic!()
+    };
+    content_storage
+}
+
+async fn threads(h: &Harness) -> usize {
+    let Response::ListThreads { threads } = h
+        .req(Request::ListThreads {
+            project_id: PROJECT.into(),
+            search: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    threads.len()
+}
+
+#[tokio::test]
+async fn without_a_credential_store_work_goes_on_and_is_not_written_down() {
+    let h = Harness::new().await;
+    assert_eq!(storage(&h).await, ContentStorage::Kept);
+    h.thread().await;
+    h.secrets.set_unavailable(true);
+
+    let h = h.restart().await;
+    assert!(matches!(
+        storage(&h).await,
+        ContentStorage::SessionOnly { .. }
+    ));
+    assert_eq!(threads(&h).await, 0);
+    h.thread().await;
+    bound_artifact(&h, LOCAL).await;
+    assert_eq!(threads(&h).await, 1);
+    h.secrets.set_unavailable(false);
+
+    let h = h.restart().await;
+    assert_eq!(storage(&h).await, ContentStorage::Kept);
+    assert_eq!(threads(&h).await, 1, "the one from the first run");
 }
 
 #[tokio::test]

@@ -386,12 +386,17 @@ impl Service {
         Ok(())
     }
 
-    fn project_scope_allows(&self, actor: &Actor, rt: &ConnRuntime) -> Result<(), ServiceError> {
+    async fn project_scope_allows(
+        &self,
+        actor: &Actor,
+        rt: &ConnRuntime,
+    ) -> Result<(), ServiceError> {
         if let Actor::Agent { thread_id, .. } = actor {
             let id = thread_id.clone();
             let thread = self
                 .store
-                .with(|db| db.get_thread(&id))
+                .call(move |db| db.get_thread(&id))
+                .await
                 .map_err(store_error)?;
             match thread {
                 Some(t) if t.project_id == rt.seed.project_id => {}
@@ -476,7 +481,7 @@ impl Service {
         tables: &[TableRef],
         purpose: &str,
     ) -> Result<(), ServiceError> {
-        self.project_scope_allows(actor, rt)?;
+        self.project_scope_allows(actor, rt).await?;
         // The dialog names every table. A list too long to show cannot be agreed to.
         if tables.len() > self.grants.tables_per_request_max {
             return Err(ServiceError::new(

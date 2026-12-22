@@ -170,7 +170,7 @@ impl Service {
         });
         if taken {
             return Err(ServiceError::new(
-                ErrorCode::Conflict,
+                ErrorCode::NameTaken,
                 format!(
                     "This project already has a connection called {name}. Choose another name."
                 ),
@@ -188,7 +188,7 @@ impl Service {
         request_id: &str,
         draft: ConnectionDraft,
         secrets: DraftSecrets,
-        accept_different_database: bool,
+        accept_database: Option<String>,
         keep_secrets_for_session_only: bool,
     ) -> Result<SetupResponse, ServiceError> {
         let _serial = self.setup.lock.lock().await;
@@ -291,19 +291,23 @@ impl Service {
             .as_ref()
             .and_then(|rt| rt.user.as_ref())
             .map_or(0, |u| u.epoch);
-        let had_identity = existing
+        let known_identity = existing
             .as_ref()
-            .is_some_and(|rt| rt.expected_identity.guard().is_some());
+            .and_then(|rt| rt.expected_identity.guard().clone());
+        let had_identity = known_identity.is_some();
         // The database Mirno learned stays the expected one unless the connection now points at
-        // another server, or the person says another database answers.
+        // another server. A database the person accepted becomes the expected one, and only that
+        // one: the token names what the report showed, not whatever answers at save time.
         let new_endpoint = existing
             .as_ref()
             .and_then(|rt| rt.user.as_ref())
             .is_none_or(|user| endpoint_changed(&user.endpoint, &valid.endpoint));
-        let keep_identity = existing.is_some() && !new_endpoint && !accept_different_database;
+        let keep_identity = existing.is_some() && !new_endpoint;
+        let replaces_identity = accept_database
+            .as_ref()
+            .is_some_and(|token| known_identity.as_ref() != Some(token));
         let reloaded = self.reload_unloaded(&id, &mut plan).await;
-        let epoch =
-            old_epoch + u32::from(plan.changed() || (accept_different_database && had_identity));
+        let epoch = old_epoch + u32::from(plan.changed() || (replaces_identity && had_identity));
 
         let seed = ConnectionSeed {
             connection_id: id.clone(),
@@ -334,11 +338,16 @@ impl Service {
 
         let undo = self.write_secrets(&id, &plan).await?;
         let (project_for_tx, id_for_tx) = (project.id.clone(), id.clone());
+        let accepted = accept_database.clone();
         let stored = self
             .store
             .call(move |db| {
                 db.transaction(|db| {
-                    let upsert = db.upsert_connection_keeping(&record, keep_identity)?;
+                    let mut upsert = db.upsert_connection_keeping(&record, keep_identity)?;
+                    if let Some(token) = &accepted {
+                        db.set_identity(&id_for_tx, token)?;
+                        upsert.record.identity_fingerprint = Some(token.clone());
+                    }
                     db.put_user_connection(&user_record)?;
                     if set_default {
                         db.replace_default_connection(&project_for_tx, Some(&id_for_tx))?;
@@ -366,6 +375,9 @@ impl Service {
         let (rt, revision_changed) = match (existing, upsert.revision_bumped) {
             (Some(rt), false) if !reloaded => {
                 rt.rename(&valid.name);
+                if let Some(token) = &accept_database {
+                    *rt.expected_identity.guard() = Some(token.clone());
+                }
                 (rt, false)
             }
             (_, bumped) => {
@@ -405,7 +417,7 @@ impl Service {
             connection: rt.view(),
             secrets: plan.states(),
             revision_changed,
-            identity: if keep_identity && had_identity {
+            identity: if accept_database.is_some() || (keep_identity && had_identity) {
                 IdentityFinding::Same
             } else {
                 IdentityFinding::WillBeLearned
@@ -613,7 +625,7 @@ fn ensure_project_name_free(
         .any(|p| Some(&p.id) != own && p.name.trim().to_lowercase() == wanted);
     if taken {
         return Err(ServiceError::new(
-            ErrorCode::Conflict,
+            ErrorCode::NameTaken,
             format!("A project called {name} already exists. Choose another name."),
         ));
     }

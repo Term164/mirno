@@ -11,8 +11,8 @@ use crate::{
 };
 use mirno_contracts::{
     Actor, ArtifactId, CatalogTable, Cell, ConnectionId, ErrorCode, GrantId, NextAction,
-    QueryEvent, QueryId, QueryParam, ResultId, ResultPage, ResultSummary, ServiceError,
-    ServiceEvent, TableRef, Target, ThreadId, defaults::QueryBudget,
+    QueryEvent, QueryId, QueryParam, ResultColumn, ResultId, ResultPage, ResultSummary,
+    ServiceError, ServiceEvent, TableRef, Target, ThreadId, defaults::QueryBudget,
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
@@ -23,9 +23,12 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU32, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
-use tokio::sync::{Notify, mpsc, oneshot, watch};
+use tokio::{
+    sync::{Notify, OwnedSemaphorePermit, mpsc, oneshot, watch},
+    time::Instant,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CancelReason {
@@ -123,6 +126,31 @@ pub(crate) struct Launch {
     pub params: Vec<QueryParam>,
     pub artifact: Option<(ArtifactId, u32)>,
     pub thread: Option<ThreadId>,
+}
+
+/// What the window was told about a running query so far.
+#[derive(Default)]
+struct Delivered {
+    columns: Vec<ResultColumn>,
+    pages: u32,
+    rows: u32,
+}
+
+/// A query that is being ended early.
+struct Stop {
+    reason: CancelReason,
+    /// Whether the engine said it stopped the statement.
+    confirmed: bool,
+    /// How long the engine has to come back.
+    until: Instant,
+}
+
+/// Waits until then, or for ever.
+async fn at(moment: Option<Instant>) {
+    match moment {
+        Some(moment) => tokio::time::sleep_until(moment).await,
+        None => std::future::pending().await,
+    }
 }
 
 struct QueryCtx {
@@ -551,23 +579,24 @@ impl Service {
         self.hub.broadcast(ServiceEvent::Query { event }).await;
     }
 
-    async fn run_query(self: &Arc<Self>, ctx: &QueryCtx) -> Terminal {
+    /// Waits for a place and a session, and checks once more that the query may still run on it.
+    async fn ready_session(
+        &self,
+        ctx: &QueryCtx,
+        cancel: &mut watch::Receiver<Option<CancelReason>>,
+    ) -> Result<(OwnedSemaphorePermit, Lease), Terminal> {
         let launch = &ctx.launch;
         let rt = &launch.prepared.rt;
-        let mut cancel = ctx.cancel.clone();
-
         let permit = tokio::select! {
             permit = Arc::clone(&rt.permits).acquire_owned() => permit,
-            reason = wait_cancel(&mut cancel) => return cancelled_terminal(reason, true),
-        };
-        let Ok(permit) = permit else {
-            return Terminal::Failed(internal("permit", &"semaphore closed"));
-        };
+            reason = wait_cancel(cancel) => return Err(cancelled_terminal(reason, true)),
+        }
+        .map_err(|_| Terminal::Failed(internal("permit", &"semaphore closed")))?;
 
         // The wait for the permit can be long. Look again before touching the database. A runtime
         // that was replaced keeps its old revision, so being retired is what ends the query.
         if rt.is_retired() || rt.revision() != launch.prepared.target.revision {
-            return Terminal::Failed(
+            return Err(Terminal::Failed(
                 ServiceError::new(
                     ErrorCode::TargetChanged,
                     format!(
@@ -576,31 +605,26 @@ impl Service {
                     ),
                 )
                 .with_action(NextAction::CopyToCurrentRevision),
-            );
+            ));
         }
-        if !matches!(launch.actor, Actor::Person)
-            && let Err(error) = self
-                .grants_still_live(
-                    &launch.prepared.auth.grant_ids,
-                    launch.prepared.target.revision,
-                )
-                .await
-        {
-            return Terminal::Failed(error);
+        if !matches!(launch.actor, Actor::Person) {
+            self.grants_still_live(
+                &launch.prepared.auth.grant_ids,
+                launch.prepared.target.revision,
+            )
+            .await
+            .map_err(Terminal::Failed)?;
         }
 
-        let lease = tokio::select! {
+        let mut lease = tokio::select! {
             lease = self.lease(rt, ctx.role, launch.artifact.as_ref().map(|(a, _)| a)) => lease,
-            reason = wait_cancel(&mut cancel) => return cancelled_terminal(reason, true),
-        };
-        let mut lease = match lease {
-            Ok(lease) => lease,
-            Err(error) => return Terminal::Failed(error),
-        };
+            reason = wait_cancel(cancel) => return Err(cancelled_terminal(reason, true)),
+        }
+        .map_err(Terminal::Failed)?;
 
         let expected = rt.expected_identity.guard().clone();
         if expected.is_some_and(|e| e != lease.session().identity().fingerprint) {
-            return Terminal::Failed(
+            return Err(Terminal::Failed(
                 ServiceError::new(
                     ErrorCode::IdentityMismatch,
                     format!(
@@ -609,187 +633,175 @@ impl Service {
                     ),
                 )
                 .with_action(NextAction::OpenConnectionSettings),
-            );
+            ));
         }
 
         // The last look before the engine starts. A change from here on cancels the query,
         // because the sweep that follows a replacement reaches every registered query.
         if rt.is_retired() {
-            return Terminal::Failed(rt.retired_error());
+            return Err(Terminal::Failed(rt.retired_error()));
         }
-        let cancel_handle = lease.session().cancel_handle();
-        let batch = self.limits.batch;
-        let window = batch.unacknowledged_window.max(1);
-        let (sink, mut rx) = mpsc::channel(window);
-        let query = ReadQuery {
-            sql: launch.sql.clone(),
-            params: launch.params.clone(),
+        Ok((permit, lease))
+    }
+
+    /// Stores one answer of the engine and tells the window. False when nobody is listening.
+    async fn deliver(&self, ctx: &QueryCtx, sent: &mut Delivered, event: DriverEvent) -> bool {
+        let launch = &ctx.launch;
+        match event {
+            DriverEvent::Columns(columns) => {
+                sent.columns.clone_from(&columns);
+                self.results.begin(ResultMeta {
+                    result_id: ctx.result_id.clone(),
+                    owner: launch.actor.clone(),
+                    grant_ids: launch.prepared.auth.grant_ids.clone(),
+                    target: launch.prepared.target.clone(),
+                    tables: launch.prepared.tables.clone(),
+                    columns: columns.clone(),
+                    artifact: launch.artifact.clone(),
+                    pages: BTreeMap::new(),
+                    summary: None,
+                });
+                self.emit_query(QueryEvent::Started {
+                    query_id: ctx.query_id.clone(),
+                    artifact_id: launch.artifact.as_ref().map(|(a, _)| a.clone()),
+                    version: launch.artifact.as_ref().map(|(_, v)| *v),
+                    target: launch.prepared.target.clone(),
+                    columns,
+                    result_id: ctx.result_id.clone(),
+                })
+                .await;
+                true
+            }
+            DriverEvent::Rows(rows) => {
+                let count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+                let sequence = sent.pages;
+                self.results
+                    .put_page(&ctx.result_id, sequence, sent.rows, rows);
+                ctx.acks.mark_sent();
+                sent.pages += 1;
+                sent.rows = sent.rows.saturating_add(count);
+                self.emit_query(QueryEvent::Batch {
+                    query_id: ctx.query_id.clone(),
+                    sequence,
+                    page_id: format!("{}:{sequence}", ctx.result_id),
+                    rows: count,
+                })
+                .await;
+                if ctx.service_consumes {
+                    let _ = ctx.acks.acknowledge(sequence);
+                    return true;
+                }
+                self.hub.has_listener()
+            }
+        }
+    }
+
+    fn read_query(&self, ctx: &QueryCtx) -> ReadQuery {
+        ReadQuery {
+            sql: ctx.launch.sql.clone(),
+            params: ctx.launch.params.clone(),
             timeout: Duration::from_millis(ctx.budget.timeout_ms),
             max_rows: ctx.budget.max_rows,
             max_bytes: ctx.budget.max_bytes,
-            batch_rows: batch.max_rows,
-            batch_bytes: batch.max_bytes,
+            batch_rows: self.limits.batch.max_rows,
+            batch_bytes: self.limits.batch.max_bytes,
             cell_preview_bytes: self.limits.cell_preview_bytes,
-            scope: launch.prepared.scope.clone(),
-            names: Some(launch.prepared.names.clone()),
+            scope: ctx.launch.prepared.scope.clone(),
+            names: Some(ctx.launch.prepared.names.clone()),
+        }
+    }
+
+    /// When the access behind this query ends, by the wall clock or by its own deadline.
+    fn access_ends(&self, auth: &Authorization) -> Option<Instant> {
+        let wall = auth.expires_at.map(|end| {
+            Instant::now() + (end - self.clock.now()).to_std().unwrap_or(Duration::ZERO)
+        });
+        wall.into_iter().chain(auth.deadline).min()
+    }
+
+    async fn run_query(self: &Arc<Self>, ctx: &QueryCtx) -> Terminal {
+        let mut cancel = ctx.cancel.clone();
+        let (permit, mut lease) = match self.ready_session(ctx, &mut cancel).await {
+            Ok(ready) => ready,
+            Err(terminal) => return terminal,
         };
+        let engine = lease.session().cancel_handle();
+        let window = self.limits.batch.unacknowledged_window.max(1);
+        let ack_timeout = Duration::from_millis(self.limits.batch.acknowledge_timeout_ms);
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
-        let deadline = tokio::time::Instant::now() + query.timeout + grace;
-        let ack_timeout = Duration::from_millis(batch.acknowledge_timeout_ms);
+        let query = self.read_query(ctx);
+        let deadline = Instant::now() + query.timeout + grace;
+        let access_ends = self.access_ends(&ctx.launch.prepared.auth);
 
-        let mut columns = Vec::new();
-        let mut sequence = 0u32;
-        let mut next_row = 0u32;
-        let mut driver_result: Option<Result<QueryStats, DriverError>> = None;
-        let mut reason: Option<CancelReason> = None;
-        let mut confirmed = true;
-        let mut grace_until: Option<tokio::time::Instant> = None;
-        let mut stall_since: Option<tokio::time::Instant> = None;
-        let mut rx_open = true;
-
-        let mut lease_back: Option<Lease> = None;
         // The engine work runs in its own task, which owns the session. The permit stays with us
         // until that task has really ended, even when we stop waiting for it.
+        let (sink, mut events) = mpsc::channel(window);
         let mut worker = tokio::spawn(async move {
-            let mut lease = lease;
             let result = lease.session().query(query, sink).await;
             (result, lease)
         });
-        let mut worker_done = false;
-        let wall_end = launch.prepared.auth.expires_at.map(|end| {
-            let remaining = (end - self.clock.now()).to_std().unwrap_or(Duration::ZERO);
-            tokio::time::Instant::now() + remaining
-        });
-        let expiry = [wall_end, launch.prepared.auth.deadline]
-            .into_iter()
-            .flatten()
-            .min();
-        {
-            loop {
-                if driver_result.is_some() && !rx_open {
-                    break;
+
+        let mut answer: Option<Result<(QueryStats, Lease), DriverError>> = None;
+        let mut more_events = true;
+        let mut sent = Delivered::default();
+        let mut stop: Option<Stop> = None;
+        let mut stalled_since: Option<Instant> = None;
+        while answer.is_none() || more_events {
+            let running = stop.is_none();
+            let full = running && !ctx.service_consumes && ctx.acks.unacknowledged() >= window;
+            stalled_since = full.then(|| stalled_since.unwrap_or_else(Instant::now));
+            let wake_at = stop.as_ref().map_or(deadline, |stop| stop.until);
+            // Every branch that ends the query early only says why.
+            let why = tokio::select! {
+                biased;
+                joined = &mut worker, if answer.is_none() => {
+                    answer = Some(match joined {
+                        Ok((result, lease)) => result.map(|stats| (stats, lease)),
+                        Err(join) => {
+                            tracing::error!(panicked = join.is_panic(), "engine task ended abnormally");
+                            Err(DriverError::new(
+                                ErrorCode::Internal,
+                                "The query stopped unexpectedly. Nothing was changed.",
+                            )
+                            .session_lost())
+                        }
+                    });
+                    None
                 }
-                let full = reason.is_none()
-                    && !ctx.service_consumes
-                    && ctx.acks.unacknowledged() >= window;
-                if full {
-                    stall_since.get_or_insert_with(tokio::time::Instant::now);
-                } else {
-                    stall_since = None;
+                () = at(access_ends), if running => Some(CancelReason::Revoked),
+                why = wait_cancel(&mut cancel), if running => Some(why),
+                event = events.recv(), if more_events && !full => match event {
+                    None => {
+                        more_events = false;
+                        None
+                    }
+                    Some(event) if running => (!self.deliver(ctx, &mut sent, event).await)
+                        .then_some(CancelReason::NoListener),
+                    Some(_) => None,
+                },
+                () = ctx.acks.notify.notified(), if full => None,
+                () = at(stalled_since.map(|since| since + ack_timeout)), if full => {
+                    Some(CancelReason::Stalled)
                 }
-                let stall_at = stall_since.map(|t| t + ack_timeout);
-                let wake_at = match (reason, grace_until) {
-                    (Some(_), Some(until)) => until,
-                    _ => deadline,
-                };
-                tokio::select! {
-                    biased;
-                    joined = &mut worker, if !worker_done => {
-                        worker_done = true;
-                        match joined {
-                            Ok((result, back)) => {
-                                driver_result = Some(result);
-                                lease_back = Some(back);
-                            }
-                            Err(join) => {
-                                tracing::error!(panicked = join.is_panic(), "engine task ended abnormally");
-                                driver_result = Some(Err(DriverError::new(
-                                    ErrorCode::Internal,
-                                    "The query stopped unexpectedly. Nothing was changed.",
-                                )
-                                .session_lost()));
-                            }
-                        }
+                () = tokio::time::sleep_until(wake_at) => {
+                    if let Some(stop) = &mut stop {
+                        stop.confirmed = false;
+                        break;
                     }
-                    () = async {
-                        match expiry {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    }, if reason.is_none() => {
-                        confirmed = cancel_handle.cancel().await;
-                        reason = Some(CancelReason::Revoked);
-                        grace_until = Some(tokio::time::Instant::now() + grace);
-                    }
-                    why = wait_cancel(&mut cancel), if reason.is_none() => {
-                        confirmed = cancel_handle.cancel().await;
-                        reason = Some(why);
-                        grace_until = Some(tokio::time::Instant::now() + grace);
-                    }
-                    event = rx.recv(), if rx_open && !full => match event {
-                        None => rx_open = false,
-                        Some(_) if reason.is_some() => {}
-                        Some(DriverEvent::Columns(cols)) => {
-                            columns = cols.clone();
-                            self.results.begin(ResultMeta {
-                                result_id: ctx.result_id.clone(),
-                                owner: launch.actor.clone(),
-                                grant_ids: launch.prepared.auth.grant_ids.clone(),
-                                target: launch.prepared.target.clone(),
-                                tables: launch.prepared.tables.clone(),
-                                columns: cols.clone(),
-                                artifact: launch.artifact.clone(),
-                                pages: BTreeMap::new(),
-                                summary: None,
-                            });
-                            self.emit_query(QueryEvent::Started {
-                                query_id: ctx.query_id.clone(),
-                                artifact_id: launch.artifact.as_ref().map(|(a, _)| a.clone()),
-                                version: launch.artifact.as_ref().map(|(_, v)| *v),
-                                target: launch.prepared.target.clone(),
-                                columns: cols,
-                                result_id: ctx.result_id.clone(),
-                            })
-                            .await;
-                        }
-                        Some(DriverEvent::Rows(rows)) => {
-                            let count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
-                            self.results.put_page(&ctx.result_id, sequence, next_row, rows);
-                            ctx.acks.mark_sent();
-                            self.emit_query(QueryEvent::Batch {
-                                query_id: ctx.query_id.clone(),
-                                sequence,
-                                page_id: format!("{}:{sequence}", ctx.result_id),
-                                rows: count,
-                            })
-                            .await;
-                            if ctx.service_consumes {
-                                let _ = ctx.acks.acknowledge(sequence);
-                            } else if !self.hub.has_listener() {
-                                confirmed = cancel_handle.cancel().await;
-                                reason = Some(CancelReason::NoListener);
-                                grace_until = Some(tokio::time::Instant::now() + grace);
-                            }
-                            sequence += 1;
-                            next_row = next_row.saturating_add(count);
-                        }
-                    },
-                    () = ctx.acks.notify.notified(), if full => {}
-                    () = async {
-                        match stall_at {
-                            Some(at) => tokio::time::sleep_until(at).await,
-                            None => std::future::pending().await,
-                        }
-                    }, if full => {
-                        confirmed = cancel_handle.cancel().await;
-                        reason = Some(CancelReason::Stalled);
-                        grace_until = Some(tokio::time::Instant::now() + grace);
-                    }
-                    () = tokio::time::sleep_until(wake_at) => {
-                        if reason.is_none() {
-                            confirmed = cancel_handle.cancel().await;
-                            reason = Some(CancelReason::Deadline);
-                            grace_until = Some(tokio::time::Instant::now() + grace);
-                        } else {
-                            confirmed = false;
-                            break;
-                        }
-                    }
+                    Some(CancelReason::Deadline)
                 }
+            };
+            if let Some(reason) = why {
+                stop = Some(Stop {
+                    reason,
+                    confirmed: engine.cancel().await,
+                    until: Instant::now() + grace,
+                });
             }
         }
 
-        if !worker_done {
+        let ended = answer.is_some();
+        if !ended {
             // The engine did not stop in time. The session is discarded with the worker, and the
             // permit is held until the worker ends so stuck work cannot pile up.
             tokio::spawn(async move {
@@ -797,25 +809,22 @@ impl Service {
                 drop(permit);
             });
         }
-        if let Some(why) = reason {
-            return cancelled_terminal(why, confirmed && worker_done);
+        if let Some(stop) = stop {
+            return cancelled_terminal(stop.reason, stop.confirmed && ended);
         }
-        match driver_result {
-            Some(Ok(stats)) => {
-                let summary = ResultSummary {
+        match answer {
+            Some(Ok((stats, lease))) => {
+                lease.release();
+                Terminal::Finished(ResultSummary {
                     result_id: ctx.result_id.clone(),
-                    target: launch.prepared.target.clone(),
-                    columns,
+                    target: ctx.launch.prepared.target.clone(),
+                    columns: sent.columns,
                     rows: stats.rows,
-                    pages: sequence,
+                    pages: sent.pages,
                     elapsed_ms: u32::try_from(stats.elapsed.as_millis()).unwrap_or(u32::MAX),
                     truncated: stats.truncated,
                     executed_at: stamp(self.clock.now()),
-                };
-                if let Some(lease) = lease_back {
-                    lease.release();
-                }
-                Terminal::Finished(summary)
+                })
             }
             Some(Err(error)) => Terminal::Failed(error.into()),
             None => Terminal::Failed(ServiceError::new(

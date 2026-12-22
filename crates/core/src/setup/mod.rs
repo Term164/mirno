@@ -112,14 +112,14 @@ impl Service {
             SetupRequest::SaveDraft {
                 draft,
                 secrets,
-                accept_different_database,
+                accept_database,
                 keep_secrets_for_session_only,
             } => {
                 self.save_draft(
                     request_id,
                     draft,
                     secrets,
-                    accept_different_database,
+                    accept_database,
                     keep_secrets_for_session_only,
                 )
                 .await

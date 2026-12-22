@@ -1,50 +1,47 @@
 <script lang="ts">
-  import type { ColumnType, QueryParam } from "@mirno/contracts";
+  import type { Cell, ColumnType, QueryParam } from "@mirno/contracts";
+  import { SvelteMap } from "svelte/reactivity";
   import { BINDABLE_TYPES, paramText, parseParamValue } from "../lib/params";
 
   interface Props {
     params: QueryParam[];
     missingPrompt: boolean;
-    onChange: (params: QueryParam[]) => void;
+    onChange: (index: number, param: QueryParam) => void;
   }
 
   let { params, missingPrompt, onChange }: Props = $props();
 
-  // What was typed, kept so an invalid entry is not wiped by the parent.
-  let typed = $state<Record<number, string>>({});
-  let errors = $state<Record<number, string | null>>({});
+  /** What was typed and the value it stood for. It counts only while the tab has that value. */
+  interface Typed {
+    text: string;
+    value: Cell | null;
+    error: string | null;
+  }
+  const typed = new SvelteMap<number, Typed>();
+
+  const typedFor = (index: number, param: QueryParam): Typed | null => {
+    const entry = typed.get(index);
+    return entry && entry.value === param.value ? entry : null;
+  };
 
   const firstMissing = $derived(params.findIndex((p) => p.value === null));
 
-  function update(index: number, next: QueryParam): void {
-    onChange(params.map((p, i) => (i === index ? next : p)));
-  }
-
   function setText(index: number, param: QueryParam, text: string): void {
-    typed[index] = text;
-    const result = parseParamValue(param.type, text);
-    if (text === "") {
-      errors[index] = null;
-      update(index, { ...param, value: null });
-    } else if (result.ok) {
-      errors[index] = null;
-      update(index, { ...param, value: result.cell });
-    } else {
-      errors[index] = result.message;
-      update(index, { ...param, value: null });
-    }
+    const result = text === "" ? null : parseParamValue(param.type, text);
+    const value = result?.ok ? result.cell : null;
+    typed.set(index, { text, value, error: result && !result.ok ? result.message : null });
+    onChange(index, { ...param, value });
   }
 
   function setType(index: number, param: QueryParam, type: ColumnType): void {
-    typed[index] = "";
-    errors[index] = null;
-    update(index, { ...param, type, value: null });
+    typed.delete(index);
+    onChange(index, { ...param, type, value: null });
   }
 
+  /** NULL puts the typed text aside. Taking it back brings the text back. */
   function setNull(index: number, param: QueryParam, isNull: boolean): void {
-    errors[index] = null;
-    if (isNull) update(index, { ...param, value: { t: "null" } });
-    else update(index, { ...param, value: null });
+    if (isNull) onChange(index, { ...param, value: { t: "null" } });
+    else setText(index, param, typed.get(index)?.text ?? "");
   }
 
   $effect(() => {
@@ -52,7 +49,8 @@
       document.getElementById(`param-${firstMissing}`)?.focus();
   });
 
-  const shown = (index: number, param: QueryParam) => typed[index] ?? paramText(param.value);
+  const shown = (index: number, param: QueryParam) =>
+    typedFor(index, param)?.text ?? paramText(param.value);
 </script>
 
 <section class="params" aria-label="Parameters">
@@ -64,6 +62,7 @@
   {/if}
   <ul>
     {#each params as param, index (index)}
+      {const error = $derived(typedFor(index, param)?.error ?? null)}
       <li>
         <label class="label" for="param-{index}">${index + 1} {param.label}</label>
         <select
@@ -76,12 +75,12 @@
         </select>
         <input
           id="param-{index}"
-          class={["value", (errors[index] || (missingPrompt && param.value === null)) && "invalid"]}
+          class={["value", (error || (missingPrompt && param.value === null)) && "invalid"]}
           disabled={param.value?.t === "null"}
           placeholder={param.value?.t === "null" ? "NULL" : "Value"}
           value={param.value?.t === "null" ? "" : shown(index, param)}
-          aria-invalid={Boolean(errors[index]) || (missingPrompt && param.value === null)}
-          aria-describedby={errors[index] ? `param-error-${index}` : undefined}
+          aria-invalid={Boolean(error) || (missingPrompt && param.value === null)}
+          aria-describedby={error ? `param-error-${index}` : undefined}
           oninput={(e) => setText(index, param, e.currentTarget.value)}
         />
         <label class="null">
@@ -92,7 +91,7 @@
           />
           NULL
         </label>
-        {#if errors[index]}<p id="param-error-{index}" class="error">{errors[index]}</p>{/if}
+        {#if error}<p id="param-error-{index}" class="error">{error}</p>{/if}
       </li>
     {/each}
   </ul>

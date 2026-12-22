@@ -21,7 +21,8 @@ pub use config::{
     ServiceConfig, ServiceOptions, TrustedConfirmation,
 };
 pub use mirno_store::{
-    AuditEvent, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal,
+    AuditEvent, ContentKey, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal,
+    unseal,
 };
 pub use service::{ClientSession, POLICY_VERSION, Service};
 pub use setup::{

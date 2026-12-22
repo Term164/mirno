@@ -31,9 +31,9 @@ export type SetupResponse =
        */
       revisionChanged: boolean;
       /**
-       * `same` when the database Mirno already knows stays the expected one. `willBeLearned`
-       * when the endpoint changed or the person accepted a different database, so the next
-       * connection decides which database this is.
+       * `same` when the database Mirno expects is known after the save: it stayed, or it is
+       * the one the person accepted. `willBeLearned` when the endpoint changed or nothing
+       * was known yet, so the next connection decides which database this is.
        */
       identity: IdentityFinding;
     }

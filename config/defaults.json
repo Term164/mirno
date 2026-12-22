@@ -69,6 +69,7 @@
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
     "scriptHostPlaceholder": "<CLIENT_HOST>"
   },
+  "windows": { "closeAnswerMs": 5000 },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
   "charts": { "maxRows": 10000 },

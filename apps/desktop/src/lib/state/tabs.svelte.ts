@@ -47,6 +47,8 @@ export class QueryTab {
   missingBindings = $state(false);
   /** Closing was refused because the text could not be saved. Closing again drops it. */
   closeRefused = false;
+  /** The tab is saved before it closes. A second press changes nothing. */
+  closing = false;
   /** Caret position in the editor, as a UTF-16 index. */
   cursor = $state(0);
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
@@ -207,11 +209,6 @@ export class TabSet {
     const [tab] = next.splice(index, 1);
     if (tab) next.splice(target, 0, tab);
     this.tabs = next;
-  }
-
-  clear(): void {
-    this.tabs = [];
-    this.activeId = null;
   }
 }
 

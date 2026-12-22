@@ -104,6 +104,12 @@ export class EditorDocument {
     return next;
   }
 
+  /** Stores everything, also what is typed while a save is on its way. */
+  async flush(): Promise<void> {
+    do await this.save();
+    while (this.dirty);
+  }
+
   /** Stops the timers of a tab that is gone. Anything unsaved is dropped. */
   dispose(): void {
     if (this.#saveTimer) clearTimeout(this.#saveTimer);

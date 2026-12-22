@@ -288,49 +288,25 @@ export function secretChanges(
   };
 }
 
-function bindingOf(values: FormValues, kind: SecretKind): string | null {
-  if (values.engine === "sqlite") return null;
-  const ssh = values.ssh
-    ? [
-        values.sshHost.trim().toLowerCase(),
-        parsePort(values.sshPort),
-        values.sshUser.trim(),
-        values.sshHostKey.trim(),
-      ]
-    : null;
-  if (kind === "password") {
-    return JSON.stringify([
-      values.engine,
-      values.host.trim().toLowerCase(),
-      parsePort(values.port),
-      values.user.trim(),
-      ssh,
-      values.tls,
-      values.tls === "verify" ? values.caFile.trim() : "",
-    ]);
-  }
-  if (!values.ssh || values.sshAuth !== "keyFile") return null;
-  return JSON.stringify([
-    values.sshHost.trim().toLowerCase(),
-    parsePort(values.sshPort),
-    values.sshUser.trim(),
-    values.sshKeyPath.trim(),
-  ]);
-}
-
 /**
- * Whether a stored secret still belongs to what the form describes. The service refuses to keep a
- * stored secret for another server, user, SSH host or key, so the form says so first.
+ * Whether the form still shows the field a problem was filed under. A problem with a field that
+ * is hidden, for example a key file after switching to the SSH agent, must not block anything.
  */
-export function secretStillBound(
-  original: FormValues | null,
-  current: FormValues,
-  kind: SecretKind,
-): boolean {
-  if (!original || original.connectionId === null) return true;
-  const before = bindingOf(original, kind);
-  const now = bindingOf(current, kind);
-  return before !== null && now !== null && before === now;
+export function fieldInUse(values: FormValues, field: string): boolean {
+  switch (field) {
+    case "sqlitePath":
+      return values.engine === "sqlite";
+    case "caFile":
+      return values.engine !== "sqlite" && values.tls === "verify";
+    case "sshKeyPath":
+      return values.engine !== "sqlite" && values.ssh && values.sshAuth === "keyFile";
+    case "password":
+      return usesPassword(values);
+    case "sshPassphrase":
+      return usesPassphrase(values);
+    default:
+      return true;
+  }
 }
 
 /* ---------- checks the window makes for early feedback ---------- */
@@ -493,45 +469,19 @@ export function validateSecrets(
   values: FormValues,
   password: SecretInput,
   passphrase: SecretInput,
-  states: SecretStates,
-  original: FormValues | null,
   limits: SetupLimits,
 ): FieldErrors {
   const errors: FieldErrors = {};
-  const check = (
-    field: string,
-    kind: SecretKind,
-    label: string,
-    input: SecretInput,
-    state: SecretState,
-    used: boolean,
-  ) => {
-    if (!used) return;
-    if (input.change === "set") {
-      if (input.text === "") errors[field] = `Enter the ${label}, or choose another option.`;
-      else if ([...input.text].length > limits.entryMaxChars)
-        errors[field] = `The ${label} can have at most ${limits.entryMaxChars} characters.`;
-      else if (input.text.includes("\0"))
-        errors[field] = `The ${label} has a character that cannot be stored.`;
-    } else if (
-      input.change === "keep" &&
-      (state === "stored" || state === "sessionOnly") &&
-      !secretStillBound(original, values, kind)
-    ) {
-      errors[field] = `Enter the ${label} again. The one that is saved belongs to another ${
-        kind === "password" ? "server, user, route or TLS setting" : "SSH host, user or key"
-      }.`;
-    }
+  const check = (field: string, label: string, input: SecretInput, used: boolean) => {
+    if (!used || input.change !== "set") return;
+    if (input.text === "") errors[field] = `Enter the ${label}, or choose another option.`;
+    else if ([...input.text].length > limits.entryMaxChars)
+      errors[field] = `The ${label} can have at most ${limits.entryMaxChars} characters.`;
+    else if (input.text.includes("\0"))
+      errors[field] = `The ${label} has a character that cannot be stored.`;
   };
-  check("password", "password", "password", password, states.password, usesPassword(values));
-  check(
-    "sshPassphrase",
-    "sshPassphrase",
-    "key passphrase",
-    passphrase,
-    states.sshPassphrase,
-    usesPassphrase(values),
-  );
+  check("password", "password", password, usesPassword(values));
+  check("sshPassphrase", "key passphrase", passphrase, usesPassphrase(values));
   return errors;
 }
 

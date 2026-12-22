@@ -51,6 +51,7 @@ impl Service {
                 });
                 Ok(Response::Bootstrap {
                     app_version: self.app_version.clone(),
+                    content_storage: self.store.content().clone(),
                     projects,
                     connections: self.all_runtimes().iter().map(|rt| rt.view()).collect(),
                     providers: self.provider_infos(),
@@ -416,13 +417,15 @@ impl Service {
             Request::RevokeGrant { grant_id } => {
                 let at = stamp(self.clock.now());
                 let id = grant_id.clone();
+                // It ends here and now, whatever happens to the record of it.
+                self.grant_deadlines.guard().remove(&grant_id);
+                self.cancel_queries_under(&grant_id);
                 let grant = self
                     .store
-                    .call(move |db| db.revoke_grant(&id, &at))
+                    .call_patiently(self.record_patience(), move |db| db.revoke_grant(&id, &at))
                     .await
                     .map_err(store_error)?
                     .ok_or_else(|| not_found("grant"))?;
-                self.cancel_queries_under(&grant_id);
                 let rt = self.runtime(&grant.connection_id).ok();
                 let event = self.audit_event(
                     "grant",

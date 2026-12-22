@@ -138,7 +138,7 @@
       <ParamsPanel
         {params}
         missingPrompt={tab.missingBindings}
-        onChange={(next) => app.setParams(tab, next)}
+        onChange={(index, param) => app.setParam(tab, index, param)}
       />
     {/if}
 

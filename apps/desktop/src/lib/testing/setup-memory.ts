@@ -28,6 +28,11 @@ export interface MemorySetupOptions {
   saveErrors?: ServiceError[];
   removeError?: ServiceError;
   loadError?: ServiceError;
+  /**
+   * Secrets the service would refuse to keep for the values in the form, as it does when the host
+   * or user changed. A check or save that keeps one is answered with the refusal.
+   */
+  refuseKeep?: { password?: boolean; sshPassphrase?: boolean };
   /** Time every request takes, so a waiting state can be seen. */
   delayMs?: number;
   /** Time a removal or a save that lowers protection waits for the native dialog. */
@@ -69,6 +74,9 @@ export const SAMPLE_PROJECTS: Project[] = [
   { id: "prj_lumen", name: "Lumen", defaultConnectionId: "con_lumen_local", sampleData: true },
 ];
 
+/** What the memory service names the database that answered. The window treats it as opaque. */
+export const TOKEN = "token-of-the-database-that-answered";
+
 export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport {
   return {
     outcome: "connected",
@@ -85,6 +93,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     hostKey: null,
     server: { serverVersion: "PostgreSQL 16.4", database: "billing" },
     identity: "willBeLearned",
+    identityToken: TOKEN,
     agentAccess: { kind: "allowed" },
     accessScript: { kind: "notNeeded" },
     ...overrides,
@@ -135,6 +144,22 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
   const ok = (response: SetupResponse): SetupOutcome => ({ kind: "ok", response });
   const fail = (error: ServiceError): SetupOutcome => ({ kind: "error", error });
 
+  function refusal(secrets: { password: { kind: string }; sshPassphrase: { kind: string } }) {
+    if (options.refuseKeep?.password && secrets.password.kind === "keep") {
+      return fail({
+        code: "PASSWORD_NEEDED",
+        message: "Enter the password again. The stored one belongs to another server.",
+      });
+    }
+    if (options.refuseKeep?.sshPassphrase && secrets.sshPassphrase.kind === "keep") {
+      return fail({
+        code: "PASSPHRASE_NEEDED",
+        message: "Enter the SSH key passphrase again. The stored one belongs to another key.",
+      });
+    }
+    return null;
+  }
+
   async function answer(request: SetupRequest): Promise<SetupOutcome> {
     switch (request.kind) {
       case "loadDraft": {
@@ -159,11 +184,15 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         });
       }
       case "checkDraft": {
+        const refused = refusal(request.secrets);
+        if (refused) return refused;
         const report = reports[Math.min(checks, reports.length - 1)] as CheckReport;
         checks += 1;
         return ok({ kind: "checkDraft", report });
       }
       case "saveDraft": {
+        const refused = refusal(request.secrets);
+        if (refused) return refused;
         const error = saveErrors.shift();
         if (error) return fail(error);
         if (options.confirmMs) await sleep(options.confirmMs);
@@ -184,7 +213,10 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
               : (options.secrets?.sshPassphrase ?? "notSet"),
           },
           revisionChanged: request.draft.connectionId !== null,
-          identity: request.draft.connectionId === null ? "willBeLearned" : "same",
+          identity:
+            request.acceptDatabase !== null || request.draft.connectionId !== null
+              ? "same"
+              : "willBeLearned",
         });
       }
       case "removeConnection":
@@ -193,7 +225,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         return ok({ kind: "removeConnection", connectionId: request.connectionId });
       case "createProject": {
         if (projects.some((p) => p.name === request.name)) {
-          return fail({ code: "CONFLICT", message: "A project with this name exists." });
+          return fail({ code: "NAME_TAKEN", message: "A project with this name exists." });
         }
         const project: Project = {
           id: `prj_${projects.length + 1}`,

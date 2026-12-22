@@ -336,6 +336,7 @@ Outcome:
         "database": "main"
       },
       "identity": "willBeLearned",
+      "identityToken": "fp-db.test:5432",
       "agentAccess": {
         "kind": "allowed"
       },
@@ -433,6 +434,7 @@ Outcome:
       "hostKey": null,
       "server": null,
       "identity": "notChecked",
+      "identityToken": null,
       "agentAccess": {
         "kind": "notChecked"
       },
@@ -528,6 +530,7 @@ Outcome:
       },
       "server": null,
       "identity": "notChecked",
+      "identityToken": null,
       "agentAccess": {
         "kind": "notChecked"
       },
@@ -588,7 +591,7 @@ Request:
       "kind": "keep"
     }
   },
-  "acceptDifferentDatabase": false,
+  "acceptDatabase": null,
   "keepSecretsForSessionOnly": false
 }
 ```
@@ -795,7 +798,7 @@ Request:
       "kind": "keep"
     }
   },
-  "acceptDifferentDatabase": false,
+  "acceptDatabase": null,
   "keepSecretsForSessionOnly": false
 }
 ```
@@ -808,8 +811,8 @@ Outcome:
 {
   "kind": "error",
   "error": {
-    "code": "INVALID_REQUEST",
-    "message": "Enter the password again. The stored one belongs to another server or user."
+    "code": "PASSWORD_NEEDED",
+    "message": "Enter the password again. The stored one belongs to another server, user, route or TLS setting."
   }
 }
 ```

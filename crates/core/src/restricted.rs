@@ -1,11 +1,18 @@
 //! Restricted columns. Agents and MCP clients never read them, and a doubt means a refusal.
 
-use crate::{Service, access::Authorization, runtime::ConnRuntime, util::same_ignoring_case};
+use crate::{
+    Service,
+    access::Authorization,
+    runtime::ConnRuntime,
+    util::{is_unsafe_char, same_ignoring_case},
+};
 use mirno_contracts::{Actor, ErrorCode, GrantAction, NextAction, ServiceError, TableRef};
 use mirno_policy::ReadStatement;
 use std::sync::Arc;
 
+/// The names in a refusal come from the statement, so they must not be able to change how it reads.
 fn refusal(message: String) -> ServiceError {
+    let message: String = message.chars().filter(|c| !is_unsafe_char(*c)).collect();
     ServiceError::new(ErrorCode::PermissionDenied, message).with_action(NextAction::EditSql)
 }
 

@@ -11,7 +11,7 @@
   import type { CheckStep, StepStatus } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { useSetup } from "../../lib/setup/context";
-  import { identityText, statusLabel, stepLabel } from "../../lib/setup/text";
+  import { checkTitle, identityText, statusLabel, stepLabel } from "../../lib/setup/text";
   import AccessScriptView from "./AccessScriptView.svelte";
   import HostKeyCard from "./HostKeyCard.svelte";
 
@@ -89,11 +89,7 @@
     >
       <h3 id="results-title">
         {#if fresh}
-          {report.outcome === "connected"
-            ? "Connected"
-            : report.outcome === "needsHostKey"
-              ? "Stopped before login"
-              : "The check failed"}
+          {checkTitle(report)}
         {:else}
           Earlier result
         {/if}
