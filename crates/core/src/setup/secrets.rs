@@ -146,6 +146,7 @@ pub(crate) fn bindings(endpoint: &DraftEndpoint) -> (Option<String>, Option<Stri
     (password_binding(endpoint), passphrase_binding(endpoint))
 }
 
+/// What is held now for one secret.
 struct Old {
     home: SecretHome,
     state: SecretState,
@@ -176,20 +177,42 @@ fn old_of(rt: Option<&ConnRuntime>, kind: SecretKind) -> Old {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one decision with its inputs spelled out"
-)]
-fn resolve_one(
-    what: &str,
-    change: &SecretChange,
+/// One of the two secrets, with everything that decides what happens to it.
+struct Decision<'a> {
+    /// As it follows "Enter the" in a message.
+    what: &'static str,
+    change: &'a SecretChange,
     old: Old,
+    /// What the secret is for now. `None` when the connection takes none.
     binding: Option<String>,
+    /// Whether that is what the held secret was entered for.
     bound_unchanged: bool,
+    needed: ErrorCode,
+    /// Why a held secret cannot be used for a changed connection.
+    moved: &'static str,
+}
+
+/// How secrets may be kept and how long one may be.
+#[derive(Clone, Copy)]
+struct Keeping {
     session_only: bool,
     max_chars: usize,
-    refusal: (ErrorCode, &str),
-) -> Result<Resolved, ServiceError> {
+}
+
+fn resolve_one(decision: Decision<'_>, keeping: Keeping) -> Result<Resolved, ServiceError> {
+    let Decision {
+        what,
+        change,
+        old,
+        binding,
+        bound_unchanged,
+        needed,
+        moved,
+    } = decision;
+    let Keeping {
+        session_only,
+        max_chars,
+    } = keeping;
     let accepts_one = binding.is_some();
     let keep_binding = binding.clone();
     let keep_old = |old: Old| Resolved {
@@ -207,8 +230,8 @@ fn resolve_one(
             // a locked store must not let a changed host through.
             if old.home != SecretHome::None && !bound_unchanged {
                 return Err(ServiceError::new(
-                    refusal.0,
-                    format!("Enter the {what} again. {}", refusal.1),
+                    needed,
+                    format!("Enter the {what} again. {moved}"),
                 ));
             }
             Ok(keep_old(old))
@@ -282,35 +305,31 @@ pub(crate) fn resolve_secrets(
         .map(|u| &u.endpoint);
     let (new_password, new_passphrase) = bindings(&draft.endpoint);
     let (old_password, old_passphrase) = old_endpoint.map_or((None, None), bindings);
-    let password = resolve_one(
-        "password",
-        &secrets.password,
-        old_of(existing, SecretKind::Password),
-        new_password.clone(),
-        old_password == new_password,
+    let keeping = Keeping {
         session_only,
         max_chars,
-        (
-            ErrorCode::PasswordNeeded,
-            "The stored one belongs to another server, user, route or TLS setting.",
-        ),
-    )?;
-    let ssh_passphrase = resolve_one(
-        "SSH key passphrase",
-        &secrets.ssh_passphrase,
-        old_of(existing, SecretKind::SshPassphrase),
-        new_passphrase.clone(),
-        old_passphrase == new_passphrase,
-        session_only,
-        max_chars,
-        (
-            ErrorCode::PassphraseNeeded,
-            "The stored one belongs to another SSH host, user or key.",
-        ),
-    )?;
+    };
+    let password = Decision {
+        what: "password",
+        change: &secrets.password,
+        old: old_of(existing, SecretKind::Password),
+        bound_unchanged: old_password == new_password,
+        binding: new_password,
+        needed: ErrorCode::PasswordNeeded,
+        moved: "The stored one belongs to another server, user, route or TLS setting.",
+    };
+    let ssh_passphrase = Decision {
+        what: "SSH key passphrase",
+        change: &secrets.ssh_passphrase,
+        old: old_of(existing, SecretKind::SshPassphrase),
+        bound_unchanged: old_passphrase == new_passphrase,
+        binding: new_passphrase,
+        needed: ErrorCode::PassphraseNeeded,
+        moved: "The stored one belongs to another SSH host, user or key.",
+    };
     Ok(ResolvedSecrets {
-        password,
-        ssh_passphrase,
+        password: resolve_one(password, keeping)?,
+        ssh_passphrase: resolve_one(ssh_passphrase, keeping)?,
     })
 }
 

@@ -90,6 +90,11 @@ pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
     )
 }
 
+/// The fingerprint of a connection a person added. `epoch` moves when its credentials do.
+pub(crate) fn user_fingerprint(seed: &ConnectionSeed, epoch: u32) -> String {
+    format!("{}|cred:{epoch}", config_fingerprint(seed))
+}
+
 pub(crate) fn record_for(seed: &ConnectionSeed, fingerprint: &str) -> ConnectionRecord {
     ConnectionRecord {
         id: seed.connection_id.clone(),
@@ -354,8 +359,7 @@ impl Service {
                 snapshot_at: None,
                 restricted_columns: record.restricted_columns.clone(),
             };
-            let fingerprint = format!("{}|cred:{}", config_fingerprint(&seed), user.epoch);
-            let fresh = record_for(&seed, &fingerprint);
+            let fresh = record_for(&seed, &user_fingerprint(&seed, user.epoch));
             // The address comes from the store, so it is the one the identity was learned at.
             let upsert = self
                 .db(move |db| db.upsert_connection_keeping(&fresh, true))
