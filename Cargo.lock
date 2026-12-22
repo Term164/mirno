@@ -2846,6 +2846,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "file-id",
+ "memchr",
  "mirno-contracts",
  "mirno-fixtures",
  "mysql_async",
