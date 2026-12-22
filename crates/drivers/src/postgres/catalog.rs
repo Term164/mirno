@@ -1,0 +1,222 @@
+//! Reads tables, views, columns, indexes, keys and triggers from the system catalogs.
+//!
+//! Five set-based queries, whatever the number of tables, sent together inside one read-only
+//! transaction so they describe one moment. Only non-system schemas are read. Partitions are left
+//! out: they are listed through the partitioned table they belong to.
+//!
+//! Materialized views and foreign tables are `Virtual`. Their contents are not derived from other
+//! tables at query time, so what they expose cannot be traced, which is what `Virtual` means to
+//! the caller: it refuses them whenever a column is restricted.
+
+use super::{
+    error::{Failed, unexpected},
+    limits,
+};
+use mirno_contracts::{
+    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind,
+};
+use std::collections::HashMap;
+use tokio_postgres::{Row, Transaction, types::ToSql};
+
+/// Ordinary relations outside the system schemas, as seen from `c` and `n`.
+const SCOPE: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition \
+                     AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'";
+
+fn relations() -> String {
+    format!(
+        "SELECT c.oid::int8, n.nspname::text, c.relname::text, c.relkind::text,
+                CASE WHEN c.reltuples < 0 OR c.relkind = 'v' THEN NULL ELSE c.reltuples::float8 END,
+                d.description
+         FROM pg_catalog.pg_class c
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_catalog.pg_description d
+           ON d.objoid = c.oid AND d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = 0
+         WHERE {SCOPE}
+         ORDER BY n.nspname, c.relname
+         LIMIT $1"
+    )
+}
+
+fn columns() -> String {
+    format!(
+        "SELECT a.attrelid::int8, a.attname::text, pg_catalog.format_type(a.atttypid, a.atttypmod),
+                a.attnotnull, a.attgenerated::text,
+                (SELECT pg_catalog.array_position(i.indkey::int2[], a.attnum)
+                 FROM pg_catalog.pg_index i WHERE i.indrelid = a.attrelid AND i.indisprimary),
+                d.description
+         FROM pg_catalog.pg_attribute a
+         JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_catalog.pg_description d
+           ON d.objoid = a.attrelid AND d.classoid = 'pg_catalog.pg_class'::regclass AND d.objsubid = a.attnum
+         WHERE a.attnum > 0 AND NOT a.attisdropped AND {SCOPE}
+         ORDER BY a.attrelid, a.attnum
+         LIMIT $1"
+    )
+}
+
+fn indexes() -> String {
+    format!(
+        "SELECT i.indrelid::int8, ic.relname::text, i.indisunique,
+                ARRAY(SELECT pg_catalog.pg_get_indexdef(i.indexrelid, k, true)
+                      FROM pg_catalog.generate_series(1, i.indnkeyatts::int) k ORDER BY k)
+         FROM pg_catalog.pg_index i
+         JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+         JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE NOT i.indisprimary AND i.indisvalid AND {SCOPE}
+         ORDER BY i.indrelid, ic.relname
+         LIMIT $1"
+    )
+}
+
+fn foreign_keys() -> String {
+    format!(
+        "SELECT k.conrelid::int8, rn.nspname::text, rc.relname::text,
+                ARRAY(SELECT a.attname::text
+                      FROM pg_catalog.unnest(k.conkey) WITH ORDINALITY u(attnum, ord)
+                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = u.attnum
+                      ORDER BY u.ord),
+                ARRAY(SELECT a.attname::text
+                      FROM pg_catalog.unnest(k.confkey) WITH ORDINALITY u(attnum, ord)
+                      JOIN pg_catalog.pg_attribute a ON a.attrelid = k.confrelid AND a.attnum = u.attnum
+                      ORDER BY u.ord)
+         FROM pg_catalog.pg_constraint k
+         JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         JOIN pg_catalog.pg_class rc ON rc.oid = k.confrelid
+         JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
+         WHERE k.contype = 'f' AND {SCOPE}
+         ORDER BY k.conrelid, k.conname
+         LIMIT $1"
+    )
+}
+
+fn triggers() -> String {
+    format!(
+        "SELECT t.tgrelid::int8, t.tgname::text
+         FROM pg_catalog.pg_trigger t
+         JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+         WHERE NOT t.tgisinternal AND {SCOPE}
+         ORDER BY t.tgrelid, t.tgname
+         LIMIT $1"
+    )
+}
+
+fn kind(letter: &str) -> RelationKind {
+    match letter {
+        "v" => RelationKind::View,
+        "m" | "f" => RelationKind::Virtual,
+        _ => RelationKind::Table,
+    }
+}
+
+fn get<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Failed> {
+    row.try_get(at).map_err(|_| Failed::Driver(unexpected()))
+}
+
+pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Failed> {
+    let relation_limit = i64::try_from(limits::MAX_CATALOG_RELATIONS + 1).unwrap_or(i64::MAX);
+    let row_limit = i64::try_from(limits::MAX_CATALOG_ROWS + 1).unwrap_or(i64::MAX);
+    let relation_params: [&(dyn ToSql + Sync); 1] = [&relation_limit];
+    let row_params: [&(dyn ToSql + Sync); 1] = [&row_limit];
+    let (relations_sql, columns_sql, indexes_sql, keys_sql, triggers_sql) =
+        (relations(), columns(), indexes(), foreign_keys(), triggers());
+    let (relations, columns, indexes, keys, triggers) = tokio::try_join!(
+        tx.query(relations_sql.as_str(), &relation_params),
+        tx.query(columns_sql.as_str(), &row_params),
+        tx.query(indexes_sql.as_str(), &row_params),
+        tx.query(keys_sql.as_str(), &row_params),
+        tx.query(triggers_sql.as_str(), &row_params),
+    )?;
+    if relations.len() > limits::MAX_CATALOG_RELATIONS
+        || [&columns, &indexes, &keys, &triggers]
+            .iter()
+            .any(|rows| rows.len() > limits::MAX_CATALOG_ROWS)
+    {
+        return Err(Failed::Driver(crate::DriverError::new(
+            mirno_contracts::ErrorCode::DatabaseError,
+            "This database has more tables or columns than Mirno reads at once.",
+        )));
+    }
+
+    let mut column_map: HashMap<i64, Vec<CatalogColumn>> = HashMap::new();
+    for row in &columns {
+        let generated: String = get(row, 4)?;
+        let key: Option<i32> = get(row, 5)?;
+        let not_null: bool = get(row, 3)?;
+        column_map
+            .entry(get(row, 0)?)
+            .or_default()
+            .push(CatalogColumn {
+                name: get(row, 1)?,
+                database_type: get(row, 2)?,
+                nullable: !not_null && key.is_none(),
+                primary_key_position: key.and_then(|k| u32::try_from(k).ok()),
+                generated: !generated.is_empty(),
+                restricted: false,
+                comment: get(row, 6)?,
+            });
+    }
+    let mut index_map: HashMap<i64, Vec<CatalogIndex>> = HashMap::new();
+    for row in &indexes {
+        index_map
+            .entry(get(row, 0)?)
+            .or_default()
+            .push(CatalogIndex {
+                name: get(row, 1)?,
+                unique: get(row, 2)?,
+                columns: get(row, 3)?,
+            });
+    }
+    let mut trigger_map: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in &triggers {
+        trigger_map
+            .entry(get(row, 0)?)
+            .or_default()
+            .push(get(row, 1)?);
+    }
+    let owners: HashMap<i64, String> = relations
+        .iter()
+        .map(|row| Ok((get::<i64>(row, 0)?, get::<String>(row, 1)?)))
+        .collect::<Result<_, Failed>>()?;
+    let mut key_map: HashMap<i64, Vec<CatalogForeignKey>> = HashMap::new();
+    for row in &keys {
+        let owner: i64 = get(row, 0)?;
+        let schema: String = get(row, 1)?;
+        let name: String = get(row, 2)?;
+        let same = owners.get(&owner).is_some_and(|own| *own == schema);
+        key_map.entry(owner).or_default().push(CatalogForeignKey {
+            columns: get(row, 3)?,
+            referenced_table: if same { name } else { format!("{schema}.{name}") },
+            referenced_columns: get(row, 4)?,
+        });
+    }
+
+    let mut tables = Vec::with_capacity(relations.len());
+    for row in &relations {
+        let oid: i64 = get(row, 0)?;
+        let letter: String = get(row, 3)?;
+        let rows: Option<f64> = get(row, 4)?;
+        let kind = kind(&letter);
+        let ordinary = kind == RelationKind::Table;
+        tables.push(CatalogTable {
+            schema: get(row, 1)?,
+            name: get(row, 2)?,
+            kind,
+            columns: column_map.remove(&oid).unwrap_or_default(),
+            indexes: index_map.remove(&oid).unwrap_or_default(),
+            foreign_keys: if ordinary {
+                key_map.remove(&oid).unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            triggers: trigger_map.remove(&oid).unwrap_or_default(),
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "reltuples is a non-negative estimate")]
+            approximate_rows: rows.filter(|r| r.is_finite() && *r >= 0.0).map(|r| r.round() as u64),
+            comment: get(row, 5)?,
+        });
+    }
+    Ok(tables)
+}
