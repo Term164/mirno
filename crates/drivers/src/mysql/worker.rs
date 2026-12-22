@@ -365,6 +365,38 @@ impl Verdict {
     }
 }
 
+/// Why the check before a statement stopped.
+enum Failed {
+    /// The check itself decided, and this is the answer.
+    Refuse(DriverError),
+    /// The server failed the wrapped statement and the connection is still there, so its locks
+    /// can be judged.
+    Alive,
+    /// The connection is gone or was given up on.
+    Lost,
+}
+
+impl Failed {
+    fn from(error: &mysql_async::Error) -> Self {
+        if error.is_fatal() {
+            Self::Lost
+        } else {
+            Self::Alive
+        }
+    }
+}
+
+/// What the check before a statement works from.
+struct Precheck<'a> {
+    sql: &'a str,
+    params: &'a [QueryParam],
+    scope: &'a ReadScope,
+    /// The columns of the statement as prepared on its own.
+    columns: &'a [Column],
+    /// The job's own time limit.
+    timeout: Duration,
+}
+
 /// Everything one job needs to know about its own life.
 struct Ctx {
     id: u64,
@@ -763,7 +795,7 @@ impl Worker {
     // ---- shared steps ----------------------------------------------------------------------
 
     fn settings_sql(timeout: Duration, fresh_statistics: bool) -> String {
-        let millis = timeout.as_millis().clamp(1, u128::from(u32::MAX));
+        let millis = Self::millis(timeout);
         let lock_wait = timeout.as_secs().clamp(1, engine::MAX_LOCK_WAIT_SECS);
         let statistics = if fresh_statistics { "0" } else { "DEFAULT" };
         format!(
@@ -912,53 +944,125 @@ impl Worker {
         }
     }
 
-    /// Runs after the statement is prepared and before it runs. `EXPLAIN` opens every table the
-    /// statement names, in branches that never run, behind views and inside functions, and the
-    /// transaction keeps those locks, so a statement outside the scope is refused before it
-    /// evaluates a row. (Preparing alone leaves no lock behind. The server was asked.) The
-    /// `EXPLAIN` is one `Com_select`, which the counter check after the statement allows for.
+    /// Runs after the statement is prepared and before it runs. The statement is wrapped as a
+    /// query expression with `LIMIT 0`, and the server opens every table it names, in branches
+    /// that never run, behind views and inside functions, and the transaction keeps those locks.
+    /// A statement outside the scope is refused from them. (Preparing alone leaves no lock
+    /// behind, and `EXPLAIN` cannot be used: it evaluates constant subqueries and constant
+    /// tables, and it is refused for a view over tables the account cannot read.)
+    ///
+    /// The server still builds derived tables, common table expressions and views that it
+    /// cannot merge while it plans, and that reads their tables. So the check has a time limit
+    /// of its own, [`engine::PRECHECK_MS`]. Every failure from here until the locks are judged
+    /// gets the same answer: the refusal when the locks are outside the scope, otherwise one
+    /// fixed error, whatever went wrong and whatever the data was.
+    ///
+    /// The wrapped text is `(` + the statement + a line break + `) LIMIT 0`. The statement
+    /// prepared on its own before this, so its parentheses and comments are balanced, and the
+    /// line break ends a trailing line comment. A wrapped statement that does not return the same
+    /// columns as the statement itself was read differently and is refused.
     async fn precheck(
         &self,
         conn: &mut Conn,
         ctx: &Ctx,
-        sql: &str,
-        params: &[QueryParam],
-        scope: &ReadScope,
-    ) -> Result<(Rights, u64), DriverError> {
-        let not_a_read = || locks::Refusal::NotARead.into_error();
-        let prepared = match self.drive(ctx, conn.prep(format!("EXPLAIN {sql}"))).await {
-            None => return Err(self.gave_up(ctx)),
-            Some(Ok(statement)) => Some(statement),
-            // Statements that cannot be explained are not reads.
+        check: &Precheck<'_>,
+    ) -> Result<Rights, DriverError> {
+        let wrapped = format!("({}\n) LIMIT 0", check.sql);
+        let limit = Duration::from_millis(engine::PRECHECK_MS).min(check.timeout);
+        let ran = self.plan_wrapped(conn, ctx, &wrapped, check, limit).await;
+        match ran {
+            Ok(()) => self
+                .judge_locks(conn.id(), check.scope)
+                .await
+                .map_err(Verdict::into_error),
+            Err(Failed::Refuse(error)) => Err(error),
+            Err(Failed::Lost) => Err(self.unjudged(ctx, true)),
+            Err(Failed::Alive) => Err(match self.judge_locks(conn.id(), check.scope).await {
+                Err(Verdict::Refused(refusal)) => refusal,
+                Ok(_) | Err(Verdict::Unjudged) => self.unjudged(ctx, false),
+            }),
+        }
+    }
+
+    /// The one answer for a statement that failed before it was judged. A stop that the caller
+    /// asked for keeps its own answer. Every other cause, a timeout included, looks the same.
+    fn unjudged(&self, ctx: &Ctx, lost: bool) -> DriverError {
+        let mut error = match ctx.pending_stop() {
+            Some(stop) if stop != Stop::Timeout => stop_error(stop),
+            _ => DriverError::new(
+                ErrorCode::DatabaseError,
+                "The statement could not be completed.",
+            ),
+        };
+        error.session_lost = lost;
+        error
+    }
+
+    /// Prepares and runs the wrapped statement under the short limit, and puts the job's own limit
+    /// back afterwards.
+    async fn plan_wrapped(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        wrapped: &str,
+        check: &Precheck<'_>,
+        limit: Duration,
+    ) -> Result<(), Failed> {
+        if ctx.pending_stop().is_some() {
+            return Err(Failed::Alive);
+        }
+        let limited = format!("SET SESSION max_execution_time = {}", Self::millis(limit));
+        match self.drive(ctx, conn.query_drop(limited)).await {
+            None => return Err(Failed::Lost),
+            Some(Err(error)) => return Err(Failed::from(&error)),
+            Some(Ok(())) => {}
+        }
+        let prepared = match self.drive(ctx, conn.prep(wrapped)).await {
+            None => return Err(Failed::Lost),
+            // The statement cannot be a query expression, so it is not a plain read.
             Some(Err(mysql_async::Error::Server(failure)))
                 if matches!(failure.code, 1064 | 1235 | 1295) =>
             {
-                return Err(not_a_read());
+                return Err(Failed::Refuse(locks::Refusal::NotARead.into_error()));
             }
-            // The server refuses to explain a view over tables the account cannot read, and then
-            // holds no lock. Such a statement cannot be judged before it runs. It is judged
-            // after, and a failure is judged like any other.
-            Some(Err(mysql_async::Error::Server(_))) => None,
-            Some(Err(error)) => return Err(self.failure(ctx, &error, Phase::Prepare)),
+            Some(Err(error)) => return Err(Failed::from(&error)),
+            Some(Ok(statement)) => statement,
         };
-        let own_selects = u64::from(prepared.is_some());
-        if let Some(statement) = prepared {
-            let bound = Self::bind(&statement, params)?;
-            let planned = match self.drive(ctx, conn.exec_drop(&statement, bound)).await {
-                None => Err(self.gave_up(ctx)),
-                Some(Ok(())) => Ok(()),
-                // Whatever locks it took are judged below.
-                Some(Err(mysql_async::Error::Server(_))) => Ok(()),
-                Some(Err(error)) => Err(self.failure(ctx, &error, Phase::Run)),
-            };
-            let _ = conn.close(statement).await;
-            planned?;
+        let same_shape =
+            prepared.columns().len() == check.columns.len()
+                && prepared.columns().iter().zip(check.columns).all(|(a, b)| {
+                    a.name_ref() == b.name_ref() && a.column_type() == b.column_type()
+                });
+        let result = if same_shape {
+            match Self::bind(&prepared, check.params) {
+                Ok(bound) => match self.drive(ctx, conn.exec_drop(&prepared, bound)).await {
+                    None => Err(Failed::Lost),
+                    Some(Ok(())) => Ok(()),
+                    Some(Err(error)) => Err(Failed::from(&error)),
+                },
+                Err(error) => Err(Failed::Refuse(error)),
+            }
+        } else {
+            Err(Failed::Refuse(locks::Refusal::NotARead.into_error()))
+        };
+        if matches!(result, Err(Failed::Lost)) {
+            return result;
         }
-        let rights = self
-            .judge_locks(conn.id(), scope)
-            .await
-            .map_err(Verdict::into_error)?;
-        Ok((rights, own_selects))
+        let _ = conn.close(prepared).await;
+        result?;
+        let restore = format!(
+            "SET SESSION max_execution_time = {}",
+            Self::millis(check.timeout)
+        );
+        match self.drive(ctx, conn.query_drop(restore)).await {
+            None => Err(Failed::Lost),
+            Some(Err(error)) => Err(Failed::from(&error)),
+            Some(Ok(())) => Ok(()),
+        }
+    }
+
+    fn millis(time: Duration) -> u128 {
+        time.as_millis().clamp(1, u128::from(u32::MAX))
     }
 
     /// Compares what the statement did with the scope. Reads the lock list on the control
@@ -971,7 +1075,6 @@ impl Worker {
         scope: &ReadScope,
         baseline: &BTreeMap<String, u64>,
         before: &Rights,
-        own_selects: u64,
     ) -> Result<(), DriverError> {
         // The checks below must see every row, whatever limit the statement ran under.
         self.step(
@@ -989,7 +1092,8 @@ impl Worker {
             return Err(locks::Refusal::RightsChanged.into_error());
         }
         let after = self.counters(conn, ctx).await?;
-        locks::judge_counters(baseline, &after, own_selects).map_err(locks::Refusal::into_error)
+        locks::judge_counters(baseline, &after, locks::PRECHECK_SELECTS)
+            .map_err(locks::Refusal::into_error)
     }
 
     /// A checked statement that failed or timed out says nothing about tables outside the scope.
@@ -1077,7 +1181,8 @@ impl Worker {
         // The statement itself must prepare on its own and return rows. This keeps anything that
         // is not a read, and anything that only parses after the EXPLAIN prefix, out.
         let own = self.step(ctx, Phase::Prepare, conn.prep(sql)).await?;
-        let returns_rows = !own.columns().is_empty();
+        let own_columns: Vec<Column> = own.columns().to_vec();
+        let returns_rows = !own_columns.is_empty();
         let _ = conn.close(own).await;
         if !returns_rows {
             return Err(DriverError::new(
@@ -1093,13 +1198,22 @@ impl Worker {
             )
             .await?;
         let checks = match &baseline {
-            Some(_) => match self.precheck(conn, ctx, sql, params, scope).await {
-                Ok(found) => Some(found),
-                Err(error) => {
-                    let _ = conn.close(statement).await;
-                    return Err(self.mask_failure(conn, scope, error).await);
+            Some(_) => {
+                let check = Precheck {
+                    sql,
+                    params,
+                    scope,
+                    columns: &own_columns,
+                    timeout,
+                };
+                match self.precheck(conn, ctx, &check).await {
+                    Ok(found) => Some(found),
+                    Err(error) => {
+                        let _ = conn.close(statement).await;
+                        return Err(error);
+                    }
                 }
-            },
+            }
             None => None,
         };
         let bound = Self::bind(&statement, params)?;
@@ -1114,9 +1228,8 @@ impl Worker {
             }
             Err(error) => return Err(error),
         };
-        if let (Some(baseline), Some((rights, own_selects))) = (&baseline, &checks) {
-            self.verify(conn, ctx, scope, baseline, rights, *own_selects)
-                .await?;
+        if let (Some(baseline), Some(rights)) = (&baseline, &checks) {
+            self.verify(conn, ctx, scope, baseline, rights).await?;
         }
         if let Some(stop) = ctx.pending_stop() {
             return Err(stop_error(stop));
@@ -1165,22 +1278,22 @@ impl Worker {
         let Some(baseline) = baseline else {
             return self.execute(conn, ctx, statement, query, sink, None).await;
         };
-        let (rights, own_selects) = match self
-            .precheck(conn, ctx, &query.sql, &query.params, &query.scope)
+        let columns = statement.columns();
+        let rights = self
+            .precheck(
+                conn,
+                ctx,
+                &Precheck {
+                    sql: &query.sql,
+                    params: &query.params,
+                    scope: &query.scope,
+                    columns: &columns,
+                    timeout: query.timeout,
+                },
+            )
+            .await?;
+        self.execute(conn, ctx, statement, query, sink, Some((baseline, &rights)))
             .await
-        {
-            Ok(found) => found,
-            Err(error) => return Err(self.mask_failure(conn, &query.scope, error).await),
-        };
-        self.execute(
-            conn,
-            ctx,
-            statement,
-            query,
-            sink,
-            Some((baseline, &rights, own_selects)),
-        )
-        .await
     }
 
     async fn execute(
@@ -1190,9 +1303,9 @@ impl Worker {
         statement: &Statement,
         query: &ReadQuery,
         sink: &mpsc::Sender<DriverEvent>,
-        checks: Option<(&BTreeMap<String, u64>, &Rights, u64)>,
+        checks: Option<(&BTreeMap<String, u64>, &Rights)>,
     ) -> Result<QueryStats, DriverError> {
-        let baseline = checks.map(|(baseline, _, _)| baseline);
+        let baseline = checks.map(|(baseline, _)| baseline);
         if statement.columns().is_empty() {
             return Err(DriverError::new(
                 ErrorCode::SqlNotReadOnly,
@@ -1237,8 +1350,8 @@ impl Worker {
             }
             Err(error) => return Err(error),
         };
-        if let Some((baseline, rights, own_selects)) = checks {
-            self.verify(conn, ctx, &query.scope, baseline, rights, own_selects)
+        if let Some((baseline, rights)) = checks {
+            self.verify(conn, ctx, &query.scope, baseline, rights)
                 .await?;
         }
         if let Some(stop) = ctx.pending_stop() {

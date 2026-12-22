@@ -13,6 +13,9 @@ pub(crate) mod engine {
     /// How long a caller waits for the server to stop a statement after it was killed. Past this
     /// the connection is given up.
     pub const STOP_GRACE_MS: u64 = 2_000;
+    /// How long the check before a statement may plan it. The server builds some derived tables
+    /// while it plans, and that reads their tables before the statement is judged.
+    pub const PRECHECK_MS: u64 = 2_000;
     /// One round trip on the control connection: a lock list read or a kill.
     pub const CONTROL_TIMEOUT_MS: u64 = 5_000;
     /// Opening a connection, including the TLS handshake.

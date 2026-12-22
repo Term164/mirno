@@ -65,6 +65,9 @@ pub(crate) fn judge_counters(
     }
 }
 
+/// Statements of its own that the check before a statement runs, counted as selects.
+pub(crate) const PRECHECK_SELECTS: u64 = 1;
+
 /// Takes a named user lock before every checked statement. The lock list must show it. A server
 /// whose lock instrumentation is off shows nothing, and then the check cannot be trusted. The name
 /// is unique to the session, so a statement cannot fake the probe by taking a lock of its own

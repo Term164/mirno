@@ -704,3 +704,134 @@ async fn a_hidden_column_that_only_an_inactive_role_grants_hides_what_a_generate
     drop(session);
     scratch.cleanup().await;
 }
+
+// ---- 8. A statement is judged before anything on an unjudged table is evaluated ----------------
+
+const HIDDEN_SCHEMA: &str = "CREATE TABLE pub (id INT PRIMARY KEY);;\
+    CREATE TABLE secret (id INT PRIMARY KEY, s INT);;\
+    CREATE TABLE open_t (id INT PRIMARY KEY, s INT);;\
+    CREATE VIEW v_secret AS SELECT id, s FROM secret;;\
+    INSERT INTO pub VALUES (1), (2);;\
+    INSERT INTO secret VALUES (1, 1), (2, 2), (3, 3);;\
+    INSERT INTO open_t VALUES (1, 1), (2, 2), (3, 3)";
+
+/// `secret` is not granted at all, `open_t` is readable but outside the scope, and `v_secret` is
+/// a view over `secret` that the account may read.
+async fn hidden_fixture(value: i32) -> Scratch {
+    let scratch = Scratch::bare().await;
+    scratch.admin_script(HIDDEN_SCHEMA).await;
+    scratch
+        .admin_script(&format!("UPDATE secret SET s = {value} WHERE id = 1"))
+        .await;
+    for grant in [
+        "GRANT SELECT ON `{db}`.pub TO '{user}'@'%'",
+        "GRANT SELECT ON `{db}`.open_t TO '{user}'@'%'",
+        "GRANT SELECT ON `{db}`.v_secret TO '{user}'@'%'",
+        "GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'",
+    ] {
+        scratch.grant(grant).await;
+    }
+    scratch
+}
+
+fn pub_only(scratch: &Scratch) -> ReadScope {
+    ReadScope {
+        tables: Some(vec![table(scratch, "pub")]),
+        denied_columns: Vec::new(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn nothing_outside_the_scope_is_evaluated_before_the_refusal() {
+    let scratch = hidden_fixture(1).await;
+    let mut session = scratch.agent().await;
+    let scope = pub_only(&scratch);
+    // Each statement would take several seconds if the server evaluated the part that reads a
+    // table outside the scope. The refusal comes without that.
+    for sql in [
+        // A view over a table the account cannot read: the server cannot explain it.
+        "SELECT id FROM v_secret WHERE SLEEP(2) = 0",
+        "SELECT id FROM pub WHERE id = (SELECT MAX(id) FROM v_secret WHERE SLEEP(2) = 0)",
+        // A constant subquery that the optimizer evaluates while it plans.
+        "SELECT id FROM pub WHERE id = (SELECT MAX(id) FROM open_t WHERE SLEEP(2) = 0)",
+        "SELECT id FROM pub WHERE id IN (SELECT s FROM open_t WHERE SLEEP(2) = 0)",
+        "SELECT JSON_EXTRACT(IF(c.s = 1, 'bad', '{}'), '$') FROM open_t c WHERE c.id = 1",
+    ] {
+        let started = std::time::Instant::now();
+        let error = go(session.as_mut(), sql, &scope)
+            .await
+            .expect_err("outside the scope");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(1_500),
+            "{sql}: refused after {:?}",
+            started.elapsed()
+        );
+    }
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn what_the_server_still_evaluates_while_it_plans_is_cut_short() {
+    let scratch = hidden_fixture(1).await;
+    let mut session = scratch.agent().await;
+    let scope = pub_only(&scratch);
+    // A derived table that aggregates is built while the statement is planned, and that reads
+    // the table. The check has a time limit of its own, and the answer is still the refusal.
+    for sql in [
+        "SELECT * FROM (SELECT MAX(s) AS m FROM open_t WHERE SLEEP(5) = 0) d",
+        "WITH c AS (SELECT MAX(s) AS m FROM v_secret WHERE SLEEP(5) = 0) SELECT * FROM c",
+    ] {
+        let started = std::time::Instant::now();
+        let error = go(session.as_mut(), sql, &scope)
+            .await
+            .expect_err("outside the scope");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_millis(4_500),
+            "{sql}: refused after {:?}",
+            started.elapsed()
+        );
+    }
+    // The session is fine afterwards.
+    assert!(
+        go(session.as_mut(), "SELECT id FROM pub", &scope)
+            .await
+            .is_ok()
+    );
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_value_dependent_error_while_planning_looks_the_same_either_way() {
+    let a = hidden_fixture(1).await;
+    let b = hidden_fixture(2).await;
+    let mut sa = a.agent().await;
+    let mut sb = b.agent().await;
+    for sql in [
+        "SELECT * FROM (SELECT MAX(JSON_EXTRACT(IF(s = 1, 'bad', '{}'), '$')) AS j FROM open_t WHERE id = 1) d",
+        "SELECT * FROM (SELECT MAX(JSON_EXTRACT(IF(s = 1, 'bad', '{}'), '$')) AS j FROM v_secret WHERE id = 1) d",
+        "WITH c AS (SELECT MAX(JSON_EXTRACT(IF(s = 1, 'bad', '{}'), '$')) AS j FROM v_secret WHERE id = 1) SELECT * FROM c",
+    ] {
+        let ra = go(sa.as_mut(), sql, &pub_only(&a)).await;
+        let rb = go(sb.as_mut(), sql, &pub_only(&b)).await;
+        let (Err(ea), Err(eb)) = (&ra, &rb) else {
+            panic!("{sql}: {ra:?} vs {rb:?}");
+        };
+        assert_eq!(ea.code, ErrorCode::PermissionDenied, "{sql}: {ea:?}");
+        assert_eq!(ea.code, eb.code, "{sql}");
+        assert_eq!(
+            ea.message.replace(&a.database, "DB"),
+            eb.message.replace(&b.database, "DB"),
+            "{sql}"
+        );
+    }
+    drop((sa, sb));
+    a.cleanup().await;
+    b.cleanup().await;
+}
