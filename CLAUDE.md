@@ -18,4 +18,5 @@ Read `docs/spec/README.md` first. The brief governs safety; the design language 
 
 - `pnpm install`, then `pnpm dev:web` for the app in a browser against synthetic data, or `pnpm dev:desktop` for the native shell.
 - `pnpm check`, `pnpm test`, `pnpm lint:rust`, `pnpm test:rust`, `pnpm format:check`.
+- `pnpm test:agents` after a change to agents, their tools or access. `pnpm test:agents:live` uses the real Claude Code and the person's usage, so ask first.
 - `pnpm test:parity` after a change to how the service answers. It compares the real service with the in-memory one in `apps/desktop/src/lib/testing`.
