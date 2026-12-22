@@ -5,7 +5,7 @@
 //! are not system schemas, and `SELECT` on the lock list.
 
 use super::guard::engine;
-use super::names::{maybe_same, same_column};
+use super::names::{Names, maybe_same, same_column};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -310,8 +310,21 @@ enum Piece {
     Many,
 }
 
-/// Matches a schema name against a grant's schema pattern, ignoring case.
+/// Matches a schema name against a grant's schema pattern, ignoring case. Only for decisions that
+/// refuse: doubt counts as a match.
 fn pattern_matches(pattern: &str, name: &str) -> bool {
+    pattern_matches_with(pattern, name, true)
+}
+
+/// Matches a schema name against a grant's schema pattern by the server's own rule.
+fn pattern_matches_with(pattern: &str, name: &str, ignore_case: bool) -> bool {
+    let fold = |text: &str| {
+        if ignore_case {
+            text.to_lowercase()
+        } else {
+            text.to_owned()
+        }
+    };
     let mut pieces = Vec::new();
     let mut chars = pattern.chars();
     while let Some(c) = chars.next() {
@@ -325,11 +338,11 @@ fn pattern_matches(pattern: &str, name: &str) -> bool {
             other => pieces.push(Piece::Literal(other)),
         }
     }
-    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let name: Vec<char> = fold(name).chars().collect();
     let folded: Vec<Piece> = pieces
         .into_iter()
         .map(|p| match p {
-            Piece::Literal(c) => Piece::Literal(c.to_lowercase().next().unwrap_or(c)),
+            Piece::Literal(c) => Piece::Literal(fold(&c.to_string()).chars().next().unwrap_or(c)),
             other => other,
         })
         .collect();
@@ -409,12 +422,39 @@ impl Rights {
     }
 
     /// True when the account sees every column of this table through rights that are active now,
-    /// which is what `information_schema` lists columns for. Full access that a role gives only
-    /// when it is activated says nothing about the columns the account sees.
-    pub fn sees_every_column(&self, schema: &str, table: &str) -> bool {
+    /// which is what `information_schema` lists columns for. This is a proof that lets a
+    /// statement through, so it follows the server's own rules for names: a grant on `Accounts`
+    /// says nothing about `accounts` when the server tells them apart, and a role that is granted
+    /// but not active gives nothing.
+    pub fn sees_every_column(&self, names: Names, schema: &str, table: &str) -> bool {
         self.active.as_deref().is_some_and(|active| {
-            !active.unknown && active.select_access(schema, table) == Access::Full
+            !active.unknown
+                && (active.global_select
+                    || active
+                        .schemas
+                        .iter()
+                        .any(|p| pattern_matches_with(p, schema, names.ignores_case()))
+                    || active
+                        .tables
+                        .iter()
+                        .any(|(s, t)| names.same(s, schema) && names.same(t, table)))
         })
+    }
+
+    /// The columns of one table that column grants name, by the server's rule for names. The
+    /// lenient list of `select_access` can only be longer.
+    pub fn exact_column_grants(&self, names: Names, schema: &str, table: &str) -> Vec<String> {
+        let mut granted: Vec<String> = Vec::new();
+        for (s, t, columns) in &self.columns {
+            if names.same(s, schema) && names.same(t, table) {
+                for column in columns {
+                    if !granted.iter().any(|g| same_column(g, column)) {
+                        granted.push(column.clone());
+                    }
+                }
+            }
+        }
+        granted
     }
 
     /// What the account can read of one table, ignoring case so that doubt counts as access.
@@ -581,7 +621,10 @@ fn assess_grant(
                 let only_select = privileges
                     .iter()
                     .all(|p| p.name == "SELECT" && p.columns.is_none());
-                if only_select {
+                // The grant that the checks rely on must name the table exactly. Another case
+                // is a grant on a table that may not exist, and is refused like any system table.
+                let exact = schema == engine::LOCK_SCHEMA && table == engine::LOCK_TABLE;
+                if only_select && exact {
                     rights.lock_list = true;
                 } else {
                     found.push(Violation::SystemSchema);
@@ -625,6 +668,18 @@ mod tests {
     }
 
     const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
+
+    #[test]
+    fn the_lock_list_grant_must_name_the_table_exactly() {
+        let (rights, violation) = assess_text(&[LOCKS]);
+        assert!(rights.can_read_lock_list());
+        assert_eq!(violation, None);
+        let (rights, violation) = assess_text(&[
+            "GRANT SELECT ON `Performance_Schema`.`Metadata_Locks` TO `r`@`%`",
+        ]);
+        assert!(!rights.can_read_lock_list());
+        assert_eq!(violation, Some(Violation::SystemSchema));
+    }
 
     #[test]
     fn an_escaped_schema_name_is_still_a_system_schema() {

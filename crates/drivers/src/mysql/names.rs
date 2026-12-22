@@ -19,6 +19,11 @@ impl Names {
         }
     }
 
+    /// True when this server ignores case in schema and table names.
+    pub fn ignores_case(self) -> bool {
+        self.ignore_case
+    }
+
     /// Two names that refer to the same object on this server.
     pub fn same(self, a: &str, b: &str) -> bool {
         if self.ignore_case {

@@ -317,7 +317,10 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                     // missing from it does not exist here, only when the whole table comes
                     // from rights that are active now. A role that is granted but not active
                     // can give the whole table, and then the list proves nothing.
-                    if !facts.rights.sees_every_column(facts.database, table) {
+                    if !facts
+                        .rights
+                        .sees_every_column(facts.names, facts.database, table)
+                    {
                         return refuse(ColumnWhy::WholeTable);
                     }
                     let Some(columns) = facts.columns else {
@@ -335,8 +338,16 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                     if granted.iter().any(|g| same_column(g, &denied.column)) {
                         return refuse(ColumnWhy::ColumnRight);
                     }
+                    // The list of a differently written name can only be longer, so the shorter
+                    // list that the server's rule gives is judged as well.
+                    let exact = facts
+                        .rights
+                        .exact_column_grants(facts.names, facts.database, table);
                     if let Some(column) =
                         tainted_column(&granted, generated, table, &denied.column, facts.names)
+                            .or_else(|| {
+                                tainted_column(&exact, generated, table, &denied.column, facts.names)
+                            })
                     {
                         return refuse(ColumnWhy::Generated(column));
                     }
@@ -811,6 +822,49 @@ mod tests {
             decide(&locks, &scope, &partial, &[], &[]),
             Outcome::Refused(Refusal::Column { .. })
         ));
+    }
+
+    #[test]
+    fn a_grant_in_another_case_proves_nothing_where_the_server_tells_cases_apart() {
+        let rights = rights(&[
+            "GRANT SELECT ON `app`.`Accounts` TO `r`@`%`",
+            "GRANT SELECT (`id`) ON `app`.`accounts` TO `r`@`%`",
+            LOCK_GRANT,
+        ]);
+        let mut locks = base();
+        locks.push(read("app", "accounts"));
+        for table in [None, Some(table("accounts"))] {
+            let scope = ReadScope {
+                tables: None,
+                denied_columns: vec![DeniedColumn {
+                    table,
+                    column: "ssn".to_owned(),
+                }],
+            };
+            // Case matters: `Accounts` is another table, so `accounts` has only a column list.
+            let facts = |mode| Facts {
+                database: "app",
+                probe: "probe",
+                names: Names::from_variable(mode).expect("names"),
+                rights: &rights,
+                views: Some(&[]),
+                generated: Some(&[]),
+                columns: Some(&[]),
+            };
+            assert!(
+                matches!(
+                    judge(&locks, &scope, &facts(0)),
+                    Outcome::Refused(Refusal::Column {
+                        why: ColumnWhy::WholeTable,
+                        ..
+                    })
+                ),
+                "{scope:?}"
+            );
+            // Where the server ignores case the same grant is the table's own.
+            assert_eq!(judge(&locks, &scope, &facts(1)), Outcome::Allowed);
+        }
+        assert!(!rights.sees_every_column(Names::from_variable(0).expect("names"), "APP", "x"));
     }
 
     #[test]

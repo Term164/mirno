@@ -521,3 +521,57 @@ async fn a_whole_table_from_an_active_role_still_proves_a_column_absent() {
     drop(session);
     scratch.cleanup().await;
 }
+
+// ---- 6. A grant on a table whose name differs only in case proves nothing -----------------------
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_full_grant_on_a_table_named_in_another_case_does_not_make_a_column_absent() {
+    let scratch = Scratch::bare().await;
+    let rule = scratch.admin_text("SELECT @@lower_case_table_names").await;
+    assert_eq!(
+        rule[0][0].as_deref(),
+        Some("0"),
+        "the fixture server must compare table names as written"
+    );
+    scratch
+        .admin_script(
+            "CREATE TABLE `Accounts` (id INT PRIMARY KEY, name VARCHAR(10));;\
+             CREATE TABLE accounts (id INT PRIMARY KEY, name VARCHAR(10), ssn VARCHAR(20));;\
+             CREATE VIEW v AS SELECT id, ssn AS shown FROM accounts;;\
+             INSERT INTO `Accounts` VALUES (1, 'a');;\
+             INSERT INTO accounts VALUES (1, 'b', 'S-1')",
+        )
+        .await;
+    for grant in [
+        "GRANT SELECT ON `{db}`.`Accounts` TO '{user}'@'%'",
+        "GRANT SELECT (id) ON `{db}`.accounts TO '{user}'@'%'",
+        "GRANT SELECT ON `{db}`.v TO '{user}'@'%'",
+        "GRANT SELECT ON performance_schema.metadata_locks TO '{user}'@'%'",
+    ] {
+        scratch.grant(grant).await;
+    }
+    let mut session = scratch.agent().await;
+    for table_name in [None, Some("accounts")] {
+        let denied = scope_of(vec![DeniedColumn {
+            table: table_name.map(|name| table(&scratch, name)),
+            column: "ssn".to_owned(),
+        }]);
+        let error = go(session.as_mut(), "SELECT shown FROM v", &denied)
+            .await
+            .expect_err("the view shows ssn");
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{table_name:?}: {error:?}");
+    }
+    // The table that the account does read in full is still judged by what it lists.
+    let denied = scope_of(vec![DeniedColumn {
+        table: Some(table(&scratch, "Accounts")),
+        column: "not_a_column".to_owned(),
+    }]);
+    assert!(
+        go(session.as_mut(), "SELECT id FROM `Accounts`", &denied)
+            .await
+            .is_ok()
+    );
+    drop(session);
+    scratch.cleanup().await;
+}
