@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "The main window may call the two service commands and nothing else. No plugin permissions are granted, so the dialog plugin is reachable from Rust only.",
+  "windows": ["main"],
+  "permissions": ["allow-request", "allow-subscribe"]
+}

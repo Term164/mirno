@@ -11,11 +11,37 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The server parts never link into the desktop app: it depends on this crate with default features off.
+default = ["server"]
+server = ["dep:axum", "dep:tracing-subscriber", "dep:async-trait", "dep:uuid"]
+
+[lib]
+name = "mirno_bridge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mirno-bridge"
+path = "src/main.rs"
+required-features = ["server"]
+
 [dependencies]
 mirno-contracts.workspace = true
 mirno-core.workspace = true
 mirno-fixtures.workspace = true
+mirno-agents.workspace = true
+mirno-drivers.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-tracing-subscriber.workspace = true
+async-trait = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio", "ws"], optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio-tungstenite = "0.30"
+futures-util = "0.3"

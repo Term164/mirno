@@ -1,0 +1,119 @@
+#!/usr/bin/env node
+// Starts the development bridge and the Vite dev server together, and stops both on exit.
+//
+//   pnpm dev:web [--port <n>] [--fresh]
+//
+// --port   Port for the bridge. Default: any free port.
+// --fresh  Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
+//
+// The bridge token is made here for each run and handed to both programs through their
+// environment. It never appears in a URL, an argument or a log line.
+
+import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, rmSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const desktop = join(root, "apps", "desktop");
+// Vite runs on this host and port with a strict port (see apps/desktop/vite.config.ts).
+const DEV_ORIGIN = "http://127.0.0.1:5177";
+const DATA_DIR = join(root, ".mirno", "dev");
+const LISTENING = "MIRNO_BRIDGE_LISTENING ";
+
+function fail(message) {
+  process.stderr.write(`dev:web: ${message}\n`);
+  process.exit(1);
+}
+
+function parseArgs(argv) {
+  const options = { port: 0, fresh: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const [name, inline] = argv[i].split("=", 2);
+    if (name === "--fresh") options.fresh = true;
+    else if (name === "--port") {
+      const value = inline ?? argv[(i += 1)];
+      const port = Number(value);
+      if (!Number.isInteger(port) || port < 0 || port > 65535) fail("--port must be 0 to 65535");
+      options.port = port;
+    } else fail(`unknown argument ${argv[i]}`);
+  }
+  return options;
+}
+
+const options = parseArgs(process.argv.slice(2));
+if (options.fresh) rmSync(DATA_DIR, { recursive: true, force: true });
+
+const children = [];
+let stopping = false;
+
+function stop(code) {
+  if (stopping) return;
+  stopping = true;
+  for (const child of children) if (child.exitCode === null) child.kill();
+  // Give them a moment, then leave.
+  setTimeout(() => process.exit(code), 1500).unref();
+  if (children.every((c) => c.exitCode !== null)) process.exit(code);
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => stop(0));
+
+function run(command, args, extra = {}) {
+  const child = spawn(command, args, { cwd: root, ...extra });
+  children.push(child);
+  child.on("exit", (code) => {
+    if (!stopping)
+      process.stderr.write(`dev:web: ${command} stopped${code ? ` (code ${code})` : ""}\n`);
+    stop(code ?? 0);
+  });
+  child.on("error", (error) => fail(`could not start ${command}: ${error.message}`));
+  return child;
+}
+
+// Build first, with its output shown, then run the binary directly so stopping it is reliable.
+const build = spawnSync("cargo", ["build", "-p", "mirno-bridge"], { cwd: root, stdio: "inherit" });
+if (build.status !== 0) fail("the bridge did not build");
+const metadata = spawnSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+  cwd: root,
+  encoding: "utf8",
+  maxBuffer: 64 * 1024 * 1024,
+});
+if (metadata.status !== 0) fail("cargo metadata failed");
+const targetDir = JSON.parse(metadata.stdout).target_directory;
+const binary = join(
+  targetDir,
+  "debug",
+  process.platform === "win32" ? "mirno-bridge.exe" : "mirno-bridge",
+);
+if (!existsSync(binary)) fail(`missing ${binary}`);
+
+const token = randomBytes(32).toString("hex");
+const bridge = run(
+  binary,
+  ["--origin", DEV_ORIGIN, "--data-dir", DATA_DIR, "--port", String(options.port)],
+  { env: { ...process.env, MIRNO_BRIDGE_TOKEN: token }, stdio: ["ignore", "inherit", "pipe"] },
+);
+
+let vite = null;
+createInterface({ input: bridge.stderr }).on("line", (line) => {
+  if (!line.startsWith(LISTENING)) {
+    process.stderr.write(`${line}\n`);
+    return;
+  }
+  if (vite) return;
+  const { port } = JSON.parse(line.slice(LISTENING.length));
+  const viteBin = join(desktop, "node_modules", "vite", "bin", "vite.js");
+  if (!existsSync(viteBin)) fail("vite is not installed. Run `pnpm install`.");
+  process.stderr.write(`dev:web: bridge on 127.0.0.1:${port}\n`);
+  vite = run(process.execPath, [viteBin], {
+    cwd: desktop,
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      VITE_MIRNO_BRIDGE_URL: `ws://127.0.0.1:${port}/ws`,
+      VITE_MIRNO_BRIDGE_TOKEN: token,
+    },
+  });
+});

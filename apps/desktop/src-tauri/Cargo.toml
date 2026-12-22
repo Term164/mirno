@@ -1,0 +1,37 @@
+[package]
+name = "mirno-desktop"
+description = "Native desktop shell for Mirno."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+name = "mirno_desktop"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mirno-desktop"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2.8.1", features = [] }
+
+[dependencies]
+# default-features = false keeps the development WebSocket server out of the app.
+mirno-bridge = { path = "../../../crates/bridge", default-features = false }
+mirno-contracts.workspace = true
+mirno-core.workspace = true
+async-trait.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13.1", features = [] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
