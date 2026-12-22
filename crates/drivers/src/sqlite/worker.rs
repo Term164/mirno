@@ -16,7 +16,8 @@ use crate::{
     ServerIdentity,
 };
 use mirno_contracts::{
-    CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, ResultColumn, TruncationReason,
+    CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, QueryParam, ResultColumn,
+    TruncationReason,
 };
 use rusqlite::{Connection, OpenFlags, types::Value};
 use std::{
@@ -475,47 +476,51 @@ impl Ctx {
                 "Only statements that read and return rows are allowed on this connection.",
             ));
         }
-        let wanted = statement.parameter_count();
-        if query.params.len() < wanted
-            || query.params.iter().take(wanted).any(|p| p.value.is_none())
-        {
-            return Err(DriverError::new(
-                ErrorCode::MissingBinding,
-                "Every placeholder needs a value before the query can run.",
-            ));
-        }
-        if query.params.len() > wanted {
-            return Err(DriverError::new(
-                ErrorCode::InvalidRequest,
-                "More values were given than the statement has placeholders.",
-            ));
-        }
-        for (index, param) in query.params.iter().enumerate() {
+        check_placeholders(&statement, &query.params)?;
+        self.bind(&mut statement, &query.params)?;
+        let types: Vec<ColumnType> = statement
+            .columns()
+            .map(|column| value::column_type(column.decl_type()))
+            .collect();
+        self.send(
+            sink,
+            DriverEvent::Columns(result_columns(&statement, &types)),
+            deadline,
+        )?;
+        let (emitted, truncated) =
+            self.stream_rows(db, &mut statement, &types, query, sink, deadline)?;
+        Ok(QueryStats {
+            rows: u32::try_from(emitted).unwrap_or(u32::MAX),
+            elapsed: started.elapsed(),
+            truncated,
+        })
+    }
+
+    fn bind(
+        &self,
+        statement: &mut rusqlite::Statement<'_>,
+        params: &[QueryParam],
+    ) -> Result<(), DriverError> {
+        for (index, param) in params.iter().enumerate() {
             if let Some(cell) = &param.value {
                 statement
                     .raw_bind_parameter(index + 1, to_value(cell)?)
                     .map_err(|error| self.map_error(&error))?;
             }
         }
-        let types: Vec<ColumnType> = statement
-            .columns()
-            .map(|column| value::column_type(column.decl_type()))
-            .collect();
-        let columns: Vec<ResultColumn> = statement
-            .columns()
-            .zip(&types)
-            .enumerate()
-            .map(|(index, (column, column_type))| {
-                result_column(
-                    index,
-                    column.name().to_owned(),
-                    *column_type,
-                    column.decl_type().unwrap_or_default().to_owned(),
-                )
-            })
-            .collect();
-        self.send(sink, DriverEvent::Columns(columns), deadline)?;
+        Ok(())
+    }
 
+    /// Steps the statement and sends batches. Returns the rows sent and why the result was cut.
+    fn stream_rows(
+        &self,
+        db: &Connection,
+        statement: &mut rusqlite::Statement<'_>,
+        types: &[ColumnType],
+        query: &ReadQuery,
+        sink: &mpsc::Sender<DriverEvent>,
+        deadline: Instant,
+    ) -> Result<(u64, Option<TruncationReason>), DriverError> {
         let mut rows = statement.raw_query();
         let mut batcher = Batcher::new(query);
         let mut truncated = None;
@@ -552,11 +557,7 @@ impl Ctx {
         if let Some(batch) = batcher.finish() {
             self.send(sink, DriverEvent::Rows(batch), deadline)?;
         }
-        Ok(QueryStats {
-            rows: u32::try_from(batcher.emitted()).unwrap_or(u32::MAX),
-            elapsed: started.elapsed(),
-            truncated,
-        })
+        Ok((batcher.emitted(), truncated))
     }
 
     /// Hands an event to the consumer. A full channel is retried in short steps so the deadline,
@@ -581,6 +582,43 @@ impl Ctx {
             pause = (pause * 2).min(MAX_BACKPRESSURE_PAUSE);
         }
     }
+}
+
+/// Every placeholder needs exactly one value.
+fn check_placeholders(
+    statement: &rusqlite::Statement<'_>,
+    params: &[QueryParam],
+) -> Result<(), DriverError> {
+    let wanted = statement.parameter_count();
+    if params.len() < wanted || params.iter().take(wanted).any(|p| p.value.is_none()) {
+        return Err(DriverError::new(
+            ErrorCode::MissingBinding,
+            "Every placeholder needs a value before the query can run.",
+        ));
+    }
+    if params.len() > wanted {
+        return Err(DriverError::new(
+            ErrorCode::InvalidRequest,
+            "More values were given than the statement has placeholders.",
+        ));
+    }
+    Ok(())
+}
+
+fn result_columns(statement: &rusqlite::Statement<'_>, types: &[ColumnType]) -> Vec<ResultColumn> {
+    statement
+        .columns()
+        .zip(types)
+        .enumerate()
+        .map(|(index, (column, column_type))| {
+            result_column(
+                index,
+                column.name().to_owned(),
+                *column_type,
+                column.decl_type().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// A prepare-time engine message: first line only, printable characters, capped.

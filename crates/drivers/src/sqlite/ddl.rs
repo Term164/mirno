@@ -25,85 +25,113 @@ enum Token {
     Comment(String),
 }
 
-fn tokenize(sql: &str) -> Vec<(Token, usize)> {
-    let chars: Vec<(usize, char)> = sql.char_indices().collect();
-    let mut tokens = Vec::new();
-    let mut line = 0;
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i].1;
-        let next = chars.get(i + 1).map(|p| p.1);
-        match c {
-            '\n' => {
-                line += 1;
-                i += 1;
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+struct Lexer {
+    chars: Vec<char>,
+    at: usize,
+    line: usize,
+    tokens: Vec<(Token, usize)>,
+}
+
+impl Lexer {
+    fn peek(&self, ahead: usize) -> Option<char> {
+        self.chars.get(self.at + ahead).copied()
+    }
+
+    fn line_comment(&mut self) {
+        self.at += 2;
+        let mut text = String::new();
+        while let Some(c) = self.peek(0).filter(|c| *c != '\n') {
+            text.push(c);
+            self.at += 1;
+        }
+        self.tokens.push((Token::Comment(text), self.line));
+    }
+
+    fn block_comment(&mut self) {
+        let start_line = self.line;
+        self.at += 2;
+        let mut text = String::new();
+        while let Some(c) = self.peek(0) {
+            if c == '*' && self.peek(1) == Some('/') {
+                break;
             }
-            c if c.is_whitespace() => i += 1,
-            '-' if next == Some('-') => {
-                let mut text = String::new();
-                i += 2;
-                while i < chars.len() && chars[i].1 != '\n' {
-                    text.push(chars[i].1);
-                    i += 1;
+            if c == '\n' {
+                self.line += 1;
+            }
+            text.push(c);
+            self.at += 1;
+        }
+        self.at += 2;
+        self.tokens.push((Token::Comment(text), start_line));
+    }
+
+    /// A name or string in quotes. Square brackets do not double their closing mark.
+    fn quoted(&mut self, open: char) {
+        let close = if open == '[' { ']' } else { open };
+        self.at += 1;
+        let mut text = String::new();
+        while let Some(c) = self.peek(0) {
+            if c == '\n' {
+                self.line += 1;
+            }
+            if c == close {
+                if close != ']' && self.peek(1) == Some(close) {
+                    text.push(close);
+                    self.at += 2;
+                    continue;
                 }
-                tokens.push((Token::Comment(text), line));
+                self.at += 1;
+                break;
             }
-            '/' if next == Some('*') => {
-                let start_line = line;
-                let mut text = String::new();
-                i += 2;
-                while i < chars.len()
-                    && !(chars[i].1 == '*' && chars.get(i + 1).map(|p| p.1) == Some('/'))
-                {
-                    if chars[i].1 == '\n' {
-                        line += 1;
-                    }
-                    text.push(chars[i].1);
-                    i += 1;
+            text.push(c);
+            self.at += 1;
+        }
+        self.tokens.push((Token::Quoted(text), self.line));
+    }
+
+    fn word(&mut self) {
+        let mut text = String::new();
+        while let Some(c) = self.peek(0).filter(|c| is_word_char(*c)) {
+            text.push(c);
+            self.at += 1;
+        }
+        self.tokens.push((Token::Word(text), self.line));
+    }
+
+    fn run(mut self) -> Vec<(Token, usize)> {
+        while let Some(c) = self.peek(0) {
+            match c {
+                '\n' => {
+                    self.line += 1;
+                    self.at += 1;
                 }
-                i += 2;
-                tokens.push((Token::Comment(text), start_line));
-            }
-            '\'' | '"' | '`' | '[' => {
-                let close = if c == '[' { ']' } else { c };
-                let mut text = String::new();
-                i += 1;
-                while i < chars.len() {
-                    let ch = chars[i].1;
-                    if ch == '\n' {
-                        line += 1;
-                    }
-                    if ch == close {
-                        if close != ']' && chars.get(i + 1).map(|p| p.1) == Some(close) {
-                            text.push(close);
-                            i += 2;
-                            continue;
-                        }
-                        i += 1;
-                        break;
-                    }
-                    text.push(ch);
-                    i += 1;
+                c if c.is_whitespace() => self.at += 1,
+                '-' if self.peek(1) == Some('-') => self.line_comment(),
+                '/' if self.peek(1) == Some('*') => self.block_comment(),
+                '\'' | '"' | '`' | '[' => self.quoted(c),
+                c if is_word_char(c) => self.word(),
+                other => {
+                    self.tokens.push((Token::Punct(other), self.line));
+                    self.at += 1;
                 }
-                tokens.push((Token::Quoted(text), line));
-            }
-            c if c.is_alphanumeric() || c == '_' || c == '$' => {
-                let mut text = String::new();
-                while i < chars.len()
-                    && (chars[i].1.is_alphanumeric() || chars[i].1 == '_' || chars[i].1 == '$')
-                {
-                    text.push(chars[i].1);
-                    i += 1;
-                }
-                tokens.push((Token::Word(text), line));
-            }
-            other => {
-                tokens.push((Token::Punct(other), line));
-                i += 1;
             }
         }
+        self.tokens
     }
-    tokens
+}
+
+fn tokenize(sql: &str) -> Vec<(Token, usize)> {
+    Lexer {
+        chars: sql.chars().collect(),
+        at: 0,
+        line: 0,
+        tokens: Vec::new(),
+    }
+    .run()
 }
 
 fn clean(text: &str) -> String {
@@ -124,104 +152,135 @@ fn join(parts: &[String]) -> Option<String> {
     }
 }
 
-pub(crate) fn extract(sql: &str, is_view: bool) -> DdlComments {
-    let tokens = tokenize(sql);
-    if is_view {
-        let mut found = Vec::new();
-        for (token, _) in &tokens {
-            match token {
-                Token::Word(w) if w.eq_ignore_ascii_case("as") => break,
-                Token::Comment(text) => found.push(clean(text)),
-                _ => {}
-            }
+/// Comments before the first `AS` describe a view. Later ones belong to the query.
+fn view_comments(tokens: &[(Token, usize)]) -> DdlComments {
+    let mut found = Vec::new();
+    for (token, _) in tokens {
+        match token {
+            Token::Word(w) if w.eq_ignore_ascii_case("as") => break,
+            Token::Comment(text) => found.push(clean(text)),
+            _ => {}
         }
-        return DdlComments {
-            table: join(&found),
-            columns: HashMap::new(),
-        };
     }
+    DdlComments {
+        table: join(&found),
+        columns: HashMap::new(),
+    }
+}
 
-    let mut table: Vec<String> = Vec::new();
-    let mut per_column: HashMap<String, Vec<String>> = HashMap::new();
-    // Item names by index; `None` for table constraints.
-    let mut items: Vec<Option<String>> = Vec::new();
-    let mut depth = 0_usize;
-    let mut awaiting_name = false;
-    let mut any_item_started = false;
-    let mut last_code: Option<(usize, usize)> = None; // (line, item)
-    let mut pending: Vec<String> = Vec::new();
+/// Walks the tokens of a `CREATE TABLE` and decides which item each comment belongs to.
+#[derive(Default)]
+struct TableReader {
+    table: Vec<String>,
+    per_column: HashMap<String, Vec<String>>,
+    /// Item names by index; `None` for table constraints.
+    items: Vec<Option<String>>,
+    depth: usize,
+    awaiting_name: bool,
+    any_item_started: bool,
+    /// `(line, item)` of the last code seen.
+    last_code: Option<(usize, usize)>,
+    pending: Vec<String>,
+}
 
-    let attach = |items: &[Option<String>],
-                  per_column: &mut HashMap<String, Vec<String>>,
-                  index: usize,
-                  text: String| {
-        if let Some(Some(name)) = items.get(index) {
-            per_column
+impl TableReader {
+    fn attach(&mut self, index: usize, text: String) {
+        if let Some(Some(name)) = self.items.get(index) {
+            self.per_column
                 .entry(name.to_lowercase())
                 .or_default()
                 .push(text);
         }
-    };
+    }
 
-    for (token, line) in tokens {
-        match token {
-            Token::Comment(text) => {
-                let text = clean(&text);
-                if depth == 0 || !any_item_started {
-                    table.push(text);
-                } else if let Some((_, item)) = last_code.filter(|(l, _)| *l == line) {
-                    attach(&items, &mut per_column, item, text);
-                } else {
-                    pending.push(text);
-                }
-            }
-            Token::Punct('(') => {
-                depth += 1;
-                if depth == 1 {
-                    awaiting_name = true;
-                } else if let Some(item) = items.len().checked_sub(1) {
-                    last_code = Some((line, item));
-                }
-            }
-            Token::Punct(')') => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    break;
-                }
-            }
-            Token::Punct(',') if depth == 1 => awaiting_name = true,
-            Token::Word(text) | Token::Quoted(text) if depth >= 1 && awaiting_name => {
-                awaiting_name = false;
-                let constraint = ["constraint", "primary", "unique", "check", "foreign"]
-                    .iter()
-                    .any(|k| text.eq_ignore_ascii_case(k));
-                items.push(if constraint { None } else { Some(text) });
-                let index = items.len() - 1;
-                if any_item_started {
-                    for text in pending.drain(..) {
-                        attach(&items, &mut per_column, index, text);
-                    }
-                } else {
-                    table.append(&mut pending);
-                }
-                any_item_started = true;
-                last_code = Some((line, index));
-            }
-            _ => {
-                if let Some(item) = items.len().checked_sub(1).filter(|_| depth >= 1) {
-                    last_code = Some((line, item));
-                }
-            }
+    fn comment(&mut self, text: &str, line: usize) {
+        let text = clean(text);
+        if self.depth == 0 || !self.any_item_started {
+            self.table.push(text);
+        } else if let Some((_, item)) = self.last_code.filter(|(l, _)| *l == line) {
+            self.attach(item, text);
+        } else {
+            self.pending.push(text);
         }
     }
 
-    DdlComments {
-        table: join(&table),
-        columns: per_column
-            .into_iter()
-            .filter_map(|(name, parts)| join(&parts).map(|text| (name, text)))
-            .collect(),
+    fn open_paren(&mut self, line: usize) {
+        self.depth += 1;
+        if self.depth == 1 {
+            self.awaiting_name = true;
+        } else if let Some(item) = self.items.len().checked_sub(1) {
+            self.last_code = Some((line, item));
+        }
     }
+
+    fn item_name(&mut self, text: String, line: usize) {
+        self.awaiting_name = false;
+        let constraint = ["constraint", "primary", "unique", "check", "foreign"]
+            .iter()
+            .any(|k| text.eq_ignore_ascii_case(k));
+        self.items.push(if constraint { None } else { Some(text) });
+        let index = self.items.len() - 1;
+        if self.any_item_started {
+            for text in std::mem::take(&mut self.pending) {
+                self.attach(index, text);
+            }
+        } else {
+            self.table.append(&mut self.pending);
+        }
+        self.any_item_started = true;
+        self.last_code = Some((line, index));
+    }
+
+    fn other_code(&mut self, line: usize) {
+        if let Some(item) = self.items.len().checked_sub(1).filter(|_| self.depth >= 1) {
+            self.last_code = Some((line, item));
+        }
+    }
+
+    /// Returns false once the statement's closing parenthesis has been read.
+    fn feed(&mut self, token: Token, line: usize) -> bool {
+        match token {
+            Token::Comment(text) => self.comment(&text, line),
+            Token::Punct('(') => self.open_paren(line),
+            Token::Punct(')') => {
+                self.depth = self.depth.saturating_sub(1);
+                if self.depth == 0 {
+                    return false;
+                }
+            }
+            Token::Punct(',') if self.depth == 1 => self.awaiting_name = true,
+            Token::Word(text) | Token::Quoted(text) if self.depth >= 1 && self.awaiting_name => {
+                self.item_name(text, line);
+            }
+            _ => self.other_code(line),
+        }
+        true
+    }
+
+    fn finish(self) -> DdlComments {
+        DdlComments {
+            table: join(&self.table),
+            columns: self
+                .per_column
+                .into_iter()
+                .filter_map(|(name, parts)| join(&parts).map(|text| (name, text)))
+                .collect(),
+        }
+    }
+}
+
+pub(crate) fn extract(sql: &str, is_view: bool) -> DdlComments {
+    let tokens = tokenize(sql);
+    if is_view {
+        return view_comments(&tokens);
+    }
+    let mut reader = TableReader::default();
+    for (token, line) in tokens {
+        if !reader.feed(token, line) {
+            break;
+        }
+    }
+    reader.finish()
 }
 
 #[cfg(test)]

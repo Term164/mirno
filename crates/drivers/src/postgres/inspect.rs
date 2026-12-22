@@ -143,68 +143,104 @@ async fn bounded<T>(
 
 /// Reads the lock list of backend `pid`. A backend that holds no virtual transaction lock is not
 /// inside a transaction, so its list says nothing: that is "could not check", never "nothing locked".
+/// One row of the walk: a locked relation (no child) or an edge from a relation to its parent.
+struct WalkRow {
+    oid: i64,
+    child: Option<i64>,
+    edge: Option<Edge>,
+    info: Info,
+}
+
+fn edge_from(code: &str) -> Option<Edge> {
+    match code {
+        "i" => Some(Edge::Index),
+        "p" => Some(Edge::Partition),
+        "h" => Some(Edge::Inherit),
+        "t" => Some(Edge::Toast),
+        _ => None,
+    }
+}
+
+fn too_many_relations() -> Failure {
+    Failure::Refused {
+        error: DriverError::new(
+            ErrorCode::PermissionDenied,
+            "The statement uses more tables than Mirno can check, so it was not run.",
+        ),
+        only_catalogs: false,
+    }
+}
+
+/// Reads one row. `None` when the transaction is open and has locked no relation. A row that does
+/// not read as expected makes the whole check unavailable.
+fn read_walk_row(row: &tokio_postgres::Row) -> Result<Option<WalkRow>, Failure> {
+    let open: bool = row.try_get(0).map_err(|_| unavailable())?;
+    if !open {
+        return Err(unavailable());
+    }
+    let Some(oid) = row
+        .try_get::<_, Option<i64>>(1)
+        .map_err(|_| unavailable())?
+    else {
+        return Ok(None);
+    };
+    let read = || -> Result<_, tokio_postgres::Error> {
+        Ok((
+            row.try_get::<_, Option<i64>>(2)?,
+            row.try_get::<_, Option<String>>(3)?,
+            row.try_get::<_, String>(4)?,
+            row.try_get::<_, String>(5)?,
+            row.try_get::<_, String>(6)?,
+            row.try_get::<_, bool>(7)?,
+        ))
+    };
+    let (child, edge, schema, name, kind, direct) = read().map_err(|_| unavailable())?;
+    let edge = match (child, edge.as_deref()) {
+        (None, _) => None,
+        (Some(_), Some(code)) => Some(edge_from(code).ok_or_else(unavailable)?),
+        (Some(_), None) => return Err(unavailable()),
+    };
+    Ok(Some(WalkRow {
+        oid,
+        child,
+        edge,
+        info: Info {
+            schema,
+            name,
+            kind: kind.chars().next().unwrap_or('?'),
+            direct,
+        },
+    }))
+}
+
 pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failure> {
     let rows = bounded(client.query(WALK, &[&pid])).await?;
     if rows.is_empty() {
         return Err(unavailable());
     }
     if rows.len() > limits::MAX_LOCKED_RELATIONS {
-        return Err(Failure::Refused {
-            error: DriverError::new(
-                ErrorCode::PermissionDenied,
-                "The statement uses more tables than Mirno can check, so it was not run.",
-            ),
-            only_catalogs: false,
-        });
+        return Err(too_many_relations());
     }
     let mut locks = Locks::default();
     let mut seen = HashSet::new();
     for row in &rows {
-        let open: bool = row.try_get(0).map_err(|_| unavailable())?;
-        if !open {
-            return Err(unavailable());
-        }
-        let Some(oid) = row
-            .try_get::<_, Option<i64>>(1)
-            .map_err(|_| unavailable())?
+        let Some(WalkRow {
+            oid,
+            child,
+            edge,
+            info,
+        }) = read_walk_row(row)?
         else {
-            // The transaction is open and has locked no relation.
             continue;
         };
-        let read = || -> Result<_, tokio_postgres::Error> {
-            Ok((
-                row.try_get::<_, Option<i64>>(2)?,
-                row.try_get::<_, Option<String>>(3)?,
-                row.try_get::<_, String>(4)?,
-                row.try_get::<_, String>(5)?,
-                row.try_get::<_, String>(6)?,
-                row.try_get::<_, bool>(7)?,
-            ))
-        };
-        let (child, edge, schema, name, kind, direct) = read().map_err(|_| unavailable())?;
-        locks.info.entry(oid).or_insert(Info {
-            schema,
-            name,
-            kind: kind.chars().next().unwrap_or('?'),
-            direct,
-        });
-        match (child, edge.as_deref()) {
-            (None, _) => {
+        locks.info.entry(oid).or_insert(info);
+        match (child, edge) {
+            (Some(child), Some(edge)) => locks.parents.entry(child).or_default().push((oid, edge)),
+            _ => {
                 if seen.insert(oid) {
                     locks.locked.push(oid);
                 }
             }
-            (Some(child), Some(edge)) => {
-                let edge = match edge {
-                    "i" => Edge::Index,
-                    "p" => Edge::Partition,
-                    "h" => Edge::Inherit,
-                    "t" => Edge::Toast,
-                    _ => return Err(unavailable()),
-                };
-                locks.parents.entry(child).or_default().push((oid, edge));
-            }
-            (Some(_), None) => return Err(unavailable()),
         }
     }
     Ok(locks)

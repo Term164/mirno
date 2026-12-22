@@ -71,20 +71,14 @@ fn refused(message: String) -> DriverError {
     DriverError::new(ErrorCode::SqlFunctionNotApproved, message)
 }
 
-/// Refuses the statement when the names are not known, when one of them is a function of the
-/// connection's schema, or when the database has code that runs on a plain read. A question the
-/// server does not answer is a refusal.
-pub(super) async fn check(
+/// Asks the second connection. A server that does not answer is a lost session, as it is for the
+/// statement itself.
+async fn ask(
     client: &Client,
     schema: &str,
-    names: Option<&StatementNames>,
+    names: &StatementNames,
     budget: Duration,
-) -> Result<(), DriverError> {
-    let Some(names) = names else {
-        return Err(refused(
-            "Mirno does not know which names this statement uses, so it was not run.".to_owned(),
-        ));
-    };
+) -> Result<tokio_postgres::Row, DriverError> {
     let asked = tokio::time::timeout(
         budget.min(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS)),
         client.query_one(
@@ -93,18 +87,20 @@ pub(super) async fn check(
         ),
     )
     .await;
-    let row = match asked {
-        Ok(Ok(row)) => row,
-        // A server that does not answer is a lost session, as it is for the statement itself.
-        Err(_) => {
-            return Err(DriverError::new(
-                ErrorCode::TimedOut,
-                "The server did not answer in time.",
-            )
-            .session_lost());
-        }
-        Ok(Err(_)) => return Err(unreadable()),
-    };
+    match asked {
+        Ok(Ok(row)) => Ok(row),
+        Err(_) => Err(
+            DriverError::new(ErrorCode::TimedOut, "The server did not answer in time.")
+                .session_lost(),
+        ),
+        Ok(Err(_)) => Err(unreadable()),
+    }
+}
+
+/// Reads the three answers in the order the question gives them: a function of the schema that
+/// shares a name with the statement, whether the database has code on a plain read, and a name
+/// after a dot that may be a call.
+fn judge(row: &tokio_postgres::Row) -> Result<(), DriverError> {
     let name: Option<String> = row.try_get(0).map_err(|_| unreadable())?;
     let code: Option<bool> = row.try_get(1).map_err(|_| unreadable())?;
     let dotted: Option<String> = row.try_get(2).map_err(|_| unreadable())?;
@@ -124,6 +120,23 @@ pub(super) async fn check(
         return Err(refused(code_paths::REASON.to_owned()));
     }
     Ok(())
+}
+
+/// Refuses the statement when the names are not known, when one of them is a function of the
+/// connection's schema, or when the database has code that runs on a plain read. A question the
+/// server does not answer is a refusal.
+pub(super) async fn check(
+    client: &Client,
+    schema: &str,
+    names: Option<&StatementNames>,
+    budget: Duration,
+) -> Result<(), DriverError> {
+    let Some(names) = names else {
+        return Err(refused(
+            "Mirno does not know which names this statement uses, so it was not run.".to_owned(),
+        ));
+    };
+    judge(&ask(client, schema, names, budget).await?)
 }
 
 fn unreadable() -> DriverError {

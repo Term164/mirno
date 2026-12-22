@@ -20,73 +20,69 @@ enum Tok {
     Close,
 }
 
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// The text between quotes, where a doubled quote stands for one. `None` when it never closes.
+fn quoted(chars: &mut Chars<'_>, quote: char) -> Option<String> {
+    chars.next();
+    let mut text = String::new();
+    loop {
+        let next = chars.next()?;
+        if next != quote {
+            text.push(next);
+        } else if chars.peek() == Some(&quote) {
+            chars.next();
+            text.push(quote);
+        } else {
+            return Some(text);
+        }
+    }
+}
+
+fn word(chars: &mut Chars<'_>) -> String {
+    let mut word = String::new();
+    while let Some(&next) = chars.peek() {
+        if !(next.is_ascii_alphanumeric() || next == '_') {
+            break;
+        }
+        word.push(next.to_ascii_uppercase());
+        chars.next();
+    }
+    word
+}
+
+fn punctuation(c: char) -> Option<Tok> {
+    match c {
+        '@' => Some(Tok::At),
+        '.' => Some(Tok::Dot),
+        '*' => Some(Tok::Star),
+        ',' => Some(Tok::Comma),
+        '(' => Some(Tok::Open),
+        ')' => Some(Tok::Close),
+        _ => None,
+    }
+}
+
 fn tokenize(line: &str) -> Option<Vec<Tok>> {
     let mut tokens = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(&c) = chars.peek() {
-        match c {
-            c if c.is_whitespace() => {
-                chars.next();
-            }
-            '@' => {
-                chars.next();
-                tokens.push(Tok::At);
-            }
-            '.' => {
-                chars.next();
-                tokens.push(Tok::Dot);
-            }
-            '*' => {
-                chars.next();
-                tokens.push(Tok::Star);
-            }
-            ',' => {
-                chars.next();
-                tokens.push(Tok::Comma);
-            }
-            '(' => {
-                chars.next();
-                tokens.push(Tok::Open);
-            }
-            ')' => {
-                chars.next();
-                tokens.push(Tok::Close);
-            }
-            '`' | '"' | '\'' => {
-                chars.next();
-                let mut text = String::new();
-                loop {
-                    let next = chars.next()?;
-                    if next == c {
-                        if chars.peek() == Some(&c) {
-                            chars.next();
-                            text.push(c);
-                        } else {
-                            break;
-                        }
-                    } else {
-                        text.push(next);
-                    }
-                }
-                tokens.push(if c == '\'' {
-                    Tok::Str(text)
-                } else {
-                    Tok::Ident(text)
-                });
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let mut word = String::new();
-                while let Some(&next) = chars.peek() {
-                    if next.is_ascii_alphanumeric() || next == '_' {
-                        word.push(next.to_ascii_uppercase());
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                tokens.push(Tok::Word(word));
-            }
-            _ => return None,
+        if c.is_whitespace() {
+            chars.next();
+        } else if let Some(token) = punctuation(c) {
+            chars.next();
+            tokens.push(token);
+        } else if matches!(c, '`' | '"' | '\'') {
+            let text = quoted(&mut chars, c)?;
+            tokens.push(if c == '\'' {
+                Tok::Str(text)
+            } else {
+                Tok::Ident(text)
+            });
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            tokens.push(Tok::Word(word(&mut chars)));
+        } else {
+            return None;
         }
     }
     Some(tokens)
@@ -180,16 +176,21 @@ impl Cursor {
     }
 }
 
-/// Reads one line of `SHOW GRANTS`. `None` for anything not understood.
-pub(crate) fn parse_line(line: &str) -> Option<Line> {
-    let mut cursor = Cursor {
-        tokens: tokenize(line)?,
-        at: 0,
-    };
-    cursor.word("GRANT")?;
-    if matches!(cursor.peek(), Some(Tok::Ident(_))) && matches!(cursor.peek_at(1), Some(Tok::At)) {
-        return parse_roles(&mut cursor);
+/// The columns of one privilege, after its opening parenthesis.
+fn parse_columns(cursor: &mut Cursor) -> Option<Vec<String>> {
+    let mut columns = Vec::new();
+    loop {
+        columns.push(cursor.name()?);
+        match cursor.next()? {
+            Tok::Comma => {}
+            Tok::Close => return Some(columns),
+            _ => return None,
+        }
     }
+}
+
+/// The privileges before `ON`. Leaves the cursor at `ON`.
+fn parse_privileges(cursor: &mut Cursor) -> Option<Vec<Privilege>> {
     let mut privileges = Vec::new();
     loop {
         let mut words = Vec::new();
@@ -205,16 +206,7 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
         }
         let columns = if matches!(cursor.peek(), Some(Tok::Open)) {
             cursor.next();
-            let mut columns = Vec::new();
-            loop {
-                columns.push(cursor.name()?);
-                match cursor.next()? {
-                    Tok::Comma => {}
-                    Tok::Close => break,
-                    _ => return None,
-                }
-            }
-            Some(columns)
+            Some(parse_columns(cursor)?)
         } else {
             None
         };
@@ -226,27 +218,27 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
             Tok::Comma => {
                 cursor.next();
             }
-            Tok::Word(w) if w == "ON" => break,
+            Tok::Word(w) if w == "ON" => return Some(privileges),
             _ => return None,
         }
     }
-    cursor.word("ON")?;
-    if privileges.iter().any(|p| p.name == "PROXY") {
-        return Some(Line::Proxy);
-    }
-    let object = match cursor.peek()? {
+}
+
+/// What the grant is on. Leaves the cursor at `TO`.
+fn parse_object(cursor: &mut Cursor) -> Option<Object> {
+    match cursor.peek()? {
         Tok::Word(_) => {
             while !matches!(cursor.peek(), Some(Tok::Word(w)) if w == "TO") {
                 cursor.next()?;
             }
-            Object::Other
+            Some(Object::Other)
         }
         Tok::Star => {
             cursor.next();
             if !matches!(cursor.next()?, Tok::Dot) || !matches!(cursor.next()?, Tok::Star) {
                 return None;
             }
-            Object::Global
+            Some(Object::Global)
         }
         Tok::Ident(_) => {
             let schema = cursor.name()?;
@@ -254,13 +246,31 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
                 return None;
             }
             match cursor.next()? {
-                Tok::Star => Object::Schema(schema),
-                Tok::Ident(table) => Object::Table { schema, table },
-                _ => return None,
+                Tok::Star => Some(Object::Schema(schema)),
+                Tok::Ident(table) => Some(Object::Table { schema, table }),
+                _ => None,
             }
         }
-        _ => return None,
+        _ => None,
+    }
+}
+
+/// Reads one line of `SHOW GRANTS`. `None` for anything not understood.
+pub(crate) fn parse_line(line: &str) -> Option<Line> {
+    let mut cursor = Cursor {
+        tokens: tokenize(line)?,
+        at: 0,
     };
+    cursor.word("GRANT")?;
+    if matches!(cursor.peek(), Some(Tok::Ident(_))) && matches!(cursor.peek_at(1), Some(Tok::At)) {
+        return parse_roles(&mut cursor);
+    }
+    let privileges = parse_privileges(&mut cursor)?;
+    cursor.word("ON")?;
+    if privileges.iter().any(|p| p.name == "PROXY") {
+        return Some(Line::Proxy);
+    }
+    let object = parse_object(&mut cursor)?;
     cursor.word("TO")?;
     cursor.account()?;
     let grant_option = if cursor.done() {

@@ -12,7 +12,7 @@
 
 use super::guard::Denial;
 use crate::{DeniedColumn, DriverError, ReadScope};
-use mirno_contracts::ErrorCode;
+use mirno_contracts::{ErrorCode, TableRef};
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 
@@ -33,7 +33,7 @@ pub(crate) struct ActiveScope {
     blocked: HashSet<String>,
     /// `(table, column)` generated columns that may depend on a denied column.
     generated: Vec<(String, String)>,
-    /// Lowercase names of the real views in `main`. Only filled when a table list applies.
+    /// Lowercase names of the real views in `main`.
     views: HashSet<String>,
     /// Lowercase names of views whose definition uses `USING` or `NATURAL`, or cannot be read.
     unreportable: HashSet<String>,
@@ -47,6 +47,120 @@ fn same(a: &str, b: &str) -> bool {
 
 fn label(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(64).collect()
+}
+
+/// What the authorizer cannot see: the views in `main`, split by whether their body can be judged.
+struct Views {
+    all: HashSet<String>,
+    unreportable: HashSet<String>,
+}
+
+fn catalog_failed(_: rusqlite::Error) -> DriverError {
+    DriverError::new(
+        ErrorCode::DatabaseError,
+        "The scope for this read could not be established.",
+    )
+}
+
+/// The first column of a query, as lowercase names.
+fn lowercase_names(db: &Connection, sql: &str) -> Result<Vec<String>, DriverError> {
+    let mut statement = db.prepare(sql).map_err(catalog_failed)?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(catalog_failed)?;
+    names
+        .map(|name| name.map(|n| n.to_ascii_lowercase()).map_err(catalog_failed))
+        .collect()
+}
+
+/// The approved table functions that no real table, view or virtual table in `main` replaces.
+fn unshadowed_functions(db: &Connection) -> Result<HashSet<String>, DriverError> {
+    let mut functions: HashSet<String> = TABLE_FUNCTIONS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    for name in lowercase_names(
+        db,
+        "SELECT name FROM pragma_table_list WHERE schema = 'main'",
+    )? {
+        functions.remove(&name);
+    }
+    Ok(functions)
+}
+
+fn read_views(db: &Connection) -> Result<Views, DriverError> {
+    // A view body compares columns the same way a statement does, so a definition that uses
+    // USING or NATURAL can read a restricted column or table with nothing reported.
+    let mut statement = db
+        .prepare("SELECT name, sql FROM main.sqlite_schema WHERE type = 'view'")
+        .map_err(catalog_failed)?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(catalog_failed)?;
+    let mut views = Views {
+        all: HashSet::new(),
+        unreportable: HashSet::new(),
+    };
+    for row in rows {
+        let (name, definition) = row.map_err(catalog_failed)?;
+        let name = name.to_ascii_lowercase();
+        if definition.as_deref().is_none_or(uses_unreported_join) {
+            views.unreportable.insert(name.clone());
+        }
+        views.all.insert(name);
+    }
+    Ok(views)
+}
+
+/// The authorizer reports reads inside a CTE exactly as it reports reads inside a view of the same
+/// name, so a CTE could borrow a listed view's exemption. Names cannot be lexed reliably (a string
+/// literal is accepted as a CTE name), so with any listed view the keyword is refused outright.
+fn refuse_with_beside_listed_views(
+    tables: &[TableRef],
+    views: &HashSet<String>,
+    sql: &str,
+) -> Result<(), DriverError> {
+    let listed_view = tables.iter().any(|t| {
+        t.schema.eq_ignore_ascii_case(MAIN) && views.contains(&t.name.to_ascii_lowercase())
+    });
+    if listed_view && contains_word(sql, "with") {
+        return Err(DriverError::new(
+            ErrorCode::PermissionDenied,
+            "WITH cannot be combined with granted views. Use a subquery instead.",
+        ));
+    }
+    Ok(())
+}
+
+/// `(table, column)` of every generated column in a table that may hold a denied column.
+fn generated_columns(
+    db: &Connection,
+    denied: &[DeniedColumn],
+) -> Result<Vec<(String, String)>, DriverError> {
+    let mut tables: HashSet<String> = denied
+        .iter()
+        .filter_map(|d| d.table.as_ref())
+        .map(|t| t.name.to_ascii_lowercase())
+        .collect();
+    tables.extend(tables_with_any(db, denied).map_err(catalog_failed)?);
+    let mut columns = db
+        .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden IN (2, 3)")
+        .map_err(catalog_failed)?;
+    let mut generated = Vec::new();
+    for table in tables {
+        let names = columns
+            .query_map(params![table], |row| row.get::<_, String>(0))
+            .map_err(catalog_failed)?;
+        for name in names {
+            generated.push((
+                table.clone(),
+                name.map_err(catalog_failed)?.to_ascii_lowercase(),
+            ));
+        }
+    }
+    Ok(generated)
 }
 
 impl ActiveScope {
@@ -65,97 +179,24 @@ impl ActiveScope {
                 "Joins with USING or NATURAL are not allowed while tables or columns are restricted. Write the join with ON.",
             ));
         }
-        let failed = |_: rusqlite::Error| {
-            DriverError::new(
-                ErrorCode::DatabaseError,
-                "The scope for this read could not be established.",
-            )
-        };
-        let mut functions: HashSet<String> = TABLE_FUNCTIONS
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect();
-        {
-            let mut statement = db
-                .prepare("SELECT name FROM pragma_table_list WHERE schema = 'main'")
-                .map_err(failed)?;
-            let names = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(failed)?;
-            for name in names {
-                functions.remove(&name.map_err(failed)?.to_ascii_lowercase());
-            }
+        let functions = unshadowed_functions(db)?;
+        let schema_version: i64 = db
+            .query_row("PRAGMA schema_version", [], |row| row.get(0))
+            .map_err(catalog_failed)?;
+        let views = read_views(db)?;
+        if let Some(tables) = &scope.tables {
+            refuse_with_beside_listed_views(tables, &views.all, sql)?;
         }
         let mut blocked = HashSet::new();
         let mut generated = Vec::new();
-        let mut views = HashSet::new();
-        let mut unreportable = HashSet::new();
-        let schema_version: i64 = db
-            .query_row("PRAGMA schema_version", [], |row| row.get(0))
-            .map_err(failed)?;
-        {
-            // A view body compares columns the same way a statement does, so a definition that
-            // uses USING or NATURAL can read a restricted column or table with nothing reported.
-            let mut statement = db
-                .prepare("SELECT name, sql FROM main.sqlite_schema WHERE type = 'view'")
-                .map_err(failed)?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-                })
-                .map_err(failed)?;
-            for row in rows {
-                let (name, definition) = row.map_err(failed)?;
-                let name = name.to_ascii_lowercase();
-                if definition.as_deref().is_none_or(uses_unreported_join) {
-                    unreportable.insert(name.clone());
-                }
-                views.insert(name);
-            }
-        }
-        if scope.tables.is_some() {
-            // The authorizer reports reads inside a CTE exactly as it reports reads inside a view of
-            // the same name, so a CTE could borrow a listed view's exemption. Names cannot be lexed
-            // reliably (a string literal is accepted as a CTE name), so with any listed view the
-            // keyword is refused outright.
-            let listed_view = scope.tables.iter().flatten().any(|t| {
-                t.schema.eq_ignore_ascii_case(MAIN) && views.contains(&t.name.to_ascii_lowercase())
-            });
-            if listed_view && contains_word(sql, "with") {
-                return Err(DriverError::new(
-                    ErrorCode::PermissionDenied,
-                    "WITH cannot be combined with granted views. Use a subquery instead.",
-                ));
-            }
-        }
         if !scope.denied_columns.is_empty() {
-            let mut statement = db
-                .prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('virtual', 'shadow')")
-                .map_err(failed)?;
-            let names = statement
-                .query_map([], |row| row.get::<_, String>(0))
-                .map_err(failed)?;
-            for name in names {
-                blocked.insert(name.map_err(failed)?.to_ascii_lowercase());
-            }
-            let mut tables = HashSet::new();
-            for denied in &scope.denied_columns {
-                if let Some(table) = &denied.table {
-                    tables.insert(table.name.to_ascii_lowercase());
-                }
-            }
-            tables.extend(tables_with_any(db, &scope.denied_columns).map_err(failed)?);
-            let mut columns = db
-                .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden IN (2, 3)")
-                .map_err(failed)?;
-            for table in tables {
-                let names = columns
-                    .query_map(params![table], |row| row.get::<_, String>(0))
-                    .map_err(failed)?;
-                for name in names {
-                    generated.push((table.clone(), name.map_err(failed)?.to_ascii_lowercase()));
-                }
-            }
+            blocked = lowercase_names(
+                db,
+                "SELECT name FROM pragma_table_list WHERE schema = 'main' AND type IN ('virtual', 'shadow')",
+            )?
+            .into_iter()
+            .collect();
+            generated = generated_columns(db, &scope.denied_columns)?;
         }
         Ok(Some(Self {
             tables: scope.tables.as_ref().map(|tables| {
@@ -168,8 +209,8 @@ impl ActiveScope {
             functions,
             blocked,
             generated,
-            views,
-            unreportable,
+            views: views.all,
+            unreportable: views.unreportable,
             schema_version,
         }))
     }
