@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { defaults } from "@mirno/contracts";
   import { PanelRightClose, X } from "@lucide/svelte";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
@@ -36,7 +37,9 @@
   const statusText = $derived(providerStatusText(provider?.status));
 
   function onScroll(): void {
-    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    pinned =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
+      defaults.agentPane.stickToBottomPx;
   }
 
   $effect(() => {

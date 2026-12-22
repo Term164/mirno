@@ -77,9 +77,16 @@
   "windows": { "closeAnswerMs": 5000 },
   "devServer": { "webPort": 5177 },
   "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
-  "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
+  "setupWindow": {
+    "formMaxPx": 640,
+    "copiedNoticeMs": 2500,
+    "closeHintDelayMs": 300,
+    "scriptPreviewRows": 14
+  },
   "palette": { "threadsListed": 20 },
   "composer": { "maxHeightPx": 160 },
+  "agentPane": { "stickToBottomPx": 48 },
+  "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
   "threads": { "searchDelayMs": 200 },
   "explorer": { "previewRows": 100 },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
@@ -114,6 +121,7 @@
     "editorSplit": 0.34,
     "editorSplitMin": 0.15,
     "editorSplitMax": 0.8,
+    "fallbackWidthPx": 1440,
     "splitStepPx": 16,
     "splitStepLargePx": 64
   },

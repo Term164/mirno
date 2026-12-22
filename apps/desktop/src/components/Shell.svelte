@@ -47,7 +47,9 @@
   provideCommands(commands);
 
   const { topBarPx, statusBarPx } = defaults.layout;
-  let width = $state(typeof window === "undefined" ? 1440 : window.innerWidth);
+  let width = $state(
+    typeof window === "undefined" ? defaults.layout.fallbackWidthPx : window.innerWidth,
+  );
 
   const layout = $derived(computeLayout(width, prefs.layout));
 
@@ -106,7 +108,10 @@
 
 <svelte:window onkeydown={(event) => commands.handleKey(event)} />
 
-<Tooltip.Provider delayDuration={400} skipDelayDuration={200}>
+<Tooltip.Provider
+  delayDuration={defaults.tooltip.delayMs}
+  skipDelayDuration={defaults.tooltip.skipDelayMs}
+>
   <div class="shell" style:--top-h="{topBarPx}px" style:--status-h="{statusBarPx}px">
     <div class="panes">
       {#if layout.railDocked}
