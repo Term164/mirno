@@ -595,6 +595,27 @@ describe("what the footer says about the check", () => {
     });
   });
 
+  it("still says so after a save, which takes the typed password out of the form", async () => {
+    const { state } = await open();
+    fill(state);
+    state.password = { change: "set", text: "typed" };
+    await state.check();
+    await state.save();
+    expect(state.password).toEqual({ change: "keep", text: "" });
+    expect(state.checkNote.text).toBe("These settings were checked. Mirno connected.");
+    state.values.host = "elsewhere.example.test";
+    expect(state.checkNote.checked).toBe(false);
+  });
+
+  it("does not say so after a save of something that was not checked", async () => {
+    const { state } = await open();
+    fill(state);
+    await state.check();
+    state.password = { change: "set", text: "typed later" };
+    await state.save();
+    expect(state.checkNote.checked).toBe(false);
+  });
+
   it("allows a save without a check", async () => {
     const { state, transport } = await open();
     fill(state);

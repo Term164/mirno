@@ -122,7 +122,7 @@ pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
             _ => FailureCategory::Transport,
         };
         return failed(match code {
-            c if c.starts_with("28") => "The server refused the login.",
+            c if c.starts_with("28") => "The server refused the login. Check the user name and password, and that the server accepts connections from here.",
             "3D000" => "The database was not found.",
             "53300" => "The server has no free connections.",
             "57P03" => "The server is starting up. Try again in a moment.",
