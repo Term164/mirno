@@ -330,11 +330,19 @@ pub(crate) fn to_param(cell: &Cell) -> Result<Value, DriverError> {
             }
             Value::Double(parsed)
         }
-        Cell::Timestamp { v, zoned: true } => Value::Bytes(
-            v.strip_suffix('Z')
-                .map_or_else(|| v.clone(), |rest| format!("{rest}+00:00"))
-                .into_bytes(),
-        ),
+        // The instant is sent as the time in UTC, which is the session's zone. An offset in the
+        // text needs 8.0.19, and the server would read the text up to it before that.
+        Cell::Timestamp { v, zoned: true } => {
+            let instant = chrono::DateTime::parse_from_rfc3339(v)
+                .map_err(|_| invalid("A timestamp value is not a date and time with a zone."))?;
+            Value::Bytes(
+                instant
+                    .with_timezone(&chrono::Utc)
+                    .format("%Y-%m-%d %H:%M:%S%.6f")
+                    .to_string()
+                    .into_bytes(),
+            )
+        }
         Cell::Text { v, .. }
         | Cell::Json { v }
         | Cell::Date { v }
@@ -648,13 +656,30 @@ mod tests {
             .expect("decimal"),
             Value::Bytes(b"1.50".to_vec())
         );
-        assert_eq!(
+        for (given, sent) in [
+            ("2026-12-22T09:00:00Z", "2026-12-22 09:00:00.000000"),
+            ("2026-12-22T11:00:00.25+02:00", "2026-12-22 09:00:00.250000"),
+            (
+                "2026-12-22T04:00:00.123456789-05:00",
+                "2026-12-22 09:00:00.123456",
+            ),
+        ] {
+            assert_eq!(
+                to_param(&Cell::Timestamp {
+                    v: given.to_owned(),
+                    zoned: true
+                })
+                .expect("instant"),
+                Value::Bytes(sent.as_bytes().to_vec()),
+                "{given}"
+            );
+        }
+        assert!(
             to_param(&Cell::Timestamp {
-                v: "2026-12-22T09:00:00Z".to_owned(),
+                v: "yesterday".to_owned(),
                 zoned: true
             })
-            .expect("instant"),
-            Value::Bytes(b"2026-12-22T09:00:00+00:00".to_vec())
+            .is_err()
         );
         assert!(
             to_param(&Cell::Float {

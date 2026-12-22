@@ -10,6 +10,7 @@ use super::rows::{opt_text, opt_uint, text};
 use crate::DriverError;
 use mirno_contracts::ErrorCode;
 use mysql_async::{Conn, Row, prelude::Queryable};
+use std::collections::BTreeMap;
 
 fn failed(message: &str) -> DriverError {
     DriverError::new(ErrorCode::ConnectionFailed, message)
@@ -117,17 +118,27 @@ async fn grant_lines(conn: &mut Conn, sql: &str) -> Result<Vec<String>, mysql_as
 /// an error: they make the account not a verified reader.
 pub(crate) async fn load_rights(
     conn: &mut Conn,
+    active_roles: Option<&str>,
 ) -> Result<(Rights, Option<Violation>), mysql_async::Error> {
-    let roles_row: Option<Row> = conn
-        .query_first("SELECT CURRENT_ROLE(), @@global.mandatory_roles, @@global.partial_revokes")
+    // The roles in use are those of the connection that runs the statement. Another connection of
+    // the same account can have other roles active, so its answer is not evidence.
+    let active_roles = match active_roles {
+        Some(roles) => roles.to_owned(),
+        None => conn
+            .query_first::<Row, _>("SELECT CURRENT_ROLE()")
+            .await?
+            .and_then(|row| opt_text(&row, 0))
+            .unwrap_or_default(),
+    };
+    let globals: Option<Row> = conn
+        .query_first("SELECT @@global.mandatory_roles, @@global.partial_revokes")
         .await?;
-    let (active_roles, mandatory_roles, partial_revokes) = roles_row.map_or_else(
-        || (String::new(), String::new(), None),
+    let (mandatory_roles, partial_revokes) = globals.map_or_else(
+        || (String::new(), None),
         |row| {
             (
                 opt_text(&row, 0).unwrap_or_default(),
-                opt_text(&row, 1).unwrap_or_default(),
-                opt_uint(&row, 2).map(|value| value != 0),
+                opt_uint(&row, 1).map(|value| value != 0),
             )
         },
     );
@@ -207,6 +218,74 @@ async fn with_roles(
         Err(other) => return Err(other),
     }
     Ok((lines, complete))
+}
+
+/// Makes the roles of this connection those of the connection that ran the statement. What the
+/// information schema and the privilege tables show depends on the active roles, so a list read
+/// under other roles describes another account. The result is read back and must be the same set.
+pub(crate) async fn use_roles(conn: &mut Conn, roles: &str) -> Result<(), mysql_async::Error> {
+    let sql = if roles.is_empty() {
+        "SET ROLE NONE".to_owned()
+    } else {
+        format!("SET ROLE {roles}")
+    };
+    conn.query_drop(sql).await?;
+    let row: Option<Row> = conn.query_first("SELECT CURRENT_ROLE()").await?;
+    let now = row.and_then(|row| opt_text(&row, 0)).unwrap_or_default();
+    let set = |text: &str| {
+        let mut parts: Vec<String> = text
+            .split(',')
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        parts.sort();
+        parts
+    };
+    if set(&now) == set(roles) {
+        Ok(())
+    } else {
+        Err(mysql_async::Error::Other(
+            "the roles of the second connection differ".into(),
+        ))
+    }
+}
+
+/// The identifier of the server this connection reached.
+pub(crate) async fn server_uuid(conn: &mut Conn) -> Result<String, mysql_async::Error> {
+    let row: Option<Row> = conn.query_first("SELECT @@server_uuid").await?;
+    Ok(row.map(|row| text(&row, 0)).unwrap_or_default())
+}
+
+/// The statement counters of this session. `SHOW STATUS` is cut by `sql_select_limit` like a
+/// `SELECT`, so the limit is set right before, and the caller compares the names it gets.
+pub(crate) async fn read_counters(
+    conn: &mut Conn,
+) -> Result<BTreeMap<String, u64>, mysql_async::Error> {
+    conn.query_drop(format!(
+        "SET SESSION sql_select_limit = {}",
+        engine::NO_SELECT_LIMIT
+    ))
+    .await?;
+    let rows: Vec<Row> = conn.query("SHOW SESSION STATUS LIKE 'Com\\_%'").await?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| Some((text(row, 0), opt_uint(row, 1)?)))
+        .collect())
+}
+
+/// How many metadata locks the server could not record since it started. A lock that was not
+/// recorded is missing from the lock list, so a statement that ran while this moved cannot be
+/// judged. `None` when the server does not report it.
+pub(crate) async fn read_lock_loss(conn: &mut Conn) -> Result<Option<u64>, mysql_async::Error> {
+    conn.query_drop(format!(
+        "SET SESSION sql_select_limit = {}",
+        engine::NO_SELECT_LIMIT
+    ))
+    .await?;
+    let row: Option<Row> = conn
+        .query_first("SHOW GLOBAL STATUS LIKE 'Performance\\_schema\\_metadata\\_lock\\_lost'")
+        .await?;
+    Ok(row.and_then(|row| opt_uint(&row, 1)))
 }
 
 /// Reads the locks another connection holds. The caller must not be the connection it asks about.

@@ -23,24 +23,61 @@ const FOREIGN_KEYS: &str = "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REF
 const TRIGGERS: &str = "SELECT EVENT_OBJECT_TABLE, TRIGGER_NAME \
     FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER";
 
-pub(crate) async fn fetch(conn: &mut Conn, sql: &str, database: &str) -> Result<Vec<Row>, Error> {
-    let statement = conn.prep(sql).await?;
+/// What a bounded list came back as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Listed<T> {
+    Complete(T),
+    /// The list has more rows than the driver reads. What it would have held is not known.
+    TooMany,
+}
+
+/// Runs a list query with an explicit upper limit, which takes precedence over the session's
+/// `sql_select_limit`. A list that fills the extra row was cut short.
+pub(crate) async fn fetch(
+    conn: &mut Conn,
+    sql: &str,
+    database: &str,
+) -> Result<Listed<Vec<Row>>, Error> {
+    fetch_up_to(conn, sql, database, engine::MAX_CATALOG_ROWS).await
+}
+
+pub(crate) async fn fetch_up_to(
+    conn: &mut Conn,
+    sql: &str,
+    database: &str,
+    most: usize,
+) -> Result<Listed<Vec<Row>>, Error> {
+    let bounded = format!("{sql} LIMIT {}", most + 1);
+    let statement = conn.prep(bounded).await?;
     let rows: Vec<Row> = conn.exec(&statement, (database.to_owned(),)).await?;
     conn.close(statement).await?;
-    Ok(rows)
+    Ok(if rows.len() > most {
+        Listed::TooMany
+    } else {
+        Listed::Complete(rows)
+    })
 }
 
 /// Reads tables, views, columns, indexes, foreign keys and triggers of `database`.
-pub(crate) async fn load(conn: &mut Conn, database: &str) -> Result<Vec<CatalogTable>, Error> {
-    let table_rows = fetch(conn, TABLES, database).await?;
-    let column_rows = fetch(conn, COLUMNS, database).await?;
-    let index_rows = fetch(conn, INDEXES, database).await?;
-    let key_rows = fetch(conn, FOREIGN_KEYS, database).await?;
-    let trigger_rows = fetch(conn, TRIGGERS, database).await?;
+pub(crate) async fn load(
+    conn: &mut Conn,
+    database: &str,
+) -> Result<Listed<Vec<CatalogTable>>, Error> {
+    macro_rules! list {
+        ($sql:expr) => {
+            match fetch(conn, $sql, database).await? {
+                Listed::Complete(rows) => rows,
+                Listed::TooMany => return Ok(Listed::TooMany),
+            }
+        };
+    }
+    let table_rows = list!(TABLES);
+    let column_rows = list!(COLUMNS);
+    let index_rows = list!(INDEXES);
+    let key_rows = list!(FOREIGN_KEYS);
+    let trigger_rows = list!(TRIGGERS);
     if table_rows.len() + column_rows.len() + index_rows.len() > engine::MAX_CATALOG_ROWS {
-        return Err(Error::Other(
-            "the catalog is larger than this connection reads".into(),
-        ));
+        return Ok(Listed::TooMany);
     }
 
     let mut tables: BTreeMap<String, CatalogTable> = BTreeMap::new();
@@ -152,5 +189,5 @@ pub(crate) async fn load(conn: &mut Conn, database: &str) -> Result<Vec<CatalogT
             entry.triggers.push(text(row, 1));
         }
     }
-    Ok(tables.into_values().collect())
+    Ok(Listed::Complete(tables.into_values().collect()))
 }
