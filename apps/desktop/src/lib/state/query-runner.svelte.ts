@@ -216,6 +216,40 @@ export class QueryRunner {
     await this.#client.request({ kind: "cancelQuery", queryId }).catch(() => undefined);
   }
 
+  /**
+   * The link to the service was down, so the events of what ran meanwhile are lost. A query that
+   * has a stored result by now shows it. Any other is stopped, because this window cannot tell
+   * how far it is.
+   */
+  async settleAfterLostLink(tabs: readonly QueryTab[]): Promise<void> {
+    await Promise.all(
+      tabs.map(async (tab) => {
+        const queryId = tab.runningQueryId;
+        if (!queryId) return;
+        const { version } = this.runs.binding(queryId);
+        this.runs.lose(queryId, {
+          code: "DISCONNECTED",
+          message: "The link to Mirno was lost while this query ran. Run it again.",
+          nextAction: "runAgain",
+        });
+        tab.advanceRun({ kind: "ended", queryId });
+        try {
+          const { artifactId } = tab;
+          const { artifact } = await this.#client.request({ kind: "getArtifact", artifactId });
+          tab.update(artifact);
+        } catch (error) {
+          tab.runError = toServiceError(error);
+        }
+        if (version === null || !tab.versions.find((v) => v.version === version)?.result) {
+          await this.cancelQuery(queryId);
+          return;
+        }
+        tab.results.delete(version);
+        this.ensureResult(tab);
+      }),
+    );
+  }
+
   /** Runs the exact SQL of a version again on the tab's own target. */
   async runVersionAgain(tab: QueryTab, version: number): Promise<void> {
     const found = tab.versions.find((v) => v.version === version);

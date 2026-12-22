@@ -103,6 +103,17 @@ export class QueryRuns {
     this.#release(queryId);
   }
 
+  /** Ends a run whose events were missed. Whatever still arrives for it changes nothing. */
+  lose(queryId: QueryId, error: ServiceError): void {
+    const run = this.#runs.get(queryId);
+    if (!run || run.closing) return;
+    run.closing = true;
+    run.status = "failed";
+    run.error = error;
+    run.ended = true;
+    this.#release(queryId);
+  }
+
   /** How many runs are still being followed. */
   get held(): number {
     return this.#runs.size;

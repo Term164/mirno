@@ -310,12 +310,13 @@ export class AppState implements StateHost {
       this.providers = boot.providers;
       // Text that could not be stored while the link was down is stored now.
       const saved = Promise.allSettled(this.queries.all().map((tab) => tab.editor.save()));
+      const settled = this.runner.settleAfterLostLink(this.queries.all());
       const [, conversationFailure] = await Promise.all([
         this.projectId ? this.#load(this.workspace, { connect: true }) : undefined,
         this.threads.reloadOpen(),
       ]);
       if (conversationFailure) this.workspace.loadError = toServiceError(conversationFailure);
-      await saved;
+      await Promise.all([saved, settled]);
     } catch (error) {
       this.workspace.loadError = toServiceError(error);
     }

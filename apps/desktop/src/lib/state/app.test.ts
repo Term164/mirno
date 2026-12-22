@@ -810,6 +810,43 @@ describe("after the link to the service came back", () => {
     expect(boots.seen).toHaveLength(1);
   });
 
+  it("stops a query whose events were missed, and says what happened", async () => {
+    const { app, transport } = await open("fresh", { streamDelayMs: 10_000 });
+    const stops = gate(transport, "cancelQuery");
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    await app.runner.run(tab, "statement");
+    const queryId = tab.runningQueryId;
+    expect(queryId).not.toBeNull();
+    await app.refetchAfterReconnect();
+    expect(tab.running).toBe(false);
+    expect(tab.activeResult).toMatchObject({
+      status: "failed",
+      error: { code: "DISCONNECTED", nextAction: "runAgain" },
+    });
+    expect(stops.seen).toEqual([{ kind: "cancelQuery", queryId }]);
+    expect(app.runner.runs.held).toBe(0);
+  });
+
+  it("shows the result of a query that finished while the link was down", async () => {
+    const { app, transport } = await open("fresh");
+    const stops = gate(transport, "cancelQuery");
+    const { emit } = transport.service;
+    // The link is down for events only, so the run itself reaches the service.
+    transport.service.emit = (event) => {
+      if (event.kind !== "query" || event.event.kind === "started")
+        emit.call(transport.service, event);
+    };
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    await app.runner.run(tab, "statement");
+    expect(tab.running).toBe(true);
+    const stored = () => transport.service.artifacts.get(tab.artifactId)?.versions.at(-1)?.result;
+    await until(() => stored() != null);
+    await app.refetchAfterReconnect();
+    expect(tab.running).toBe(false);
+    await until(() => tab.activeResult?.status === "ready");
+    expect(stops.seen).toHaveLength(0);
+  });
+
   it("does not fetch a thread that was never opened", async () => {
     const { app, transport } = await open("investigation");
     const requests: string[] = [];
