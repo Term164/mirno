@@ -148,6 +148,7 @@
     list-style: none;
   }
   .grid {
+    display: grid;
     height: 420px;
     border: 1px solid var(--mirno-rule);
   }
