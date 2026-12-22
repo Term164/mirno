@@ -40,16 +40,31 @@ pub(super) fn float_text(value: f64, single: Option<f32>) -> String {
     }
 }
 
-/// Exact decimal text of a `numeric`, including `NaN` and the infinities.
-pub(super) fn numeric(raw: &[u8]) -> Option<String> {
+/// The start of a text, and how long the whole of it is.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Rendered {
+    pub text: String,
+    pub full: usize,
+}
+
+impl Rendered {
+    pub(super) fn whole(text: String) -> Self {
+        let full = text.len();
+        Self { text, full }
+    }
+}
+
+/// Exact decimal text of a `numeric`, including `NaN` and the infinities. A few bytes can stand
+/// for more than a hundred thousand digits, so no more than `max` of them are written.
+pub(super) fn numeric(raw: &[u8], max: usize) -> Option<Rendered> {
     let ndigits = usize::from(u16::from_be_bytes(raw.get(0..2)?.try_into().ok()?));
     let weight = i32::from(be_i16(raw, 2)?);
     let sign = u16::from_be_bytes(raw.get(4..6)?.try_into().ok()?);
     let dscale = usize::from(u16::from_be_bytes(raw.get(6..8)?.try_into().ok()?));
     match sign {
-        0xC000 => return Some("NaN".to_owned()),
-        0xD000 => return Some("Infinity".to_owned()),
-        0xF000 => return Some("-Infinity".to_owned()),
+        0xC000 => return Some(Rendered::whole("NaN".to_owned())),
+        0xD000 => return Some(Rendered::whole("Infinity".to_owned())),
+        0xF000 => return Some(Rendered::whole("-Infinity".to_owned())),
         0x0000 | 0x4000 => {}
         _ => return None,
     }
@@ -63,6 +78,7 @@ pub(super) fn numeric(raw: &[u8]) -> Option<String> {
     if digits.iter().any(|d| *d > 9_999) {
         return None;
     }
+    // Four decimal digits; the first group stands `weight` groups before the point.
     let group = |index: i32| -> u16 {
         usize::try_from(index)
             .ok()
@@ -70,32 +86,28 @@ pub(super) fn numeric(raw: &[u8]) -> Option<String> {
             .copied()
             .unwrap_or(0)
     };
-    let mut out = String::new();
+    let mut text = String::new();
     if sign == 0x4000 && ndigits > 0 {
-        out.push('-');
+        text.push('-');
     }
-    if weight < 0 {
-        out.push('0');
-    } else {
-        for index in 0..=weight {
-            if index == 0 {
-                let _ = write!(out, "{}", group(index));
-            } else {
-                let _ = write!(out, "{:04}", group(index));
-            }
-        }
+    let first = if weight < 0 { 0 } else { group(0) };
+    let _ = write!(text, "{first}");
+    let whole = text.len() + usize::try_from(weight).unwrap_or(0) * 4;
+    let full = whole + if dscale > 0 { 1 + dscale } else { 0 };
+
+    let mut index = 1;
+    while index <= weight && text.len() < max {
+        let _ = write!(text, "{:04}", group(index));
+        index += 1;
     }
-    if dscale > 0 {
-        out.push('.');
-        let mut written = 0;
+    if dscale > 0 && text.len() == whole {
+        text.push('.');
         let mut index = weight + 1;
-        while written < dscale {
-            let text = format!("{:04}", group(index));
-            let take = (dscale - written).min(4);
-            out.push_str(&text[..take]);
-            written += take;
+        while text.len() < full.min(max) {
+            let _ = write!(text, "{:04}", group(index));
             index += 1;
         }
     }
-    Some(out)
+    text.truncate(full.min(max));
+    Some(Rendered { text, full })
 }

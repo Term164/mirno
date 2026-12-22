@@ -263,9 +263,15 @@ pub(super) fn write_element(
     let mut inner = out.child();
     match ty.kind() {
         Kind::Simple | Kind::Enum(_) => {
-            let text = leaf_text(ty, raw)?;
-            let _held = Held::new(&out.meter, text.len());
-            inner.push(&text);
+            let leaf = if *ty == Type::NUMERIC {
+                numeric(raw, inner.limit)?
+            } else {
+                Rendered::whole(leaf_text(ty, raw)?)
+            };
+            let _held = Held::new(&out.meter, leaf.text.len());
+            inner.push(&leaf.text);
+            // Only digits are ever left out, and those need no quotes.
+            inner.store_flagged("", leaf.full - leaf.text.len());
             out.push_nested(&inner, style);
             return Some(());
         }
@@ -332,6 +338,11 @@ pub(super) fn render_array(element: &Type, raw: &[u8], out: &mut Out, depth: usi
     for _ in 0..ndim {
         let length = usize::try_from(be_i32(raw, at)?).ok()?;
         let lower = be_i32(raw, at + 4)?;
+        // An empty array has no dimensions at all. A length of zero would also make the count
+        // below say nothing about the other lengths.
+        if length == 0 {
+            return None;
+        }
         dims.push((length, lower));
         count = count.checked_mul(length)?;
         at += 8;

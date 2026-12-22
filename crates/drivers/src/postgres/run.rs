@@ -16,7 +16,7 @@ use super::{
 };
 use crate::batching::{Batcher, result_column};
 use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope};
-use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn};
+use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn, TruncationReason};
 use std::{
     collections::HashMap,
     sync::atomic::{AtomicBool, Ordering},
@@ -284,18 +284,36 @@ impl Fallback {
     }
 }
 
-/// Decodes a fetched chunk. Returns the cells and the size of the largest row as the server sent it.
-async fn convert(
+/// What one fetched chunk came to.
+struct Taken {
+    /// The batches that are full.
+    batches: Vec<Vec<Vec<Cell>>>,
+    /// The size of the largest row as the server sent it.
+    largest: usize,
+    truncated: Option<TruncationReason>,
+}
+
+/// Decodes a fetched chunk and counts every row before the next one is decoded, so a chunk whose
+/// rows grow when they are decoded stops at the byte limit.
+async fn take(
     env: &Env<'_>,
     tx: &Transaction<'_>,
     fallback: &mut Fallback,
+    batcher: &mut Batcher,
     rows: &[Row],
     types: &[Type],
     preview: usize,
-) -> Result<(Vec<Vec<Cell>>, usize), DriverError> {
-    let mut out = Vec::with_capacity(rows.len());
-    let mut largest = 0;
+) -> Result<Taken, DriverError> {
+    let mut taken = Taken {
+        batches: Vec::new(),
+        largest: 0,
+        truncated: None,
+    };
     for row in rows {
+        if batcher.row_limit_reached() {
+            taken.truncated = Some(TruncationReason::RowLimit);
+            break;
+        }
         let mut cells = Vec::with_capacity(types.len());
         let mut size = 0;
         for (index, ty) in types.iter().enumerate() {
@@ -315,10 +333,18 @@ async fn convert(
             };
             cells.push(cell);
         }
-        largest = largest.max(size);
-        out.push(cells);
+        taken.largest = taken.largest.max(size);
+        let weight: usize = cells.iter().map(Cell::weight).sum();
+        match batcher.push(cells, weight) {
+            Ok(Some(full)) => taken.batches.push(full),
+            Ok(None) => {}
+            Err(reason) => {
+                taken.truncated = Some(reason);
+                break;
+            }
+        }
     }
-    Ok((out, largest))
+    Ok(taken)
 }
 
 fn set_timeout(remaining: Duration) -> String {
@@ -390,37 +416,26 @@ async fn stream(
             })
             .await?;
         exhausted = rows.len() < usize::try_from(want).unwrap_or(usize::MAX);
-        let (decoded, largest) = convert(
+        let taken = take(
             env,
             tx,
             &mut fallback,
+            &mut batcher,
             &rows,
             &types,
             query.cell_preview_bytes,
         )
         .await?;
         drop(rows);
-
-        let mut outgoing: Vec<Vec<Vec<Cell>>> = Vec::new();
-        for cells in decoded {
-            let weight: usize = cells.iter().map(Cell::weight).sum();
-            match batcher.push(cells, weight) {
-                Ok(Some(full)) => outgoing.push(full),
-                Ok(None) => {}
-                Err(reason) => {
-                    truncated = Some(reason);
-                    break;
-                }
-            }
-        }
+        truncated = taken.truncated;
         // The rows leave the driver only after the server's lock list has been compared again.
         env.check().await.map_err(Check::into_error)?;
-        for rows in outgoing {
+        for rows in taken.batches {
             env.sup.deliver(DriverEvent::Rows(rows)).await?;
         }
         let fit = usize::try_from(limits::FETCH_TARGET_BYTES)
             .unwrap_or(usize::MAX)
-            .checked_div(largest.max(1))
+            .checked_div(taken.largest.max(1))
             .unwrap_or(1)
             .max(1);
         chunk_rows = batch_rows.min(fit).min(chunk_rows.saturating_mul(2).max(1));

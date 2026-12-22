@@ -531,3 +531,29 @@ async fn no_secret_shows_in_any_error_or_debug_output() {
         assert!(!text.contains(&login.password), "{text}");
     }
 }
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn numbers_that_are_short_on_the_wire_and_long_as_text_stay_within_the_limits() {
+    let mut session = fixture("lumen_local").await;
+    let mut query = read_query("SELECT '1e131071'::numeric FROM generate_series(1, 5000)");
+    query.max_rows = 5000;
+    query.cell_preview_bytes = 4096;
+    query.max_bytes = 20 * (4096 + 64);
+    let result = run_query(&mut *session, query).await.expect("rows");
+    assert_eq!(result.stats.truncated, Some(TruncationReason::ByteLimit));
+    assert!(
+        (20..=21).contains(&result.rows.len()),
+        "{}",
+        result.rows.len()
+    );
+    let Cell::Text {
+        v,
+        truncated,
+        bytes,
+    } = &result.rows[0][0]
+    else {
+        panic!("{:?}", result.rows[0][0]);
+    };
+    assert_eq!((v.len(), *truncated, *bytes), (4096, true, 131_072));
+}

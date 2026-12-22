@@ -29,7 +29,7 @@ mod temporal;
 
 use containers::{Meter, Out, render, render_record};
 use network::{inet, macaddr};
-use numbers::{float_text, integer, numeric, uuid_text};
+use numbers::{Rendered, float_text, integer, numeric, uuid_text};
 use temporal::{date, interval, time, timestamp, timetz};
 
 /// Keeps at most `max` bytes without splitting a character. Invalid UTF-8 becomes U+FFFD.
@@ -252,8 +252,13 @@ fn scalar(ty: &Type, raw: &[u8], preview_bytes: usize) -> Decoded {
             },
             Err(_) => return Decoded::ServerText,
         },
-        Type::NUMERIC => match numeric(raw) {
-            Some(v) => Cell::Decimal { v },
+        Type::NUMERIC => match numeric(raw, preview_bytes) {
+            Some(Rendered { text, full }) if text.len() == full => Cell::Decimal { v: text },
+            Some(Rendered { text, full }) => Cell::Text {
+                v: text,
+                truncated: true,
+                bytes: full as u64,
+            },
             None => return Decoded::ServerText,
         },
         Type::DATE => match date(raw) {
@@ -356,7 +361,7 @@ fn small_text(ty: &Type, raw: &[u8]) -> Option<String> {
     })
 }
 
-/// Text of a value that is not a container.
+/// Text of a value that is not a container or a `numeric`.
 fn leaf_text(ty: &Type, raw: &[u8]) -> Option<String> {
     match ty.kind() {
         Kind::Simple => match *ty {
@@ -386,7 +391,6 @@ fn leaf_text(ty: &Type, raw: &[u8]) -> Option<String> {
                 Some(float_text(f64::from(single), Some(single)))
             }
             Type::FLOAT8 => Some(float_text(f64::from_be_bytes(raw.try_into().ok()?), None)),
-            Type::NUMERIC => numeric(raw),
             Type::DATE => date(raw),
             Type::TIME => time(raw),
             Type::TIMETZ => timetz(raw),

@@ -22,7 +22,11 @@ fn numeric_bytes(weight: i16, sign: u16, dscale: u16, digits: &[u16]) -> Vec<u8>
 
 #[test]
 fn numerics_keep_every_digit() {
-    let n = |w, s, d, digits: &[u16]| numeric(&numeric_bytes(w, s, d, digits)).expect("numeric");
+    let n = |w, s, d, digits: &[u16]| {
+        numeric(&numeric_bytes(w, s, d, digits), 4096)
+            .expect("numeric")
+            .text
+    };
     assert_eq!(n(0, 0, 0, &[]), "0");
     assert_eq!(n(0, 0, 2, &[]), "0.00");
     assert_eq!(n(1, 0, 0, &[1, 2345]), "12345");
@@ -42,10 +46,10 @@ fn numerics_keep_every_digit() {
     assert_eq!(n(0, 0xC000, 0, &[]), "NaN");
     assert_eq!(n(0, 0xD000, 0, &[]), "Infinity");
     assert_eq!(n(0, 0xF000, 0, &[]), "-Infinity");
-    assert!(numeric(&numeric_bytes(0, 0, 0, &[10_000])).is_none());
-    assert!(numeric(&numeric_bytes(0, 7, 0, &[1])).is_none());
-    assert!(numeric(&[0, 1, 0, 0, 0, 0, 0, 0]).is_none());
-    assert!(numeric(&numeric_bytes(0, 0, 20_000, &[1])).is_none());
+    assert!(numeric(&numeric_bytes(0, 0, 0, &[10_000]), 64).is_none());
+    assert!(numeric(&numeric_bytes(0, 7, 0, &[1]), 64).is_none());
+    assert!(numeric(&[0, 1, 0, 0, 0, 0, 0, 0], 64).is_none());
+    assert!(numeric(&numeric_bytes(0, 0, 20_000, &[1]), 64).is_none());
 }
 
 #[test]
@@ -504,4 +508,79 @@ fn escaping_at_every_level_does_not_multiply_what_is_held() {
 fn nesting_beyond_the_limit_goes_to_the_server() {
     let raw = nested_record(limits::MAX_NESTING + 2, b"x");
     assert_eq!(decode(&Type::RECORD, Some(&raw), 100), Decoded::ServerText);
+}
+
+#[test]
+fn an_array_with_an_empty_dimension_is_refused_instead_of_walked() {
+    let int4 = Type::INT4.oid();
+    let raw = array(int4, &[(i32::MAX, 1), (0, 1)], &[]);
+    assert_eq!(
+        decode(&Type::INT4_ARRAY, Some(&raw), 64),
+        Decoded::ServerText
+    );
+    let raw = array(int4, &[(0, 1)], &[]);
+    assert_eq!(
+        decode(&Type::INT4_ARRAY, Some(&raw), 64),
+        Decoded::ServerText
+    );
+}
+
+#[test]
+fn a_number_longer_than_the_preview_is_cut_and_reports_its_full_size() {
+    // 10^131071, which is ten bytes on the wire.
+    let huge = numeric_bytes(32_767, 0, 0, &[1000]);
+    let full = 131_072;
+    let Decoded::Cell(Cell::Text {
+        v,
+        truncated,
+        bytes,
+    }) = decode(&Type::NUMERIC, Some(&huge), 16)
+    else {
+        panic!("not text");
+    };
+    assert_eq!(
+        (v.as_str(), truncated, bytes),
+        ("1000000000000000", true, full)
+    );
+
+    // The end of a long fraction is cut the same way, and the sign counts.
+    let long = numeric_bytes(0, 0x4000, 16_000, &[7, 5000]);
+    let Decoded::Cell(Cell::Text { v, bytes, .. }) = decode(&Type::NUMERIC, Some(&long), 6) else {
+        panic!("not text");
+    };
+    assert_eq!((v.as_str(), bytes), ("-7.500", 16_003));
+
+    // One that fits stays a number, down to the last byte.
+    let fits = numeric_bytes(1, 0x4000, 2, &[1, 2345, 6700]);
+    assert_eq!(
+        decode(&Type::NUMERIC, Some(&fits), 9),
+        Decoded::Cell(Cell::Decimal {
+            v: "-12345.67".into()
+        })
+    );
+    assert!(matches!(
+        decode(&Type::NUMERIC, Some(&fits), 8),
+        Decoded::Cell(Cell::Text { bytes: 9, .. })
+    ));
+}
+
+#[test]
+fn numbers_in_a_container_hold_no_more_than_the_preview() {
+    let huge = numeric_bytes(32_767, 0, 0, &[1000]);
+    let items = vec![Some(huge.as_slice()); 50];
+    let raw = array(Type::NUMERIC.oid(), &[(50, 1)], &items);
+    let meter = std::rc::Rc::<Meter>::default();
+    let decoded = decode_metered(&Type::NUMERIC_ARRAY, Some(&raw), 64, &meter);
+    let Decoded::Cell(Cell::Text {
+        v,
+        truncated,
+        bytes,
+    }) = decoded
+    else {
+        panic!("not text");
+    };
+    assert!(v.starts_with("{1000") && v.len() == 64 && truncated);
+    // Fifty numbers, the commas between them and the braces.
+    assert_eq!(bytes, 50 * 131_072 + 49 + 2);
+    assert!(meter.peak() <= 64 * 4, "{} bytes held", meter.peak());
 }
