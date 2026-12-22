@@ -4,7 +4,7 @@ Read `docs/spec/README.md` first. The brief governs safety; the design language 
 
 ## Rules that are easy to break
 
-- Contracts live in `crates/contracts`. Never edit `packages/contracts/src/generated` or `schemas`; run `pnpm contracts:generate`.
+- Contracts live in `crates/contracts`. Never edit `packages/contracts/src/generated` or `packages/contracts/schemas`; run `pnpm contracts:generate`.
 - Limits, names, shortcuts and layout numbers live in `config/defaults.json`. Do not repeat them in code.
 - Every caller uses `mirno-core`. No second path to a database session.
 - The renderer and the tool surface cannot approve, commit, grant or read a credential. A contract test enforces this.
