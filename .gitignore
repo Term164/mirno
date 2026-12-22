@@ -1,0 +1,15 @@
+target/
+node_modules/
+dist/
+build/
+.svelte-kit/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+/.mirno/
+test-results/
+playwright-report/
+apps/desktop/src-tauri/gen/schemas/
+.claude/settings.local.json

@@ -1,0 +1,49 @@
+{
+  "product": {
+    "name": "Mirno",
+    "slug": "mirno",
+    "developmentIdentifier": "local.mirno.desktop"
+  },
+  "links": {
+    "repository": "https://github.com/Term164/mirno",
+    "website": null,
+    "documentation": null
+  },
+  "limits": {
+    "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },
+    "manual": { "timeoutMs": 60000, "maxRows": 50000, "maxBytes": 33554432 },
+    "metadata": { "timeoutMs": 15000 },
+    "batch": { "maxRows": 256, "maxBytes": 262144, "unacknowledgedWindow": 8, "acknowledgeTimeoutMs": 30000 },
+    "resultStoreBytes": 67108864,
+    "cellPreviewBytes": 4096,
+    "concurrentQueriesPerTarget": 4,
+    "agentSummaryRows": 50
+  },
+  "changes": {
+    "maxRows": 100,
+    "previewTtlSeconds": 300,
+    "recoveryRetentionDays": 7,
+    "lockTimeoutMs": 2000,
+    "statementTimeoutMs": 5000
+  },
+  "grants": { "defaultTtlSeconds": 3600, "maximumTtlSeconds": 86400 },
+  "layout": {
+    "railPx": 240,
+    "agentPx": 360,
+    "topBarPx": 44,
+    "statusBarPx": 24,
+    "centerMinPx": 560,
+    "collapseAgentBelowPx": 1160,
+    "collapseRailBelowPx": 820
+  },
+  "shortcuts": {
+    "commandPalette": "Mod-k",
+    "runStatement": "Mod-Enter",
+    "runScript": "Mod-Shift-Enter",
+    "attachSelection": "Mod-l",
+    "cancelQuery": "Escape",
+    "toggleRail": "Mod-b",
+    "toggleAgent": "Mod-j",
+    "newThread": "Mod-n"
+  }
+}

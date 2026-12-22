@@ -1,0 +1,126 @@
+use crate::{ConnectionId, ProjectId, ServiceError, contract};
+
+contract! {
+    #[derive(Eq, Copy, Hash)]
+    #[serde(rename_all = "camelCase")]
+    pub enum Dialect { Sqlite, Postgres, Mysql }
+}
+
+contract! {
+    /// Unclassified connections are treated like production.
+    #[derive(Eq, Copy, Hash)]
+    #[serde(rename_all = "camelCase")]
+    pub enum Environment { Local, Sandbox, ProductionDump, Production, Unclassified }
+}
+
+impl Environment {
+    /// True when the strictest production rules apply.
+    #[must_use]
+    pub fn is_production_like(self) -> bool {
+        matches!(self, Self::Production | Self::Unclassified)
+    }
+}
+
+contract! {
+    /// Immutable reference carried by every tab, job, result, tool call and proposal.
+    #[derive(Eq, Hash)]
+    pub struct Target {
+        pub project_id: ProjectId,
+        pub connection_id: ConnectionId,
+        pub revision: u32,
+        pub database: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        pub schema: Option<String>,
+    }
+}
+
+contract! {
+    /// What the connection currently allows, shown separately from the environment name.
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum Permission { ReadOnly, ReviewChanges, Restricted }
+}
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ConnectionStatus {
+        Disconnected,
+        Connecting,
+        Connected { server_version: String },
+        Indexing,
+        Failed { error: ServiceError },
+    }
+}
+
+contract! {
+    /// A capability is either enforced or disabled with a reason people can read.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum Capability {
+        Available,
+        Disabled { reason: String },
+    }
+}
+
+impl Capability {
+    #[must_use]
+    pub fn disabled(reason: impl Into<String>) -> Self {
+        Self::Disabled {
+            reason: reason.into(),
+        }
+    }
+    #[must_use]
+    pub fn is_available(&self) -> bool {
+        matches!(self, Self::Available)
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Capabilities {
+        pub introspection: Capability,
+        pub cancellation: Capability,
+        pub safe_reads: Capability,
+        pub explain: Capability,
+        pub transactional_writes: Capability,
+        pub recovery: Capability,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Connection {
+        pub id: ConnectionId,
+        pub project_id: ProjectId,
+        pub name: String,
+        pub environment: Environment,
+        pub dialect: Dialect,
+        pub revision: u32,
+        /// File name or host and port. Never includes a user name or secret.
+        pub endpoint: String,
+        pub database: String,
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub schema: Option<String>,
+        /// For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub snapshot_at: Option<String>,
+        pub permission: Permission,
+        pub status: ConnectionStatus,
+        pub capabilities: Capabilities,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Project {
+        pub id: ProjectId,
+        pub name: String,
+        /// Seeds new tabs only. Existing work keeps its own target.
+        pub default_connection_id: Option<ConnectionId>,
+        pub sample_data: bool,
+    }
+}

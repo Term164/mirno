@@ -1,0 +1,59 @@
+use crate::{
+    AccessRequestId, ClientId, ConnectionId, GrantId, ProjectId, Target, ThreadId, contract,
+};
+
+contract! {
+    /// Permissions are separate. Running a query does not allow its rows to leave the device.
+    #[derive(Eq, Copy, Hash)]
+    #[serde(rename_all = "camelCase")]
+    pub enum GrantAction { ReadMetadata, RunQuery, ShareWithProvider, ShowInHost }
+}
+
+contract! {
+    /// Assigned by the service from the authenticated channel. Never accepted from a client.
+    #[derive(Eq, Hash)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum Actor {
+        Person,
+        Agent { provider_id: String, thread_id: ThreadId },
+        ExternalClient { client_id: ClientId, name: String },
+    }
+}
+
+contract! {
+    #[derive(Eq, Hash)]
+    pub struct TableRef { pub schema: String, pub name: String }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Grant {
+        pub id: GrantId,
+        pub actor: Actor,
+        pub project_id: ProjectId,
+        pub connection_id: ConnectionId,
+        pub revision: u32,
+        pub actions: Vec<GrantAction>,
+        /// Empty means every table visible to the restricted reader.
+        pub tables: Vec<TableRef>,
+        pub denied_columns: Vec<String>,
+        pub created_at: String,
+        pub expires_at: String,
+        pub revoked_at: Option<String>,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct AccessRequest {
+        pub id: AccessRequestId,
+        pub actor: Actor,
+        pub target: Target,
+        pub actions: Vec<GrantAction>,
+        pub tables: Vec<TableRef>,
+        pub reason: String,
+        /// Named when approval would let data leave the device.
+        pub provider_name: Option<String>,
+        pub leaves_device: bool,
+    }
+}

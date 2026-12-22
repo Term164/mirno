@@ -1,0 +1,29 @@
+[package]
+name = "mirno-core"
+description = "Service shared by the desktop window, MCP adapter and tests."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+mirno-agents.workspace = true
+mirno-changes.workspace = true
+mirno-contracts.workspace = true
+mirno-drivers.workspace = true
+mirno-policy.workspace = true
+mirno-store.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+mirno-fixtures.workspace = true
+tempfile.workspace = true

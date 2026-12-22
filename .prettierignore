@@ -1,0 +1,7 @@
+target/
+dist/
+pnpm-lock.yaml
+docs/spec/
+packages/contracts/schemas/
+apps/desktop/src-tauri/gen/
+**/generated/*.html

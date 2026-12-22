@@ -1,0 +1,5 @@
+packages:
+  - apps/desktop
+  - apps/web
+  - packages/*
+  - tests/e2e

@@ -1,0 +1,56 @@
+use crate::{
+    AccessDecision, AccessRequest, AccessRequestId, MessageId, MessagePart, ServiceError, ThreadId,
+    ToolActivity, TurnId, contract,
+};
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ProviderStatus {
+        Ready { version: String },
+        NotInstalled,
+        NotAuthenticated { version: String },
+        UnsupportedVersion { version: String, reason: String },
+        Unavailable { reason: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct ProviderCapabilities { pub resume: bool, pub partial_text: bool, pub interrupt: bool, pub isolated: bool }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Provider {
+        pub id: String,
+        pub name: String,
+        pub status: ProviderStatus,
+        pub capabilities: ProviderCapabilities,
+        /// True when prompts and shared rows are sent to a remote service.
+        pub leaves_device: bool,
+        pub models: Vec<String>,
+        /// Explains any isolation the provider cannot offer.
+        pub disclosure: Option<String>,
+    }
+}
+
+contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum TurnOutcome { Completed, Stopped, Failed }
+}
+
+contract! {
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum AgentEvent {
+        TurnStarted { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, provider_id: String },
+        TextDelta { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, text: String },
+        Tool { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, activity: ToolActivity },
+        /// Appends a finished part, such as an artifact link.
+        Part { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, part: MessagePart },
+        AccessRequested { turn_id: Option<TurnId>, thread_id: Option<ThreadId>, message_id: Option<MessageId>, request: AccessRequest },
+        AccessResolved { request_id: AccessRequestId, decision: AccessDecision },
+        TurnFinished { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, outcome: TurnOutcome, error: Option<ServiceError> },
+    }
+}

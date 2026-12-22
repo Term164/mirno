@@ -1,0 +1,18 @@
+[package]
+name = "mirno-policy"
+description = "SQL classification, grants, limits and decision reasons."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+chrono.workspace = true
+mirno-contracts.workspace = true
+sqlparser.workspace = true
+tracing.workspace = true

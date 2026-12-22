@@ -1,0 +1,218 @@
+use crate::{
+    AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable, ChartSpec,
+    Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId, Message, Project,
+    ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt, ResultId,
+    ResultPage, SavedQuery, SavedQueryId, ServiceError, StatementSpan, Thread, ThreadId,
+    ThreadSummary, contract,
+};
+
+contract! {
+    pub struct RequestEnvelope { pub protocol: u32, pub request_id: String, pub request: Request }
+}
+
+contract! {
+    pub struct ResponseEnvelope { pub protocol: u32, pub request_id: String, pub outcome: Outcome }
+}
+
+contract! {
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum Outcome { Ok { response: Box<Response> }, Error { error: ServiceError } }
+}
+
+contract! {
+    /// Everything the ordinary renderer may ask for. Approval is deliberately absent:
+    /// it belongs to the separate review window.
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum Request {
+        Bootstrap,
+        Connect { connection_id: ConnectionId },
+        Disconnect { connection_id: ConnectionId },
+        SetDefaultConnection { project_id: ProjectId, connection_id: ConnectionId },
+        GetCatalog { connection_id: ConnectionId, refresh: bool },
+
+        ListThreads { project_id: ProjectId, search: Option<String> },
+        CreateThread { project_id: ProjectId, title: Option<String> },
+        GetThread { thread_id: ThreadId },
+        UpdateThread { thread_id: ThreadId, title: Option<String>, pinned: Option<bool> },
+        DeleteThread { thread_id: ThreadId },
+
+        ListArtifacts { project_id: ProjectId },
+        GetArtifact { artifact_id: ArtifactId },
+        /// Pins the connection's current revision for the life of the artifact.
+        CreateArtifact { connection_id: ConnectionId, thread_id: Option<ThreadId>, title: String, sql: String, params: Vec<QueryParam> },
+        UpdateDraft { artifact_id: ArtifactId, title: Option<String>, sql: String, params: Vec<QueryParam> },
+        SetChart { artifact_id: ArtifactId, version: u32, chart: Option<ChartSpec> },
+        /// Creates an unexecuted copy. Results, approvals and bound values are dropped.
+        CopyArtifact { artifact_id: ArtifactId, connection_id: ConnectionId },
+        CloseArtifact { artifact_id: ArtifactId },
+
+        AnalyzeSql { dialect: Dialect, sql: String },
+        /// Runs one statement on the artifact's own target.
+        RunArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
+        CancelQuery { query_id: QueryId },
+        AcknowledgeBatch { query_id: QueryId, sequence: u32 },
+        GetPage { result_id: ResultId, sequence: u32 },
+        ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
+
+        ListSavedQueries { project_id: ProjectId },
+        SaveQuery { artifact_id: ArtifactId, title: String },
+        DeleteSavedQuery { saved_query_id: SavedQueryId },
+
+        ListProviders { refresh: bool },
+        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, attachments: Vec<ArtifactId> },
+        StopTurn { thread_id: ThreadId },
+        ResolveAccess { access_request_id: AccessRequestId, allow: bool, denied_columns: Vec<String> },
+        ListGrants { project_id: ProjectId },
+        RevokeGrant { grant_id: GrantId },
+
+        ListProposals { project_id: ProjectId },
+        GetProposal { proposal_id: ProposalId },
+        DiscardProposal { proposal_id: ProposalId },
+        /// Drafts the same change against another connection. Starts without a preview.
+        CopyProposal { proposal_id: ProposalId, connection_id: ConnectionId },
+        /// Opens the trusted review window. Does not approve anything.
+        OpenReview { proposal_id: ProposalId },
+        ListReceipts { project_id: ProjectId },
+    }
+}
+
+contract! {
+    /// Each variant answers the request with the same `kind`.
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum Response {
+        Bootstrap { app_version: String, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
+        Connect { connection: Connection },
+        Disconnect { connection: Connection },
+        SetDefaultConnection { project: Project },
+        GetCatalog { catalog: Catalog },
+
+        ListThreads { threads: Vec<ThreadSummary> },
+        CreateThread { thread: ThreadSummary },
+        GetThread { thread: Thread },
+        UpdateThread { thread: ThreadSummary },
+        DeleteThread,
+
+        ListArtifacts { artifacts: Vec<Artifact> },
+        GetArtifact { artifact: Artifact },
+        CreateArtifact { artifact: Artifact },
+        UpdateDraft { artifact: Artifact },
+        SetChart { artifact: Artifact },
+        CopyArtifact { artifact: Artifact },
+        CloseArtifact,
+
+        AnalyzeSql { statements: Vec<StatementSpan> },
+        RunArtifact { query_id: QueryId, version: u32 },
+        CancelQuery,
+        AcknowledgeBatch,
+        GetPage { page: ResultPage },
+        ExplainArtifact { plan: ExplainPlan },
+
+        ListSavedQueries { saved_queries: Vec<SavedQuery> },
+        SaveQuery { saved_query: SavedQuery },
+        DeleteSavedQuery,
+
+        ListProviders { providers: Vec<Provider> },
+        SendPrompt { message: Message },
+        StopTurn,
+        ResolveAccess { grant: Option<Grant> },
+        ListGrants { grants: Vec<Grant> },
+        RevokeGrant { grant: Grant },
+
+        ListProposals { proposals: Vec<Proposal> },
+        GetProposal { proposal: Proposal },
+        DiscardProposal { proposal: Proposal },
+        CopyProposal { proposal: Proposal },
+        OpenReview,
+        ListReceipts { receipts: Vec<Receipt> },
+    }
+}
+
+contract! {
+    /// Pushed to a subscribed window.
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum ServiceEvent {
+        Query { event: QueryEvent },
+        Agent { event: AgentEvent },
+        Connection { connection: Connection },
+        Artifact { artifact: Artifact },
+        Thread { thread: ThreadSummary },
+        Grant { grant: Grant },
+        Proposal { proposal: Box<Proposal> },
+        Receipt { receipt: Receipt },
+    }
+}
+
+impl RequestEnvelope {
+    /// Rejects requests from an incompatible client before anything is interpreted.
+    pub fn check_protocol(&self) -> Result<(), ServiceError> {
+        if self.protocol == crate::PROTOCOL_VERSION {
+            Ok(())
+        } else {
+            Err(ServiceError::new(
+                ErrorCode::UnsupportedProtocol,
+                format!(
+                    "Protocol {} is not supported. This build uses {}.",
+                    self.protocol,
+                    crate::PROTOCOL_VERSION
+                ),
+            ))
+        }
+    }
+}
+
+impl ResponseEnvelope {
+    #[must_use]
+    pub fn from_result(request_id: String, result: Result<Response, ServiceError>) -> Self {
+        let outcome = match result {
+            Ok(response) => Outcome::Ok {
+                response: Box::new(response),
+            },
+            Err(error) => Outcome::Error { error },
+        };
+        Self {
+            protocol: crate::PROTOCOL_VERSION,
+            request_id,
+            outcome,
+        }
+    }
+}
+
+contract! {
+    /// Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.
+    #[serde(tag = "tool", content = "arguments", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ToolCall {
+        ListTargets {},
+        SearchSchema { connection_id: ConnectionId, query: String },
+        DescribeTable { connection_id: ConnectionId, schema: Option<String>, table: String },
+        RunReadQuery { connection_id: ConnectionId, sql: String, #[serde(default)] params: Vec<QueryParam>, title: String, note: Option<String> },
+        ExplainQuery { connection_id: ConnectionId, sql: String, #[serde(default)] params: Vec<QueryParam> },
+        ShowResult { result_id: ResultId, chart: Option<ChartSpec> },
+        OpenWorkspace { artifact_id: ArtifactId },
+        ProposeChange { connection_id: ConnectionId, title: String, intent: String, sql: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct ToolTarget { pub connection_id: ConnectionId, pub name: String, pub environment: crate::Environment, pub dialect: Dialect, pub permission: crate::Permission }
+}
+
+contract! {
+    /// Result of a tool call. `text` is what a model may read; `view` is display-only data for an
+    /// authorized host and must never be copied into model-visible content.
+    pub struct ToolOutput {
+        pub text: String,
+        pub view: Option<ToolView>,
+    }
+}
+
+contract! {
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ToolView {
+        Targets { targets: Vec<ToolTarget> },
+        Tables { tables: Vec<CatalogTable>, indexed_at: String },
+        Result { artifact_id: ArtifactId, title: String, connection_name: String, environment: crate::Environment, permission: crate::Permission, sql: String, note: Option<String>, summary: crate::ResultSummary, first_page: Option<ResultPage>, chart: Option<ChartSpec> },
+        Plan { plan: ExplainPlan },
+        Proposal { proposal_id: ProposalId, title: String },
+    }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "mirno-workspace",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@11.18.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "contracts:generate": "cargo test -p mirno-contracts --quiet && prettier --write packages/contracts/src/generated --log-level warn",
+    "check": "pnpm -r --parallel run check",
+    "test": "pnpm -r --parallel run test",
+    "format": "prettier --write . --log-level warn && cargo fmt --all",
+    "format:check": "prettier --check . --log-level warn && cargo fmt --all --check",
+    "lint:rust": "cargo clippy --workspace --all-targets",
+    "test:rust": "cargo test --workspace"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3",
+    "prettier-plugin-svelte": "4.2.0",
+    "typescript": "7.1.2"
+  }
+}

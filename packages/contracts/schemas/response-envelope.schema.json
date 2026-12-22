@@ -1,0 +1,3157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ResponseEnvelope",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/Outcome"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "requestId",
+    "outcome"
+  ],
+  "$defs": {
+    "Outcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ok"
+            },
+            "response": {
+              "$ref": "#/$defs/Response"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "response"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "error"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "Response": {
+      "description": "Each variant answers the request with the same `kind`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "bootstrap"
+            },
+            "appVersion": {
+              "type": "string"
+            },
+            "projects": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Project"
+              }
+            },
+            "connections": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Connection"
+              }
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Provider"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "appVersion",
+            "projects",
+            "connections",
+            "providers"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connect"
+            },
+            "connection": {
+              "$ref": "#/$defs/Connection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disconnect"
+            },
+            "connection": {
+              "$ref": "#/$defs/Connection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "setDefaultConnection"
+            },
+            "project": {
+              "$ref": "#/$defs/Project"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "project"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getCatalog"
+            },
+            "catalog": {
+              "$ref": "#/$defs/Catalog"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "catalog"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listThreads"
+            },
+            "threads": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ThreadSummary"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "threads"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "createThread"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadSummary"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getThread"
+            },
+            "thread": {
+              "$ref": "#/$defs/Thread"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "updateThread"
+            },
+            "thread": {
+              "$ref": "#/$defs/ThreadSummary"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deleteThread"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listArtifacts"
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Artifact"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifacts"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getArtifact"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "createArtifact"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "updateDraft"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "setChart"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "copyArtifact"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "closeArtifact"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "analyzeSql"
+            },
+            "statements": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/StatementSpan"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "statements"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "runArtifact"
+            },
+            "queryId": {
+              "type": "string"
+            },
+            "version": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "queryId",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cancelQuery"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "acknowledgeBatch"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getPage"
+            },
+            "page": {
+              "$ref": "#/$defs/ResultPage"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "page"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "explainArtifact"
+            },
+            "plan": {
+              "$ref": "#/$defs/ExplainPlan"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "plan"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listSavedQueries"
+            },
+            "savedQueries": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/SavedQuery"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "savedQueries"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveQuery"
+            },
+            "savedQuery": {
+              "$ref": "#/$defs/SavedQuery"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "savedQuery"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "deleteSavedQuery"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listProviders"
+            },
+            "providers": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Provider"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providers"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sendPrompt"
+            },
+            "message": {
+              "$ref": "#/$defs/Message"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "stopTurn"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resolveAccess"
+            },
+            "grant": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Grant"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listGrants"
+            },
+            "grants": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Grant"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "grants"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revokeGrant"
+            },
+            "grant": {
+              "$ref": "#/$defs/Grant"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "grant"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listProposals"
+            },
+            "proposals": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Proposal"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposals"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getProposal"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "discardProposal"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "copyProposal"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openReview"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listReceipts"
+            },
+            "receipts": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Receipt"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receipts"
+          ]
+        }
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "defaultConnectionId": {
+          "description": "Seeds new tabs only. Existing work keeps its own target.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sampleData": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "sampleData"
+      ]
+    },
+    "Connection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        },
+        "dialect": {
+          "$ref": "#/$defs/Dialect"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "endpoint": {
+          "description": "File name or host and port. Never includes a user name or secret.",
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshotAt": {
+          "description": "For dumps: when the snapshot was taken, as an RFC 3339 timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission": {
+          "$ref": "#/$defs/Permission"
+        },
+        "status": {
+          "$ref": "#/$defs/ConnectionStatus"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "environment",
+        "dialect",
+        "revision",
+        "endpoint",
+        "database",
+        "permission",
+        "status",
+        "capabilities"
+      ]
+    },
+    "Environment": {
+      "description": "Unclassified connections are treated like production.",
+      "type": "string",
+      "enum": [
+        "local",
+        "sandbox",
+        "productionDump",
+        "production",
+        "unclassified"
+      ]
+    },
+    "Dialect": {
+      "type": "string",
+      "enum": [
+        "sqlite",
+        "postgres",
+        "mysql"
+      ]
+    },
+    "Permission": {
+      "description": "What the connection currently allows, shown separately from the environment name.",
+      "type": "string",
+      "enum": [
+        "readOnly",
+        "reviewChanges",
+        "restricted"
+      ]
+    },
+    "ConnectionStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disconnected"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connected"
+            },
+            "serverVersion": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "serverVersion"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "indexing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "ServiceError": {
+      "description": "An error that is safe to show. `message` never contains credentials, endpoints or row values.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nextAction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NextAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ErrorCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "UNSUPPORTED_PROTOCOL",
+            "INVALID_REQUEST",
+            "NOT_FOUND",
+            "APP_NOT_RUNNING",
+            "NOT_PAIRED",
+            "PERMISSION_DENIED",
+            "GRANT_REQUIRED",
+            "GRANT_EXPIRED",
+            "DISCONNECTED",
+            "CONNECTION_FAILED",
+            "SQL_NOT_UNDERSTOOD",
+            "SQL_NOT_READ_ONLY",
+            "SQL_MULTIPLE_STATEMENTS",
+            "SQL_FUNCTION_NOT_APPROVED",
+            "MISSING_BINDING",
+            "DATABASE_ERROR",
+            "TIMED_OUT",
+            "CANCELLED",
+            "RESULT_EXPIRED",
+            "CONSUMER_STALLED",
+            "BUSY",
+            "CAPABILITY_DISABLED",
+            "PREVIEW_EXPIRED",
+            "CONFLICT",
+            "OUTCOME_UNKNOWN",
+            "PROVIDER_UNAVAILABLE",
+            "SECURE_STORAGE_UNAVAILABLE",
+            "INTERNAL"
+          ]
+        },
+        {
+          "description": "The pinned revision no longer matches the configured connection.",
+          "type": "string",
+          "const": "TARGET_CHANGED"
+        },
+        {
+          "description": "The server or file behind the connection is not the one that was configured.",
+          "type": "string",
+          "const": "IDENTITY_MISMATCH"
+        }
+      ]
+    },
+    "NextAction": {
+      "description": "A safe follow-up the interface can offer beside an error.",
+      "type": "string",
+      "enum": [
+        "retry",
+        "reconnect",
+        "runAgain",
+        "editSql",
+        "fillBindings",
+        "requestAccess",
+        "copyToCurrentRevision",
+        "openConnectionSettings",
+        "openProviderSetup",
+        "refreshPreview",
+        "compareChanges",
+        "checkOutcome",
+        "viewReason"
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "introspection": {
+          "$ref": "#/$defs/Capability"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/Capability"
+        },
+        "safeReads": {
+          "$ref": "#/$defs/Capability"
+        },
+        "explain": {
+          "$ref": "#/$defs/Capability"
+        },
+        "transactionalWrites": {
+          "$ref": "#/$defs/Capability"
+        },
+        "recovery": {
+          "$ref": "#/$defs/Capability"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "introspection",
+        "cancellation",
+        "safeReads",
+        "explain",
+        "transactionalWrites",
+        "recovery"
+      ]
+    },
+    "Capability": {
+      "description": "A capability is either enforced or disabled with a reason people can read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "available"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disabled"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Provider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProviderStatus"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/ProviderCapabilities"
+        },
+        "leavesDevice": {
+          "description": "True when prompts and shared rows are sent to a remote service.",
+          "type": "boolean"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disclosure": {
+          "description": "Explains any isolation the provider cannot offer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "status",
+        "capabilities",
+        "leavesDevice",
+        "models"
+      ]
+    },
+    "ProviderStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ready"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notInstalled"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notAuthenticated"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unsupportedVersion"
+            },
+            "version": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ProviderCapabilities": {
+      "type": "object",
+      "properties": {
+        "resume": {
+          "type": "boolean"
+        },
+        "partialText": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "isolated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resume",
+        "partialText",
+        "interrupt",
+        "isolated"
+      ]
+    },
+    "Catalog": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "indexedAt": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogTable"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "indexedAt",
+        "tables"
+      ]
+    },
+    "Target": {
+      "description": "Immutable reference carried by every tab, job, result, tool call and proposal.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "connectionId",
+        "revision",
+        "database"
+      ]
+    },
+    "CatalogTable": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RelationKind"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogColumn"
+          }
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogIndex"
+          }
+        },
+        "foreignKeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogForeignKey"
+          }
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "approximateRows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "comment": {
+          "description": "Untrusted text from the database. Display as inert data only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name",
+        "kind",
+        "columns",
+        "indexes",
+        "foreignKeys",
+        "triggers"
+      ]
+    },
+    "RelationKind": {
+      "type": "string",
+      "enum": [
+        "table",
+        "view"
+      ]
+    },
+    "CatalogColumn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "databaseType": {
+          "type": "string"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "primaryKeyPosition": {
+          "description": "One-based position in the primary key.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "generated": {
+          "type": "boolean"
+        },
+        "restricted": {
+          "description": "Values are masked before leaving the service.",
+          "type": "boolean"
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "databaseType",
+        "nullable",
+        "generated",
+        "restricted"
+      ]
+    },
+    "CatalogIndex": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unique": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "columns",
+        "unique"
+      ]
+    },
+    "CatalogForeignKey": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "referencedTable": {
+          "type": "string"
+        },
+        "referencedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "referencedTable",
+        "referencedColumns"
+      ]
+    },
+    "ThreadSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "title",
+        "pinned",
+        "updatedAt"
+      ]
+    },
+    "Thread": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "$ref": "#/$defs/ThreadSummary"
+        },
+        "messages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Message"
+          }
+        },
+        "artifactIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "summary",
+        "messages",
+        "artifactIds"
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "role": {
+          "$ref": "#/$defs/MessageRole"
+        },
+        "author": {
+          "description": "Provider display name for agent messages.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MessagePart"
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "threadId",
+        "role",
+        "target",
+        "parts",
+        "createdAt"
+      ]
+    },
+    "MessageRole": {
+      "type": "string",
+      "enum": [
+        "user",
+        "agent"
+      ]
+    },
+    "MessagePart": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tool"
+            },
+            "activity": {
+              "$ref": "#/$defs/ToolActivity"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "activity"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "artifact"
+            },
+            "artifactId": {
+              "type": "string"
+            },
+            "version": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifactId",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proposal"
+            },
+            "proposalId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId",
+            "title"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access"
+            },
+            "request": {
+              "$ref": "#/$defs/AccessRequest"
+            },
+            "decision": {
+              "$ref": "#/$defs/AccessDecision"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "request",
+            "decision"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notice"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        }
+      ]
+    },
+    "ToolActivity": {
+      "type": "object",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "Past-tense verb and count, such as \"Read 3 table definitions\".",
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ToolState"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "callId",
+        "tool",
+        "summary",
+        "state"
+      ]
+    },
+    "ToolState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "succeeded",
+        "denied",
+        "failed",
+        "cancelled"
+      ]
+    },
+    "AccessRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GrantAction"
+          }
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TableRef"
+          }
+        },
+        "reason": {
+          "type": "string"
+        },
+        "providerName": {
+          "description": "Named when approval would let data leave the device.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leavesDevice": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "actor",
+        "target",
+        "actions",
+        "tables",
+        "reason",
+        "leavesDevice"
+      ]
+    },
+    "Actor": {
+      "description": "Assigned by the service from the authenticated channel. Never accepted from a client.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "person"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providerId",
+            "threadId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "externalClient"
+            },
+            "clientId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "clientId",
+            "name"
+          ]
+        }
+      ]
+    },
+    "GrantAction": {
+      "description": "Permissions are separate. Running a query does not allow its rows to leave the device.",
+      "type": "string",
+      "enum": [
+        "readMetadata",
+        "runQuery",
+        "shareWithProvider",
+        "showInHost"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "AccessDecision": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "allowed",
+        "denied",
+        "expired"
+      ]
+    },
+    "Artifact": {
+      "description": "A durable workspace tab. `target` is fixed for the life of the artifact.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "copiedFrom": {
+          "description": "Set when this is an unexecuted copy of work from another connection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "draftSql": {
+          "type": "string"
+        },
+        "draftParams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryParam"
+          }
+        },
+        "versions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactVersion"
+          }
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "target",
+        "draftSql",
+        "draftParams",
+        "versions",
+        "updatedAt"
+      ]
+    },
+    "QueryParam": {
+      "description": "A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: \"null\"}`.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ColumnType"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cell"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "type"
+      ]
+    },
+    "ColumnType": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "decimal",
+        "float",
+        "text",
+        "json",
+        "date",
+        "time",
+        "timestamp",
+        "uuid",
+        "bytes",
+        "unknown"
+      ]
+    },
+    "Cell": {
+      "description": "A database value that survives JSON without losing meaning.\n\nIntegers and decimals travel as strings because JavaScript numbers cannot hold\n64-bit integers or arbitrary precision.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bool"
+            },
+            "v": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "int"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "decimal"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "Shortest round-trip text, including `NaN`, `Infinity` and `-Infinity`.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "float"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`bytes` is the full size when `truncated` is set.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "text"
+            },
+            "v": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean",
+              "default": false
+            },
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "json"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "date"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "time"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`zoned` is false for wall-clock values that carry no offset.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "timestamp"
+            },
+            "v": {
+              "type": "string"
+            },
+            "zoned": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "zoned"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "unsupported"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "type"
+          ]
+        }
+      ]
+    },
+    "ArtifactVersion": {
+      "description": "One execution or authored revision. Versions never change once a run finishes.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sql": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/QueryParam"
+          }
+        },
+        "chart": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChartSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "note": {
+          "description": "Timezone and date boundaries, or another short note about how to read the result.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "result": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResultSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resultAvailable": {
+          "description": "False once rows have been evicted or the session ended. The definition remains.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "version",
+        "sql",
+        "params",
+        "createdAt",
+        "resultAvailable"
+      ]
+    },
+    "ChartSpec": {
+      "description": "Column IDs are checked against the scoped result before anything is drawn.",
+      "type": "object",
+      "properties": {
+        "chart": {
+          "$ref": "#/$defs/ChartType"
+        },
+        "xColumnId": {
+          "type": "string"
+        },
+        "yColumnId": {
+          "type": "string"
+        },
+        "seriesColumnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "measure": {
+          "description": "Plain description of the measure, such as \"Absolute change, two weeks in UTC\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chart",
+        "xColumnId",
+        "yColumnId",
+        "title",
+        "measure"
+      ]
+    },
+    "ChartType": {
+      "type": "string",
+      "enum": [
+        "line",
+        "bar"
+      ]
+    },
+    "ResultSummary": {
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultColumn"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "pages": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TruncationReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resultId",
+        "target",
+        "columns",
+        "rows",
+        "pages",
+        "elapsedMs",
+        "executedAt"
+      ]
+    },
+    "ResultColumn": {
+      "description": "Result columns carry a stable `id` because names may repeat.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ColumnType"
+        },
+        "databaseType": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type",
+        "databaseType"
+      ]
+    },
+    "TruncationReason": {
+      "type": "string",
+      "enum": [
+        "rowLimit",
+        "byteLimit"
+      ]
+    },
+    "StatementSpan": {
+      "description": "UTF-8 byte offsets into the submitted text.",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "classification": {
+          "$ref": "#/$defs/Classification"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "start",
+        "end",
+        "classification"
+      ]
+    },
+    "Classification": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "read"
+            },
+            "parameters": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "parameters"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "write"
+            },
+            "action": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "ResultPage": {
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "firstRow": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Cell"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resultId",
+        "sequence",
+        "firstRow",
+        "rows"
+      ]
+    },
+    "ExplainPlan": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExplainNode"
+          }
+        },
+        "raw": {
+          "type": "string"
+        },
+        "caveats": {
+          "description": "Says what the numbers are, such as an estimate that was never measured.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "nodes",
+        "raw",
+        "caveats"
+      ]
+    },
+    "ExplainNode": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "estimatedCost": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "estimatedRows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExplainNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "children"
+      ]
+    },
+    "SavedQuery": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "sql": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "sql",
+        "target",
+        "updatedAt"
+      ]
+    },
+    "Grant": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GrantAction"
+          }
+        },
+        "tables": {
+          "description": "Empty means every table visible to the restricted reader.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TableRef"
+          }
+        },
+        "deniedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "string"
+        },
+        "revokedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "actor",
+        "projectId",
+        "connectionId",
+        "revision",
+        "actions",
+        "tables",
+        "deniedColumns",
+        "createdAt",
+        "expiresAt"
+      ]
+    },
+    "Proposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "title": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "proposedSql": {
+          "type": "string"
+        },
+        "reverts": {
+          "description": "Set when this is the inverse of an earlier receipt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProposalState"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "actor",
+        "target",
+        "title",
+        "intent",
+        "proposedSql",
+        "state",
+        "createdAt"
+      ]
+    },
+    "ProposalState": {
+      "oneOf": [
+        {
+          "description": "Inert. Nothing has been resolved against the database.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draft"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "previewed"
+            },
+            "plan": {
+              "$ref": "#/$defs/ChangePlan"
+            },
+            "recovery": {
+              "$ref": "#/$defs/RecoveryCoverage"
+            },
+            "server": {
+              "type": "string"
+            },
+            "previewedAt": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "plan",
+            "recovery",
+            "server",
+            "previewedAt",
+            "expiresAt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "expired"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ineligible"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "discarded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "executing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "committed"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        },
+        {
+          "description": "Confirmed that no rows were changed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "conflict"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RowChange"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "summary",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "outcomeUnknown"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        }
+      ]
+    },
+    "ChangePlan": {
+      "description": "Typed plan produced by the engine. Model text never reaches the writer.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "keyColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RowChange"
+          }
+        },
+        "sql": {
+          "type": "string"
+        },
+        "bindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "keyColumns",
+        "changedColumns",
+        "rows",
+        "sql",
+        "bindings",
+        "warnings"
+      ]
+    },
+    "RowChange": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "before",
+        "after"
+      ]
+    },
+    "NamedCell": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Cell"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "column",
+        "value"
+      ]
+    },
+    "RecoveryCoverage": {
+      "oneOf": [
+        {
+          "description": "Holds only while the rows still match the recorded post-images.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revert"
+            },
+            "retentionDays": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "retentionDays"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "none"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "proposalId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/ReceiptState"
+        },
+        "committedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery": {
+          "$ref": "#/$defs/RecoveryCoverage"
+        },
+        "recoveryExpiresAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reverts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revertedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "proposalId",
+        "target",
+        "title",
+        "rows",
+        "state",
+        "recovery"
+      ]
+    },
+    "ReceiptState": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "committed",
+        "notCommitted",
+        "unknown"
+      ]
+    }
+  }
+}

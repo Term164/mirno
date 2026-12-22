@@ -1,0 +1,76 @@
+use crate::{
+    AccessRequest, ArtifactId, MessageId, ProjectId, ProposalId, Target, ThreadId, contract,
+};
+
+contract! {
+    #[derive(Eq)]
+    pub struct ThreadSummary {
+        pub id: ThreadId,
+        pub project_id: ProjectId,
+        pub title: String,
+        pub pinned: bool,
+        pub updated_at: String,
+    }
+}
+
+contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum MessageRole { User, Agent }
+}
+
+contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ToolState { Running, Succeeded, Denied, Failed, Cancelled }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct ToolActivity {
+        pub call_id: String,
+        pub tool: String,
+        /// Past-tense verb and count, such as "Read 3 table definitions".
+        pub summary: String,
+        pub detail: Option<String>,
+        pub state: ToolState,
+    }
+}
+
+contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum AccessDecision { Pending, Allowed, Denied, Expired }
+}
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum MessagePart {
+        Text { text: String },
+        Tool { activity: ToolActivity },
+        Artifact { artifact_id: ArtifactId, version: Option<u32>, title: String },
+        Proposal { proposal_id: ProposalId, title: String },
+        Access { request: AccessRequest, decision: AccessDecision },
+        Notice { text: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Message {
+        pub id: MessageId,
+        pub thread_id: ThreadId,
+        pub role: MessageRole,
+        /// Provider display name for agent messages.
+        pub author: Option<String>,
+        pub target: Target,
+        pub parts: Vec<MessagePart>,
+        pub created_at: String,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Thread { pub summary: ThreadSummary, pub messages: Vec<Message>, pub artifact_ids: Vec<ArtifactId> }
+}

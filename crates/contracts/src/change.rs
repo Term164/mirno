@@ -1,0 +1,96 @@
+use crate::{
+    Actor, Cell, ProposalId, ReceiptId, ServiceError, TableRef, Target, ThreadId, contract,
+};
+
+contract! {
+    #[derive(Eq)]
+    pub struct NamedCell { pub column: String, pub value: Cell }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct RowChange { pub key: Vec<NamedCell>, pub before: Vec<NamedCell>, pub after: Vec<NamedCell> }
+}
+
+contract! {
+    /// Typed plan produced by the engine. Model text never reaches the writer.
+    #[derive(Eq)]
+    pub struct ChangePlan {
+        pub table: TableRef,
+        pub key_columns: Vec<String>,
+        pub changed_columns: Vec<String>,
+        pub rows: Vec<RowChange>,
+        pub sql: String,
+        pub bindings: Vec<NamedCell>,
+        pub warnings: Vec<String>,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum RecoveryCoverage {
+        /// Holds only while the rows still match the recorded post-images.
+        Revert { retention_days: u32 },
+        None { reason: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ProposalState {
+        /// Inert. Nothing has been resolved against the database.
+        Draft,
+        Previewed { plan: ChangePlan, recovery: RecoveryCoverage, server: String, previewed_at: String, expires_at: String },
+        Expired,
+        Ineligible { reason: String },
+        Discarded,
+        Executing,
+        Committed { receipt_id: ReceiptId },
+        /// Confirmed that no rows were changed.
+        Conflict { summary: String, rows: Vec<RowChange> },
+        Failed { error: ServiceError },
+        OutcomeUnknown { receipt_id: ReceiptId },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Proposal {
+        pub id: ProposalId,
+        pub thread_id: Option<ThreadId>,
+        pub actor: Actor,
+        pub target: Target,
+        pub title: String,
+        pub intent: String,
+        pub proposed_sql: String,
+        /// Set when this is the inverse of an earlier receipt.
+        pub reverts: Option<ReceiptId>,
+        pub state: ProposalState,
+        pub created_at: String,
+    }
+}
+
+contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ReceiptState { Pending, Committed, NotCommitted, Unknown }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct Receipt {
+        pub id: ReceiptId,
+        pub proposal_id: ProposalId,
+        pub target: Target,
+        pub title: String,
+        pub rows: u32,
+        pub state: ReceiptState,
+        pub committed_at: Option<String>,
+        pub recovery: RecoveryCoverage,
+        pub recovery_expires_at: Option<String>,
+        pub reverts: Option<ReceiptId>,
+        pub reverted_by: Option<ReceiptId>,
+    }
+}

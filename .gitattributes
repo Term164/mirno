@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.icns binary
+*.ico binary
+packages/contracts/src/generated/** linguist-generated=true
+packages/contracts/schemas/** linguist-generated=true

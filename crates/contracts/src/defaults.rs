@@ -1,0 +1,88 @@
+//! Initial product choices, centralised in `config/defaults.json` and shared with TypeScript.
+
+use serde::Deserialize;
+use std::sync::LazyLock;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Defaults {
+    pub product: Product,
+    pub limits: Limits,
+    pub changes: Changes,
+    pub grants: Grants,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Product {
+    pub name: String,
+    pub slug: String,
+    pub development_identifier: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueryBudget {
+    pub timeout_ms: u64,
+    pub max_rows: u32,
+    pub max_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataBudget {
+    pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Batch {
+    pub max_rows: u32,
+    pub max_bytes: usize,
+    pub unacknowledged_window: usize,
+    pub acknowledge_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Limits {
+    pub agent: QueryBudget,
+    pub manual: QueryBudget,
+    pub metadata: MetadataBudget,
+    pub batch: Batch,
+    pub result_store_bytes: usize,
+    pub cell_preview_bytes: usize,
+    pub concurrent_queries_per_target: usize,
+    pub agent_summary_rows: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Changes {
+    pub max_rows: usize,
+    pub preview_ttl_seconds: i64,
+    pub recovery_retention_days: u32,
+    pub lock_timeout_ms: u64,
+    pub statement_timeout_ms: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Grants {
+    pub default_ttl_seconds: i64,
+    pub maximum_ttl_seconds: i64,
+}
+
+static DEFAULTS: LazyLock<Defaults> = LazyLock::new(|| {
+    #[expect(
+        clippy::expect_used,
+        reason = "the file is compiled in and covered by a test"
+    )]
+    serde_json::from_str(include_str!("../../../config/defaults.json"))
+        .expect("config/defaults.json matches Defaults")
+});
+
+#[must_use]
+pub fn defaults() -> &'static Defaults {
+    &DEFAULTS
+}

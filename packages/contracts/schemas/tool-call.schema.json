@@ -1,0 +1,605 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ToolCall",
+  "description": "Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "list_targets"
+        },
+        "arguments": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "search_schema"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "query": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "query"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "describe_table"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "table": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "table"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "run_read_query"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "sql": {
+              "type": "string"
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/QueryParam"
+              },
+              "default": []
+            },
+            "title": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "sql",
+            "title"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "explain_query"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "sql": {
+              "type": "string"
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/QueryParam"
+              },
+              "default": []
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "sql"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "show_result"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "resultId": {
+              "type": "string"
+            },
+            "chart": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChartSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "resultId"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "open_workspace"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "artifactId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "artifactId"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "propose_change"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "intent": {
+              "type": "string"
+            },
+            "sql": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId",
+            "title",
+            "intent",
+            "sql"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    }
+  ],
+  "$defs": {
+    "QueryParam": {
+      "description": "A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: \"null\"}`.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ColumnType"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cell"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "type"
+      ]
+    },
+    "ColumnType": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "decimal",
+        "float",
+        "text",
+        "json",
+        "date",
+        "time",
+        "timestamp",
+        "uuid",
+        "bytes",
+        "unknown"
+      ]
+    },
+    "Cell": {
+      "description": "A database value that survives JSON without losing meaning.\n\nIntegers and decimals travel as strings because JavaScript numbers cannot hold\n64-bit integers or arbitrary precision.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bool"
+            },
+            "v": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "int"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "decimal"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "Shortest round-trip text, including `NaN`, `Infinity` and `-Infinity`.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "float"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`bytes` is the full size when `truncated` is set.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "text"
+            },
+            "v": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean",
+              "default": false
+            },
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "json"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "date"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "time"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`zoned` is false for wall-clock values that carry no offset.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "timestamp"
+            },
+            "v": {
+              "type": "string"
+            },
+            "zoned": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "zoned"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "unsupported"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "type"
+          ]
+        }
+      ]
+    },
+    "ChartSpec": {
+      "description": "Column IDs are checked against the scoped result before anything is drawn.",
+      "type": "object",
+      "properties": {
+        "chart": {
+          "$ref": "#/$defs/ChartType"
+        },
+        "xColumnId": {
+          "type": "string"
+        },
+        "yColumnId": {
+          "type": "string"
+        },
+        "seriesColumnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "measure": {
+          "description": "Plain description of the measure, such as \"Absolute change, two weeks in UTC\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chart",
+        "xColumnId",
+        "yColumnId",
+        "title",
+        "measure"
+      ]
+    },
+    "ChartType": {
+      "type": "string",
+      "enum": [
+        "line",
+        "bar"
+      ]
+    }
+  }
+}

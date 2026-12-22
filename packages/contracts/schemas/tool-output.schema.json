@@ -1,0 +1,924 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ToolOutput",
+  "description": "Result of a tool call. `text` is what a model may read; `view` is display-only data for an\nauthorized host and must never be copied into model-visible content.",
+  "type": "object",
+  "properties": {
+    "text": {
+      "type": "string"
+    },
+    "view": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ToolView"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "text"
+  ],
+  "$defs": {
+    "ToolView": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "targets"
+            },
+            "targets": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ToolTarget"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "targets"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "tables"
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CatalogTable"
+              }
+            },
+            "indexedAt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "tables",
+            "indexedAt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "result"
+            },
+            "artifactId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "connectionName": {
+              "type": "string"
+            },
+            "environment": {
+              "$ref": "#/$defs/Environment"
+            },
+            "permission": {
+              "$ref": "#/$defs/Permission"
+            },
+            "sql": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "summary": {
+              "$ref": "#/$defs/ResultSummary"
+            },
+            "firstPage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResultPage"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "chart": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ChartSpec"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifactId",
+            "title",
+            "connectionName",
+            "environment",
+            "permission",
+            "sql",
+            "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "plan"
+            },
+            "plan": {
+              "$ref": "#/$defs/ExplainPlan"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "plan"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "proposal"
+            },
+            "proposalId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId",
+            "title"
+          ]
+        }
+      ]
+    },
+    "ToolTarget": {
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        },
+        "dialect": {
+          "$ref": "#/$defs/Dialect"
+        },
+        "permission": {
+          "$ref": "#/$defs/Permission"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "connectionId",
+        "name",
+        "environment",
+        "dialect",
+        "permission"
+      ]
+    },
+    "Environment": {
+      "description": "Unclassified connections are treated like production.",
+      "type": "string",
+      "enum": [
+        "local",
+        "sandbox",
+        "productionDump",
+        "production",
+        "unclassified"
+      ]
+    },
+    "Dialect": {
+      "type": "string",
+      "enum": [
+        "sqlite",
+        "postgres",
+        "mysql"
+      ]
+    },
+    "Permission": {
+      "description": "What the connection currently allows, shown separately from the environment name.",
+      "type": "string",
+      "enum": [
+        "readOnly",
+        "reviewChanges",
+        "restricted"
+      ]
+    },
+    "CatalogTable": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RelationKind"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogColumn"
+          }
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogIndex"
+          }
+        },
+        "foreignKeys": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogForeignKey"
+          }
+        },
+        "triggers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "approximateRows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "comment": {
+          "description": "Untrusted text from the database. Display as inert data only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name",
+        "kind",
+        "columns",
+        "indexes",
+        "foreignKeys",
+        "triggers"
+      ]
+    },
+    "RelationKind": {
+      "type": "string",
+      "enum": [
+        "table",
+        "view"
+      ]
+    },
+    "CatalogColumn": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "databaseType": {
+          "type": "string"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "primaryKeyPosition": {
+          "description": "One-based position in the primary key.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "generated": {
+          "type": "boolean"
+        },
+        "restricted": {
+          "description": "Values are masked before leaving the service.",
+          "type": "boolean"
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "databaseType",
+        "nullable",
+        "generated",
+        "restricted"
+      ]
+    },
+    "CatalogIndex": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unique": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "columns",
+        "unique"
+      ]
+    },
+    "CatalogForeignKey": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "referencedTable": {
+          "type": "string"
+        },
+        "referencedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columns",
+        "referencedTable",
+        "referencedColumns"
+      ]
+    },
+    "ResultSummary": {
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResultColumn"
+          }
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "pages": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "elapsedMs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "truncated": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TruncationReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "executedAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resultId",
+        "target",
+        "columns",
+        "rows",
+        "pages",
+        "elapsedMs",
+        "executedAt"
+      ]
+    },
+    "Target": {
+      "description": "Immutable reference carried by every tab, job, result, tool call and proposal.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "connectionId",
+        "revision",
+        "database"
+      ]
+    },
+    "ResultColumn": {
+      "description": "Result columns carry a stable `id` because names may repeat.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/$defs/ColumnType"
+        },
+        "databaseType": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "type",
+        "databaseType"
+      ]
+    },
+    "ColumnType": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "decimal",
+        "float",
+        "text",
+        "json",
+        "date",
+        "time",
+        "timestamp",
+        "uuid",
+        "bytes",
+        "unknown"
+      ]
+    },
+    "TruncationReason": {
+      "type": "string",
+      "enum": [
+        "rowLimit",
+        "byteLimit"
+      ]
+    },
+    "ResultPage": {
+      "type": "object",
+      "properties": {
+        "resultId": {
+          "type": "string"
+        },
+        "sequence": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "firstRow": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/Cell"
+            }
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resultId",
+        "sequence",
+        "firstRow",
+        "rows"
+      ]
+    },
+    "Cell": {
+      "description": "A database value that survives JSON without losing meaning.\n\nIntegers and decimals travel as strings because JavaScript numbers cannot hold\n64-bit integers or arbitrary precision.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bool"
+            },
+            "v": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "int"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "decimal"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "Shortest round-trip text, including `NaN`, `Infinity` and `-Infinity`.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "float"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`bytes` is the full size when `truncated` is set.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "text"
+            },
+            "v": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean",
+              "default": false
+            },
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "json"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "date"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "time"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`zoned` is false for wall-clock values that carry no offset.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "timestamp"
+            },
+            "v": {
+              "type": "string"
+            },
+            "zoned": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "zoned"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "unsupported"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "type"
+          ]
+        }
+      ]
+    },
+    "ChartSpec": {
+      "description": "Column IDs are checked against the scoped result before anything is drawn.",
+      "type": "object",
+      "properties": {
+        "chart": {
+          "$ref": "#/$defs/ChartType"
+        },
+        "xColumnId": {
+          "type": "string"
+        },
+        "yColumnId": {
+          "type": "string"
+        },
+        "seriesColumnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "measure": {
+          "description": "Plain description of the measure, such as \"Absolute change, two weeks in UTC\".",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chart",
+        "xColumnId",
+        "yColumnId",
+        "title",
+        "measure"
+      ]
+    },
+    "ChartType": {
+      "type": "string",
+      "enum": [
+        "line",
+        "bar"
+      ]
+    },
+    "ExplainPlan": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExplainNode"
+          }
+        },
+        "raw": {
+          "type": "string"
+        },
+        "caveats": {
+          "description": "Says what the numbers are, such as an estimate that was never measured.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "nodes",
+        "raw",
+        "caveats"
+      ]
+    },
+    "ExplainNode": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "estimatedCost": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "estimatedRows": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ExplainNode"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "label",
+        "children"
+      ]
+    }
+  }
+}
