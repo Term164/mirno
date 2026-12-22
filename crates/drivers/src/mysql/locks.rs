@@ -5,7 +5,7 @@
 //! the driver what a statement really touched, whatever its text looked like. This module is
 //! the decision only; it does no I/O.
 
-use super::grants::{Access, ProvenColumns, Rights, Violation};
+use super::grants::{Access, Proven, ProvenColumns, Rights, Violation};
 use super::guard::engine;
 use super::names::{Names, maybe_same, same_column};
 use crate::{DeniedColumn, DriverError, ReadScope};
@@ -281,25 +281,39 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
     if locks.len() > engine::MAX_LOCK_ROWS {
         return Outcome::Refused(Refusal::TooManyLocks);
     }
+    match locked_tables(locks, facts) {
+        Ok(tables) => Judging {
+            scope,
+            facts,
+            tables,
+        }
+        .decide(),
+        Err(refusal) => Outcome::Refused(refusal),
+    }
+}
+
+/// The tables a statement read, once every lock is known to be one a plain read takes. The list
+/// has no order of its own, and the answer must not depend on it, so the names are sorted.
+fn locked_tables<'a>(locks: &'a [LockRow], facts: &Facts<'_>) -> Result<Vec<&'a str>, Refusal> {
     let mut probe = false;
     let mut tables: Vec<&str> = Vec::new();
     for lock in locks {
         if lock.status != "GRANTED" {
-            return Outcome::Refused(Refusal::NotARead);
+            return Err(Refusal::NotARead);
         }
         match lock.object_type.as_str() {
             "TABLE" => {
                 let (Some(schema), Some(name)) = (lock.schema.as_deref(), lock.name.as_deref())
                 else {
-                    return Outcome::Refused(Refusal::NotARead);
+                    return Err(Refusal::NotARead);
                 };
                 if !is_read_lock(&lock.lock_type) {
-                    return Outcome::Refused(Refusal::NotARead);
+                    return Err(Refusal::NotARead);
                 }
                 if is_system_schema(schema) {
-                    return Outcome::Refused(Refusal::Table(format!("{schema}.{name}")));
+                    return Err(Refusal::Table(format!("{schema}.{name}")));
                 } else if !facts.names.same(schema, facts.database) {
-                    return Outcome::Refused(Refusal::OtherDatabase);
+                    return Err(Refusal::OtherDatabase);
                 } else if !tables.contains(&name) {
                     tables.push(name);
                 }
@@ -310,126 +324,208 @@ pub(crate) fn judge(locks: &[LockRow], scope: &ReadScope, facts: &Facts<'_>) -> 
                 probe = true;
             }
             "SCHEMA" if matches!(lock.lock_type.as_str(), "INTENTION_EXCLUSIVE" | "SHARED") => {}
-            _ => return Outcome::Refused(Refusal::NotARead),
+            _ => return Err(Refusal::NotARead),
         }
     }
     if !probe {
-        return Outcome::Refused(Refusal::ListUnavailable);
+        return Err(Refusal::ListUnavailable);
     }
-    // The lock list has no order of its own. The answer must not depend on it.
     tables.sort_unstable();
+    Ok(tables)
+}
 
-    let in_scope = |table: &str| match &scope.tables {
-        None => true,
-        Some(list) => list.iter().any(|t| {
-            facts.names.same(&t.schema, facts.database) && facts.names.same(&t.name, table)
-        }),
-    };
-    let outside: Vec<&str> = tables.iter().copied().filter(|t| !in_scope(t)).collect();
-    // A table that is read directly and is not in the scope is refused at once.
-    for table in &outside {
-        if facts.rights.select_access(facts.database, table) != Access::None {
-            return Outcome::Refused(Refusal::Table((*table).to_owned()));
+/// The tables a statement read, set against the scope and what is known about the account.
+struct Judging<'a> {
+    scope: &'a ReadScope,
+    facts: &'a Facts<'a>,
+    tables: Vec<&'a str>,
+}
+
+impl Judging<'_> {
+    fn in_scope(&self, table: &str) -> bool {
+        match &self.scope.tables {
+            None => true,
+            Some(list) => list.iter().any(|t| {
+                self.facts.names.same(&t.schema, self.facts.database)
+                    && self.facts.names.same(&t.name, table)
+            }),
         }
     }
-    let applies = |denied: &DeniedColumn, table: &str| match &denied.table {
-        None => true,
-        Some(named) => maybe_same(&named.schema, facts.database) && maybe_same(&named.name, table),
-    };
-    let denied_tables: Vec<&str> = tables
-        .iter()
-        .copied()
-        .filter(|t| scope.denied_columns.iter().any(|d| applies(d, t)))
-        .collect();
-    if outside.is_empty() && denied_tables.is_empty() {
-        return Outcome::Allowed;
-    }
-    let Some(views) = facts.views else {
-        return Outcome::NeedViews;
-    };
-    let is_view = |table: &str| views.iter().any(|v| facts.names.same(v, table));
-    if !outside.is_empty() {
-        // Not readable directly, so it can only have been reached through a view that is in scope.
-        let through_scoped_view = tables.iter().any(|t| is_view(t) && in_scope(t));
-        if !through_scoped_view {
-            return Outcome::Refused(Refusal::Table(outside[0].to_owned()));
-        }
-    }
-    if denied_tables.is_empty() {
-        return Outcome::Allowed;
-    }
-    let Some(generated) = facts.generated else {
-        return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
-    };
-    // Letting a table through depends on what the account is certain to hold. What it could
-    // reach, with roles it has not activated and names matched loosely, is only used to refuse.
-    let proven = facts.rights.proven(facts.names);
-    for table in &denied_tables {
-        for denied in scope.denied_columns.iter().filter(|d| applies(d, table)) {
-            let refuse = |why| {
-                Outcome::Refused(Refusal::Column {
-                    table: (*table).to_owned(),
-                    column: denied.column.clone(),
-                    why,
-                })
-            };
-            let loose = facts.rights.select_access(facts.database, table);
-            if let Access::Columns(granted) = &loose
-                && granted.iter().any(|g| same_column(g, &denied.column))
-            {
-                return refuse(ColumnWhy::ColumnRight);
+
+    fn applies(&self, denied: &DeniedColumn, table: &str) -> bool {
+        match &denied.table {
+            None => true,
+            Some(named) => {
+                maybe_same(&named.schema, self.facts.database) && maybe_same(&named.name, table)
             }
-            if proven.reads_whole_table(facts.database, table) {
-                // The list holds what the active rights see, and those rights give the whole
-                // table, so it is complete. A column that is not in it does not exist here.
-                let Some(columns) = facts.columns else {
-                    return Outcome::NeedColumns;
-                };
-                let exists = columns
-                    .iter()
-                    .any(|c| maybe_same(&c.table, table) && same_column(&c.column, &denied.column));
-                if exists {
-                    return refuse(ColumnWhy::WholeTable);
+        }
+    }
+
+    fn denied_for<'s>(&'s self, table: &'s str) -> impl Iterator<Item = &'s DeniedColumn> {
+        self.scope
+            .denied_columns
+            .iter()
+            .filter(move |d| self.applies(d, table))
+    }
+
+    fn is_view(views: &[String], names: Names, table: &str) -> bool {
+        views.iter().any(|v| names.same(v, table))
+    }
+
+    fn decide(&self) -> Outcome {
+        let outside: Vec<&str> = self
+            .tables
+            .iter()
+            .copied()
+            .filter(|t| !self.in_scope(t))
+            .collect();
+        // A table that is read directly and is not in the scope is refused at once.
+        for table in &outside {
+            if self.facts.rights.select_access(self.facts.database, table) != Access::None {
+                return Outcome::Refused(Refusal::Table((*table).to_owned()));
+            }
+        }
+        let denied_tables: Vec<&str> = self
+            .tables
+            .iter()
+            .copied()
+            .filter(|t| self.denied_for(t).next().is_some())
+            .collect();
+        if outside.is_empty() && denied_tables.is_empty() {
+            return Outcome::Allowed;
+        }
+        let Some(views) = self.facts.views else {
+            return Outcome::NeedViews;
+        };
+        if let Some(refusal) = self.refuse_outside(&outside, views) {
+            return Outcome::Refused(refusal);
+        }
+        if denied_tables.is_empty() {
+            return Outcome::Allowed;
+        }
+        let Some(generated) = self.facts.generated else {
+            return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
+        };
+        self.judge_denied(&denied_tables, generated, views)
+    }
+
+    /// Tables outside the scope that the account cannot read directly can only have been reached
+    /// through a view that is in scope. Without one the first of them is refused.
+    fn refuse_outside(&self, outside: &[&str], views: &[String]) -> Option<Refusal> {
+        let first = outside.first()?;
+        let names = self.facts.names;
+        let through_scoped_view = self
+            .tables
+            .iter()
+            .any(|t| Self::is_view(views, names, t) && self.in_scope(t));
+        (!through_scoped_view).then(|| Refusal::Table((*first).to_owned()))
+    }
+
+    /// The rules for denied columns, table by table and column by column.
+    fn judge_denied(
+        &self,
+        denied_tables: &[&str],
+        generated: &[GeneratedColumn],
+        views: &[String],
+    ) -> Outcome {
+        // Letting a table through depends on what the account is certain to hold. What it could
+        // reach, with roles it has not activated and names matched loosely, is only used to
+        // refuse.
+        let proven = self.facts.rights.proven(self.facts.names);
+        let reads_a_view = self
+            .tables
+            .iter()
+            .any(|t| Self::is_view(views, self.facts.names, t));
+        for table in denied_tables {
+            for denied in self.denied_for(table) {
+                let step = self.judge_denied_column(
+                    table,
+                    &denied.column,
+                    &proven,
+                    generated,
+                    reads_a_view,
+                );
+                match step {
+                    Ok(()) => {}
+                    Err(Judged::Why(why)) => {
+                        return Outcome::Refused(Refusal::Column {
+                            table: (*table).to_owned(),
+                            column: denied.column.clone(),
+                            why,
+                        });
+                    }
+                    Err(Judged::NeedColumns) => return Outcome::NeedColumns,
                 }
-                continue;
-            }
-            // Not proven to be read in full. A table that could be read in full, or that nothing
-            // proves is absent from the account's own view, may have the column.
-            if loose == Access::Full {
-                return refuse(ColumnWhy::WholeTable);
-            }
-            // Two questions with two inputs. Which generated columns could be reached is answered
-            // by every column grant, inactive roles included. Which columns they mention are
-            // visible is answered by the active grants alone, and when those are not known
-            // nothing is visible and nothing can be ruled out.
-            let Some(visible) = proven.column_grants(facts.database, table) else {
-                return refuse(ColumnWhy::Unproven);
-            };
-            let reachable: &[String] = match &loose {
-                Access::Columns(granted) => granted,
-                _ => &[],
-            };
-            if let Some(column) = tainted_column(
-                reachable,
-                &visible,
-                generated,
-                table,
-                &denied.column,
-                facts.names,
-            ) {
-                return refuse(ColumnWhy::Generated(column));
-            }
-            // The account holds no right on this table of its own, so the statement reached it
-            // with the rights of a view or routine, and that can show anything.
-            if loose == Access::None {
-                return refuse(ColumnWhy::ThroughView);
-            }
-            if tables.iter().any(|t| is_view(t)) {
-                return refuse(ColumnWhy::ThroughView);
             }
         }
+        Outcome::Allowed
     }
-    Outcome::Allowed
+
+    /// One denied column of one table the statement read.
+    fn judge_denied_column(
+        &self,
+        table: &str,
+        column: &str,
+        proven: &Proven,
+        generated: &[GeneratedColumn],
+        reads_a_view: bool,
+    ) -> Result<(), Judged> {
+        let facts = self.facts;
+        let loose = facts.rights.select_access(facts.database, table);
+        if let Access::Columns(granted) = &loose
+            && granted.iter().any(|g| same_column(g, column))
+        {
+            return Err(Judged::Why(ColumnWhy::ColumnRight));
+        }
+        if proven.reads_whole_table(facts.database, table) {
+            // The list holds what the active rights see, and those rights give the whole table,
+            // so it is complete. A column that is not in it does not exist here.
+            let Some(columns) = facts.columns else {
+                return Err(Judged::NeedColumns);
+            };
+            let exists = columns
+                .iter()
+                .any(|c| maybe_same(&c.table, table) && same_column(&c.column, column));
+            return if exists {
+                Err(Judged::Why(ColumnWhy::WholeTable))
+            } else {
+                Ok(())
+            };
+        }
+        // Not proven to be read in full. A table that could be read in full, or that nothing
+        // proves is absent from the account's own view, may have the column.
+        if loose == Access::Full {
+            return Err(Judged::Why(ColumnWhy::WholeTable));
+        }
+        // Two questions with two inputs. Which generated columns could be reached is answered by
+        // every column grant, inactive roles included. Which columns they mention are visible is
+        // answered by the active grants alone, and when those are not known nothing is visible
+        // and nothing can be ruled out.
+        let Some(visible) = proven.column_grants(facts.database, table) else {
+            return Err(Judged::Why(ColumnWhy::Unproven));
+        };
+        let reachable: &[String] = match &loose {
+            Access::Columns(granted) => granted,
+            _ => &[],
+        };
+        if let Some(tainted) =
+            tainted_column(reachable, &visible, generated, table, column, facts.names)
+        {
+            return Err(Judged::Why(ColumnWhy::Generated(tainted)));
+        }
+        // The account holds no right on this table of its own, so the statement reached it with
+        // the rights of a view or routine, and that can show anything.
+        if loose == Access::None || reads_a_view {
+            return Err(Judged::Why(ColumnWhy::ThroughView));
+        }
+        Ok(())
+    }
+}
+
+/// Why a denied column stops the statement, or that more must be read to tell.
+enum Judged {
+    Why(ColumnWhy),
+    NeedColumns,
 }
 
 /// A granted generated column that may be computed from `denied`, directly or through another
