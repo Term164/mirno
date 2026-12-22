@@ -19,6 +19,7 @@ export const threadHandlers = {
     };
   },
   createThread: (service, request) => {
+    if (!service.projects.some((p) => p.id === request.projectId)) throw missing();
     const thread: ThreadSummary = {
       id: service.id("thr"),
       projectId: request.projectId,
@@ -56,6 +57,7 @@ export const threadHandlers = {
     return { kind: "updateThread", thread: next };
   },
   deleteThread: (service, request) => {
+    if (!service.threads.some((t) => t.id === request.threadId)) throw missing();
     service.threads = service.threads.filter((t) => t.id !== request.threadId);
     return { kind: "deleteThread" };
   },

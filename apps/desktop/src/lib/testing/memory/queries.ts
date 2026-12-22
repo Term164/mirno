@@ -7,6 +7,7 @@ import {
   type Connection,
   type QueryParam,
   type ResultColumn,
+  type ServiceError,
   type StatementSpan,
 } from "@mirno/contracts";
 import {
@@ -35,6 +36,9 @@ function signupChart(): ChartSpec {
 }
 
 /** Runs read statements against the synthetic datasets and streams them the way the service does. */
+const isRefusal = (value: Dataset | "slow" | ServiceError): value is ServiceError =>
+  typeof value === "object" && "code" in value;
+
 export class QueryEngine {
   /** Batches the consumer has not acknowledged yet, to check the consumer duty. */
   readonly unacknowledged = new Map<string, Set<number>>();
@@ -95,6 +99,27 @@ export class QueryEngine {
     });
   }
 
+  /** The rows to stream, or the error the database gives for a statement it cannot run. */
+  #datasetOrRefusal(
+    connection: Connection,
+    sql: string,
+    params: QueryParam[],
+  ): Dataset | "slow" | ServiceError {
+    if (connection.status.kind !== "connected") {
+      return {
+        code: "DISCONNECTED",
+        message: `${connection.name} is disconnected.`,
+        nextAction: "reconnect",
+      };
+    }
+    try {
+      return this.datasetFor(connection, sql, params);
+    } catch (error) {
+      if (error instanceof Failure) return error.detail;
+      throw error;
+    }
+  }
+
   async runQuery(
     artifact: Artifact,
     sql: string,
@@ -102,16 +127,13 @@ export class QueryEngine {
   ): Promise<{ queryId: string; version: number }> {
     const state = this.#state;
     const connection = state.connectionOf(artifact.target.connectionId);
-    if (connection.status.kind !== "connected") {
-      throw new Failure({
-        code: "DISCONNECTED",
-        message: `${connection.name} is not connected.`,
-        nextAction: "reconnect",
-      });
-    }
     const spans = analyze(sql);
     if (spans.length === 0)
-      throw new Failure({ code: "INVALID_REQUEST", message: "There is nothing to run." });
+      throw new Failure({
+        code: "SQL_NOT_UNDERSTOOD",
+        message: "There is nothing to run.",
+        nextAction: "editSql",
+      });
     if (spans.length > 1) {
       throw new Failure({
         code: "SQL_MULTIPLE_STATEMENTS",
@@ -135,7 +157,7 @@ export class QueryEngine {
         nextAction: "fillBindings",
       });
     }
-    const dataset = this.datasetFor(connection, sql, params);
+    const dataset = this.#datasetOrRefusal(connection, sql, params);
     const queryId = state.id("qry");
     const resultId = state.id("res");
     const version = artifact.versions.length + 1;
@@ -145,7 +167,10 @@ export class QueryEngine {
       sql,
       params,
       chart: null,
-      note: dataset !== "slow" && SIGNUP_TEXT.test(sql) ? "07–13 Dec vs 14–20 Dec 2026, UTC" : null,
+      note:
+        !isRefusal(dataset) && dataset !== "slow" && SIGNUP_TEXT.test(sql)
+          ? "07–13 Dec vs 14–20 Dec 2026, UTC"
+          : null,
       messageId: null,
       createdAt: created,
       result: null,
@@ -156,8 +181,12 @@ export class QueryEngine {
       versions: [...artifact.versions, entry],
       updatedAt: created,
     });
+    // The request is accepted and a refusal at run time arrives as an event, as it does from the
+    // real service. Only a statement that cannot be run at all is refused in the response.
     const start = () =>
-      void this.#stream(current.id, version, queryId, resultId, connection, dataset);
+      isRefusal(dataset)
+        ? state.emit({ kind: "query", event: { kind: "failed", queryId, error: dataset } })
+        : void this.#stream(current.id, version, queryId, resultId, connection, dataset);
     if (state.options.eventsBeforeResponse) start();
     else setTimeout(start, 0);
     return { queryId, version };

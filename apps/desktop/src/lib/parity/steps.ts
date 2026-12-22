@@ -1,0 +1,418 @@
+import type { ChartSpec, Request, Response, ServiceEvent } from "@mirno/contracts";
+
+/** What a run remembers from earlier answers, so later requests can name what was made. */
+export interface Context {
+  side: "memory" | "service";
+  ids: Record<string, string>;
+}
+
+export interface Step {
+  name: string;
+  request(context: Context): Request;
+  capture?(response: Response, context: Context, events: readonly ServiceEvent[]): void;
+  /** Wait for events the request starts, such as the batches of a query. */
+  settleMs?: number;
+  /** Also compare which events the request caused. */
+  compareEvents?: boolean;
+}
+
+const PROJECT = "prj_lumen";
+const LOCAL = "con_lumen_local";
+const SANDBOX = "con_lumen_sandbox";
+const MISSING = "missing_thing";
+const SELECT = "SELECT 1 AS one";
+const SLOW_ENOUGH = 400;
+
+function chartOf(column: string): ChartSpec {
+  return {
+    chart: "bar",
+    xColumnId: column,
+    yColumnId: column,
+    title: "Ones",
+    measure: "Count of ones",
+  };
+}
+
+function id(context: Context, name: string): string {
+  const value = context.ids[name];
+  if (value === undefined) throw new Error(`${name} was not captured before it was needed`);
+  return value;
+}
+
+function keep(name: string, pick: (response: Response) => string | undefined) {
+  return (response: Response, context: Context): void => {
+    const value = pick(response);
+    if (value !== undefined) context.ids[name] = value;
+  };
+}
+
+export const STEPS: Step[] = [
+  { name: "bootstrap", request: () => ({ kind: "bootstrap" }) },
+  { name: "connect", request: () => ({ kind: "connect", connectionId: LOCAL }) },
+  {
+    name: "connect a second connection",
+    request: () => ({ kind: "connect", connectionId: SANDBOX }),
+  },
+  {
+    name: "set the default connection",
+    request: () => ({ kind: "setDefaultConnection", projectId: PROJECT, connectionId: SANDBOX }),
+  },
+  {
+    name: "read the catalog",
+    request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: false }),
+  },
+  {
+    name: "refresh the catalog",
+    request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: true }),
+  },
+  {
+    name: "list threads",
+    request: () => ({ kind: "listThreads", projectId: PROJECT, search: null }),
+  },
+  {
+    name: "create a thread",
+    request: () => ({ kind: "createThread", projectId: PROJECT, title: "Parity thread" }),
+    capture: keep("thread", (r) => (r.kind === "createThread" ? r.thread.id : undefined)),
+  },
+  { name: "read a thread", request: (c) => ({ kind: "getThread", threadId: id(c, "thread") }) },
+  {
+    name: "rename and pin a thread",
+    request: (c) => ({
+      kind: "updateThread",
+      threadId: id(c, "thread"),
+      title: "Renamed",
+      pinned: true,
+    }),
+  },
+  {
+    name: "search threads",
+    request: () => ({ kind: "listThreads", projectId: PROJECT, search: "Renamed" }),
+  },
+  {
+    name: "analyze SQL",
+    request: () => ({ kind: "analyzeSql", dialect: "sqlite", sql: `${SELECT}; DELETE FROM t` }),
+  },
+  {
+    name: "create an artifact",
+    request: (c) => ({
+      kind: "createArtifact",
+      connectionId: LOCAL,
+      threadId: id(c, "thread"),
+      title: "Parity query",
+      sql: SELECT,
+      params: [],
+    }),
+    capture: keep("artifact", (r) => (r.kind === "createArtifact" ? r.artifact.id : undefined)),
+  },
+  {
+    name: "read an artifact",
+    request: (c) => ({ kind: "getArtifact", artifactId: id(c, "artifact") }),
+  },
+  {
+    name: "update a draft",
+    request: (c) => ({
+      kind: "updateDraft",
+      artifactId: id(c, "artifact"),
+      title: "Parity query 2",
+      sql: "SELECT 2 AS one",
+      params: [],
+    }),
+  },
+  {
+    name: "run an artifact",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: SELECT,
+      params: [],
+    }),
+    capture: (response, context, events) => {
+      if (response.kind === "runArtifact") context.ids["query"] = response.queryId;
+      for (const event of events) {
+        if (event.kind !== "query") continue;
+        if (event.event.kind === "started") {
+          context.ids["result"] = event.event.resultId;
+          const column = event.event.columns[0];
+          if (column) context.ids["column"] = column.id;
+        }
+        if (event.event.kind === "batch") context.ids["sequence"] = String(event.event.sequence);
+      }
+    },
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "read a result page",
+    request: (c) => ({
+      kind: "getPage",
+      resultId: id(c, "result"),
+      sequence: Number(c.ids["sequence"] ?? 0),
+    }),
+  },
+  {
+    name: "acknowledge a batch",
+    request: (c) => ({
+      kind: "acknowledgeBatch",
+      queryId: id(c, "query"),
+      sequence: Number(c.ids["sequence"] ?? 0),
+    }),
+  },
+  {
+    name: "set a chart",
+    request: (c) => ({
+      kind: "setChart",
+      artifactId: id(c, "artifact"),
+      version: 1,
+      chart: chartOf(id(c, "column")),
+    }),
+  },
+  {
+    name: "clear a chart",
+    request: (c) => ({ kind: "setChart", artifactId: id(c, "artifact"), version: 1, chart: null }),
+  },
+  {
+    name: "explain an artifact",
+    request: (c) => ({
+      kind: "explainArtifact",
+      artifactId: id(c, "artifact"),
+      sql: SELECT,
+      params: [],
+    }),
+  },
+  {
+    name: "copy an artifact",
+    request: (c) => ({
+      kind: "copyArtifact",
+      artifactId: id(c, "artifact"),
+      connectionId: SANDBOX,
+    }),
+    capture: keep("copy", (r) => (r.kind === "copyArtifact" ? r.artifact.id : undefined)),
+  },
+  { name: "list artifacts", request: () => ({ kind: "listArtifacts", projectId: PROJECT }) },
+  {
+    name: "save a query",
+    request: (c) => ({ kind: "saveQuery", artifactId: id(c, "artifact"), title: "Parity saved" }),
+    capture: keep("saved", (r) => (r.kind === "saveQuery" ? r.savedQuery.id : undefined)),
+  },
+  { name: "list saved queries", request: () => ({ kind: "listSavedQueries", projectId: PROJECT }) },
+  {
+    name: "delete a saved query",
+    request: (c) => ({ kind: "deleteSavedQuery", savedQueryId: id(c, "saved") }),
+  },
+  {
+    name: "close an artifact",
+    request: (c) => ({ kind: "closeArtifact", artifactId: id(c, "copy") }),
+  },
+  { name: "list providers", request: () => ({ kind: "listProviders", refresh: false }) },
+  { name: "list grants", request: () => ({ kind: "listGrants", projectId: PROJECT }) },
+  { name: "list proposals", request: () => ({ kind: "listProposals", projectId: PROJECT }) },
+  { name: "list receipts", request: () => ({ kind: "listReceipts", projectId: PROJECT }) },
+  {
+    name: "run a statement that changes data",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: "DELETE FROM accounts",
+      params: [],
+    }),
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "run two statements",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: "SELECT 1; SELECT 2",
+      params: [],
+    }),
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "run nothing",
+    request: (c) => ({ kind: "runArtifact", artifactId: id(c, "artifact"), sql: "", params: [] }),
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "run on a table that does not exist",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: "SELECT * FROM nothing_here",
+      params: [],
+    }),
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "run with a parameter that has no value",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: "SELECT ? AS value",
+      params: [{ label: "value", type: "int", value: null }],
+    }),
+    settleMs: SLOW_ENOUGH,
+    compareEvents: true,
+  },
+  {
+    name: "create a thread to ask in",
+    request: () => ({ kind: "createThread", projectId: PROJECT, title: null }),
+    capture: keep("asked", (r) => (r.kind === "createThread" ? r.thread.id : undefined)),
+  },
+  {
+    name: "send a prompt",
+    request: (c) => ({
+      kind: "sendPrompt",
+      threadId: id(c, "asked"),
+      connectionId: LOCAL,
+      // The real service ships only the simulator, the in-memory one the sample providers.
+      providerId: c.side === "service" ? "simulator" : "codex",
+      model: null,
+      text: "How many accounts are there?",
+      attachments: [],
+    }),
+    settleMs: SLOW_ENOUGH,
+  },
+  {
+    name: "read the thread that was asked in",
+    request: (c) => ({ kind: "getThread", threadId: id(c, "asked") }),
+  },
+  {
+    name: "stop a turn that has ended",
+    request: (c) => ({ kind: "stopTurn", threadId: id(c, "asked") }),
+  },
+  { name: "disconnect", request: () => ({ kind: "disconnect", connectionId: SANDBOX }) },
+  {
+    name: "disconnect the local connection",
+    request: () => ({ kind: "disconnect", connectionId: LOCAL }),
+  },
+  {
+    name: "run on a connection that is not connected",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "artifact"),
+      sql: SELECT,
+      params: [],
+    }),
+  },
+  {
+    name: "delete a thread",
+    request: (c) => ({ kind: "deleteThread", threadId: id(c, "thread") }),
+  },
+  {
+    name: "list threads after delete",
+    request: () => ({ kind: "listThreads", projectId: PROJECT, search: null }),
+  },
+
+  // Requests that must be refused, with the same code from both.
+  {
+    name: "connect to an unknown connection",
+    request: () => ({ kind: "connect", connectionId: MISSING }),
+  },
+  {
+    name: "read the catalog of an unknown connection",
+    request: () => ({ kind: "getCatalog", connectionId: MISSING, refresh: false }),
+  },
+  {
+    name: "list threads of an unknown project",
+    request: () => ({ kind: "listThreads", projectId: MISSING, search: null }),
+  },
+  {
+    name: "create a thread in an unknown project",
+    request: () => ({ kind: "createThread", projectId: MISSING, title: null }),
+  },
+  { name: "read an unknown thread", request: () => ({ kind: "getThread", threadId: MISSING }) },
+  {
+    name: "update an unknown thread",
+    request: () => ({ kind: "updateThread", threadId: MISSING, title: "x", pinned: null }),
+  },
+  {
+    name: "delete an unknown thread",
+    request: () => ({ kind: "deleteThread", threadId: MISSING }),
+  },
+  {
+    name: "read an unknown artifact",
+    request: () => ({ kind: "getArtifact", artifactId: MISSING }),
+  },
+  {
+    name: "create an artifact on an unknown connection",
+    request: () => ({
+      kind: "createArtifact",
+      connectionId: MISSING,
+      threadId: null,
+      title: "x",
+      sql: SELECT,
+      params: [],
+    }),
+  },
+  {
+    name: "run an unknown artifact",
+    request: () => ({ kind: "runArtifact", artifactId: MISSING, sql: SELECT, params: [] }),
+  },
+  { name: "cancel an unknown query", request: () => ({ kind: "cancelQuery", queryId: MISSING }) },
+  {
+    name: "read a page of an unknown result",
+    request: () => ({ kind: "getPage", resultId: MISSING, sequence: 0 }),
+  },
+  {
+    name: "copy an unknown artifact",
+    request: () => ({ kind: "copyArtifact", artifactId: MISSING, connectionId: LOCAL }),
+  },
+  {
+    name: "save an unknown artifact",
+    request: () => ({ kind: "saveQuery", artifactId: MISSING, title: "x" }),
+  },
+  {
+    name: "delete an unknown saved query",
+    request: () => ({ kind: "deleteSavedQuery", savedQueryId: MISSING }),
+  },
+  { name: "revoke an unknown grant", request: () => ({ kind: "revokeGrant", grantId: MISSING }) },
+  {
+    name: "resolve an unknown access request",
+    request: () => ({
+      kind: "resolveAccess",
+      accessRequestId: MISSING,
+      allow: false,
+      deniedColumns: [],
+    }),
+  },
+  {
+    name: "read an unknown proposal",
+    request: () => ({ kind: "getProposal", proposalId: MISSING }),
+  },
+  {
+    name: "discard an unknown proposal",
+    request: () => ({ kind: "discardProposal", proposalId: MISSING }),
+  },
+  {
+    name: "copy an unknown proposal",
+    request: () => ({ kind: "copyProposal", proposalId: MISSING, connectionId: LOCAL }),
+  },
+  {
+    name: "open the review of an unknown proposal",
+    request: () => ({ kind: "openReview", proposalId: MISSING }),
+  },
+  {
+    name: "send a prompt to an unknown thread",
+    request: () => ({
+      kind: "sendPrompt",
+      threadId: MISSING,
+      connectionId: LOCAL,
+      providerId: "simulator",
+      model: null,
+      text: "hi",
+      attachments: [],
+    }),
+  },
+  {
+    name: "stop a turn on an unknown thread",
+    request: () => ({ kind: "stopTurn", threadId: MISSING }),
+  },
+  {
+    name: "set an unknown default connection",
+    request: () => ({ kind: "setDefaultConnection", projectId: PROJECT, connectionId: MISSING }),
+  },
+];

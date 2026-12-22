@@ -44,6 +44,7 @@ function connection(
     revision: 1,
     endpoint: `${id}.sqlite`,
     database: "lumen",
+    schema: "main",
     permission,
     status: { kind: "connected", serverVersion: "SQLite 3.46" },
     capabilities: allCapabilities,

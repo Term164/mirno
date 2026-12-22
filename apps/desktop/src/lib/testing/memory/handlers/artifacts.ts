@@ -52,7 +52,7 @@ export const artifactHandlers = {
     const source = service.artifactOf(request.artifactId);
     const copy = service.createArtifact(
       request.connectionId,
-      source.threadId,
+      null,
       source.title,
       source.draftSql,
       source.draftParams,
@@ -137,6 +137,8 @@ export const artifactHandlers = {
     return { kind: "saveQuery", savedQuery };
   },
   deleteSavedQuery: (service, request) => {
+    if (!service.saved.some((s) => s.id === request.savedQueryId))
+      throw new Failure({ code: "NOT_FOUND", message: "That record does not exist." });
     service.saved = service.saved.filter((s) => s.id !== request.savedQueryId);
     return { kind: "deleteSavedQuery" };
   },

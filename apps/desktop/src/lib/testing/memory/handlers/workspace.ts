@@ -37,6 +37,7 @@ export const workspaceHandlers = {
   setDefaultConnection: (service, request) => {
     const project = service.projects.find((p) => p.id === request.projectId);
     if (!project) throw new Failure({ code: "NOT_FOUND", message: "That project does not exist." });
+    service.connectionOf(request.connectionId);
     const next = { ...project, defaultConnectionId: request.connectionId };
     service.projects = service.projects.map((p) => (p.id === project.id ? next : p));
     return { kind: "setDefaultConnection", project: next };

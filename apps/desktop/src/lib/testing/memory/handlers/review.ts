@@ -57,6 +57,9 @@ export const reviewHandlers = {
     service.proposals = [...service.proposals, copy];
     return { kind: "copyProposal", proposal: copy };
   },
-  openReview: () => ({ kind: "openReview" }),
+  openReview: (service, request) => {
+    proposalOf(service, request.proposalId);
+    return { kind: "openReview" };
+  },
   listReceipts: (service) => ({ kind: "listReceipts", receipts: service.receipts }),
 } satisfies Partial<Handlers>;
