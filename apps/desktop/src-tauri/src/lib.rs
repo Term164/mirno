@@ -5,21 +5,28 @@ mod confirm;
 mod host;
 mod logging;
 mod sanitize;
+mod setup;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use mirno_bridge::sample_config;
 use mirno_contracts::{ErrorCode, ServiceError};
-use mirno_core::Service;
+use mirno_core::{Service, SetupConfig};
+use mirno_store::KeyringStore;
 use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder};
 
 use crate::confirm::NativeConfirmation;
 use crate::host::{Host, HostControl, SHUTDOWN_GRACE};
+use crate::setup::NativeSetupHost;
 
 /// Label of the window defined in `tauri.conf.json`. Commands check it on every call.
 pub const MAIN_WINDOW: &str = "main";
+
+/// Label of the setup window, created by the host when the service asks for it. It has its own
+/// capability and its own command.
+pub const SETUP_WINDOW: &str = "setup";
 
 /// Starts the app. Returns when the app has exited.
 pub fn run() {
@@ -34,7 +41,11 @@ pub fn run() {
             focus_main(app)
         }))
         .manage(host)
-        .invoke_handler(tauri::generate_handler![host::request, host::subscribe])
+        .invoke_handler(tauri::generate_handler![
+            host::request,
+            host::subscribe,
+            host::setup_request
+        ])
         .setup({
             let control = control.clone();
             move |app| {
@@ -86,7 +97,7 @@ fn focus_main(app: &AppHandle) {
 
 /// Origins the webview may show. In development that is the dev server; otherwise only the
 /// bundled app.
-fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
+pub(crate) fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     if let Some(dev) = dev_url {
         return url.origin() == dev.origin();
     }
@@ -149,8 +160,15 @@ async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceError>
     let confirmation = Arc::new(NativeConfirmation::new(handle.clone()));
     // Building the sample databases touches the disk, so keep it off the async threads.
     let version = handle.package_info().version.to_string();
+    // Secrets go to the operating system credential store and nowhere else.
+    let setup = SetupConfig::new(
+        Arc::new(KeyringStore::new(
+            mirno_contracts::defaults().product.slug.clone(),
+        )),
+        Arc::new(NativeSetupHost::new(handle.clone())),
+    );
     let config = tauri::async_runtime::spawn_blocking(move || {
-        sample_config(&data_dir, &version, confirmation)
+        sample_config(&data_dir, &version, confirmation, setup)
     })
     .await
     .map_err(|_| ServiceError::new(ErrorCode::Internal, "Preparing the sample data failed."))?

@@ -4,10 +4,19 @@
 //! from [`crate::sample_config`], so there is no path here to a connection that is not a fixture.
 //!
 //! Wire protocol, one JSON object per text frame:
-//! - client: `{"type":"hello","token":"..."}` must be the first frame, then
-//!   `{"type":"subscribe"}` and `{"type":"request","envelope":<RequestEnvelope>}`.
+//! - client: `{"type":"hello","token":"...","surface":"main"|"setup"}` must be the first frame
+//!   (`surface` defaults to `main`). A `main` socket then sends `{"type":"subscribe"}` and
+//!   `{"type":"request","envelope":<RequestEnvelope>}`. A `setup` socket sends only
+//!   `{"type":"setupRequest","envelope":<SetupRequestEnvelope>}`.
 //! - server: `{"type":"ready"}`, `{"type":"subscribed"}`,
-//!   `{"type":"response","envelope":<ResponseEnvelope>}`, `{"type":"event","event":<ServiceEvent>}`.
+//!   `{"type":"response","envelope":<ResponseEnvelope>}`, `{"type":"event","event":<ServiceEvent>}`,
+//!   `{"type":"setupResponse","envelope":<SetupResponseEnvelope>}`.
+//!
+//! The two surfaces never mix. A `main` socket cannot send a setup request and a `setup` socket
+//! cannot send an ordinary request or subscribe, so a tool call or any ordinary request cannot
+//! reach setup. A page learns it is the setup window from its address, `?surface=setup`, and then
+//! asks for the `setup` surface in its hello. Whatever the surface, the service still enforces its
+//! own rules and the bridge's endpoint policy.
 
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;
@@ -21,8 +30,10 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use mirno_contracts::{RequestEnvelope, ResponseEnvelope, ServiceEvent};
-use mirno_core::{AccessPrompt, Service, TrustedConfirmation};
+use mirno_contracts::{
+    RequestEnvelope, ResponseEnvelope, ServiceEvent, SetupRequestEnvelope, SetupResponseEnvelope,
+};
+use mirno_core::{AccessPrompt, Service, SetupSession, TrustedConfirmation};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -93,6 +104,14 @@ impl FixtureConfirmation {
 #[async_trait]
 impl TrustedConfirmation for FixtureConfirmation {
     async fn confirm_access(&self, _prompt: AccessPrompt) -> bool {
+        self.allow
+    }
+
+    async fn confirm_removal(&self, _prompt: mirno_core::RemovalPrompt) -> bool {
+        self.allow
+    }
+
+    async fn confirm_lowering(&self, _prompt: mirno_core::LoweringPrompt) -> bool {
         self.allow
     }
 }
@@ -202,12 +221,30 @@ async fn ws_upgrade(
         })
 }
 
+/// Which window a socket belongs to. Chosen in the hello, then fixed for the connection.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+enum Surface {
+    #[default]
+    Main,
+    Setup,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Inbound {
-    Hello { token: String },
+    Hello {
+        token: String,
+        #[serde(default)]
+        surface: Surface,
+    },
     Subscribe,
-    Request { envelope: RequestEnvelope },
+    Request {
+        envelope: Box<RequestEnvelope>,
+    },
+    SetupRequest {
+        envelope: Box<SetupRequestEnvelope>,
+    },
 }
 
 #[derive(Serialize)]
@@ -217,6 +254,13 @@ enum Outbound<'a> {
     Subscribed,
     Response { envelope: &'a ResponseEnvelope },
     Event { event: &'a ServiceEvent },
+    SetupResponse { envelope: &'a SetupResponseEnvelope },
+}
+
+/// An answer on its way back to the socket that asked.
+enum Answer {
+    Main(ResponseEnvelope),
+    Setup(SetupResponseEnvelope),
 }
 
 fn encode(message: &Outbound<'_>) -> Option<Message> {
@@ -244,17 +288,19 @@ fn tokens_match(given: &str, expected: &str) -> bool {
     difference == 0
 }
 
-async fn authenticate(socket: &mut WebSocket, shared: &Shared) -> bool {
+async fn authenticate(socket: &mut WebSocket, shared: &Shared) -> Option<Surface> {
     let first = tokio::time::timeout(shared.options.hello_timeout, socket.recv()).await;
     let Ok(Some(Ok(Message::Text(text)))) = first else {
         close(socket, CLOSE_POLICY, "hello required").await;
-        return false;
+        return None;
     };
     match serde_json::from_str::<Inbound>(&text) {
-        Ok(Inbound::Hello { token }) if tokens_match(&token, &shared.options.token) => true,
+        Ok(Inbound::Hello { token, surface }) if tokens_match(&token, &shared.options.token) => {
+            Some(surface)
+        }
         _ => {
             close(socket, CLOSE_POLICY, "not authorised").await;
-            false
+            None
         }
     }
 }
@@ -266,14 +312,28 @@ async fn send(socket: &mut WebSocket, message: &Outbound<'_>) -> bool {
     }
 }
 
+/// What a socket holds, by surface. Only the matching half exists.
+enum Handle {
+    Main(Arc<mirno_core::ClientSession>),
+    Setup(Arc<SetupSession>),
+}
+
 async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
-    if !authenticate(&mut socket, &shared).await {
+    let Some(surface) = authenticate(&mut socket, &shared).await else {
         return;
-    }
-    let (session, mut events) = shared.service.open_session();
-    let session = Arc::new(session);
+    };
+    let (handle, mut events) = match surface {
+        Surface::Main => {
+            let (session, events) = shared.service.open_session();
+            (Handle::Main(Arc::new(session)), Some(events))
+        }
+        Surface::Setup => (
+            Handle::Setup(Arc::new(shared.service.open_setup_session())),
+            None,
+        ),
+    };
     let in_flight = Arc::new(Semaphore::new(shared.options.max_in_flight_per_connection));
-    let (responses, mut responses_rx) = mpsc::channel::<ResponseEnvelope>(OUTBOUND_QUEUE);
+    let (responses, mut responses_rx) = mpsc::channel::<Answer>(OUTBOUND_QUEUE);
     let mut tasks: JoinSet<()> = JoinSet::new();
     let mut subscribed = false;
 
@@ -285,12 +345,12 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
             incoming = socket.recv() => {
                 let Some(Ok(message)) = incoming else { break };
                 match message {
-                    Message::Text(text) => match serde_json::from_str::<Inbound>(&text) {
-                        Ok(Inbound::Subscribe) => {
+                    Message::Text(text) => match (serde_json::from_str::<Inbound>(&text), &handle) {
+                        (Ok(Inbound::Subscribe), Handle::Main(_)) => {
                             subscribed = true;
                             if !send(&mut socket, &Outbound::Subscribed).await { break }
                         }
-                        Ok(Inbound::Request { envelope }) => {
+                        (Ok(Inbound::Request { envelope }), Handle::Main(session)) => {
                             let Ok(permit) = in_flight.clone().try_acquire_owned() else {
                                 close(&mut socket, CLOSE_POLICY, "too many requests in flight").await;
                                 break;
@@ -298,12 +358,25 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
                             let session = session.clone();
                             let responses = responses.clone();
                             tasks.spawn(async move {
-                                let answer = session.handle(envelope).await;
-                                let _ = responses.send(answer).await;
+                                let answer = session.handle(*envelope).await;
+                                let _ = responses.send(Answer::Main(answer)).await;
                                 drop(permit);
                             });
                         }
-                        Ok(Inbound::Hello { .. }) | Err(_) => {
+                        (Ok(Inbound::SetupRequest { envelope }), Handle::Setup(session)) => {
+                            let Ok(permit) = in_flight.clone().try_acquire_owned() else {
+                                close(&mut socket, CLOSE_POLICY, "too many requests in flight").await;
+                                break;
+                            };
+                            let session = session.clone();
+                            let responses = responses.clone();
+                            tasks.spawn(async move {
+                                let answer = session.handle(*envelope).await;
+                                let _ = responses.send(Answer::Setup(answer)).await;
+                                drop(permit);
+                            });
+                        }
+                        _ => {
                             close(&mut socket, CLOSE_POLICY, "unexpected message").await;
                             break;
                         }
@@ -316,10 +389,19 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
                     }
                 }
             }
-            Some(envelope) = responses_rx.recv() => {
-                if !send(&mut socket, &Outbound::Response { envelope: &envelope }).await { break }
+            Some(answer) = responses_rx.recv() => {
+                let sent = match &answer {
+                    Answer::Main(envelope) => send(&mut socket, &Outbound::Response { envelope }).await,
+                    Answer::Setup(envelope) => send(&mut socket, &Outbound::SetupResponse { envelope }).await,
+                };
+                if !sent { break }
             }
-            event = events.recv(), if subscribed => {
+            event = async {
+                match events.as_mut() {
+                    Some(events) => events.recv().await,
+                    None => std::future::pending().await,
+                }
+            }, if subscribed => {
                 match event {
                     Some(event) => {
                         if !send(&mut socket, &Outbound::Event { event: &event }).await { break }

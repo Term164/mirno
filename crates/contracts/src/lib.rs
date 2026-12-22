@@ -21,6 +21,7 @@ pub mod grant;
 pub mod ids;
 pub mod protocol;
 pub mod query;
+pub mod setup;
 pub mod thread;
 pub mod value;
 
@@ -35,6 +36,7 @@ pub use grant::*;
 pub use ids::*;
 pub use protocol::*;
 pub use query::*;
+pub use setup::*;
 pub use thread::*;
 pub use value::*;
 

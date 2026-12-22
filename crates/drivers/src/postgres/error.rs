@@ -23,7 +23,7 @@
 //!    as any statement does.
 
 use super::limits;
-use crate::DriverError;
+use crate::{DriverError, FailureCategory};
 use mirno_contracts::ErrorCode;
 use std::error::Error as _;
 use tokio_postgres::error::{DbError, ErrorPosition};
@@ -110,16 +110,25 @@ fn tls_failure(error: &tokio_postgres::Error) -> Option<DriverError> {
 }
 
 pub(super) fn connect_error(error: &tokio_postgres::Error) -> DriverError {
-    let failed = |message: &str| DriverError::new(ErrorCode::ConnectionFailed, message);
+    let failed = |message: &str| {
+        DriverError::new(ErrorCode::ConnectionFailed, message)
+            .in_category(FailureCategory::Transport)
+    };
     if let Some(db) = error.as_db_error() {
         let code = db.code().code();
+        let category = match code {
+            c if c.starts_with("28") => FailureCategory::Login,
+            "3D000" => FailureCategory::Database,
+            _ => FailureCategory::Transport,
+        };
         return failed(match code {
             c if c.starts_with("28") => "The server refused the login.",
             "3D000" => "The database was not found.",
             "53300" => "The server has no free connections.",
             "57P03" => "The server is starting up. Try again in a moment.",
             _ => "The server refused the connection.",
-        });
+        })
+        .in_category(category);
     }
     if let Some(told) = tls_failure(error) {
         return told;

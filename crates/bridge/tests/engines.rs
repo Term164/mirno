@@ -44,11 +44,17 @@ impl Rig {
         let data = tempfile::tempdir().unwrap();
         let confirm = Arc::new(FixtureConfirmation::new(true));
         let mut config = match dialect {
-            Dialect::Sqlite => mirno_bridge::sample_config(data.path(), "test", confirm),
+            Dialect::Sqlite => mirno_bridge::sample_config(
+                data.path(),
+                "test",
+                confirm,
+                mirno_bridge::bridge_setup(data.path(), Servers::from_env().ok()),
+            ),
             _ => mirno_bridge::server_config(
                 data.path(),
                 "test",
                 confirm,
+                mirno_bridge::bridge_setup(data.path(), Servers::from_env().ok()),
                 dialect,
                 &Servers::from_env().unwrap(),
             ),

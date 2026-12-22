@@ -11,6 +11,8 @@ Updated 2026-12-22.
 | M4 · Recovery          | Not started |
 | M5 · Release candidate | Not started |
 
+**Add a connection (service side):** done, on `worktree-agent-a76f8d44cf8b98c13`. Setup contract, check report, access script, credential store, persistence and the dev-bridge surface exist. The setup window itself, the SSH host key probe, and the PostgreSQL and MySQL drivers are still open.
+
 **Next incomplete criterion:** M2, "Same reporting scenario and negative tests pass on all three engines." Only SQLite has a driver today.
 
 ## Gates

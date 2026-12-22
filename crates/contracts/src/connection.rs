@@ -109,6 +109,9 @@ contract! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub snapshot_at: Option<String>,
         pub permission: Permission,
+        /// True for a connection the person added. Only those can be edited or removed.
+        #[serde(default)]
+        pub user_defined: bool,
         pub status: ConnectionStatus,
         pub capabilities: Capabilities,
     }

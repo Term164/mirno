@@ -101,3 +101,19 @@ pub(crate) fn cell_text(cell: &Cell) -> String {
         Cell::Unsupported { type_name } => format!("<unsupported type {type_name}>"),
     }
 }
+
+/// Whether two names are the same without regard to case, in any alphabet. For rules that refuse:
+/// matching a little too much only refuses more.
+pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_match_without_regard_to_case_in_any_alphabet() {
+        assert!(super::same_ignoring_case("Recovery_Code", "recovery_code"));
+        assert!(super::same_ignoring_case("Pr\u{c9}nom", "pr\u{e9}nom"));
+        assert!(!super::same_ignoring_case("pr\u{e9}nom", "prenom"));
+    }
+}

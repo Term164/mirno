@@ -2,7 +2,9 @@
 import type { AgentEvent } from "./AgentEvent";
 import type { Artifact } from "./Artifact";
 import type { Connection } from "./Connection";
+import type { ConnectionId } from "./ConnectionId";
 import type { Grant } from "./Grant";
+import type { Project } from "./Project";
 import type { Proposal } from "./Proposal";
 import type { QueryEvent } from "./QueryEvent";
 import type { Receipt } from "./Receipt";
@@ -19,4 +21,6 @@ export type ServiceEvent =
   | { kind: "thread"; thread: ThreadSummary }
   | { kind: "grant"; grant: Grant }
   | { kind: "proposal"; proposal: Proposal }
-  | { kind: "receipt"; receipt: Receipt };
+  | { kind: "receipt"; receipt: Receipt }
+  | { kind: "project"; project: Project }
+  | { kind: "connectionRemoved"; connection_id: ConnectionId };

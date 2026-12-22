@@ -7,11 +7,17 @@ mod db;
 mod error;
 mod migrations;
 mod records;
+mod secrets;
 
 pub use db::Db;
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
-pub use records::{AuditEvent, ConnectionRecord, ConnectionUpsert};
+pub use records::{
+    AuditEvent, ConnectionRecord, ConnectionUpsert, SecretHome, UserConnectionRecord,
+};
+#[cfg(feature = "os-keyring")]
+pub use secrets::KeyringStore;
+pub use secrets::{MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal};
 
 use rusqlite::Connection;
 use std::{

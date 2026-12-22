@@ -10,9 +10,9 @@ use crate::{
     util::{Guard, internal, stamp},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, CatalogTable, Cell, ErrorCode, GrantId, NextAction, QueryEvent, QueryId,
-    QueryParam, ResultId, ResultPage, ResultSummary, ServiceError, ServiceEvent, TableRef, Target,
-    ThreadId, defaults::QueryBudget,
+    Actor, ArtifactId, CatalogTable, Cell, ConnectionId, ErrorCode, GrantId, NextAction,
+    QueryEvent, QueryId, QueryParam, ResultId, ResultPage, ResultSummary, ServiceError,
+    ServiceEvent, TableRef, Target, ThreadId, defaults::QueryBudget,
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
@@ -32,6 +32,8 @@ pub(crate) enum CancelReason {
     User,
     Shutdown,
     Revoked,
+    /// The connection was replaced or removed while the query ran.
+    Reconfigured,
     NoListener,
     Stalled,
     Deadline,
@@ -73,6 +75,8 @@ impl AckTracker {
 }
 
 pub(crate) struct ActiveQuery {
+    pub connection: ConnectionId,
+    pub revision: u32,
     pub cancel: watch::Sender<Option<CancelReason>>,
     pub thread: Option<ThreadId>,
     pub grants: Vec<GrantId>,
@@ -147,6 +151,13 @@ fn cancelled_terminal(reason: CancelReason, confirmed: bool) -> Terminal {
             ErrorCode::PermissionDenied,
             "Access ended while the query ran.",
         )),
+        CancelReason::Reconfigured => Terminal::Failed(
+            ServiceError::new(
+                ErrorCode::TargetChanged,
+                "The connection was changed while the query ran, so the query was stopped.",
+            )
+            .with_action(NextAction::CopyToCurrentRevision),
+        ),
         CancelReason::Stalled => Terminal::Failed(
             ServiceError::new(
                 ErrorCode::ConsumerStalled,
@@ -278,6 +289,9 @@ impl Service {
         purpose: &str,
     ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
         self.ensure_open()?;
+        if rt.is_retired() {
+            return Err(rt.retired_error());
+        }
         if let Some(revision) = pinned_revision
             && revision != rt.revision()
         {
@@ -285,7 +299,7 @@ impl Service {
                     ErrorCode::TargetChanged,
                     format!(
                         "{} was reconfigured after this tab was opened. Copy the query to the current version of the connection to run it.",
-                        rt.seed.name
+                        rt.name()
                     ),
                 )
                 .with_action(NextAction::CopyToCurrentRevision));
@@ -347,6 +361,15 @@ impl Service {
         }
     }
 
+    /// Stops every query that was accepted for this revision of the connection.
+    pub(crate) fn cancel_queries_on(&self, connection: &ConnectionId, revision: u32) {
+        for query in self.queries.guard().values() {
+            if query.connection == *connection && query.revision == revision {
+                let _ = query.cancel.send(Some(CancelReason::Reconfigured));
+            }
+        }
+    }
+
     pub(crate) fn cancel_queries_for_thread(&self, thread: &ThreadId) {
         for query in self.queries.guard().values() {
             if query.thread.as_ref() == Some(thread) {
@@ -398,6 +421,8 @@ impl Service {
         self.queries.guard().insert(
             query_id.clone(),
             ActiveQuery {
+                connection: ctx.launch.prepared.rt.id().clone(),
+                revision: ctx.launch.prepared.target.revision,
                 cancel: cancel_tx,
                 thread: ctx.launch.thread.clone(),
                 grants: ctx.launch.prepared.auth.grant_ids.clone(),
@@ -524,14 +549,15 @@ impl Service {
             return Terminal::Failed(internal("permit", &"semaphore closed"));
         };
 
-        // The wait for the permit can be long. Look again before touching the database.
-        if rt.revision() != launch.prepared.target.revision {
+        // The wait for the permit can be long. Look again before touching the database. A runtime
+        // that was replaced keeps its old revision, so being retired is what ends the query.
+        if rt.is_retired() || rt.revision() != launch.prepared.target.revision {
             return Terminal::Failed(
                 ServiceError::new(
                     ErrorCode::TargetChanged,
                     format!(
                         "{} was reconfigured before the query could start.",
-                        rt.seed.name
+                        rt.name()
                     ),
                 )
                 .with_action(NextAction::CopyToCurrentRevision),
@@ -571,13 +597,18 @@ impl Service {
                     ErrorCode::IdentityMismatch,
                     format!(
                         "{} is no longer the database Mirno connected to before. Execution is blocked.",
-                        rt.seed.name
+                        rt.name()
                     ),
                 )
                 .with_action(NextAction::OpenConnectionSettings),
             );
         }
 
+        // The last look before the engine starts. A change from here on cancels the query,
+        // because the sweep that follows a replacement reaches every registered query.
+        if rt.is_retired() {
+            return Terminal::Failed(rt.retired_error());
+        }
         let cancel_handle = lease.session().cancel_handle();
         let batch = self.limits.batch;
         let window = batch.unacknowledged_window.max(1);

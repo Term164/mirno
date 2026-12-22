@@ -63,4 +63,5 @@ export type Response =
   | { kind: "discardProposal"; proposal: Proposal }
   | { kind: "copyProposal"; proposal: Proposal }
   | { kind: "openReview" }
-  | { kind: "listReceipts"; receipts: Array<Receipt> };
+  | { kind: "listReceipts"; receipts: Array<Receipt> }
+  | { kind: "openSetup" };

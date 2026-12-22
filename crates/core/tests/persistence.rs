@@ -262,6 +262,7 @@ async fn a_newer_schema_stops_the_service_with_a_clear_error() {
         connections: vec![],
         providers: vec![],
         confirmation: TestConfirmation::new(false),
+        setup: mirno_core::SetupConfig::isolated(),
     };
     let error = Service::start(config).await.err().unwrap();
     assert!(error.message.contains("newer Mirno"), "{error:?}");

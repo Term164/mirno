@@ -400,7 +400,7 @@ impl Service {
                         ErrorCode::PermissionDenied,
                         format!(
                             "{} belongs to a different project than this conversation.",
-                            rt.seed.name
+                            rt.name()
                         ),
                     ));
                 }
@@ -499,7 +499,7 @@ impl Service {
                     MessagePart::Notice {
                         text: format!(
                             "Allowed reads on {} automatically because it is a local database. The grant ends at {}.",
-                            rt.seed.name, grant.expires_at
+                            rt.name(), grant.expires_at
                         ),
                     },
                 )
@@ -660,7 +660,7 @@ impl Service {
                 .map_or_else(|| request.target.project_id.to_string(), |p| p.name)
         };
         let (connection_name, environment) = match &rt {
-            Ok(rt) => (rt.seed.name.clone(), rt.seed.environment),
+            Ok(rt) => (rt.name(), rt.seed.environment),
             Err(_) => {
                 self.deny_pending(id, "The connection no longer exists.");
                 return Err(not_found("connection"));

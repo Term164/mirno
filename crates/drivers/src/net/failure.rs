@@ -1,6 +1,6 @@
 //! What a person reads when a connection fails. No host, user name, path or secret appears here.
 
-use crate::DriverError;
+use crate::{DriverError, FailureCategory};
 use mirno_contracts::ErrorCode;
 use rustls::{CertificateError, Error as TlsError};
 use std::io;
@@ -13,6 +13,13 @@ pub(super) enum Hop {
 }
 
 impl Hop {
+    fn category(self) -> FailureCategory {
+        match self {
+            Self::Server => FailureCategory::Transport,
+            Self::SshHost => FailureCategory::Ssh,
+        }
+    }
+
     fn noun(self) -> &'static str {
         match self {
             Self::Server => "server",
@@ -22,7 +29,15 @@ impl Hop {
 }
 
 fn failed(message: impl Into<String>) -> DriverError {
-    DriverError::new(ErrorCode::ConnectionFailed, message)
+    DriverError::new(ErrorCode::ConnectionFailed, message).in_category(FailureCategory::Transport)
+}
+
+fn ssh_failed(message: impl Into<String>) -> DriverError {
+    failed(message).in_category(FailureCategory::Ssh)
+}
+
+fn tls_failed(message: impl Into<String>) -> DriverError {
+    failed(message).in_category(FailureCategory::Tls)
 }
 
 pub(super) fn name_not_found(hop: Hop) -> DriverError {
@@ -30,6 +45,7 @@ pub(super) fn name_not_found(hop: Hop) -> DriverError {
         "The {} name could not be found. Check the host name.",
         hop.noun()
     ))
+    .in_category(hop.category())
 }
 
 pub(super) fn timed_out(hop: Hop) -> DriverError {
@@ -37,6 +53,7 @@ pub(super) fn timed_out(hop: Hop) -> DriverError {
         ErrorCode::TimedOut,
         format!("The {} did not answer in time.", hop.noun()),
     )
+    .in_category(hop.category())
 }
 
 pub(super) fn dropped(hop: Hop) -> DriverError {
@@ -44,6 +61,7 @@ pub(super) fn dropped(hop: Hop) -> DriverError {
         ErrorCode::Disconnected,
         format!("The connection to the {} was lost.", hop.noun()),
     )
+    .in_category(hop.category())
     .session_lost()
 }
 
@@ -54,7 +72,7 @@ pub(super) fn io_failure(error: &io::Error, hop: Hop) -> DriverError {
         NetworkUnreachable, TimedOut, UnexpectedEof,
     };
     let noun = hop.noun();
-    match error.kind() {
+    let told = match error.kind() {
         ConnectionRefused => failed(format!(
             "The {noun} refused the connection. Check the port and that it is running."
         )),
@@ -64,7 +82,8 @@ pub(super) fn io_failure(error: &io::Error, hop: Hop) -> DriverError {
         )),
         ConnectionReset | ConnectionAborted | BrokenPipe | UnexpectedEof => dropped(hop),
         _ => failed(format!("The {noun} could not be reached.")),
-    }
+    };
+    told.in_category(hop.category())
 }
 
 pub(super) fn host_key_changed() -> DriverError {
@@ -72,15 +91,16 @@ pub(super) fn host_key_changed() -> DriverError {
         ErrorCode::IdentityMismatch,
         "The SSH host key is not the one pinned for this connection. Continue only if you changed the host.",
     )
+    .in_category(FailureCategory::Ssh)
 }
 
 pub(super) fn host_key_pin_invalid() -> DriverError {
-    failed("The pinned SSH host key is missing or malformed. Pin the host key again.")
+    ssh_failed("The pinned SSH host key is missing or malformed. Pin the host key again.")
 }
 
 pub(super) fn ssh_protocol(error: &russh::Error) -> DriverError {
     use russh::Error as Ssh;
-    match error {
+    let told = match error {
         Ssh::NoCommonAlgo { .. } | Ssh::UnknownAlgo | Ssh::Kex | Ssh::KexInit => failed(
             "The SSH host and Mirno share no secure algorithm. The host needs a newer SSH setup.",
         ),
@@ -91,67 +111,70 @@ pub(super) fn ssh_protocol(error: &russh::Error) -> DriverError {
         }
         Ssh::HUP | Ssh::Disconnect | Ssh::SendError | Ssh::Join(_) => dropped(Hop::SshHost),
         _ => failed("The SSH connection could not be set up."),
-    }
+    };
+    told.in_category(FailureCategory::Ssh)
 }
 
 pub(super) fn ssh_login_refused() -> DriverError {
-    failed("The SSH host refused the login. Check the user name and the key.")
+    ssh_failed("The SSH host refused the login. Check the user name and the key.")
 }
 
 pub(super) fn ssh_cannot_reach_server() -> DriverError {
-    failed(
+    ssh_failed(
         "The SSH host could not reach the database. Check the host name and port as the SSH host sees them.",
     )
 }
 
 pub(super) fn key_file_unreadable() -> DriverError {
-    failed("The SSH key file could not be read. Check that it exists and that you may read it.")
+    ssh_failed("The SSH key file could not be read. Check that it exists and that you may read it.")
 }
 
 pub(super) fn key_file_unsupported() -> DriverError {
-    failed("The SSH key file is not a private key that Mirno can use.")
+    ssh_failed("The SSH key file is not a private key that Mirno can use.")
 }
 
 pub(super) fn passphrase_needed() -> DriverError {
-    failed("The SSH key is protected by a passphrase. Enter it for this connection.")
+    ssh_failed("The SSH key is protected by a passphrase. Enter it for this connection.")
 }
 
 pub(super) fn passphrase_wrong() -> DriverError {
-    failed("The passphrase for the SSH key is wrong.")
+    ssh_failed("The passphrase for the SSH key is wrong.")
 }
 
 pub(super) fn agent_not_running() -> DriverError {
-    failed("No SSH agent is running. Start one, or choose a key file.")
+    ssh_failed("No SSH agent is running. Start one, or choose a key file.")
 }
 
 pub(super) fn agent_has_no_keys() -> DriverError {
-    failed("The SSH agent holds no key that Mirno can use. Add one with ssh-add.")
+    ssh_failed("The SSH agent holds no key that Mirno can use. Add one with ssh-add.")
 }
 
 pub(super) fn agent_failed() -> DriverError {
-    failed("The SSH agent did not answer properly.")
+    ssh_failed("The SSH agent did not answer properly.")
 }
 
 pub(super) fn weak_signatures_only() -> DriverError {
-    failed("The SSH host accepts only RSA keys with SHA-1 signatures, which Mirno does not use.")
+    ssh_failed(
+        "The SSH host accepts only RSA keys with SHA-1 signatures, which Mirno does not use.",
+    )
 }
 
 pub(super) fn ca_file_unreadable() -> DriverError {
-    failed(
+    tls_failed(
         "The certificate authority file could not be read. Check that it exists and that you may read it.",
     )
 }
 
 pub(super) fn ca_file_empty() -> DriverError {
-    failed("The certificate authority file holds no usable certificate.")
+    tls_failed("The certificate authority file holds no usable certificate.")
 }
 
 pub(super) fn server_name_invalid() -> DriverError {
-    failed("The server name is not a valid host name.")
+    tls_failed("The server name is not a valid host name.")
 }
 
 pub(super) fn route_unavailable() -> DriverError {
-    failed(
+    ssh_failed(
         "This connection cannot be limited to Mirno on this computer, so the SSH tunnel is off for this driver.",
     )
 }
@@ -177,7 +200,7 @@ pub(crate) fn tls_error(error: &TlsError) -> DriverError {
         },
         _ => "The secure connection to the server could not be set up.",
     };
-    failed(message)
+    tls_failed(message)
 }
 
 /// Maps a failure from a TLS handshake to a reason a person can act on.
@@ -217,7 +240,33 @@ mod tests {
             let mapped = tls_failure(&error).expect("a TLS error");
             assert!(mapped.message.contains(words), "{}", mapped.message);
             assert_eq!(mapped.code, ErrorCode::ConnectionFailed);
+            assert_eq!(mapped.category, FailureCategory::Tls);
         }
+    }
+
+    #[test]
+    fn each_failure_names_the_hop_it_is_about() {
+        assert_eq!(
+            name_not_found(Hop::Server).category,
+            FailureCategory::Transport
+        );
+        assert_eq!(timed_out(Hop::SshHost).category, FailureCategory::Ssh);
+        assert_eq!(
+            io_failure(
+                &io::Error::from(io::ErrorKind::ConnectionRefused),
+                Hop::SshHost
+            )
+            .category,
+            FailureCategory::Ssh
+        );
+        assert_eq!(ssh_login_refused().category, FailureCategory::Ssh);
+        assert_eq!(host_key_changed().category, FailureCategory::Ssh);
+        assert_eq!(
+            ssh_protocol(&russh::Error::Kex).category,
+            FailureCategory::Ssh
+        );
+        assert_eq!(ca_file_unreadable().category, FailureCategory::Tls);
+        assert_eq!(route_unavailable().category, FailureCategory::Ssh);
     }
 
     #[test]
