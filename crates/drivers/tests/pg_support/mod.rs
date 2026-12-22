@@ -102,6 +102,16 @@ impl TestDb {
         Self::create(setup, " TEMPLATE template0 LOCALE 'C' ENCODING 'UTF8'").await
     }
 
+    /// As [`TestDb::new`], on a `SQL_ASCII` database, which stores any bytes as text and does not
+    /// convert them for the client.
+    pub async fn in_sql_ascii(setup: &str) -> Self {
+        Self::create(
+            setup,
+            " TEMPLATE template0 ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C'",
+        )
+        .await
+    }
+
     async fn create(setup: &str, options: &str) -> Self {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let name = format!("mirno_t_{}", &id[..16]);

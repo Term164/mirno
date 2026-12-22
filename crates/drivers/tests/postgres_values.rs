@@ -290,3 +290,42 @@ async fn every_type_keeps_its_meaning() {
         assert_eq!(result.columns[0].column_type, case.kind, "{sql}");
     }
 }
+
+/// A `SQL_ASCII` database stores any bytes as text. The connection asks for UTF-8, and the server
+/// then refuses to send bytes that are not, so text is never shown damaged: the statement fails
+/// with a plain reason, and text that is valid UTF-8 comes through.
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn text_that_is_not_utf8_in_a_sql_ascii_database_is_refused_not_damaged() {
+    let db = TestDb::in_sql_ascii(
+        "CREATE SCHEMA app;
+         CREATE TABLE app.t (id integer, s text, c varchar(10), arr text[]);
+         INSERT INTO app.t VALUES (1, convert_from('\\x61ff62'::bytea, 'SQL_ASCII'),
+                                   convert_from('\\xe9'::bytea, 'SQL_ASCII'),
+                                   ARRAY[convert_from('\\xff'::bytea, 'SQL_ASCII')]),
+                                  (2, 'plain', 'é', ARRAY['ok']);
+         GRANT USAGE ON SCHEMA app TO {reader};
+         GRANT SELECT ON app.t TO {reader};",
+    )
+    .await;
+    let mut session = db.agent("app").await;
+    for column in ["s", "c", "arr::text"] {
+        let error = run(
+            &mut *session,
+            &format!("SELECT {column} FROM t WHERE id = 1"),
+        )
+        .await
+        .expect_err("bytes that are not UTF-8");
+        assert_eq!(error.code, mirno_contracts::ErrorCode::DatabaseError);
+        assert!(
+            error.message.contains("not valid text"),
+            "{}",
+            error.message
+        );
+    }
+    let result = run(&mut *session, "SELECT s, c, arr::text FROM t WHERE id = 2")
+        .await
+        .expect("valid UTF-8 is sent as it is");
+    assert_eq!(result.rows[0][0], Cell::text("plain"));
+    assert_eq!(result.rows[0][1], Cell::text("é"));
+}
