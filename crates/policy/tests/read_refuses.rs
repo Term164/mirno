@@ -479,6 +479,11 @@ fn catalog_casts_are_refused() {
     for sql in [
         "SELECT 'secret'::regclass",
         "SELECT 'secret'::pg_catalog.regclass",
+        // The server's own names for the array types.
+        "SELECT '{secret}'::_regclass",
+        "SELECT '{secret}'::pg_catalog._regclass",
+        "SELECT ('{10}'::text)._regrole",
+        "SELECT 'someone=r/someone'::aclitem",
         // A type after a dot is a cast too.
         "SELECT (10::oid).regrole",
         "SELECT ('secret'::text).REGCLASS",

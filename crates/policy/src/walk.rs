@@ -133,7 +133,7 @@ pub(crate) fn catalog_cast() -> ServiceError {
 }
 
 /// Types that turn a string into a catalog object, which would hide a table name from the check.
-pub(crate) const CATALOG_TYPES: &[&str] = &[
+const CATALOG_TYPES: &[&str] = &[
     "regclass",
     "regproc",
     "regprocedure",
@@ -145,7 +145,14 @@ pub(crate) const CATALOG_TYPES: &[&str] = &[
     "regnamespace",
     "regrole",
     "regcollation",
+    "aclitem",
 ];
+
+/// Whether a type, by its last name in lower case, looks something up in the catalog. PostgreSQL
+/// names the array of a type with underscores in front.
+pub(crate) fn is_catalog_type(name: &str) -> bool {
+    CATALOG_TYPES.contains(&name.trim_start_matches('_'))
+}
 
 /// Catalog, statistics and settings relations. They hold sampled values and statement text of
 /// restricted columns, and the metadata tools already provide schema information.
@@ -276,7 +283,7 @@ impl Walker {
                 let last = plain_parts(name)
                     .and_then(|parts| parts.last().map(|i| i.value.to_ascii_lowercase()));
                 match last {
-                    Some(last) if CATALOG_TYPES.contains(&last.as_str()) => refused(),
+                    Some(last) if is_catalog_type(&last) => refused(),
                     _ => ControlFlow::Continue(()),
                 }
             }

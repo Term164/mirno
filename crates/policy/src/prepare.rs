@@ -12,7 +12,7 @@ use crate::limits::{
     MAX_NESTING, MAX_PARAMETERS, MAX_STATEMENT_BYTES, MAX_TOKENS, WORKER_STACK_BYTES,
 };
 use crate::scan::scan;
-use crate::walk::{CATALOG_TYPES, catalog_cast};
+use crate::walk::{catalog_cast, is_catalog_type};
 
 pub(crate) fn sql_dialect(dialect: Dialect) -> Box<dyn SqlDialect> {
     match dialect {
@@ -301,7 +301,7 @@ fn postgres_names(tokens: &[Token]) -> Result<(Vec<String>, Vec<String>), Servic
         let name = postgres_name(word);
         let dotted = matches!(at(-1), Some(Token::Period));
         // `x.t` is also the cast of `x` to the type `t`.
-        if dotted && CATALOG_TYPES.contains(&name.as_str()) {
+        if dotted && is_catalog_type(&name) {
             return Err(catalog_cast());
         }
         if dotted
