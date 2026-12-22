@@ -84,9 +84,8 @@
         plan={previewState.plan}
         recovery={previewState.recovery}
         secondsRemaining={540}
-        mode="approve"
+        review={{ mode: "approve", onApprove: () => undefined }}
         onCancel={() => undefined}
-        onApprove={() => undefined}
       />
     </section>
   {/if}

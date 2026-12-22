@@ -70,6 +70,20 @@
   "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
+  "grid": {
+    "rowHeightPx": 28,
+    "comfortableRowHeightPx": 32,
+    "headerExtraPx": 6,
+    "gutterPx": 56,
+    "overscanRows": 6,
+    "overscanCols": 2,
+    "defaultColumnPx": 120,
+    "minColumnPx": 64,
+    "maxColumnPx": 640,
+    "resizeStepPx": 16,
+    "resizeStepLargePx": 64,
+    "filterDelayMs": 150
+  },
   "charts": { "maxRows": 10000 },
   "layout": {
     "railPx": 240,

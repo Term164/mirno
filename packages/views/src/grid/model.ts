@@ -1,5 +1,6 @@
-import type { Cell, ResultColumn } from "@mirno/contracts";
+import { defaults, type Cell, type ResultColumn } from "@mirno/contracts";
 import { displayCell, tsvField, tsvHeader } from "../format/cell";
+import { nextIndex } from "../keys";
 import type { RowSource } from "./rows.svelte";
 
 export interface CellPosition {
@@ -60,13 +61,17 @@ export function moveFocus(
   const lastCol = Math.max(0, options.cols - 1);
   switch (key) {
     case "ArrowUp":
-      return { row: clamp(from.row - 1, 0, lastRow), col: from.col };
     case "ArrowDown":
-      return { row: clamp(from.row + 1, 0, lastRow), col: from.col };
+      return {
+        row: nextIndex(from.row, key, { count: options.rows, axis: "vertical" }) ?? from.row,
+        col: from.col,
+      };
     case "ArrowLeft":
-      return { row: from.row, col: clamp(from.col - 1, 0, lastCol) };
     case "ArrowRight":
-      return { row: from.row, col: clamp(from.col + 1, 0, lastCol) };
+      return {
+        row: from.row,
+        col: nextIndex(from.col, key, { count: options.cols, axis: "horizontal" }) ?? from.col,
+      };
     case "Home":
       return { row: options.jump ? 0 : from.row, col: 0 };
     case "End":
@@ -262,13 +267,20 @@ export function selectionToTsv(
 
 /* ---------- Widths ---------- */
 
-export const MIN_COLUMN_WIDTH = 64;
-export const MAX_COLUMN_WIDTH = 640;
+export const MIN_COLUMN_WIDTH = defaults.grid.minColumnPx;
+export const MAX_COLUMN_WIDTH = defaults.grid.maxColumnPx;
 const CHARACTER_WIDTH = 7.6;
 const CELL_PADDING = 28;
 
 export function clampWidth(width: number): number {
   return Math.round(Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, width)));
+}
+
+/** The widths with one column set, within the limits. */
+export function withWidth(widths: readonly number[], col: number, width: number): number[] {
+  const next = [...widths];
+  next[col] = clampWidth(width);
+  return next;
 }
 
 /** Starting widths from the header and a sample of loaded rows. */
