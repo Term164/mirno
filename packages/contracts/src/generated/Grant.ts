@@ -6,8 +6,19 @@ import type { GrantId } from "./GrantId";
 import type { ProjectId } from "./ProjectId";
 import type { TableRef } from "./TableRef";
 
-export type Grant = { id: GrantId, actor: Actor, projectId: ProjectId, connectionId: ConnectionId, revision: number, actions: Array<GrantAction>, 
-/**
- * Empty means every table visible to the restricted reader.
- */
-tables: Array<TableRef>, deniedColumns: Array<string>, createdAt: string, expiresAt: string, revokedAt: string | null, };
+export type Grant = {
+  id: GrantId;
+  actor: Actor;
+  projectId: ProjectId;
+  connectionId: ConnectionId;
+  revision: number;
+  actions: Array<GrantAction>;
+  /**
+   * Empty means every table visible to the restricted reader.
+   */
+  tables: Array<TableRef>;
+  deniedColumns: Array<string>;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+};

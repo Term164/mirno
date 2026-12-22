@@ -5,4 +5,7 @@ import type { ThreadId } from "./ThreadId";
 /**
  * Assigned by the service from the authenticated channel. Never accepted from a client.
  */
-export type Actor = { "kind": "person" } | { "kind": "agent", providerId: string, threadId: ThreadId, } | { "kind": "externalClient", clientId: ClientId, name: string, };
+export type Actor =
+  | { kind: "person" }
+  | { kind: "agent"; providerId: string; threadId: ThreadId }
+  | { kind: "externalClient"; clientId: ClientId; name: string };

@@ -2,8 +2,15 @@
 import type { DraftSsh } from "./DraftSsh";
 import type { DraftTls } from "./DraftTls";
 
-export type DraftServer = { host: string, port: number, database: string, 
-/**
- * PostgreSQL only. Empty means `public`. MySQL uses the database.
- */
-schema: string | null, user: string, tls: DraftTls, ssh: DraftSsh | null, };
+export type DraftServer = {
+  host: string;
+  port: number;
+  database: string;
+  /**
+   * PostgreSQL only. Empty means `public`. MySQL uses the database.
+   */
+  schema: string | null;
+  user: string;
+  tls: DraftTls;
+  ssh: DraftSsh | null;
+};

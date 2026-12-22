@@ -17,4 +17,69 @@ import type { ThreadId } from "./ThreadId";
  * Everything the ordinary renderer may ask for. Approval is deliberately absent:
  * it belongs to the separate review window.
  */
-export type Request = { "kind": "bootstrap" } | { "kind": "connect", connectionId: ConnectionId, } | { "kind": "disconnect", connectionId: ConnectionId, } | { "kind": "setDefaultConnection", projectId: ProjectId, connectionId: ConnectionId, } | { "kind": "getCatalog", connectionId: ConnectionId, refresh: boolean, } | { "kind": "listThreads", projectId: ProjectId, search: string | null, } | { "kind": "createThread", projectId: ProjectId, title: string | null, } | { "kind": "getThread", threadId: ThreadId, } | { "kind": "updateThread", threadId: ThreadId, title: string | null, pinned: boolean | null, } | { "kind": "deleteThread", threadId: ThreadId, } | { "kind": "listArtifacts", projectId: ProjectId, } | { "kind": "getArtifact", artifactId: ArtifactId, } | { "kind": "createArtifact", connectionId: ConnectionId, threadId: ThreadId | null, title: string, sql: string, params: Array<QueryParam>, } | { "kind": "updateDraft", artifactId: ArtifactId, title: string | null, sql: string, params: Array<QueryParam>, } | { "kind": "setChart", artifactId: ArtifactId, version: number, chart: ChartSpec | null, } | { "kind": "copyArtifact", artifactId: ArtifactId, connectionId: ConnectionId, } | { "kind": "closeArtifact", artifactId: ArtifactId, } | { "kind": "analyzeSql", dialect: Dialect, sql: string, } | { "kind": "runArtifact", artifactId: ArtifactId, sql: string, params: Array<QueryParam>, } | { "kind": "cancelQuery", queryId: QueryId, } | { "kind": "acknowledgeBatch", queryId: QueryId, sequence: number, } | { "kind": "getPage", resultId: ResultId, sequence: number, } | { "kind": "explainArtifact", artifactId: ArtifactId, sql: string, params: Array<QueryParam>, } | { "kind": "listSavedQueries", projectId: ProjectId, } | { "kind": "saveQuery", artifactId: ArtifactId, title: string, } | { "kind": "deleteSavedQuery", savedQueryId: SavedQueryId, } | { "kind": "listProviders", refresh: boolean, } | { "kind": "sendPrompt", threadId: ThreadId, connectionId: ConnectionId, providerId: string, model: string | null, text: string, attachments: Array<ArtifactId>, } | { "kind": "stopTurn", threadId: ThreadId, } | { "kind": "resolveAccess", accessRequestId: AccessRequestId, allow: boolean, deniedColumns: Array<string>, } | { "kind": "listGrants", projectId: ProjectId, } | { "kind": "revokeGrant", grantId: GrantId, } | { "kind": "listProposals", projectId: ProjectId, } | { "kind": "getProposal", proposalId: ProposalId, } | { "kind": "discardProposal", proposalId: ProposalId, } | { "kind": "copyProposal", proposalId: ProposalId, connectionId: ConnectionId, } | { "kind": "openReview", proposalId: ProposalId, } | { "kind": "listReceipts", projectId: ProjectId, } | { "kind": "openSetup", projectId: ProjectId | null, connectionId: ConnectionId | null, };
+export type Request =
+  | { kind: "bootstrap" }
+  | { kind: "connect"; connectionId: ConnectionId }
+  | { kind: "disconnect"; connectionId: ConnectionId }
+  | { kind: "setDefaultConnection"; projectId: ProjectId; connectionId: ConnectionId }
+  | { kind: "getCatalog"; connectionId: ConnectionId; refresh: boolean }
+  | { kind: "listThreads"; projectId: ProjectId; search: string | null }
+  | { kind: "createThread"; projectId: ProjectId; title: string | null }
+  | { kind: "getThread"; threadId: ThreadId }
+  | { kind: "updateThread"; threadId: ThreadId; title: string | null; pinned: boolean | null }
+  | { kind: "deleteThread"; threadId: ThreadId }
+  | { kind: "listArtifacts"; projectId: ProjectId }
+  | { kind: "getArtifact"; artifactId: ArtifactId }
+  | {
+      kind: "createArtifact";
+      connectionId: ConnectionId;
+      threadId: ThreadId | null;
+      title: string;
+      sql: string;
+      params: Array<QueryParam>;
+    }
+  | {
+      kind: "updateDraft";
+      artifactId: ArtifactId;
+      title: string | null;
+      sql: string;
+      params: Array<QueryParam>;
+    }
+  | { kind: "setChart"; artifactId: ArtifactId; version: number; chart: ChartSpec | null }
+  | { kind: "copyArtifact"; artifactId: ArtifactId; connectionId: ConnectionId }
+  | { kind: "closeArtifact"; artifactId: ArtifactId }
+  | { kind: "analyzeSql"; dialect: Dialect; sql: string }
+  | { kind: "runArtifact"; artifactId: ArtifactId; sql: string; params: Array<QueryParam> }
+  | { kind: "cancelQuery"; queryId: QueryId }
+  | { kind: "acknowledgeBatch"; queryId: QueryId; sequence: number }
+  | { kind: "getPage"; resultId: ResultId; sequence: number }
+  | { kind: "explainArtifact"; artifactId: ArtifactId; sql: string; params: Array<QueryParam> }
+  | { kind: "listSavedQueries"; projectId: ProjectId }
+  | { kind: "saveQuery"; artifactId: ArtifactId; title: string }
+  | { kind: "deleteSavedQuery"; savedQueryId: SavedQueryId }
+  | { kind: "listProviders"; refresh: boolean }
+  | {
+      kind: "sendPrompt";
+      threadId: ThreadId;
+      connectionId: ConnectionId;
+      providerId: string;
+      model: string | null;
+      text: string;
+      attachments: Array<ArtifactId>;
+    }
+  | { kind: "stopTurn"; threadId: ThreadId }
+  | {
+      kind: "resolveAccess";
+      accessRequestId: AccessRequestId;
+      allow: boolean;
+      deniedColumns: Array<string>;
+    }
+  | { kind: "listGrants"; projectId: ProjectId }
+  | { kind: "revokeGrant"; grantId: GrantId }
+  | { kind: "listProposals"; projectId: ProjectId }
+  | { kind: "getProposal"; proposalId: ProposalId }
+  | { kind: "discardProposal"; proposalId: ProposalId }
+  | { kind: "copyProposal"; proposalId: ProposalId; connectionId: ConnectionId }
+  | { kind: "openReview"; proposalId: ProposalId }
+  | { kind: "listReceipts"; projectId: ProjectId }
+  | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null };

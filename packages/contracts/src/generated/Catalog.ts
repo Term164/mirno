@@ -2,4 +2,4 @@
 import type { CatalogTable } from "./CatalogTable";
 import type { Target } from "./Target";
 
-export type Catalog = { target: Target, indexedAt: string, tables: Array<CatalogTable>, };
+export type Catalog = { target: Target; indexedAt: string; tables: Array<CatalogTable> };
