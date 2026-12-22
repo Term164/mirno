@@ -116,7 +116,7 @@
     <div class="panes">
       {#if layout.railDocked}
         <aside class="rail" style:width="{layout.railPx}px" aria-label="Project">
-          <Rail docked onToggle={() => toggle("rail")} />
+          <Rail docked onToggle={() => toggle("rail")} onNewThread={newThread} />
         </aside>
       {/if}
       <main class="center" style:width="{layout.centerPx}px" aria-label="Workspace">
@@ -172,7 +172,7 @@
           style:width="{Math.min(prefs.layout.railPx, width - 48)}px"
           aria-label="Project"
         >
-          <Rail docked={false} onToggle={() => (ui.overlay = null)} />
+          <Rail docked={false} onToggle={() => (ui.overlay = null)} onNewThread={newThread} />
         </aside>
       {/if}
       {#if overlayAgent}

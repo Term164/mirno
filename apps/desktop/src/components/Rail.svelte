@@ -14,9 +14,10 @@
   interface Props {
     docked: boolean;
     onToggle: () => void;
+    onNewThread: () => void;
   }
 
-  let { docked, onToggle }: Props = $props();
+  let { docked, onToggle, onNewThread }: Props = $props();
 
   const app = useApp();
   const ui = useUi();
@@ -38,12 +39,6 @@
       queueMicrotask(() => document.getElementById(`rail-tab-${target.id}`)?.focus());
     }
   }
-
-  async function newThread(): Promise<void> {
-    ui.railView = "threads";
-    await app.newThread();
-    ui.composerFocus += 1;
-  }
 </script>
 
 <div class="rail">
@@ -63,7 +58,7 @@
   </div>
 
   <div class="new">
-    <button type="button" class="new-thread" onclick={newThread}>
+    <button type="button" class="new-thread" onclick={onNewThread}>
       <Plus size={16} aria-hidden="true" />
       New thread
       <span class="kbd">{shortcutLabel("newThread")}</span>
