@@ -1053,6 +1053,8 @@ export class MemoryService {
         return { kind: "openReview" };
       case "listReceipts":
         return { kind: "listReceipts", receipts: this.receipts };
+      case "openSetup":
+        return { kind: "openSetup" };
     }
   }
 }

@@ -1,4 +1,4 @@
-use mirno_contracts::{Actor, ConnectionId, Dialect, Environment, ProjectId};
+use mirno_contracts::{Actor, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId};
 
 /// Everything known about a connection except its credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,4 +42,26 @@ pub struct AuditEvent {
     pub elapsed_ms: u32,
     pub rows: Option<u32>,
     pub outcome: String,
+}
+
+/// Where a secret is kept. The value is never recorded here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretHome {
+    None,
+    /// In the operating system's credential store.
+    Keychain,
+    /// In memory only. After a restart it is gone.
+    Session,
+}
+
+/// What a person configured for a connection, without its secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserConnectionRecord {
+    pub id: ConnectionId,
+    pub endpoint: DraftEndpoint,
+    /// Moves when credentials change or the person accepts a different database. Part of the
+    /// configuration fingerprint, so any move starts a new revision.
+    pub epoch: u32,
+    pub password: SecretHome,
+    pub ssh_passphrase: SecretHome,
 }

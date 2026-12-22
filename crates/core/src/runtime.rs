@@ -2,17 +2,21 @@
 
 use crate::{
     ConnectionSeed, Service,
-    util::{Guard, internal, stamp, store_error},
+    util::{Guard, internal, same_ignoring_case, stamp, store_error},
 };
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, CatalogTable, Connection, ConnectionId,
-    ConnectionStatus, ErrorCode, NextAction, RelationKind, ServiceError, ServiceEvent, Target,
+    ConnectionStatus, DraftEndpoint, ErrorCode, NextAction, RelationKind, SecretStates,
+    ServiceError, ServiceEvent, Target,
 };
 use mirno_drivers::{Session, SessionRole};
-use mirno_store::ConnectionRecord;
+use mirno_store::{ConnectionRecord, SecretHome};
 use std::{
     collections::{HashMap, HashSet},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, Semaphore};
@@ -26,7 +30,24 @@ pub(crate) struct RtState {
     pub manually_disconnected: bool,
 }
 
+/// What is known about a connection the person added, beyond its seed.
+#[derive(Debug, Clone)]
+pub(crate) struct UserMeta {
+    /// As the setup window edits it. Holds no secret.
+    pub endpoint: DraftEndpoint,
+    /// Moves when credentials change or a different database is accepted.
+    pub epoch: u32,
+    pub secrets: SecretStates,
+    pub password_home: SecretHome,
+    pub ssh_passphrase_home: SecretHome,
+}
+
 pub(crate) struct ConnRuntime {
+    /// Shown to people; the only part of a connection that can change without a new runtime.
+    name: Mutex<String>,
+    /// Set once this runtime has been replaced or removed. Nothing may start on it afterwards.
+    retired: AtomicBool,
+    pub user: Option<UserMeta>,
     pub seed: ConnectionSeed,
     pub record: ConnectionRecord,
     /// Lower-case `(table, column)` pairs.
@@ -61,6 +82,9 @@ impl ConnRuntime {
             .collect();
         let expected = record.identity_fingerprint.clone();
         Self {
+            name: Mutex::new(seed.name.clone()),
+            retired: AtomicBool::new(false),
+            user: None,
             seed,
             record,
             restricted,
@@ -79,8 +103,42 @@ impl ConnRuntime {
         }
     }
 
+    pub(crate) fn with_user(mut self, meta: UserMeta) -> Self {
+        self.user = Some(meta);
+        self
+    }
+
     pub(crate) fn id(&self) -> &ConnectionId {
         &self.seed.connection_id
+    }
+
+    pub(crate) fn name(&self) -> String {
+        self.name.guard().clone()
+    }
+
+    pub(crate) fn rename(&self, name: &str) {
+        *self.name.guard() = name.to_owned();
+    }
+
+    /// Ends this runtime's right to start work. Call it under the map lock, then stop what runs.
+    pub(crate) fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
+    }
+
+    /// The error for work that reached a runtime after it was replaced or removed.
+    pub(crate) fn retired_error(&self) -> ServiceError {
+        ServiceError::new(
+            ErrorCode::TargetChanged,
+            format!(
+                "{} was reconfigured before the query could start.",
+                self.name()
+            ),
+        )
+        .with_action(NextAction::CopyToCurrentRevision)
     }
 
     pub(crate) fn revision(&self) -> u32 {
@@ -137,7 +195,7 @@ impl ConnRuntime {
         Connection {
             id: self.seed.connection_id.clone(),
             project_id: self.seed.project_id.clone(),
-            name: self.seed.name.clone(),
+            name: self.name(),
             environment: self.seed.environment,
             dialect: self.seed.dialect,
             revision: self.record.revision,
@@ -149,9 +207,39 @@ impl ConnRuntime {
             },
             snapshot_at: self.seed.snapshot_at.clone(),
             permission: mirno_policy::permission_for(self.seed.environment),
+            user_defined: self.user.is_some(),
             status: state.status.clone(),
             capabilities: state.capabilities.clone(),
         }
+    }
+
+    /// A readable error when a password or passphrase the person configured is not available,
+    /// for example a session-only secret after a restart.
+    pub(crate) fn missing_secret(&self) -> Option<ServiceError> {
+        use mirno_contracts::SecretState::{Missing, Unavailable};
+        let user = self.user.as_ref()?;
+        let (what, state) = if matches!(user.secrets.password, Missing | Unavailable) {
+            ("password", user.secrets.password)
+        } else if matches!(user.secrets.ssh_passphrase, Missing | Unavailable) {
+            ("SSH key passphrase", user.secrets.ssh_passphrase)
+        } else {
+            return None;
+        };
+        let message = if state == Unavailable {
+            format!(
+                "The credential store could not be read, so the {what} for {} is not available. Unlock it, then save this connection again.",
+                self.name()
+            )
+        } else {
+            format!(
+                "The {what} for {} is not stored. Enter it again in the connection settings.",
+                self.name()
+            )
+        };
+        Some(
+            ServiceError::new(ErrorCode::ConnectionFailed, message)
+                .with_action(NextAction::OpenConnectionSettings),
+        )
     }
 
     pub(crate) fn cached_catalog(&self) -> Option<Catalog> {
@@ -203,16 +291,22 @@ impl Lease {
 
 impl Service {
     pub(crate) fn runtime(&self, id: &ConnectionId) -> Result<Arc<ConnRuntime>, ServiceError> {
-        self.connections
-            .await_free()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| crate::util::not_found("connection"))
+        if let Some(rt) = self.connections.await_free().get(id) {
+            return Ok(Arc::clone(rt));
+        }
+        if self.setup.is_removed(id) {
+            return Err(ServiceError::new(
+                ErrorCode::TargetChanged,
+                "This connection was removed. Copy the query to another connection to run it.",
+            )
+            .with_action(NextAction::CopyToCurrentRevision));
+        }
+        Err(crate::util::not_found("connection"))
     }
 
     pub(crate) fn all_runtimes(&self) -> Vec<Arc<ConnRuntime>> {
         let mut all: Vec<_> = self.connections.await_free().values().cloned().collect();
-        all.sort_by(|a, b| a.seed.name.cmp(&b.seed.name).then(a.id().cmp(b.id())));
+        all.sort_by_cached_key(|rt| (rt.name(), rt.id().clone()));
         all
     }
 
@@ -232,9 +326,15 @@ impl Service {
         if rt.state.guard().manually_disconnected {
             return Err(ServiceError::new(
                 ErrorCode::Disconnected,
-                format!("{} is disconnected.", rt.seed.name),
+                format!("{} is disconnected.", rt.name()),
             )
             .with_action(NextAction::Reconnect));
+        }
+        if rt.is_retired() {
+            return Err(rt.retired_error());
+        }
+        if let Some(missing) = rt.missing_secret() {
+            return Err(missing);
         }
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
         let session = match tokio::time::timeout(
@@ -249,11 +349,16 @@ impl Service {
             Err(_) => {
                 return Err(ServiceError::new(
                     ErrorCode::ConnectionFailed,
-                    format!("{} did not answer in time.", rt.seed.name),
+                    format!("{} did not answer in time.", rt.name()),
                 )
                 .with_action(NextAction::Retry));
             }
         };
+        // The connection may have been replaced while the server answered. A session opened for
+        // the old configuration is discarded, never handed out.
+        if rt.is_retired() {
+            return Err(rt.retired_error());
+        }
         self.check_identity(rt, session.identity().fingerprint.clone())
             .await?;
         rt.state.guard().capabilities = session.capabilities();
@@ -275,7 +380,7 @@ impl Service {
                         ErrorCode::IdentityMismatch,
                         format!(
                             "{} is no longer the database Mirno connected to before. Execution is blocked.",
-                            rt.seed.name
+                            rt.name()
                         ),
                     )
                     .with_action(NextAction::OpenConnectionSettings));
@@ -304,6 +409,9 @@ impl Service {
         role: SessionRole,
         pin: Option<&ArtifactId>,
     ) -> Result<Lease, ServiceError> {
+        if rt.is_retired() {
+            return Err(rt.retired_error());
+        }
         if let (SessionRole::Console, Some(artifact)) = (role, pin) {
             let slot = {
                 let mut consoles = rt.consoles.guard();
@@ -446,7 +554,7 @@ impl Service {
         catalog
             .tables
             .iter()
-            .any(|t| t.kind != RelationKind::Table && t.name.eq_ignore_ascii_case(table))
+            .any(|t| t.kind != RelationKind::Table && same_ignoring_case(&t.name, table))
     }
 }
 

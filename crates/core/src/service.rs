@@ -5,7 +5,8 @@ use crate::{
     events::Hub,
     query::ActiveQuery,
     results::ResultStore,
-    runtime::ConnRuntime,
+    runtime::{ConnRuntime, UserMeta},
+    setup::SetupState,
     turns::TurnCtx,
     util::{internal, stamp, store_error},
 };
@@ -17,19 +18,19 @@ use mirno_contracts::{
 };
 use mirno_store::{AuditEvent, ConnectionRecord, Store};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Semaphore, mpsc, watch};
 
 /// Bumped when classification or grant rules change in a way that must invalidate grants.
 pub const POLICY_VERSION: u32 = 1;
 
-const DATABASE_FILE: &str = "mirno.sqlite3";
+pub(crate) const DATABASE_FILE: &str = "mirno.sqlite3";
 
 /// An artifact's draft (`None`) or one of its versions.
 pub(crate) type EphemeralKey = (ArtifactId, Option<u32>);
@@ -48,6 +49,7 @@ pub struct Service {
     pub(crate) app_version: String,
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) confirmation: Arc<dyn TrustedConfirmation>,
+    pub(crate) setup: SetupState,
     pub(crate) hub: Hub,
     pub(crate) results: ResultStore,
     pub(crate) connections: RwLock<HashMap<ConnectionId, Arc<ConnRuntime>>>,
@@ -100,7 +102,7 @@ pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
     )
 }
 
-fn record_for(seed: &ConnectionSeed) -> ConnectionRecord {
+pub(crate) fn record_for(seed: &ConnectionSeed, fingerprint: &str) -> ConnectionRecord {
     ConnectionRecord {
         id: seed.connection_id.clone(),
         project_id: seed.project_id.clone(),
@@ -110,7 +112,7 @@ fn record_for(seed: &ConnectionSeed) -> ConnectionRecord {
         revision: 0,
         policy_version: POLICY_VERSION,
         identity_fingerprint: None,
-        config_fingerprint: config_fingerprint(seed),
+        config_fingerprint: fingerprint.to_owned(),
         endpoint_label: seed.endpoint_label.clone(),
         database: seed.database.clone(),
         schema: seed.schema.clone(),
@@ -137,6 +139,7 @@ impl Service {
             connections,
             providers,
             confirmation,
+            setup,
         } = config;
         std::fs::create_dir_all(&data_dir).map_err(|e| internal("data directory", &e))?;
         let path = data_dir.join(DATABASE_FILE);
@@ -151,6 +154,10 @@ impl Service {
             })?;
 
         let project_order: Vec<ProjectId> = projects.iter().map(|p| p.id.clone()).collect();
+        let sample_ids: HashSet<ConnectionId> = connections
+            .iter()
+            .map(|c| c.connection_id.clone())
+            .collect();
         let seeds = connections.clone();
         let started = stamp(clock.now());
         let upserts = store
@@ -161,12 +168,28 @@ impl Service {
                 }
                 seeds
                     .iter()
-                    .map(|seed| db.upsert_connection(&record_for(seed)))
+                    .map(|seed| db.upsert_connection(&record_for(seed, &config_fingerprint(seed))))
                     .collect::<Result<Vec<_>, _>>()
             })
             .await
             .map_err(store_error)?;
 
+        let removed: HashSet<ConnectionId> = store
+            .call(|db| db.removed_connection_ids())
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .collect();
+        let setup_state = SetupState {
+            config: setup,
+            host_keys: options.host_keys,
+            lock: tokio::sync::Mutex::new(()),
+            checks: Arc::new(Semaphore::new(options.setup.max_concurrent_checks.max(1))),
+            limits: options.setup,
+            removed: Mutex::new(removed),
+            data_dir: std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
+            sample_ids,
+        };
         let (busy, _) = watch::channel(0usize);
         let service = Arc::new(Self {
             store,
@@ -183,6 +206,7 @@ impl Service {
             app_version,
             connector: options.connector,
             confirmation,
+            setup: setup_state,
             connections: RwLock::new(HashMap::new()),
             providers,
             provider_info: RwLock::new(Vec::new()),
@@ -212,6 +236,7 @@ impl Service {
                 service.revoke_stale(&id, revision, &now).await?;
             }
         }
+        service.load_user_connections(&now).await?;
         service.refresh_providers().await;
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
@@ -234,35 +259,153 @@ impl Service {
         self: &Arc<Self>,
         seed: ConnectionSeed,
     ) -> Result<(), ServiceError> {
-        let record = record_for(&seed);
+        let record = record_for(&seed, &config_fingerprint(&seed));
         let upsert = self
             .store
             .call(move |db| db.upsert_connection(&record))
             .await
             .map_err(store_error)?;
-        let id = upsert.record.id.clone();
-        let old = self
-            .connections
-            .read()
-            .ok()
-            .and_then(|m| m.get(&id).cloned());
         let rt = Arc::new(ConnRuntime::new(
             seed,
             upsert.record,
             self.limits.concurrent_queries_per_target,
         ));
-        self.connections
-            .write()
-            .map_err(|_| internal("connections", &"lock poisoned"))?
-            .insert(id.clone(), Arc::clone(&rt));
-        if let Some(old) = old {
-            old.drop_sessions();
-        }
-        if upsert.revision_bumped {
-            let now = stamp(self.clock.now());
-            self.revoke_stale(&id, rt.revision(), &now).await?;
-        }
+        self.install_runtime(Arc::clone(&rt)).await?;
         self.publish_connection(&rt).await;
+        Ok(())
+    }
+
+    /// Makes `rt` the runtime for its connection. The one it replaces is retired under the same
+    /// lock that hands out runtimes, so nobody can be given the old one afterwards, and then
+    /// everything that was accepted for it is stopped.
+    pub(crate) async fn install_runtime(&self, rt: Arc<ConnRuntime>) -> Result<(), ServiceError> {
+        let current = rt.revision();
+        let old = {
+            let mut map = self
+                .connections
+                .write()
+                .map_err(|_| internal("connections", &"lock poisoned"))?;
+            let old = map.insert(rt.id().clone(), rt);
+            if let Some(old) = &old {
+                old.retire();
+            }
+            old
+        };
+        match old {
+            Some(old) => self.finish_retire(&old, current).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Takes a connection out. Everything accepted for it stops, its grants end and its sessions close.
+    pub(crate) async fn remove_runtime(
+        &self,
+        id: &ConnectionId,
+        _at: &str,
+    ) -> Result<(), ServiceError> {
+        let old = {
+            let mut map = self
+                .connections
+                .write()
+                .map_err(|_| internal("connections", &"lock poisoned"))?;
+            let old = map.remove(id);
+            if let Some(old) = &old {
+                old.retire();
+            }
+            old
+        };
+        match old {
+            Some(old) => self.finish_retire(&old, u32::MAX).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Stops what a retired runtime still holds. `current` is the revision grants must match to
+    /// survive; no grant matches `u32::MAX`.
+    async fn finish_retire(
+        &self,
+        old: &Arc<ConnRuntime>,
+        current: u32,
+    ) -> Result<(), ServiceError> {
+        self.cancel_queries_on(old.id(), old.revision());
+        old.drop_sessions();
+        if let Ok(mut metadata) = old.metadata.try_lock() {
+            *metadata = None;
+        }
+        // Open access requests stay: answering one compares its revision and refuses it.
+        let now = stamp(self.clock.now());
+        self.revoke_stale(old.id(), current, &now).await
+    }
+
+    /// Starts the connections people added, with their secrets read from the credential store.
+    async fn load_user_connections(self: &Arc<Self>, now: &str) -> Result<(), ServiceError> {
+        let rows = self
+            .store
+            .call(|db| db.list_user_connections())
+            .await
+            .map_err(store_error)?;
+        for (record, user) in rows {
+            let id = record.id.clone();
+            let endpoint = crate::setup::to_endpoint(&user.endpoint);
+            if self.setup.sample_ids.contains(&id) {
+                tracing::warn!(
+                    "a stored connection has the id of a sample connection and was skipped"
+                );
+                continue;
+            }
+            if let Err(reason) = self.setup.config.endpoints.permit(&endpoint) {
+                tracing::warn!(reason = %reason, "a stored connection is not allowed in this build and was skipped");
+                continue;
+            }
+            let (credentials, secrets) = self
+                .load_secrets(&id, (user.password, user.ssh_passphrase), &user.endpoint)
+                .await;
+            let seed = ConnectionSeed {
+                connection_id: id.clone(),
+                project_id: record.project_id.clone(),
+                name: record.name.clone(),
+                environment: record.environment,
+                dialect: record.dialect,
+                endpoint,
+                credentials,
+                endpoint_label: record.endpoint_label.clone(),
+                database: record.database.clone(),
+                schema: record.schema.clone(),
+                snapshot_at: None,
+                restricted_columns: record.restricted_columns.clone(),
+            };
+            let fingerprint = format!("{}|cred:{}", config_fingerprint(&seed), user.epoch);
+            let fresh = record_for(&seed, &fingerprint);
+            let upsert = self
+                .store
+                // The address comes from the store, so it is the one the identity was learned at.
+                .call(move |db| db.upsert_connection_keeping(&fresh, true))
+                .await
+                .map_err(store_error)?;
+            let revision = upsert.record.revision;
+            let meta = UserMeta {
+                endpoint: user.endpoint,
+                epoch: user.epoch,
+                secrets,
+                password_home: user.password,
+                ssh_passphrase_home: user.ssh_passphrase,
+            };
+            let rt = Arc::new(
+                ConnRuntime::new(
+                    seed,
+                    upsert.record,
+                    self.limits.concurrent_queries_per_target,
+                )
+                .with_user(meta),
+            );
+            self.connections
+                .write()
+                .map_err(|_| internal("connections", &"lock poisoned"))?
+                .insert(id.clone(), rt);
+            if upsert.revision_bumped {
+                self.revoke_stale(&id, revision, now).await?;
+            }
+        }
         Ok(())
     }
 

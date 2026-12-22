@@ -25,6 +25,10 @@ export type Connection = {
    */
   snapshotAt?: string;
   permission: Permission;
+  /**
+   * True for a connection the person added. Only those can be edited or removed.
+   */
+  userDefined: boolean;
   status: ConnectionStatus;
   capabilities: Capabilities;
 };

@@ -37,6 +37,35 @@
     "maximumTtlSeconds": 86400,
     "accessRequestTimeoutSeconds": 300
   },
+  "setup": {
+    "nameMaxChars": 80,
+    "projectNameMaxChars": 80,
+    "hostMaxChars": 253,
+    "identifierMaxChars": 128,
+    "userMaxChars": 128,
+    "pathMaxChars": 1024,
+    "entryMaxChars": 1024,
+    "restrictedColumnsMax": 200,
+    "projectsMax": 100,
+    "connectionsMax": 500,
+    "checkDeadlineMs": 30000,
+    "maxConcurrentChecks": 2,
+    "window": { "widthPx": 720, "heightPx": 820, "minWidthPx": 560, "minHeightPx": 520 },
+    "defaultPorts": { "postgres": 5432, "mysql": 3306 },
+    "systemNames": [
+      "mysql",
+      "information_schema",
+      "performance_schema",
+      "sys",
+      "pg_catalog",
+      "pg_toast",
+      "template0",
+      "template1"
+    ],
+    "postgresReservedPrefix": "pg_",
+    "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
+    "scriptHostPlaceholder": "<CLIENT_HOST>"
+  },
   "layout": {
     "railPx": 240,
     "agentPx": 360,

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "setup-window",
+  "description": "The setup window may call the setup command and nothing else. It cannot call the ordinary service commands. It is the only place a secret is typed, and the service answers it with whether a secret is stored, never with the secret.",
+  "windows": ["setup"],
+  "permissions": ["allow-setup-request"]
+}

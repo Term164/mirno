@@ -517,6 +517,13 @@ impl Service {
                     "Reviewing and applying changes is not available in this version. Mirno cannot change data yet, so the draft stays as it is.",
                 ))
             }
+            Request::OpenSetup {
+                project_id,
+                connection_id,
+            } => {
+                self.open_setup(project_id, connection_id).await?;
+                Ok(Response::OpenSetup)
+            }
             Request::ListReceipts { project_id } => {
                 let receipts = self
                     .store
@@ -864,6 +871,8 @@ impl Service {
         self.queries.guard().insert(
             key.clone(),
             crate::query::ActiveQuery {
+                connection: prepared.rt.id().clone(),
+                revision: prepared.target.revision,
                 cancel,
                 thread: match actor {
                     Actor::Agent { thread_id, .. } => Some(thread_id.clone()),
@@ -905,7 +914,12 @@ impl Service {
                 .grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
                 .await
             {
-                Ok(()) if prepared.rt.revision() == prepared.target.revision => Ok(plan),
+                Ok(())
+                    if !prepared.rt.is_retired()
+                        && prepared.rt.revision() == prepared.target.revision =>
+                {
+                    Ok(plan)
+                }
                 Ok(()) => Err(ServiceError::new(
                     ErrorCode::TargetChanged,
                     "The connection changed while the query was being planned.",

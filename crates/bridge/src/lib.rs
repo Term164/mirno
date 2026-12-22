@@ -11,3 +11,8 @@ pub use sample::{SampleError, sample_config};
 
 #[cfg(feature = "server")]
 pub mod server;
+
+#[cfg(feature = "server")]
+mod setup;
+#[cfg(feature = "server")]
+pub use setup::{BridgeSetupHost, FixtureEndpoints, bridge_setup};

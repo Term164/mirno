@@ -138,6 +138,42 @@
         "kind",
         "receipt"
       ]
+    },
+    {
+      "description": "A project was created, renamed or got another default connection.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "project"
+        },
+        "project": {
+          "$ref": "#/$defs/Project"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "project"
+      ]
+    },
+    {
+      "description": "A connection was removed. Its threads and artifacts stay as history.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "connectionRemoved"
+        },
+        "connection_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "connection_id"
+      ]
     }
   ],
   "$defs": {
@@ -1100,6 +1136,11 @@
         },
         "permission": {
           "$ref": "#/$defs/Permission"
+        },
+        "userDefined": {
+          "description": "True for a connection the person added. Only those can be edited or removed.",
+          "type": "boolean",
+          "default": false
         },
         "status": {
           "$ref": "#/$defs/ConnectionStatus"
@@ -2267,6 +2308,33 @@
         "committed",
         "notCommitted",
         "unknown"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "defaultConnectionId": {
+          "description": "Seeds new tabs only. Existing work keeps its own target.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sampleData": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "sampleData"
       ]
     }
   }

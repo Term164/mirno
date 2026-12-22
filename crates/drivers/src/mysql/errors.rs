@@ -5,7 +5,7 @@
 //! schema names. Everything else becomes a fixed sentence chosen by the error code.
 
 use super::guard::engine;
-use crate::DriverError;
+use crate::{DriverError, FailureCategory};
 use mirno_contracts::ErrorCode;
 use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
@@ -121,7 +121,7 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
 /// Maps a failure. `phase` says whether the text may still quote the statement.
 pub(crate) fn map(error: &Error, phase: Phase) -> DriverError {
     let connecting = phase == Phase::Connect;
-    let mapped = match error {
+    let mut mapped = match error {
         Error::Server(failure) => server(failure.code, &failure.message, phase),
         Error::Io(IoError::Tls(TlsError::Tls(tls))) => crate::net::tls_error(tls),
         Error::Io(IoError::Tls(_)) => tls_refused(),
@@ -149,10 +149,31 @@ pub(crate) fn map(error: &Error, phase: Phase) -> DriverError {
             }
         }
     };
+    if connecting {
+        let category = connect_category(error, &mapped);
+        mapped = mapped.in_category(category);
+    }
     if error.is_fatal() && !mapped.session_lost && !connecting {
         mapped.session_lost()
     } else {
         mapped
+    }
+}
+
+/// The category of a failed connect. A certificate problem keeps the category the transport
+/// module gave it; the server's own answers are told by their error number.
+fn connect_category(error: &Error, mapped: &DriverError) -> FailureCategory {
+    if mapped.category != FailureCategory::Other {
+        return mapped.category;
+    }
+    match error {
+        Error::Server(failure) => match failure.code {
+            1045 | 1698 | 1251 | 1044 | 1227 | 1862 | 1820 | 1396 => FailureCategory::Login,
+            1049 => FailureCategory::Database,
+            _ => FailureCategory::Transport,
+        },
+        Error::Io(IoError::Tls(_)) => FailureCategory::Tls,
+        _ => FailureCategory::Transport,
     }
 }
 

@@ -1,6 +1,6 @@
 //! Restricted columns. Agents and MCP clients never read them, and a doubt means a refusal.
 
-use crate::{Service, access::Authorization, runtime::ConnRuntime};
+use crate::{Service, access::Authorization, runtime::ConnRuntime, util::same_ignoring_case};
 use mirno_contracts::{Actor, ErrorCode, GrantAction, NextAction, ServiceError, TableRef};
 use mirno_policy::ReadStatement;
 use std::sync::Arc;
@@ -105,13 +105,15 @@ impl Service {
                 Lookup::Missing(table) => {
                     return Err(refusal(format!(
                         "This query reads {}, which is not in the table definitions Mirno has for {}. It was not run.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
                 Lookup::Ambiguous(table) => {
                     return Err(refusal(format!(
                         "The name {} matches more than one table in {}, so Mirno cannot tell which one the query reads. Qualify it with its schema.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
             }
@@ -137,7 +139,7 @@ impl Service {
                     .to_owned(),
             )
         })?;
-        let mentions = |name: &str| columns.iter().any(|c| c.eq_ignore_ascii_case(name));
+        let mentions = |name: &str| columns.iter().any(|c| same_ignoring_case(c, name));
         let wildcard = mentions("*");
         for table in tables {
             let name = table.name.to_lowercase();
