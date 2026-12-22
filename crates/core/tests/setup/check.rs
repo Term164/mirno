@@ -98,6 +98,36 @@ async fn a_slow_server_ends_the_check_with_the_steps_so_far() {
     );
 }
 
+/// A file on a disk that does not answer. The runtime has one thread for file work and it is taken,
+/// so the question about the file never gets an answer.
+#[test]
+fn a_file_that_does_not_answer_is_the_step_that_ran_out_of_time() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let report = runtime.block_on(async {
+        let h = Harness::build(None, |o| o.setup.check_deadline_ms = 200, false).await;
+        let p = project(&h, "Mine").await;
+        let mut d = draft(&p, "A");
+        d.endpoint = DraftEndpoint::Sqlite {
+            path: "/nowhere/slow.db".into(),
+        };
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let disk = tokio::task::spawn_blocking(move || held.recv());
+        let report = check(&h, d, keep()).await;
+        drop(release);
+        assert!(disk.await.unwrap().is_err());
+        report
+    });
+    assert_eq!(report.outcome, CheckOutcome::Failed);
+    let steps: Vec<_> = report.steps.iter().map(|s| (s.step, s.status)).collect();
+    assert_eq!(steps, [(CheckStepKind::File, StepStatus::Failed)]);
+    assert!(report.steps[0].message.contains("ran out of time"));
+}
+
 fn pinned_name(p: &ProjectId, name: &str) -> ConnectionDraft {
     let mut d = ssh_draft(p, Some(TestProbe::FINGERPRINT));
     d.name = name.into();

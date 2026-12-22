@@ -266,6 +266,7 @@ impl Service {
     }
 
     async fn check_file(&self, path: &str, found: &Findings) -> bool {
+        found.begin(CheckStepKind::File);
         match tokio::fs::metadata(path).await {
             Ok(meta) if meta.is_file() => {
                 found.passed(CheckStepKind::File, "File found.");

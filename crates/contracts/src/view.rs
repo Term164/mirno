@@ -36,6 +36,8 @@ contract! {
 }
 
 contract! {
+    /// A value the statement ran with. The model sees it, so a source leaves out every value the
+    /// agent did not give itself.
     #[derive(Eq)]
     pub struct ViewParam {
         pub label: String,
@@ -50,8 +52,8 @@ contract! {
 }
 
 contract! {
-    /// Everything about a result except its values. Those travel apart from this, where a model
-    /// does not see them.
+    /// Everything about a result except its rows. Those travel apart from this, where a model does
+    /// not see them.
     #[derive(Eq)]
     pub struct ResultEnvelope {
         pub schema: ResultSchema,

@@ -7,8 +7,8 @@ import type { ViewParam } from "./ViewParam";
 import type { ViewTarget } from "./ViewTarget";
 
 /**
- * Everything about a result except its values. Those travel apart from this, where a model
- * does not see them.
+ * Everything about a result except its rows. Those travel apart from this, where a model does
+ * not see them.
  */
 export type ResultEnvelope = { schema: ResultSchema, 
 /**

@@ -26,6 +26,9 @@ pub trait Backend: std::fmt::Debug + Send + Sync {
     /// The reason no target can be listed.
     fn targets(&self) -> Result<Vec<Target>, ServiceError>;
 
+    /// The model sees everything in the result but its rows. Values a person typed into the
+    /// statement do not belong in it.
+    ///
     /// # Errors
     /// The reason this result cannot be shown.
     fn result(&self, handle: &str) -> Result<ResultView, ServiceError>;
