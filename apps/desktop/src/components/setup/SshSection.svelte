@@ -36,7 +36,7 @@
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
-            class="s-input"
+            class="m-input"
             type="text"
             autocomplete="off"
             spellcheck="false"
@@ -51,7 +51,7 @@
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
-            class="s-input"
+            class="m-input"
             type="text"
             inputmode="numeric"
             autocomplete="off"
@@ -68,7 +68,7 @@
       {#snippet children({ id, describedby, invalid })}
         <input
           {id}
-          class="s-input"
+          class="m-input"
           type="text"
           autocomplete="off"
           spellcheck="false"

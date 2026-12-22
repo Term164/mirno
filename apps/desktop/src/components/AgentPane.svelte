@@ -31,7 +31,7 @@
   const catalog = $derived(
     app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
   );
-  const suggestions = $derived(suggestQuestions(catalog));
+  const suggestions = $derived(suggestQuestions(provider, catalog));
   const online = $derived(provider?.status.kind === "ready");
 
   const statusText = $derived(providerStatusText(provider?.status));
@@ -153,6 +153,7 @@
               <li>
                 <button
                   type="button"
+                  class="m-btn start"
                   onclick={() => (
                     (app.threads.composerText = suggestion),
                     ui.composerFocus.request()
@@ -266,16 +267,10 @@
     display: grid;
     gap: 4px;
   }
-  .starter button {
-    width: 100%;
-    min-height: 28px;
-    padding: 4px 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+  .starter .m-btn {
+    padding-block: var(--mirno-space-1);
+    font-weight: 400;
     text-align: left;
-  }
-  .starter button:hover {
-    background: var(--mirno-hover);
+    white-space: normal;
   }
 </style>

@@ -60,7 +60,7 @@
           dialect={connection.dialect}
           label="SQL for version {version.version}"
         />
-        <button type="button" class="load" onclick={() => tab.setSql(version.sql)}>
+        <button type="button" class="m-btn small load" onclick={() => tab.setSql(version.sql)}>
           Load this SQL into the editor
         </button>
       </div>
@@ -84,10 +84,5 @@
   }
   .load {
     margin: 4px 8px 8px;
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
   }
 </style>

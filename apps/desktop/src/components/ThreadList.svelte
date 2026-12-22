@@ -64,7 +64,7 @@
       {#if renaming === thread.id}
         <input
           id="rename-{thread.id}"
-          class="rename"
+          class="m-input rename"
           aria-label="Thread title"
           bind:value={draftTitle}
           onkeydown={(e) => {
@@ -81,12 +81,12 @@
           <span>Delete this thread?</span>
           <button
             type="button"
-            class="danger"
+            class="m-btn small danger"
             onclick={() => ((deleting = null), void app.threads.delete(thread.id))}
           >
             Delete
           </button>
-          <button type="button" onclick={() => (deleting = null)}>Keep</button>
+          <button type="button" class="m-btn small" onclick={() => (deleting = null)}>Keep</button>
         </div>
       {:else}
         <button
@@ -248,11 +248,8 @@
   }
   .rename {
     flex: 1;
-    min-height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+    min-width: 0;
+    border-color: var(--mirno-accent);
   }
   .confirm {
     display: flex;
@@ -260,18 +257,6 @@
     flex-wrap: wrap;
     gap: 6px;
     padding: 2px 8px;
-  }
-  .confirm button {
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-  }
-  .confirm .danger {
-    border-color: var(--mirno-production);
-    color: var(--mirno-production);
-    font-weight: 600;
   }
   .empty {
     padding: 16px 8px;

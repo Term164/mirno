@@ -1227,6 +1227,13 @@
             "string",
             "null"
           ]
+        },
+        "examples": {
+          "description": "The questions a provider with fixed answers is made for. Empty for one that takes any.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,
@@ -1236,7 +1243,8 @@
         "status",
         "capabilities",
         "leavesDevice",
-        "models"
+        "models",
+        "examples"
       ]
     },
     "ProviderStatus": {

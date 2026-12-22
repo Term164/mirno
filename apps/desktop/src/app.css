@@ -1,5 +1,8 @@
+/* Later layers win: a control over the reset, and a rule outside any layer over both. */
+@layer base, controls;
 @import "@mirno/views/fonts.css";
 @import "@mirno/views/theme.css";
+@import "./controls.css";
 
 /*
  * The reset the window relied on. It sits in a layer so that every rule written anywhere else
@@ -162,6 +165,18 @@
   [hidden]:where(:not([hidden="until-found"])) {
     display: none !important;
   }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  button {
+    cursor: pointer;
+  }
 }
 
 html,
@@ -186,18 +201,6 @@ body {
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
-
-button {
-  cursor: pointer;
 }
 
 :focus-visible {

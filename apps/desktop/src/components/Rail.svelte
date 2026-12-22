@@ -59,7 +59,7 @@
   </div>
 
   <div class="new">
-    <button type="button" class="new-thread" onclick={() => void newThread.run()}>
+    <button type="button" class="m-btn start new-thread" onclick={() => void newThread.run()}>
       <Plus size={16} aria-hidden="true" />
       New thread
       <span class="kbd">{newThread.shortcutLabel}</span>
@@ -144,21 +144,8 @@
     padding: 4px 8px 8px;
   }
   .new-thread {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    min-height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
+    gap: var(--mirno-space-2);
     font-weight: 500;
-    transition: background var(--mirno-duration-hover);
-  }
-  .new-thread:hover {
-    background: var(--mirno-hover);
   }
   .kbd {
     margin-left: auto;

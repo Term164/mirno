@@ -141,7 +141,7 @@
     {#if tab.running}
       <button
         type="button"
-        class="run stop"
+        class="m-btn run"
         onclick={() => void cancelQuery.run()}
         aria-label="Stop the running query. {cancelQuery.shortcutLabel}"
       >
@@ -150,7 +150,7 @@
     {:else}
       <button
         type="button"
-        class="run"
+        class="m-btn primary run"
         disabled={runDisabled}
         aria-describedby={runDisabled ? `run-reason-${tab.id}` : undefined}
         title="{runStatement.shortcutLabel} runs the selection or the statement under the cursor"
@@ -209,31 +209,8 @@
     color: var(--mirno-ink);
   }
   .run {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
     min-height: 32px;
-    padding: 0 16px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-accent);
-    color: var(--mirno-on-accent);
-    font-weight: 600;
-    transition: filter var(--mirno-duration-hover);
-  }
-  .run:hover:not(:disabled) {
-    filter: brightness(0.95);
-  }
-  .run:disabled {
-    background: var(--mirno-header-fill);
-    border-color: var(--mirno-edge);
-    color: var(--mirno-muted);
-    cursor: not-allowed;
-  }
-  .run.stop {
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
-    border-color: var(--mirno-edge);
+    padding-inline: var(--mirno-space-4);
   }
   .reason {
     color: var(--mirno-review);

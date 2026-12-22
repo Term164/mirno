@@ -138,7 +138,11 @@
     {#if state?.kind !== "discarded" && state?.kind !== "committed" && others.length > 0}
       <div class="copy">
         {#each others as other (other.id)}
-          <button type="button" onclick={() => void app.proposals.copy(proposal.id, other.id)}>
+          <button
+            type="button"
+            class="m-btn"
+            onclick={() => void app.proposals.copy(proposal.id, other.id)}
+          >
             Copy to {other.name}
             <TargetBadge
               environment={other.environment}
@@ -183,12 +187,5 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-  }
-  .copy button {
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
   }
 </style>

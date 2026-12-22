@@ -175,6 +175,7 @@ impl AgentProvider for ScriptProvider {
             leaves_device: self.leaves_device,
             models: vec![],
             disclosure: None,
+            examples: vec![],
         }
     }
     async fn prompt(

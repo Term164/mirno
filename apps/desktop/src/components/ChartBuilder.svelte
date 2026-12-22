@@ -1,5 +1,4 @@
 <script lang="ts">
-  import Button from "./Button.svelte";
   import type { ChartSpec, ChartType, ResultColumn } from "@mirno/contracts";
 
   interface Props {
@@ -34,28 +33,28 @@
 <form class="builder" onsubmit={apply} aria-label="Chart settings">
   <label>
     Type
-    <select bind:value={chart}>
+    <select class="m-input" bind:value={chart}>
       <option value="bar">Bar, sorted</option>
       <option value="line">Line, over time</option>
     </select>
   </label>
   <label>
     Horizontal
-    <select bind:value={x}>
+    <select class="m-input" bind:value={x}>
       {#each columns as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
     </select>
   </label>
   <label>
     Measure
-    <select bind:value={y}>
+    <select class="m-input" bind:value={y}>
       {#each columns as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
     </select>
   </label>
   <label class="wide">
     What it measures
-    <input bind:value={measure} placeholder="Absolute change, two weeks in UTC" />
+    <input class="m-input" bind:value={measure} placeholder="Absolute change, two weeks in UTC" />
   </label>
-  <Button type="submit" variant="primary">Draw chart</Button>
+  <button type="submit" class="m-btn primary">Draw chart</button>
 </form>
 
 <style>
@@ -73,14 +72,7 @@
     color: var(--mirno-muted);
     font-weight: 600;
   }
-  select,
-  input {
-    min-height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
+  .m-input {
     font-weight: 400;
   }
   .wide {

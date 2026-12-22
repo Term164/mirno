@@ -80,7 +80,7 @@
             : ""} · indexed {relativeTime(catalog.indexedAt, app.now)}
           <button
             type="button"
-            class="link"
+            class="m-btn small refresh"
             onclick={() => void app.connections.loadCatalog(tab.connectionId, true)}
           >
             <RefreshCw size={12} aria-hidden="true" /> Refresh
@@ -95,7 +95,7 @@
         {#if connection}
           <button
             type="button"
-            class="open"
+            class="m-btn small open"
             onclick={() =>
               void app.queries.newQueryTab({
                 connectionId: connection.id,
@@ -234,17 +234,11 @@
   .comment {
     color: var(--mirno-muted);
   }
-  .link,
-  .open {
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+  .refresh {
     margin-left: 8px;
   }
   .open {
-    margin: 8px 0 0;
+    margin-top: 8px;
   }
   table {
     width: 100%;

@@ -122,14 +122,14 @@
     <div class="buttons">
       <button
         type="button"
-        class="deny-btn"
+        class="m-btn"
         onclick={() => void app.access.resolve(request.id, false, [])}
       >
         Deny
       </button>
       <button
         type="button"
-        class="allow"
+        class="m-btn accent"
         disabled={card.confirming}
         onclick={() => void app.access.resolve(request.id, true, deniedList)}
       >
@@ -241,25 +241,8 @@
     justify-content: flex-end;
     gap: 8px;
   }
-  .buttons button {
-    min-height: 28px;
-    padding: 0 16px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
-    font-weight: 600;
-  }
-  .buttons button:hover:not(:disabled) {
-    background: var(--mirno-hover);
-  }
-  .allow {
-    border-color: var(--mirno-accent);
-    color: var(--mirno-accent);
-  }
-  .buttons button:disabled {
-    opacity: 0.6;
-    cursor: wait;
+  .m-btn {
+    padding-inline: var(--mirno-space-4);
   }
   .wait {
     margin: 0;

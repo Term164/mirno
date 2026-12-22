@@ -67,13 +67,13 @@
       <div class="buttons">
         <button
           type="button"
-          class="s-btn primary"
+          class="m-btn primary"
           bind:this={keepButton}
           onclick={() => setup.keepEditing()}
         >
           Keep editing
         </button>
-        <button type="button" class="s-btn danger" onclick={onDiscard}>
+        <button type="button" class="m-btn danger" onclick={onDiscard}>
           Close and drop my input
         </button>
       </div>
@@ -83,7 +83,7 @@
       {#if setup.editing && !setup.removed}
         <button
           type="button"
-          class="s-btn danger remove"
+          class="m-btn danger remove"
           disabled={setup.busy}
           onclick={() => void setup.remove()}
         >
@@ -93,7 +93,7 @@
       <span class="grow"></span>
       <button
         type="button"
-        class="s-btn"
+        class="m-btn"
         disabled={setup.saving || setup.removing}
         onclick={onClose}
       >
@@ -101,7 +101,7 @@
       </button>
       <button
         type="button"
-        class="s-btn primary"
+        class="m-btn primary"
         aria-disabled={blocker ? "true" : undefined}
         aria-describedby={blocker ? "save-blocker check-note" : "check-note"}
         onclick={() => void setup.save()}

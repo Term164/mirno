@@ -67,7 +67,7 @@
         {#if renaming === tab.id}
           <input
             id="rename-tab-{tab.id}"
-            class="rename"
+            class="m-input small rename"
             aria-label="Tab name"
             bind:value={draft}
             onkeydown={(e) => {
@@ -202,11 +202,7 @@
     color: var(--mirno-ink);
   }
   .rename {
-    min-height: 24px;
     margin: 3px 4px;
-    padding: 0 6px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+    border-color: var(--mirno-accent);
   }
 </style>

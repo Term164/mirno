@@ -78,7 +78,7 @@
       </label>
       <input
         {id}
-        class="s-input"
+        class="m-input"
         type="password"
         autocomplete="new-password"
         autocapitalize="off"

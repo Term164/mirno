@@ -111,7 +111,7 @@
     {#if busy}
       <button
         type="button"
-        class="send stop"
+        class="m-btn stop"
         onclick={() => void app.threads.stop()}
         disabled={conversation?.stopping}
       >
@@ -121,7 +121,7 @@
     {:else}
       <button
         type="button"
-        class="send"
+        class="m-btn primary"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
         onclick={() => void app.threads.send()}
@@ -163,27 +163,7 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .send {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-accent);
-    color: var(--mirno-on-accent);
-    font-weight: 600;
-  }
-  .send:disabled {
-    background: var(--mirno-header-fill);
-    border-color: var(--mirno-edge);
-    color: var(--mirno-muted);
-    cursor: not-allowed;
-  }
-  .send.stop {
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
+  .stop {
     border-color: var(--mirno-ink);
   }
   .chips {

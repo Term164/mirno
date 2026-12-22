@@ -32,6 +32,8 @@ contract! {
         pub models: Vec<String>,
         /// Explains any isolation the provider cannot offer.
         pub disclosure: Option<String>,
+        /// The questions a provider with fixed answers is made for. Empty for one that takes any.
+        pub examples: Vec<String>,
     }
 }
 

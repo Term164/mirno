@@ -131,6 +131,7 @@
                   </div>
                   <button
                     type="button"
+                    class="m-btn"
                     onclick={() => void app.access.revokeGrant(grant.id)}
                     aria-label="Revoke access to {connectionName(grant.connectionId)}"
                   >
@@ -163,6 +164,7 @@
               </p>
               <button
                 type="button"
+                class="m-btn"
                 disabled={app.providersRefreshing}
                 onclick={() => void app.refreshProviders()}
               >
@@ -375,14 +377,7 @@
     justify-content: space-between;
     gap: 12px;
   }
-  button:not(nav button) {
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
-    font-weight: 600;
+  .m-btn {
     align-self: start;
   }
   .about {

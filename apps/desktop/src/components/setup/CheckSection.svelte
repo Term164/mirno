@@ -55,7 +55,7 @@
   <div class="bar">
     <button
       type="button"
-      class="s-btn"
+      class="m-btn"
       aria-disabled={blocker ? "true" : undefined}
       aria-describedby={blocker ? "check-blocker" : undefined}
       onclick={() => void setup.check()}

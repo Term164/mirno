@@ -74,7 +74,7 @@
   <div class="actions">
     <button
       type="button"
-      class={["s-btn", changed && "danger", changed && !blocked && "solid"]}
+      class={["m-btn", changed && "danger", changed && !blocked && "solid"]}
       aria-disabled={blocked || setup.busy ? "true" : undefined}
       onclick={() => {
         if (!blocked && !setup.busy) void setup.acceptHostKey();
@@ -142,7 +142,7 @@
     align-items: center;
     gap: var(--mirno-space-2);
   }
-  .actions .s-btn {
+  .actions .m-btn {
     white-space: normal;
     text-align: left;
   }

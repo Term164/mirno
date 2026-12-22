@@ -47,7 +47,7 @@
     <button
       id="restricted-add"
       type="button"
-      class="s-btn"
+      class="m-btn"
       disabled={full}
       onclick={() => void add()}
     >

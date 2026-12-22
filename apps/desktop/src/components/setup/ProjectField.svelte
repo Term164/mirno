@@ -34,7 +34,7 @@
         <span class="static" aria-labelledby="project-label">{setup.project?.name ?? ""}</span>
         <button
           type="button"
-          class="s-btn small"
+          class="m-btn small"
           disabled={editor !== null || setup.project === null}
           onclick={() => setup.beginProject("rename")}
         >
@@ -48,7 +48,7 @@
       {#snippet children({ id, describedby, invalid })}
         <select
           {id}
-          class="s-select"
+          class="m-input"
           aria-describedby={describedby}
           aria-invalid={invalid}
           value={setup.values.projectId ?? ""}
@@ -69,7 +69,7 @@
       {#snippet beside()}
         <button
           type="button"
-          class="s-btn"
+          class="m-btn"
           disabled={editor !== null}
           onclick={() => setup.beginProject("create")}
         >
@@ -77,7 +77,7 @@
         </button>
         <button
           type="button"
-          class="s-btn"
+          class="m-btn"
           disabled={editor !== null || setup.project === null}
           onclick={() => setup.beginProject("rename")}
         >
@@ -100,7 +100,7 @@
         <div class="row">
           <input
             id="setup-project-name"
-            class="s-input"
+            class="m-input"
             type="text"
             autocomplete="off"
             bind:this={nameInput}
@@ -112,7 +112,7 @@
           />
           <button
             type="button"
-            class="s-btn primary"
+            class="m-btn primary"
             disabled={editor.busy}
             onclick={() => void setup.submitProject()}
           >
@@ -120,7 +120,7 @@
           </button>
           <button
             type="button"
-            class="s-btn"
+            class="m-btn"
             disabled={editor.busy}
             onclick={() => setup.cancelProject()}
           >
@@ -161,7 +161,7 @@
     align-items: center;
     gap: var(--mirno-space-2);
   }
-  .row .s-input {
+  .row .m-input {
     flex: 1 1 160px;
   }
   .static {

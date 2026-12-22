@@ -93,6 +93,7 @@ export function providers(): Provider[] {
       leavesDevice: true,
       models: ["Default model", "Fast model"],
       disclosure: null,
+      examples: [],
     },
     {
       id: "claude-code",
@@ -103,6 +104,7 @@ export function providers(): Provider[] {
       models: ["Default model"],
       disclosure:
         "This provider cannot isolate its tools from your shell. Mirno still decides which tables it may read.",
+      examples: [],
     },
     {
       id: "local-cli",
@@ -112,6 +114,7 @@ export function providers(): Provider[] {
       leavesDevice: false,
       models: [],
       disclosure: null,
+      examples: [],
     },
   ];
 }

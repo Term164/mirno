@@ -34,7 +34,7 @@
     {#snippet children({ id, describedby, invalid })}
       <input
         {id}
-        class="s-input"
+        class="m-input"
         type="text"
         autocomplete="off"
         spellcheck="false"
@@ -81,7 +81,7 @@
     {#snippet children({ id, describedby })}
       <select
         {id}
-        class="s-select"
+        class="m-input"
         aria-describedby={describedby}
         bind:value={setup.values.environment}
       >

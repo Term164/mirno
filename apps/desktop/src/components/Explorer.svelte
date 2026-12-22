@@ -95,7 +95,7 @@
     <p class="empty">This project has no connections, so there is nothing to explore yet.</p>
     <button
       type="button"
-      class="add-first"
+      class="m-btn add-first"
       onclick={() => void commands.get("addConnection").run()}
     >
       Add a connection
@@ -370,15 +370,6 @@
   }
   .add-first {
     margin: 0 var(--mirno-space-3);
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-    background: none;
     color: var(--mirno-accent);
-    font-weight: 600;
-  }
-  .add-first:hover {
-    background: var(--mirno-hover);
   }
 </style>

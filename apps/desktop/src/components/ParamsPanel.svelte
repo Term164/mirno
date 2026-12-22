@@ -66,7 +66,7 @@
       <li>
         <label class="label" for="param-{index}">${index + 1} {param.label}</label>
         <select
-          class="type"
+          class="m-input small"
           aria-label="Type of parameter {index + 1}"
           value={param.type}
           onchange={(e) => setType(index, param, e.currentTarget.value as ColumnType)}
@@ -75,7 +75,7 @@
         </select>
         <input
           id="param-{index}"
-          class={["value", (error || (missingPrompt && param.value === null)) && "invalid"]}
+          class="m-input small mono value"
           disabled={param.value?.t === "null"}
           placeholder={param.value?.t === "null" ? "NULL" : "Value"}
           value={param.value?.t === "null" ? "" : shown(index, param)}
@@ -131,25 +131,12 @@
     font-size: var(--mirno-text-meta);
     color: var(--mirno-muted);
   }
-  .type,
-  .value {
-    min-height: 24px;
-    padding: 0 6px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-  }
   .value {
     flex: 1;
     min-width: 160px;
-    font-family: var(--mirno-font-mono);
   }
-  .value.invalid {
-    border-color: var(--mirno-production);
+  .value[aria-invalid="true"] {
     border-width: 2px;
-  }
-  .value:disabled {
-    opacity: 0.6;
   }
   .null {
     display: inline-flex;
