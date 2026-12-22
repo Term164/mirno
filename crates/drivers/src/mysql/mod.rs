@@ -165,8 +165,8 @@ async fn establish(
         && let Some(reason) = &reason
     {
         return Err(DriverError::new(
-            ErrorCode::PermissionDenied,
-            format!("This connection cannot be used for agent reads. {reason}"),
+            ErrorCode::CapabilityDisabled,
+            format!("{reason} Agents need an account that can only read."),
         ));
     }
     let reviewed_changes = "Reviewed changes are not available in this build.";

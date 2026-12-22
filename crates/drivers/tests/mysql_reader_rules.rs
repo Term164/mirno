@@ -159,7 +159,7 @@ async fn every_broken_rule_fails_an_agent_connection_and_disables_safe_reads_els
             Ok(_) => panic!("{}: agent connection accepted", case.name),
             Err(error) => error,
         };
-        assert_eq!(error.code, ErrorCode::PermissionDenied, "{}", case.name);
+        assert_eq!(error.code, ErrorCode::CapabilityDisabled, "{}", case.name);
         assert!(
             error.message.contains(case.reason),
             "{}: {}",
@@ -203,7 +203,7 @@ async fn without_the_lock_list_right_an_agent_connection_is_refused() {
         Ok(_) => panic!("accepted"),
         Err(error) => error,
     };
-    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(error.code, ErrorCode::CapabilityDisabled);
     assert!(error.message.contains("lock list"), "{}", error.message);
     let console = scratch.open(SessionRole::Console).await.expect("console");
     assert!(!console.capabilities().safe_reads.is_available());
