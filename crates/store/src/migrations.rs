@@ -2,7 +2,8 @@ use crate::StoreError;
 use rusqlite::Connection;
 
 /// Forward-only. Each entry runs once, in order; `PRAGMA user_version` records progress.
-const MIGRATIONS: &[&str] = &[r#"
+const MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -115,7 +116,12 @@ CREATE TABLE receipts (
     project_id TEXT NOT NULL,
     json TEXT NOT NULL
 );
-"#];
+"#,
+    // Who created each artifact. Rows from before this column belong to a person.
+    r#"
+ALTER TABLE artifacts ADD COLUMN created_by_json TEXT;
+"#,
+];
 
 /// The newest schema this build understands.
 pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;

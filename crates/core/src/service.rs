@@ -11,8 +11,8 @@ use crate::{
 };
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequestId, Actor, ArtifactId, ConnectionId, ErrorCode, GrantId, Provider, QueryId,
-    QueryParam, RequestEnvelope, ResponseEnvelope, ServiceError, ServiceEvent, ThreadId,
+    AccessRequestId, Actor, ArtifactId, ConnectionId, ErrorCode, GrantId, ProjectId, Provider,
+    QueryId, QueryParam, RequestEnvelope, ResponseEnvelope, ServiceError, ServiceEvent, ThreadId,
     defaults::{Grants, Limits},
 };
 use mirno_store::{AuditEvent, ConnectionRecord, Store};
@@ -37,6 +37,8 @@ pub(crate) type EphemeralKey = (ArtifactId, Option<u32>);
 pub struct Service {
     pub(crate) store: Store,
     pub(crate) clock: Arc<dyn Clock>,
+    /// Projects in the order the host configured them.
+    pub(crate) project_order: Vec<ProjectId>,
     pub(crate) agent_clock: Arc<dyn Clock>,
     /// Monotonic end of every grant made in this run. A grant without an entry has ended, and
     /// setting the wall clock back never extends one.
@@ -148,6 +150,7 @@ impl Service {
                 other => internal("open store", &other),
             })?;
 
+        let project_order: Vec<ProjectId> = projects.iter().map(|p| p.id.clone()).collect();
         let seeds = connections.clone();
         let started = stamp(clock.now());
         let upserts = store
@@ -169,6 +172,7 @@ impl Service {
             store,
             clock,
             agent_clock,
+            project_order,
             grant_deadlines: Mutex::new(HashMap::new()),
             hub: Hub::new(Duration::from_millis(
                 options.limits.batch.acknowledge_timeout_ms,

@@ -45,7 +45,7 @@ pub(crate) struct AckTracker {
 }
 
 impl AckTracker {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             sent: AtomicU32::new(0),
             acked: Mutex::new(HashSet::new()),
@@ -127,7 +127,7 @@ struct QueryCtx {
     cancel: watch::Receiver<Option<CancelReason>>,
 }
 
-async fn wait_cancel(rx: &mut watch::Receiver<Option<CancelReason>>) -> CancelReason {
+pub(crate) async fn wait_cancel(rx: &mut watch::Receiver<Option<CancelReason>>) -> CancelReason {
     loop {
         if let Some(reason) = *rx.borrow_and_update() {
             return reason;
@@ -245,28 +245,20 @@ impl Service {
             )
             .with_action(NextAction::FillBindings));
         }
-        let tables = if matches!(actor, Actor::Person) {
-            statement.tables.clone()
-        } else {
-            let resolved = self.resolve_tables(rt, &statement.tables).await?;
-            self.check_restricted(rt, &resolved, &statement.columns)
-                .await?;
-            resolved
-        };
-        let auth = self
-            .authorize_actor(
-                actor,
-                rt,
-                &[
-                    mirno_contracts::GrantAction::ReadMetadata,
-                    mirno_contracts::GrantAction::RunQuery,
-                ],
-                &tables,
-                &statement.columns,
-                purpose,
-            )
-            .await?;
-        Ok((auth, tables))
+        if matches!(actor, Actor::Person) {
+            return Ok((Authorization::person(), statement.tables.clone()));
+        }
+        self.authorize_statement(
+            actor,
+            rt,
+            &statement,
+            &[
+                mirno_contracts::GrantAction::ReadMetadata,
+                mirno_contracts::GrantAction::RunQuery,
+            ],
+            purpose,
+        )
+        .await
     }
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
@@ -495,6 +487,30 @@ impl Service {
         let Ok(permit) = permit else {
             return Terminal::Failed(internal("permit", &"semaphore closed"));
         };
+
+        // The wait for the permit can be long. Look again before touching the database.
+        if rt.revision() != launch.prepared.target.revision {
+            return Terminal::Failed(
+                ServiceError::new(
+                    ErrorCode::TargetChanged,
+                    format!(
+                        "{} was reconfigured before the query could start.",
+                        rt.seed.name
+                    ),
+                )
+                .with_action(NextAction::CopyToCurrentRevision),
+            );
+        }
+        if !matches!(launch.actor, Actor::Person)
+            && let Err(error) = self
+                .grants_still_live(
+                    &launch.prepared.auth.grant_ids,
+                    launch.prepared.target.revision,
+                )
+                .await
+        {
+            return Terminal::Failed(error);
+        }
 
         let lease = tokio::select! {
             lease = self.lease(rt, ctx.role, launch.artifact.as_ref().map(|(a, _)| a)) => lease,

@@ -41,6 +41,8 @@ pub const PROJECT: &str = "prj_test";
 pub const LOCAL: &str = "con_local";
 pub const SANDBOX: &str = "con_sandbox";
 pub const PROD: &str = "con_prod";
+pub const OTHER_PROJECT: &str = "prj_other";
+pub const OTHER: &str = "con_other";
 pub const PROVIDER: &str = "script";
 
 // ---------- clock ----------
@@ -535,7 +537,7 @@ impl Harness {
         };
         let dir = dir.unwrap_or_else(|| tmp.as_ref().unwrap().path().to_path_buf());
         let mut dbs = HashMap::new();
-        for id in [LOCAL, SANDBOX, PROD] {
+        for id in [LOCAL, SANDBOX, PROD, OTHER] {
             dbs.insert(id.to_owned(), FakeDb::new(id));
         }
         let mut options = fast_options(Arc::new(FakeConnector { dbs: dbs.clone() }));
@@ -551,16 +553,29 @@ impl Harness {
             app_version: "test".into(),
             clock: clock.clone(),
             agent_clock: clock.clone(),
-            projects: vec![Project {
-                id: PROJECT.into(),
-                name: "Test".into(),
-                default_connection_id: Some(LOCAL.into()),
-                sample_data: true,
-            }],
+            projects: vec![
+                Project {
+                    id: PROJECT.into(),
+                    name: "Test".into(),
+                    default_connection_id: Some(LOCAL.into()),
+                    sample_data: true,
+                },
+                // Sorts before "Test" by name, so a name sort would put it first.
+                Project {
+                    id: OTHER_PROJECT.into(),
+                    name: "Alpha".into(),
+                    default_connection_id: Some(OTHER.into()),
+                    sample_data: false,
+                },
+            ],
             connections: vec![
                 seed(LOCAL, Environment::Local, true),
                 seed(SANDBOX, Environment::Sandbox, false),
                 seed(PROD, Environment::Production, true),
+                ConnectionSeed {
+                    project_id: OTHER_PROJECT.into(),
+                    ..seed(OTHER, Environment::Local, false)
+                },
             ],
             providers: vec![provider.clone()],
             confirmation: confirm.clone(),

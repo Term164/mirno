@@ -37,11 +37,18 @@ impl Service {
         let person = Actor::Person;
         match request {
             Request::Bootstrap => {
-                let projects = self
+                let mut projects = self
                     .store
                     .call(|db| db.list_projects())
                     .await
                     .map_err(store_error)?;
+                // Configured order first; anything else keeps the store's order after them.
+                projects.sort_by_key(|p| {
+                    self.project_order
+                        .iter()
+                        .position(|id| *id == p.id)
+                        .unwrap_or(usize::MAX)
+                });
                 Ok(Response::Bootstrap {
                     app_version: self.app_version.clone(),
                     projects,
@@ -314,14 +321,7 @@ impl Service {
                     )
                     .await?;
                 let plan = self
-                    .explain_on(
-                        &prepared.rt,
-                        &person,
-                        &sql,
-                        params,
-                        Some(&artifact_id),
-                        prepared.scope.clone(),
-                    )
+                    .explain_on(&prepared, &person, &sql, params, Some(&artifact_id))
                     .await?;
                 Ok(Response::ExplainArtifact { plan })
             }
@@ -655,7 +655,7 @@ impl Service {
             versions: Vec::new(),
             updated_at: stamp(self.clock.now()),
         };
-        self.insert_artifact(&rt, &artifact).await?;
+        self.insert_artifact(&rt, &artifact, &Actor::Person).await?;
         self.remember_params(&artifact.id, None, &params, &rt);
         self.hub
             .broadcast(ServiceEvent::Artifact {
@@ -669,10 +669,11 @@ impl Service {
         &self,
         rt: &ConnRuntime,
         artifact: &Artifact,
+        creator: &Actor,
     ) -> Result<(), ServiceError> {
-        let (stored, persist) = (artifact.clone(), rt.persists_values());
+        let (stored, persist, creator) = (artifact.clone(), rt.persists_values(), creator.clone());
         self.store
-            .call(move |db| db.insert_artifact(&stored, persist))
+            .call(move |db| db.insert_artifact(&stored, persist, &creator))
             .await
             .map_err(store_error)
     }
@@ -682,6 +683,7 @@ impl Service {
     pub(crate) async fn create_artifact_with_version(
         &self,
         rt: &Arc<ConnRuntime>,
+        creator: &Actor,
         thread: Option<ThreadId>,
         title: &str,
         sql: &str,
@@ -711,7 +713,7 @@ impl Service {
             }],
             updated_at: now,
         };
-        self.insert_artifact(rt, &artifact).await?;
+        self.insert_artifact(rt, &artifact, creator).await?;
         self.remember_params(&artifact.id, None, params, rt);
         self.remember_params(&artifact.id, Some(1), params, rt);
         if let Ok(view) = self.load_artifact(&artifact.id).await {
@@ -749,7 +751,7 @@ impl Service {
             versions: Vec::new(),
             updated_at: stamp(self.clock.now()),
         };
-        self.insert_artifact(&rt, &artifact).await?;
+        self.insert_artifact(&rt, &artifact, &Actor::Person).await?;
         self.hub
             .broadcast(ServiceEvent::Artifact {
                 artifact: artifact.clone(),
@@ -843,13 +845,101 @@ impl Service {
     /// Plans a statement on a read-only session. Never executes it.
     pub(crate) async fn explain_on(
         self: &Arc<Self>,
-        rt: &Arc<ConnRuntime>,
+        prepared: &crate::query::Prepared,
         actor: &Actor,
         sql: &str,
         params: Vec<QueryParam>,
         pin: Option<&ArtifactId>,
-        scope: mirno_drivers::ReadScope,
     ) -> Result<ExplainPlan, ServiceError> {
+        if matches!(actor, Actor::Person) {
+            return self
+                .explain_session(prepared, actor, sql, params, pin)
+                .await;
+        }
+        // For agents and external clients planning follows the same rules as running: it can be
+        // stopped, it ends with its grants, and it is recorded.
+        let started = std::time::Instant::now();
+        let (cancel, mut stop) = tokio::sync::watch::channel(None);
+        let key = mirno_contracts::QueryId::generate();
+        self.queries.guard().insert(
+            key.clone(),
+            crate::query::ActiveQuery {
+                cancel,
+                thread: match actor {
+                    Actor::Agent { thread_id, .. } => Some(thread_id.clone()),
+                    _ => None,
+                },
+                grants: prepared.auth.grant_ids.clone(),
+                acks: Arc::new(crate::query::AckTracker::new()),
+            },
+        );
+        let wall_end = prepared.auth.expires_at.map(|end| {
+            let remaining = (end - self.clock.now()).to_std().unwrap_or(Duration::ZERO);
+            tokio::time::Instant::now() + remaining
+        });
+        let expiry = [wall_end, prepared.auth.deadline]
+            .into_iter()
+            .flatten()
+            .min();
+        let work = self.explain_session(prepared, actor, sql, params, pin);
+        let result = tokio::select! {
+            planned = work => planned,
+            _ = crate::query::wait_cancel(&mut stop) => Err(ServiceError::new(
+                ErrorCode::Cancelled,
+                "Planning was stopped because the access behind it ended or was withdrawn.",
+            )),
+            () = async {
+                match expiry {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                "Access ended while the query was being planned.",
+            )),
+        };
+        self.queries.guard().remove(&key);
+        // The grants must still hold, at the same revision, before the plan leaves.
+        let checked = match result {
+            Ok(plan) => match self
+                .grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
+                .await
+            {
+                Ok(()) if prepared.rt.revision() == prepared.target.revision => Ok(plan),
+                Ok(()) => Err(ServiceError::new(
+                    ErrorCode::TargetChanged,
+                    "The connection changed while the query was being planned.",
+                )),
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        let event = self.audit_event(
+            "explain",
+            actor,
+            Some(&prepared.rt),
+            &key.to_string(),
+            &prepared.auth.label,
+            u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX),
+            None,
+            &match &checked {
+                Ok(_) => "planned".to_owned(),
+                Err(error) => format!("failed:{:?}", error.code),
+            },
+        );
+        self.audit(event).await;
+        checked
+    }
+
+    async fn explain_session(
+        self: &Arc<Self>,
+        prepared: &crate::query::Prepared,
+        actor: &Actor,
+        sql: &str,
+        params: Vec<QueryParam>,
+        pin: Option<&ArtifactId>,
+    ) -> Result<ExplainPlan, ServiceError> {
+        let rt = &prepared.rt;
         let person = matches!(actor, Actor::Person);
         let budget = if person {
             self.limits.manual
@@ -865,6 +955,17 @@ impl Service {
             .acquire_owned()
             .await
             .map_err(|_| crate::util::internal("permit", &"semaphore closed"))?;
+        // Waiting for the permit can take a while: look again before touching the database.
+        if rt.revision() != prepared.target.revision {
+            return Err(ServiceError::new(
+                ErrorCode::TargetChanged,
+                "The connection changed before the query could be planned.",
+            ));
+        }
+        if !person {
+            self.grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
+                .await?;
+        }
         let mut lease = self.lease(rt, role, pin).await?;
         lease
             .session()
@@ -876,7 +977,7 @@ impl Service {
             timeout + Duration::from_millis(self.limits.metadata.timeout_ms),
             lease
                 .session()
-                .explain(sql.to_owned(), params, scope, timeout),
+                .explain(sql.to_owned(), params, prepared.scope.clone(), timeout),
         )
         .await
         .map_err(|_| {

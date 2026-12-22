@@ -154,7 +154,7 @@ impl Service {
     }
 
     /// Inner `Err(())` means a grant is missing or expired. The outer error is a definite refusal.
-    async fn check_grants(
+    pub(crate) async fn check_grants(
         &self,
         actor: &Actor,
         rt: &Arc<ConnRuntime>,

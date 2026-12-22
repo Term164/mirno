@@ -389,11 +389,12 @@ impl<'a> Db<'a> {
         &self,
         artifact: &Artifact,
         persist_values: bool,
+        creator: &Actor,
     ) -> Result<(), StoreError> {
         self.transaction(|db| {
             db.conn.execute(
-                "INSERT INTO artifacts (id, project_id, thread_id, title, target_json, copied_from, draft_sql, draft_params_json, closed, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9)",
+                "INSERT INTO artifacts (id, project_id, thread_id, title, target_json, copied_from, draft_sql, draft_params_json, closed, created_at, updated_at, created_by_json)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9, ?10)",
                 params![
                     artifact.id.as_str(),
                     artifact.target.project_id.as_str(),
@@ -403,7 +404,8 @@ impl<'a> Db<'a> {
                     artifact.copied_from.as_ref().map(ConnectionId::as_str),
                     artifact.draft_sql,
                     params_json(&artifact.draft_params, persist_values)?,
-                    artifact.updated_at
+                    artifact.updated_at,
+                    json(creator)?
                 ],
             )?;
             for version in &artifact.versions {
@@ -411,6 +413,24 @@ impl<'a> Db<'a> {
             }
             Ok(())
         })
+    }
+
+    /// Who created the artifact. `None` when it does not exist; rows from before the column
+    /// belong to a person.
+    pub fn artifact_creator(&self, id: &ArtifactId) -> Result<Option<Actor>, StoreError> {
+        let row: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT created_by_json FROM artifacts WHERE id = ?1",
+                [id.as_str()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match row {
+            None => Ok(None),
+            Some(None) => Ok(Some(Actor::Person)),
+            Some(Some(text)) => Ok(Some(serde_json::from_str(&text)?)),
+        }
     }
 
     pub fn get_artifact(&self, id: &ArtifactId) -> Result<Option<Artifact>, StoreError> {

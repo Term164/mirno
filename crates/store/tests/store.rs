@@ -117,7 +117,7 @@ fn bound_values_are_not_persisted_when_asked_not_to() {
     let store = Store::open_in_memory().unwrap();
     store.with(|db| db.upsert_project(&project())).unwrap();
     store
-        .with(|db| db.insert_artifact(&artifact("art_1"), false))
+        .with(|db| db.insert_artifact(&artifact("art_1"), false, &Actor::Person))
         .unwrap();
     let loaded = store
         .with(|db| db.get_artifact(&"art_1".into()))
@@ -126,7 +126,7 @@ fn bound_values_are_not_persisted_when_asked_not_to() {
     assert_eq!(loaded.draft_params[0].value, None);
     assert_eq!(loaded.draft_params[0].label, "p");
     store
-        .with(|db| db.insert_artifact(&artifact("art_2"), true))
+        .with(|db| db.insert_artifact(&artifact("art_2"), true, &Actor::Person))
         .unwrap();
     let loaded = store
         .with(|db| db.get_artifact(&"art_2".into()))
@@ -149,7 +149,9 @@ fn versions_append_and_deleting_a_thread_closes_artifacts() {
     store.with(|db| db.insert_thread(&thread, "x")).unwrap();
     let mut a = artifact("art_1");
     a.thread_id = Some("thr_1".into());
-    store.with(|db| db.insert_artifact(&a, true)).unwrap();
+    store
+        .with(|db| db.insert_artifact(&a, true, &Actor::Person))
+        .unwrap();
     let v = ArtifactVersion {
         version: 0,
         sql: "select 1".into(),
@@ -215,4 +217,32 @@ fn revoking_all_grants_ends_every_open_grant_once() {
         .with(|db| db.revoke_all_grants("2026-01-01T00:00:00Z"))
         .unwrap();
     assert_eq!(ended, 0);
+}
+
+#[test]
+fn the_creator_is_stored_and_unknown_artifacts_have_none() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap();
+    let client = Actor::ExternalClient {
+        client_id: "c".into(),
+        name: "x".into(),
+    };
+    store
+        .with(|db| db.insert_artifact(&artifact("art_c"), false, &client))
+        .unwrap();
+    assert_eq!(
+        store
+            .with(|db| db.artifact_creator(&"art_c".into()))
+            .unwrap(),
+        Some(client)
+    );
+    assert_eq!(
+        store
+            .with(|db| db.artifact_creator(&"art_none".into()))
+            .unwrap(),
+        None
+    );
 }

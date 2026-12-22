@@ -1,31 +1,43 @@
 //! Restricted columns. Agents and MCP clients never read them, and a doubt means a refusal.
 
-use crate::{Service, runtime::ConnRuntime};
-use mirno_contracts::{ErrorCode, NextAction, ServiceError, TableRef};
+use crate::{Service, access::Authorization, runtime::ConnRuntime};
+use mirno_contracts::{Actor, ErrorCode, GrantAction, NextAction, ServiceError, TableRef};
+use mirno_policy::ReadStatement;
 use std::sync::Arc;
 
 fn refusal(message: String) -> ServiceError {
     ServiceError::new(ErrorCode::PermissionDenied, message).with_action(NextAction::EditSql)
 }
 
+/// What the catalog says about one table a statement names.
+pub(crate) enum Lookup {
+    Found(TableRef),
+    Missing(TableRef),
+    Ambiguous(TableRef),
+}
+
 impl Service {
-    /// Maps each table the statement names to its real schema and spelling in the catalog.
-    /// A relation that is missing or ambiguous is refused, after one catalog refresh.
-    pub(crate) async fn resolve_tables(
+    /// Looks each named table up in the catalog, after one refresh when it is not found. It
+    /// says nothing about why a lookup failed: callers decide what the actor may be told.
+    pub(crate) async fn lookup_tables(
         &self,
         rt: &Arc<ConnRuntime>,
         named: &[TableRef],
-    ) -> Result<Vec<TableRef>, ServiceError> {
+    ) -> Result<Vec<Lookup>, ServiceError> {
         let mut catalog = self.catalog(rt, false).await?;
         let mut refreshed = false;
         let mut out = Vec::with_capacity(named.len());
         for table in named {
+            let wanted_schema = if table.schema.is_empty() {
+                rt.default_schema()
+            } else {
+                table.schema.clone()
+            };
+            let requested = TableRef {
+                schema: wanted_schema.clone(),
+                name: table.name.clone(),
+            };
             loop {
-                let wanted_schema = if table.schema.is_empty() {
-                    rt.default_schema()
-                } else {
-                    table.schema.clone()
-                };
                 let found: Vec<&mirno_contracts::CatalogTable> = catalog
                     .tables
                     .iter()
@@ -36,10 +48,10 @@ impl Service {
                     .collect();
                 match found.as_slice() {
                     [one] => {
-                        out.push(TableRef {
+                        out.push(Lookup::Found(TableRef {
                             schema: one.schema.clone(),
                             name: one.name.clone(),
-                        });
+                        }));
                         break;
                     }
                     [] if !refreshed => {
@@ -47,21 +59,65 @@ impl Service {
                         catalog = self.catalog(rt, true).await?;
                     }
                     [] => {
-                        return Err(refusal(format!(
-                            "This query reads {}, which is not in the table definitions Mirno has for {}. It was not run.",
-                            table.name, rt.seed.name
-                        )));
+                        out.push(Lookup::Missing(requested));
+                        break;
                     }
                     _ => {
-                        return Err(refusal(format!(
-                            "The name {} matches more than one table in {}, so Mirno cannot tell which one the query reads. Qualify it with its schema.",
-                            table.name, rt.seed.name
-                        )));
+                        out.push(Lookup::Ambiguous(requested));
+                        break;
                     }
                 }
             }
         }
         Ok(out)
+    }
+
+    /// Authorizes a statement for an agent or external client, in this order: look the names up
+    /// silently, authorize the real tables (or the requested names when they do not exist, so a
+    /// hidden table and a missing one look alike), and only then say anything specific about
+    /// tables or restricted columns.
+    pub(crate) async fn authorize_statement(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        statement: &ReadStatement,
+        base: &[GrantAction],
+        purpose: &str,
+    ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
+        let looked = self.lookup_tables(rt, &statement.tables).await?;
+        let scope: Vec<TableRef> = looked
+            .iter()
+            .map(|l| match l {
+                Lookup::Found(t) | Lookup::Missing(t) | Lookup::Ambiguous(t) => t.clone(),
+            })
+            .collect();
+        let restricted = if looked.iter().all(|l| matches!(l, Lookup::Found(_))) {
+            self.check_restricted(rt, &scope, &statement.columns).await
+        } else {
+            Ok(())
+        };
+        let auth = self
+            .authorize_actor(actor, rt, base, &scope, &statement.columns, purpose)
+            .await?;
+        for entry in &looked {
+            match entry {
+                Lookup::Found(_) => {}
+                Lookup::Missing(table) => {
+                    return Err(refusal(format!(
+                        "This query reads {}, which is not in the table definitions Mirno has for {}. It was not run.",
+                        table.name, rt.seed.name
+                    )));
+                }
+                Lookup::Ambiguous(table) => {
+                    return Err(refusal(format!(
+                        "The name {} matches more than one table in {}, so Mirno cannot tell which one the query reads. Qualify it with its schema.",
+                        table.name, rt.seed.name
+                    )));
+                }
+            }
+        }
+        restricted?;
+        Ok((auth, scope))
     }
 
     /// Refuses before execution when a statement mentions a restricted column, selects every

@@ -18,3 +18,4 @@ Updated 2026-12-22.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
 - Windows code paths have not been run on Windows.
 - The native access dialog has not been seen on screen on any platform. Its text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.
+- An external client is not tied to a project yet. Without a grant it can list the names, environments and database types of every connection, and draft a proposal against any of them. It cannot read data. No external client can connect until pairing arrives in M3, and pairing must bind it to a project.

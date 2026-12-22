@@ -3,13 +3,16 @@
 use crate::{
     Service,
     service::WorkGuard,
-    util::{Guard, internal, invalid, not_found, stamp, store_error, title_from_prompt},
+    util::{
+        Guard, internal, invalid, not_found, quote, stamp, store_error, title_from_prompt,
+        untrusted,
+    },
 };
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent};
 use mirno_contracts::{
     AccessDecision, AccessRequestId, Actor, AgentEvent, ArtifactId, ConnectionId, ErrorCode,
-    Message, MessageId, MessagePart, MessageRole, NextAction, ProviderStatus, ServiceError,
-    ServiceEvent, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
+    GrantAction, Message, MessageId, MessagePart, MessageRole, NextAction, ProviderStatus,
+    ServiceError, ServiceEvent, ThreadId, ToolActivity, ToolState, TurnId, TurnOutcome,
 };
 use std::{
     sync::{Arc, Mutex},
@@ -226,28 +229,57 @@ impl Service {
         turn: &Arc<TurnCtx>,
     ) -> Result<(Message, Vec<String>), ServiceError> {
         let mut context = Vec::new();
+        let actor = Actor::Agent {
+            provider_id: turn.provider_id.clone(),
+            thread_id: turn.thread_id.clone(),
+        };
         for id in attachments {
             let artifact = self.load_artifact(id).await?;
-            let names: Vec<String> = artifact
-                .versions
-                .last()
-                .and_then(|v| v.result.as_ref())
-                .map(|s| {
-                    s.columns
-                        .iter()
-                        .filter(|c| !self.is_restricted_name(rt, &c.name))
-                        .map(|c| c.name.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            context.push(format!(
-                "Attached tab \"{}\". Last result columns: {}. Row values are not included.",
-                artifact.title,
+            if artifact.target.project_id != rt.seed.project_id {
+                return Err(ServiceError::new(
+                    ErrorCode::PermissionDenied,
+                    "A tab from another project cannot be attached to this conversation.",
+                ));
+            }
+            // Everything below follows the attached tab's own connection, not the current one.
+            let own = self.runtime(&artifact.target.connection_id)?;
+            let shared = if self.actor_provider(&actor).0 {
+                self.check_grants(
+                    &actor,
+                    &own,
+                    &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
+                    &[],
+                    &[],
+                )
+                .await?
+                .is_ok()
+            } else {
+                true
+            };
+            let columns = if !shared {
+                "not shared with this provider".to_owned()
+            } else {
+                let names: Vec<String> = artifact
+                    .versions
+                    .last()
+                    .and_then(|v| v.result.as_ref())
+                    .map(|s| {
+                        s.columns
+                            .iter()
+                            .filter(|c| !self.is_restricted_name(&own, &c.name))
+                            .map(|c| c.name.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 if names.is_empty() {
                     "none".to_owned()
                 } else {
-                    names.join(", ")
+                    untrusted(&serde_json::to_string(&names).unwrap_or_default())
                 }
+            };
+            context.push(format!(
+                "Attached tab {}. Last result columns: {columns}. Row values are not included.",
+                quote(&artifact.title)
             ));
         }
         let now = stamp(self.clock.now());
