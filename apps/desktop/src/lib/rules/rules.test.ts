@@ -2,7 +2,7 @@ import type { Grant, Provider } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { isGrantActive, splitGrants } from "./grants";
 import { secondsUntil } from "./preview";
-import { providerStatusText } from "./provider";
+import { providerObstacle, providerStatusText } from "./provider";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const grant = (id: string, expiresAt: string, revokedAt: string | null = null): Grant =>
@@ -40,6 +40,7 @@ describe("preview countdown", () => {
 describe("provider status text", () => {
   it("says something plain for every state", () => {
     const kinds = [
+      "checking",
       "ready",
       "notInstalled",
       "notAuthenticated",
@@ -49,5 +50,13 @@ describe("provider status text", () => {
     const texts = kinds.map((kind) => providerStatusText({ kind } as Provider["status"]));
     expect(new Set(texts).size).toBe(kinds.length);
     expect(providerStatusText(undefined)).toBe("No provider");
+  });
+
+  it("names what is in the way, and nothing when nothing is", () => {
+    expect(providerObstacle({ kind: "checking" })).toBeNull();
+    expect(providerObstacle({ kind: "ready", version: "1" })).toBeNull();
+    expect(providerObstacle({ kind: "notInstalled" })).toMatch(/Install/);
+    expect(providerObstacle({ kind: "notAuthenticated", version: "1" })).toMatch(/Sign in/);
+    expect(providerObstacle({ kind: "unavailable", reason: "Because." })).toBe("Because.");
   });
 });

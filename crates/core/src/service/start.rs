@@ -12,7 +12,9 @@ use crate::{
     },
     util::{internal, stamp, store_error},
 };
-use mirno_contracts::{ConnectionId, ErrorCode, Project, ProjectId, ServiceError};
+use mirno_contracts::{
+    ConnectionId, ErrorCode, Project, ProjectId, Provider, ProviderStatus, ServiceError,
+};
 use mirno_store::{
     ConnectionRecord, ConnectionUpsert, SecretStore, Store, StoreError, UserConnectionRecord,
 };
@@ -138,7 +140,8 @@ impl Service {
             service.install_stored(seed, upsert, None, &now).await?;
         }
         service.load_user_connections(&now).await?;
-        service.providers.refresh().await;
+        service.providers.refresh_unknown().await;
+        service.look_for_providers();
         service.watch_unused_sessions();
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
@@ -227,6 +230,19 @@ impl Service {
             self.revoke_stale(&id, revision, now).await?;
         }
         Ok(())
+    }
+
+    /// Looking for programs can take seconds, so the app opens before it is done.
+    fn look_for_providers(self: &Arc<Self>) {
+        let unfinished = |p: &Provider| p.status == ProviderStatus::Checking;
+        if !self.providers.list().iter().any(unfinished) {
+            return;
+        }
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            service.providers.refresh().await;
+            service.publish_providers().await;
+        });
     }
 
     /// Closes tab sessions that were left alone, also when no other query runs. Ends with the

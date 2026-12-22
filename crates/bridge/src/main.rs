@@ -17,7 +17,7 @@ use tokio::sync::watch;
 
 const TOKEN_VARIABLE: &str = "MIRNO_BRIDGE_TOKEN";
 const USAGE: &str = "usage: mirno-bridge --origin <http://host:port> --data-dir <path> \
-[--port <n>] [--confirm allow|deny] [--engine sqlite|postgres|mysql]";
+[--port <n>] [--confirm allow|deny] [--engine sqlite|postgres|mysql] [--live-agents]";
 
 struct Args {
     origin: String,
@@ -25,6 +25,9 @@ struct Args {
     port: u16,
     confirm_allow: bool,
     engine: Dialect,
+    /// Offers the agents installed on this computer. Off unless asked for: they send what a
+    /// person allows to a remote service.
+    live_agents: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -33,6 +36,7 @@ fn parse_args() -> Result<Args, String> {
     let mut port = 0u16;
     let mut confirm_allow = true;
     let mut engine = Dialect::Sqlite;
+    let mut live_agents = false;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let (name, inline) = match flag.split_once('=') {
@@ -68,6 +72,7 @@ fn parse_args() -> Result<Args, String> {
                     _ => return Err("--engine must be sqlite, postgres or mysql".to_owned()),
                 }
             }
+            "--live-agents" => live_agents = true,
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -77,6 +82,7 @@ fn parse_args() -> Result<Args, String> {
         port,
         confirm_allow,
         engine,
+        live_agents,
     })
 }
 
@@ -98,6 +104,22 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Waits for an interrupt or a request to end. Both close the service properly, so nothing it
+/// started is left running.
+async fn told_to_stop() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        let mut end = signal(SignalKind::terminate())?;
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result,
+            _ = end.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    tokio::signal::ctrl_c().await
+}
+
 async fn run() -> Result<(), String> {
     let args = parse_args()?;
     let token =
@@ -111,12 +133,18 @@ async fn run() -> Result<(), String> {
     }
     let confirmation = FixtureConfirmation::new(args.confirm_allow);
     // Writing the sample databases blocks, so keep it off the async threads.
-    let config = tokio::task::spawn_blocking(move || {
+    let data_dir = args.data_dir.clone();
+    let mut config = tokio::task::spawn_blocking(move || {
         bridge_config(&args.data_dir, confirmation, args.engine, servers)
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
+    if args.live_agents {
+        config
+            .providers
+            .extend(mirno_agents::live::providers(&data_dir).await);
+    }
     let service = Service::start(config)
         .await
         .map_err(|error| error.to_string())?;
@@ -137,9 +165,8 @@ async fn run() -> Result<(), String> {
         "MIRNO_BRIDGE_LISTENING {{\"port\":{port}}}"
     );
 
-    let signalled = tokio::signal::ctrl_c().await;
-    if signalled.is_err() {
-        tracing::warn!("could not listen for interrupt; stopping");
+    if let Err(error) = told_to_stop().await {
+        tracing::warn!(%error, "could not listen for a signal; stopping");
     }
     let _ = stop.send(true);
     let result = serving.await.map_err(|error| error.to_string())?;

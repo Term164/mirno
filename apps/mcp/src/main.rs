@@ -1,6 +1,8 @@
-use mirno_mcp::backend::{Backend, Offline};
+use mirno_mcp::backend::Offline;
 use mirno_mcp::demo::Demo;
+use mirno_mcp::linked::Linked;
 use mirno_mcp::server::MirnoServer;
+use mirno_mcp::source::{Local, Source};
 use rmcp::{ServiceExt, transport::stdio};
 use std::io::Write;
 use std::process::ExitCode;
@@ -11,20 +13,21 @@ Stdio MCP server for Mirno.\n\n\
   --demo     Serve synthetic sample data. Every result is labelled \"Sample data\".\n\
   --version  Print the version.\n\
   --help     Print this text.\n\n\
-Without --demo every tool answers APP_NOT_RUNNING until the Mirno desktop app is connected.\n\
+Mirno starts this server for an agent and gives it a key. Without one, and without --demo,\n\
+every tool answers APP_NOT_RUNNING.\n\
 Logs go to standard error. Set MIRNO_LOG to change the level.";
 
 enum Command {
-    Run(Arc<dyn Backend>),
+    Run { demo: bool },
     Print(String),
     Refuse(String),
 }
 
 fn parse<I: Iterator<Item = String>>(args: I) -> Command {
-    let mut backend: Arc<dyn Backend> = Arc::new(Offline);
+    let mut demo = false;
     for arg in args {
         match arg.as_str() {
-            "--demo" => backend = Arc::new(Demo),
+            "--demo" => demo = true,
             "--help" | "-h" => return Command::Print(USAGE.to_owned()),
             "--version" | "-V" => {
                 return Command::Print(format!("mirno-mcp {}", env!("CARGO_PKG_VERSION")));
@@ -32,13 +35,13 @@ fn parse<I: Iterator<Item = String>>(args: I) -> Command {
             other => return Command::Refuse(format!("Unknown argument: {other}\n\n{USAGE}")),
         }
     }
-    Command::Run(backend)
+    Command::Run { demo }
 }
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let backend = match parse(std::env::args().skip(1)) {
-        Command::Run(backend) => backend,
+    let demo = match parse(std::env::args().skip(1)) {
+        Command::Run { demo } => demo,
         Command::Print(text) => {
             return if writeln!(std::io::stdout(), "{text}").is_ok() {
                 ExitCode::SUCCESS
@@ -61,9 +64,19 @@ async fn main() -> ExitCode {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("mirno_mcp=info,rmcp=warn")),
         )
         .init();
-    tracing::info!(source = ?backend, "mirno-mcp starting");
+    let linked = if demo {
+        None
+    } else {
+        Linked::from_environment().await
+    };
+    let source: Arc<dyn Source> = match linked {
+        Some(linked) => Arc::new(linked),
+        None if demo => Arc::new(Local(Arc::new(Demo))),
+        None => Arc::new(Local(Arc::new(Offline))),
+    };
+    tracing::info!(source = ?source, "mirno-mcp starting");
 
-    let service = match MirnoServer::new(backend).serve(stdio()).await {
+    let service = match MirnoServer::new(source).serve(stdio()).await {
         Ok(service) => service,
         Err(error) => {
             tracing::error!(%error, "could not start the MCP session");

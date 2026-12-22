@@ -4,6 +4,8 @@ import { unknownKind, type Provider } from "@mirno/contracts";
 export function providerStatusText(status: Provider["status"] | undefined): string {
   if (!status) return "No provider";
   switch (status.kind) {
+    case "checking":
+      return "Checking";
     case "ready":
       return "Ready";
     case "notInstalled":
@@ -16,5 +18,23 @@ export function providerStatusText(status: Provider["status"] | undefined): stri
       return "Unavailable";
     default:
       return unknownKind(status, "Unavailable", "provider status");
+  }
+}
+
+/** What is in the way of using a provider and what a person can do. Null when nothing is. */
+export function providerObstacle(status: Provider["status"]): string | null {
+  switch (status.kind) {
+    case "checking":
+    case "ready":
+      return null;
+    case "notInstalled":
+      return "Install its command line tool, then check again.";
+    case "notAuthenticated":
+      return "Sign in with its own app or command, then check again.";
+    case "unsupportedVersion":
+    case "unavailable":
+      return status.reason;
+    default:
+      return unknownKind(status, null, "provider status");
   }
 }

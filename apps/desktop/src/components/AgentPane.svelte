@@ -4,7 +4,7 @@
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
-  import { providerStatusText } from "../lib/rules/provider";
+  import { providerObstacle, providerStatusText } from "../lib/rules/provider";
   import { prefs } from "../lib/prefs.svelte";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { suggestQuestions } from "../lib/suggest";
@@ -35,6 +35,7 @@
   const online = $derived(provider?.status.kind === "ready");
 
   const statusText = $derived(providerStatusText(provider?.status));
+  const obstacle = $derived(provider ? providerObstacle(provider.status) : null);
 
   function onScroll(): void {
     pinned =
@@ -106,16 +107,11 @@
     aria-label="Conversation"
     aria-live="off"
   >
-    {#if provider && provider.status.kind !== "ready"}
+    {#if provider && obstacle}
       <StateNotice
         tone="review"
         title="{provider.name} is not ready"
-        body={provider.status.kind === "unavailable" ||
-        provider.status.kind === "unsupportedVersion"
-          ? provider.status.reason
-          : provider.status.kind === "notInstalled"
-            ? "It is not installed on this device."
-            : "Sign in to it in its own app."}
+        body={obstacle}
         actions={[{ label: "Open provider setup", onclick: () => ui.openSettings("providers") }]}
       />
     {:else if app.providers.length === 0}

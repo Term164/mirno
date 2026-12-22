@@ -16,6 +16,7 @@ mirno-policy = { path = "crates/policy" }
 mirno-drivers = { path = "crates/drivers" }
 mirno-store = { path = "crates/store" }
 mirno-agents = { path = "crates/agents" }
+mirno-link = { path = "crates/link" }
 mirno-core = { path = "crates/core" }
 mirno-fixtures = { path = "crates/fixtures" }
 mirno-samples = { path = "crates/samples" }
@@ -28,9 +29,11 @@ russh = { version = "0.66.2", default-features = false, features = ["ring", "cip
 aes-gcm = { version = "0.11.1", features = ["zeroize"] }
 rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "column_decltype", "functions"] }
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustix = { version = "1.1.7", features = ["process"] }
 schemars = "1.2.3"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
+sha2 = "0.11.3"
 sqlparser = { version = "0.64.0", features = ["visitor"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

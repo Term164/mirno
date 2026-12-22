@@ -1,24 +1,32 @@
 //! Provider adapters. A provider only sees the tool host it is given; it never sees a database.
 
+pub mod live;
 pub mod simulator;
 
+pub use mirno_link::ToolHost;
+
 use async_trait::async_trait;
-use mirno_contracts::{
-    Connection, Provider, ServiceError, ThreadId, ToolCall, ToolOutput, TurnOutcome,
-};
+use mirno_contracts::{Connection, Provider, ServiceError, ThreadId, TurnOutcome};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
-
-/// The service side of a tool call. The actor is fixed when the host is created.
-#[async_trait]
-pub trait ToolHost: Send + Sync {
-    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError>;
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderEvent {
     Text(String),
     Notice(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    Person,
+    Agent,
+}
+
+/// Something said earlier in the conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Said {
+    pub by: Speaker,
+    pub text: String,
 }
 
 pub struct Prompt {
@@ -27,6 +35,8 @@ pub struct Prompt {
     pub model: Option<String>,
     /// Seeds new work. The agent still names a connection on every call.
     pub connection: Connection,
+    /// What this provider and the person said before, oldest first.
+    pub history: Vec<Said>,
     /// Reviewed context lines, already filtered for what may leave the device.
     pub context: Vec<String>,
     pub now: chrono::DateTime<chrono::Utc>,
@@ -34,6 +44,11 @@ pub struct Prompt {
 
 #[async_trait]
 pub trait AgentProvider: Send + Sync {
+    /// What is known without looking, for a provider that takes a moment to look. Mirno then opens
+    /// at once and looks in the background.
+    fn at_start(&self) -> Option<Provider> {
+        None
+    }
     /// Checks installation, version and sign-in without starting a session.
     async fn discover(&self) -> Provider;
     /// Runs one turn to completion. Resumes the provider session for the thread when supported.

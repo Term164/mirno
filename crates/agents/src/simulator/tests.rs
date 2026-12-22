@@ -92,6 +92,7 @@ fn prompt(text: &str, dialect: Dialect) -> Prompt {
         text: text.to_owned(),
         model: None,
         connection: connection(dialect),
+        history: Vec::new(),
         context: Vec::new(),
         now: now(),
     }

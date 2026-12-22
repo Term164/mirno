@@ -1,0 +1,184 @@
+//! A program that runs for one answer. It gets a short list of environment variables, and it ends
+//! together with everything it started.
+
+use super::program::search_path;
+use mirno_contracts::defaults;
+use std::{
+    ffi::OsString,
+    io,
+    path::{Path, PathBuf},
+    process::Stdio,
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    process::{Child, ChildStdin, ChildStdout, Command},
+};
+
+pub(super) struct Launch<'a> {
+    pub program: &'a Path,
+    pub arguments: Vec<OsString>,
+    pub folder: &'a Path,
+    /// Where the program and what it needs are found.
+    pub search: &'a [PathBuf],
+    /// Set on top of the variables every program gets.
+    pub variables: Vec<(&'static str, OsString)>,
+}
+
+impl Launch<'_> {
+    fn command(&self) -> Command {
+        let mut command = Command::new(self.program);
+        command
+            .args(&self.arguments)
+            .current_dir(self.folder)
+            .env_clear()
+            .env("PATH", search_path(self.program, self.search))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        for name in &defaults().agents.environment {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        for (name, value) in &self.variables {
+            command.env(name, value);
+        }
+        #[cfg(unix)]
+        command.process_group(0);
+        command
+    }
+
+    /// Runs a short question such as `--version` to its end and returns what it printed.
+    pub(super) async fn ask(self) -> io::Result<String> {
+        let mut running = Running::start(self.command())?;
+        drop(running.input.take());
+        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
+        let mut text = String::new();
+        let limit = Duration::from_millis(defaults().agents.probe_timeout_ms);
+        let read = async {
+            (&mut running.output)
+                .take(most)
+                .read_to_string(&mut text)
+                .await?;
+            running.child.wait().await
+        };
+        match tokio::time::timeout(limit, read).await {
+            Ok(result) => {
+                result?;
+                Ok(text)
+            }
+            Err(_) => {
+                running.end().await;
+                Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"))
+            }
+        }
+    }
+
+    pub(super) fn start(self) -> io::Result<Running> {
+        Running::start(self.command())
+    }
+}
+
+pub(super) struct Running {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+}
+
+impl Running {
+    fn start(mut command: Command) -> io::Result<Self> {
+        let mut child = command.spawn()?;
+        let missing = || io::Error::other("a pipe is missing");
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().ok_or_else(missing)?);
+        let mut errors = child.stderr.take().ok_or_else(missing)?;
+        // Read all the time, or a program that prints a lot would stand still. It can hold
+        // anything, so only its size is logged.
+        tokio::spawn(async move {
+            let size = tokio::io::copy(&mut errors, &mut tokio::io::sink()).await;
+            tracing::debug!(
+                bytes = size.unwrap_or_default(),
+                "a program wrote diagnostics"
+            );
+        });
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
+    }
+
+    pub(super) async fn say(&mut self, line: &str) -> io::Result<()> {
+        let input = self.input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        input.write_all(line.as_bytes()).await?;
+        input.write_all(b"\n").await?;
+        input.flush().await
+    }
+
+    /// The next line, or `None` at the end.
+    pub(super) async fn hear(&mut self) -> io::Result<Option<String>> {
+        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
+        let mut line = String::new();
+        let read = (&mut self.output).take(most).read_line(&mut line).await?;
+        if read as u64 == most {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "a line is too long",
+            ));
+        }
+        Ok((read > 0).then_some(line))
+    }
+
+    /// Lets a program that is done leave by itself, and ends it when it does not.
+    pub(super) async fn finish(mut self) {
+        drop(self.input.take());
+        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
+        if tokio::time::timeout(grace, self.child.wait())
+            .await
+            .is_err()
+        {
+            self.end().await;
+        }
+    }
+
+    /// Asks the program and all it started to stop, then makes them.
+    pub(super) async fn end(&mut self) {
+        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
+        self.signal(false);
+        if tokio::time::timeout(grace, self.child.wait())
+            .await
+            .is_err()
+        {
+            self.signal(true);
+            let _ = self.child.wait().await;
+        }
+    }
+
+    /// `child.id()` is empty once the program has been waited for, so its number is never used
+    /// after the system may have given it to another.
+    #[cfg(unix)]
+    fn signal(&mut self, force: bool) {
+        use rustix::process::{Pid, Signal, kill_process_group};
+        let group = self
+            .child
+            .id()
+            .and_then(|id| Pid::from_raw(id.cast_signed()));
+        if let Some(group) = group {
+            let signal = if force { Signal::KILL } else { Signal::TERM };
+            let _ = kill_process_group(group, signal);
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn signal(&mut self, _force: bool) {
+        let _ = self.child.start_kill();
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.signal(true);
+    }
+}

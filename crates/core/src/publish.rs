@@ -41,6 +41,13 @@ impl Service {
             .await;
     }
 
+    pub(crate) async fn publish_providers(&self) {
+        let providers = self.providers.list();
+        self.hub
+            .broadcast(ServiceEvent::Providers { providers })
+            .await;
+    }
+
     pub(crate) async fn publish_query(&self, event: QueryEvent) {
         self.hub.broadcast(ServiceEvent::Query { event }).await;
     }

@@ -16,11 +16,13 @@
     "lint:rust": "cargo clippy --workspace --all-targets",
     "test:rust": "cargo test --workspace",
     "test:parity": "node scripts/test-parity.mjs",
+    "test:agents": "node --test tests/agents/claude.test.mjs",
+    "test:agents:live": "node --test tests/agents/claude.live.mjs",
     "servers": "node scripts/servers.mjs",
     "test:servers": "node scripts/servers.mjs test",
     "dev:web": "node scripts/dev-web.mjs",
-    "dev:desktop": "cd apps/desktop && tauri dev",
-    "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign",
+    "dev:desktop": "cargo build -p mirno-mcp && cd apps/desktop && tauri dev",
+    "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
     "build:web": "pnpm --filter @mirno/desktop build"
   },
   "devDependencies": {

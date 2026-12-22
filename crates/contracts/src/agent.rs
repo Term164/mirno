@@ -7,6 +7,8 @@ contract! {
     #[derive(Eq)]
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum ProviderStatus {
+        /// Mirno is still looking. An event follows.
+        Checking,
         Ready { version: String },
         NotInstalled,
         NotAuthenticated { version: String },

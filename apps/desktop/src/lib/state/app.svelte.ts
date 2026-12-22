@@ -365,6 +365,9 @@ export class AppState implements StateHost {
       case "project":
         this.projects = upsertById(this.projects, event.project);
         break;
+      case "providers":
+        this.providers = event.providers;
+        break;
       case "connectionRemoved":
         this.#connectionRemoved(event.connectionId);
         break;

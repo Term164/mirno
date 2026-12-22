@@ -28,6 +28,7 @@ fn new_request_id() -> String {
 /// A finished query as an agent reads it: a few rows, or none when values may not be shared.
 fn result_text(
     summary: &ResultSummary,
+    artifact: &ArtifactId,
     page: Option<&ResultPage>,
     auth: &Authorization,
     most_rows: usize,
@@ -40,10 +41,15 @@ fn result_text(
         None => "The result is complete.",
     };
     let header = format!(
-        "Query finished. Result id: {}. Rows returned: {}. {completeness}",
+        "Query finished. Result id: {}. Tab id: {artifact}. Rows returned: {}. {completeness}",
         summary.result_id, summary.rows
     );
-    let columns: Vec<&str> = summary.columns.iter().map(|c| c.name.as_str()).collect();
+    // A chart names its columns by id.
+    let columns: Vec<serde_json::Value> = summary
+        .columns
+        .iter()
+        .map(|c| serde_json::json!({ "id": c.id, "name": c.name, "type": c.column_type }))
+        .collect();
     let mut block = format!(
         "columns: {}",
         serde_json::to_string(&columns).unwrap_or_default()
@@ -154,6 +160,7 @@ impl Service {
         let page = self.first_page(&summary.result_id);
         let text = result_text(
             &summary,
+            artifact,
             page.as_ref(),
             auth,
             self.limits.agent_summary_rows,
