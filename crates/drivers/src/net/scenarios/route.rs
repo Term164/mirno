@@ -80,6 +80,17 @@ async fn without_a_tunnel_the_route_is_the_server_itself() {
 }
 
 #[tokio::test]
+async fn without_encryption_the_name_localhost_becomes_a_loopback_address() {
+    let server = endpoint("localhost", 5432, None);
+    let route = local_address(&server, &Credentials::default())
+        .await
+        .expect("a route");
+    let ip: std::net::IpAddr = route.host.parse().expect("an address, not a name");
+    assert!(ip.is_loopback(), "{}", route.host);
+    assert_eq!(route.server_name, "localhost");
+}
+
+#[tokio::test]
 async fn an_unencrypted_remote_server_is_refused_here_too() {
     let server = endpoint("db.example", 5432, None);
     assert!(

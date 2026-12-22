@@ -93,7 +93,15 @@ async fn attempt(
     expected: Option<Fingerprint>,
     settings: &Settings,
 ) -> Attempt {
-    let socket = match tcp::connect(host, port, Hop::SshHost, settings.connect).await {
+    let socket = match tcp::connect(
+        host,
+        port,
+        Hop::SshHost,
+        settings.connect,
+        tcp::Reach::Anywhere,
+    )
+    .await
+    {
         Ok(socket) => socket,
         Err(error) => return Attempt::Failed(error),
     };

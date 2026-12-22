@@ -48,6 +48,14 @@ pub(super) fn name_not_found(hop: Hop) -> DriverError {
     .in_category(hop.category())
 }
 
+pub(super) fn not_on_this_machine(hop: Hop) -> DriverError {
+    failed(format!(
+        "The {} name does not point to this machine, so the connection must be encrypted. Turn on TLS for it.",
+        hop.noun()
+    ))
+    .in_category(hop.category())
+}
+
 pub(super) fn timed_out(hop: Hop) -> DriverError {
     DriverError::new(
         ErrorCode::TimedOut,

@@ -51,6 +51,7 @@ pub(crate) async fn open_stream(
                 server.port,
                 failure::Hop::Server,
                 limits::TCP_CONNECT_TIMEOUT,
+                tcp::reach(server),
             )
             .await?,
         )),
