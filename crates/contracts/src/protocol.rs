@@ -151,7 +151,12 @@ contract! {
 
 contract! {
     /// Pushed to a subscribed window.
-    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    #[serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase",
+        deny_unknown_fields
+    )]
     pub enum ServiceEvent {
         Query { event: QueryEvent },
         Agent { event: AgentEvent },

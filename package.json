@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "contracts:generate": "cargo test -p mirno-contracts --quiet && prettier --write packages/contracts/src/generated --log-level warn",
+    "contracts:generate": "node scripts/generate-contracts.mjs",
     "check": "pnpm -r --parallel run check",
     "test": "pnpm -r --parallel run test",
     "format": "prettier --write . --log-level warn && cargo fmt --all",

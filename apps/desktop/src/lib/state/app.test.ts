@@ -243,7 +243,7 @@ describe("setup events", () => {
     const tab = app.tabs.activeQuery!;
     const gone = app.connection(tab.connectionId)!;
     const sql = tab.sql;
-    transport.service.emit({ kind: "connectionRemoved", connection_id: gone.id });
+    transport.service.emit({ kind: "connectionRemoved", connectionId: gone.id });
     expect(app.connection(gone.id)).toBeNull();
     expect(app.tabs.tabs.some((t) => t.id === tab.id)).toBe(true);
     expect(tab.sql).toBe(sql);
@@ -258,7 +258,7 @@ describe("setup events", () => {
     await app.queries.openSchema(id);
     expect(app.tabs.tabs.some((t) => t.kind === "schema" && t.connectionId === id)).toBe(true);
     app.threads.attach(tab.artifactId);
-    transport.service.emit({ kind: "connectionRemoved", connection_id: id });
+    transport.service.emit({ kind: "connectionRemoved", connectionId: id });
     expect(app.tabs.tabs.some((t) => t.kind === "schema" && t.connectionId === id)).toBe(false);
     expect(app.threads.attachments).not.toContain(tab.artifactId);
   });

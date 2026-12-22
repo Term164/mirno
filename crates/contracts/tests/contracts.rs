@@ -285,13 +285,9 @@ fn incompatible_protocol_is_refused() {
     );
 }
 
-/// Writes JSON Schemas for the messages that cross a process boundary.
-#[test]
-fn export_json_schemas() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts/schemas");
-    std::fs::create_dir_all(&dir).unwrap();
-    for (name, schema) in [
+/// The messages that cross a process boundary.
+fn schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
         ("request-envelope", schemars::schema_for!(RequestEnvelope)),
         ("response-envelope", schemars::schema_for!(ResponseEnvelope)),
         ("service-event", schemars::schema_for!(ServiceEvent)),
@@ -305,9 +301,43 @@ fn export_json_schemas() {
             "setup-response-envelope",
             schemars::schema_for!(SetupResponseEnvelope),
         ),
-    ] {
+    ]
+}
+
+#[test]
+fn export_json_schemas() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("MIRNO_SCHEMA_DIR").expect("set in .cargo/config.toml"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, schema) in schemas() {
         let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         std::fs::write(dir.join(format!("{name}.schema.json")), text).unwrap();
+    }
+}
+
+/// Collects the field names of every object in a schema.
+fn field_names(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Object(fields)) = map.get("properties") {
+                found.extend(fields.keys().cloned());
+            }
+            map.values().for_each(|v| field_names(v, found));
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| field_names(v, found)),
+        _ => {}
+    }
+}
+
+#[test]
+fn every_field_is_camel_case_on_the_wire() {
+    for (name, schema) in schemas() {
+        let mut fields = Vec::new();
+        field_names(schema.as_value(), &mut fields);
+        assert!(fields.len() > 1, "{name}: no fields found");
+        fields.retain(|f| f.contains('_'));
+        assert!(fields.is_empty(), "{name}: {fields:?}");
     }
 }
 

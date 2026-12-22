@@ -165,14 +165,14 @@
           "type": "string",
           "const": "connectionRemoved"
         },
-        "connection_id": {
+        "connectionId": {
           "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
         "kind",
-        "connection_id"
+        "connectionId"
       ]
     }
   ],

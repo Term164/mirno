@@ -71,4 +71,3 @@ Run on macOS on 2026-12-22. All passed.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - CI has not run: the GitHub account has a billing problem that only its owner can solve. Every result here is from one Mac.
-- In the sample data, the agent pane suggests questions that the simulated agent cannot answer.
