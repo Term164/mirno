@@ -10,9 +10,9 @@ use crate::{
     util::{Guard, internal, stamp},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, Cell, ErrorCode, GrantId, NextAction, QueryEvent, QueryId, QueryParam,
-    ResultId, ResultPage, ResultSummary, ServiceError, ServiceEvent, TableRef, Target, ThreadId,
-    defaults::QueryBudget,
+    Actor, ArtifactId, CatalogTable, Cell, ErrorCode, GrantId, NextAction, QueryEvent, QueryId,
+    QueryParam, ResultId, ResultPage, ResultSummary, ServiceError, ServiceEvent, TableRef, Target,
+    ThreadId, defaults::QueryBudget,
 };
 use mirno_drivers::{
     DeniedColumn, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, SessionRole,
@@ -164,6 +164,65 @@ fn cancelled_terminal(reason: CancelReason, confirmed: bool) -> Terminal {
     }
 }
 
+/// Every column the engine must not read: the connection's `restricted` (table, column) pairs and
+/// what the grants deny, as `column` or `table.column`.
+///
+/// Each one is passed on, also when the definitions do not show it. An engine may leave out what
+/// the account cannot read, and a view can still show it. Names match without regard to case, as
+/// they do in the checks before this one: a match too many only refuses more.
+fn denied_columns(
+    default_schema: &str,
+    known: &[CatalogTable],
+    restricted: &[(String, String)],
+    denied_by_grants: &[String],
+) -> Vec<DeniedColumn> {
+    let mut denied: Vec<DeniedColumn> = Vec::new();
+    let mut deny = |table: Option<TableRef>, column: &str| {
+        let entry = DeniedColumn {
+            table,
+            column: column.to_owned(),
+        };
+        if !denied.contains(&entry) {
+            denied.push(entry);
+        }
+    };
+    let by_grant = denied_by_grants
+        .iter()
+        .map(|entry| match entry.rsplit_once('.') {
+            Some((table, column)) => (table.rsplit('.').next(), column),
+            None => (None, entry.as_str()),
+        });
+    let by_connection = restricted
+        .iter()
+        .map(|(table, column)| (Some(table.as_str()), column.as_str()));
+    for (table, column) in by_connection.chain(by_grant) {
+        let Some(table) = table else {
+            deny(None, column);
+            continue;
+        };
+        // A table named without a schema is meant in every schema that shows it, and in the
+        // connection's own schema even when it is not shown there.
+        deny(
+            Some(TableRef {
+                schema: default_schema.to_owned(),
+                name: table.to_owned(),
+            }),
+            column,
+        );
+        let wanted = table.to_lowercase();
+        for found in known.iter().filter(|t| t.name.to_lowercase() == wanted) {
+            deny(
+                Some(TableRef {
+                    schema: found.schema.clone(),
+                    name: found.name.clone(),
+                }),
+                column,
+            );
+        }
+    }
+    denied
+}
+
 impl Service {
     /// Everything that must hold before a read may start. Refusals are audited.
     #[expect(clippy::too_many_arguments, reason = "one pipeline entry point")]
@@ -263,63 +322,20 @@ impl Service {
 
     /// The scope the engine enforces for an agent or external client: the grant's tables, plus the
     /// connection's restricted columns and the grants' denied columns.
-    ///
-    /// Every denied column is passed on, also when the definitions do not show it. An engine may
-    /// leave out what the account cannot read, and a view can still show it.
     fn read_scope(&self, rt: &ConnRuntime, auth: &Authorization) -> ReadScope {
         let catalog = rt.cached_catalog();
         let known = catalog
             .as_ref()
             .map(|c| c.tables.as_slice())
             .unwrap_or_default();
-        let mut denied: Vec<DeniedColumn> = Vec::new();
-        let mut deny = |table: Option<TableRef>, column: &str| {
-            let entry = DeniedColumn {
-                table,
-                column: column.to_owned(),
-            };
-            if !denied.contains(&entry) {
-                denied.push(entry);
-            }
-        };
-        // A table named without a schema is meant in every schema that shows it, and in the
-        // connection's own schema even when it is not shown there.
-        let mut deny_in = |table: &str, column: &str| {
-            deny(
-                Some(TableRef {
-                    schema: rt.default_schema(),
-                    name: table.to_owned(),
-                }),
-                column,
-            );
-            for found in known.iter().filter(|t| rt.same_name(&t.name, table)) {
-                deny(
-                    Some(TableRef {
-                        schema: found.schema.clone(),
-                        name: found.name.clone(),
-                    }),
-                    column,
-                );
-            }
-        };
-        for (table, column) in &rt.seed.restricted_columns {
-            deny_in(table, column);
-        }
-        let mut anywhere = Vec::new();
-        for entry in &auth.denied_columns {
-            match entry.rsplit_once('.') {
-                Some((table, column)) => {
-                    deny_in(table.rsplit('.').next().unwrap_or(table), column);
-                }
-                None => anywhere.push(entry.as_str()),
-            }
-        }
-        for column in anywhere {
-            deny(None, column);
-        }
         ReadScope {
             tables: auth.tables.clone(),
-            denied_columns: denied,
+            denied_columns: denied_columns(
+                &rt.default_schema(),
+                known,
+                &rt.seed.restricted_columns,
+                &auth.denied_columns,
+            ),
         }
     }
 
@@ -831,5 +847,63 @@ impl Service {
 
     pub(crate) fn rows_of(page: &ResultPage, limit: usize) -> Vec<&Vec<Cell>> {
         page.rows.iter().take(limit).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirno_contracts::RelationKind;
+
+    fn known(schema: &str, name: &str) -> CatalogTable {
+        CatalogTable {
+            schema: schema.to_owned(),
+            name: name.to_owned(),
+            kind: RelationKind::Table,
+            columns: vec![],
+            indexes: vec![],
+            foreign_keys: vec![],
+            triggers: vec![],
+            approximate_rows: None,
+            comment: None,
+        }
+    }
+
+    fn names(denied: &[DeniedColumn]) -> Vec<String> {
+        denied
+            .iter()
+            .map(|d| match &d.table {
+                Some(t) => format!("{}.{}.{}", t.schema, t.name, d.column),
+                None => format!("*.{}", d.column),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_restricted_table_is_found_in_every_schema_whatever_its_case() {
+        let tables = [
+            known("core", "Accounts"),
+            known("archive", "ACCOUNTS"),
+            known("core", "events"),
+        ];
+        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        assert_eq!(
+            names(&denied_columns("core", &tables, &restricted, &[])),
+            [
+                "core.accounts.ssn",
+                "core.Accounts.ssn",
+                "archive.ACCOUNTS.ssn"
+            ]
+        );
+    }
+
+    #[test]
+    fn nothing_is_left_out_when_no_table_is_known() {
+        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        let grants = ["salary".to_owned(), "core.staff.pay".to_owned()];
+        assert_eq!(
+            names(&denied_columns("core", &[], &restricted, &grants)),
+            ["core.accounts.ssn", "*.salary", "core.staff.pay"]
+        );
     }
 }
