@@ -73,10 +73,9 @@
         plan={state.plan}
         recovery={state.recovery}
         {secondsRemaining}
-        mode="inspect"
+        review={{ mode: "inspect", onOpenReview: () => void app.openReview(proposal.id) }}
         cancelLabel="Discard"
         onCancel={() => void app.discardProposal(proposal.id)}
-        onOpenReview={() => void app.openReview(proposal.id)}
       />
     {:else if state?.kind === "expired"}
       <StateNotice

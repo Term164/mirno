@@ -1,5 +1,11 @@
 <script lang="ts">
-  import type { ChangePlan, Environment, Permission, RecoveryCoverage } from "@mirno/contracts";
+  import type {
+    ChangePlan,
+    Dialect,
+    Environment,
+    Permission,
+    RecoveryCoverage,
+  } from "@mirno/contracts";
   import { onMount } from "svelte";
   import { displayCell } from "../format/cell";
   import { formatCountdown } from "../format/time";
@@ -9,8 +15,10 @@
     reviewCell,
     reviewColumns,
     reviewHeading,
+    reviewTone,
   } from "../format/review";
   import { environmentLabel } from "../format/target";
+  import type { ReviewMode } from "./review";
   import TargetBadge from "./TargetBadge.svelte";
   import SqlView from "./SqlView.svelte";
   import StateNotice from "./StateNotice.svelte";
@@ -20,26 +28,16 @@
     environment: Environment;
     permission: Permission;
     database: string;
-    dialect: "sqlite" | "postgres" | "mysql";
+    dialect: Dialect;
     plan: ChangePlan;
     recovery: RecoveryCoverage;
     /** Seconds until the preview expires. Null when unknown. */
     secondsRemaining: number | null;
     expired?: boolean;
-    /**
-     * "approve" is the trusted review. "inspect" shows the same facts without an approve button,
-     * for windows that cannot authorize anything.
-     */
-    mode?: "approve" | "inspect";
+    review: ReviewMode;
     cancelLabel?: string;
-    /** Test on a dump is offered only when a dump of this target exists. */
-    canTestOnDump?: boolean;
-    testOnDumpReason?: string | undefined;
     onCancel: () => void;
-    onTestOnDump?: () => void;
-    onApprove?: () => void;
     onRefresh?: () => void;
-    onOpenReview?: () => void;
   }
 
   let {
@@ -52,15 +50,10 @@
     recovery,
     secondsRemaining,
     expired = false,
-    mode = "approve",
+    review,
     cancelLabel = "Cancel",
-    canTestOnDump = false,
-    testOnDumpReason,
     onCancel,
-    onTestOnDump,
-    onApprove,
     onRefresh,
-    onOpenReview,
   }: Props = $props();
 
   let cancelButton: HTMLButtonElement;
@@ -69,17 +62,13 @@
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, envText));
   const columns = $derived(reviewColumns(plan));
-  const dangerous = $derived(environment === "production" || environment === "unclassified");
+  const tone = $derived(reviewTone(environment));
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
   onMount(() => cancelButton.focus());
 </script>
 
-<section
-  class="card"
-  aria-labelledby="review-heading"
-  data-tone={dangerous ? "production" : "accent"}
->
+<section class="card" aria-labelledby="review-heading" data-tone={tone}>
   <p class="crumbs">
     <span class="env">{envText}</span><span aria-hidden="true">/</span><span>
       {projectName}
@@ -173,7 +162,7 @@
     </p>
   {/if}
 
-  {#if mode === "inspect"}
+  {#if review.mode === "inspect"}
     <p class="inspect-note">
       Approval happens only in the Mirno review window. Nothing here can approve this change.
     </p>
@@ -184,29 +173,29 @@
       {cancelLabel}
     </button>
     <span class="spacer"></span>
-    {#if mode === "approve"}
-      {#if onTestOnDump}
+    {#if review.mode === "approve"}
+      {#if review.onTestOnDump}
         <button
           type="button"
           class="btn secondary"
-          disabled={!canTestOnDump}
-          title={canTestOnDump ? undefined : testOnDumpReason}
-          onclick={onTestOnDump}
+          disabled={!review.canTestOnDump}
+          title={review.canTestOnDump ? undefined : review.testOnDumpReason}
+          onclick={review.onTestOnDump}
         >
           Test on dump
         </button>
       {/if}
-      <button type="button" class="btn final" disabled={expired || !onApprove} onclick={onApprove}>
+      <button type="button" class="btn final" disabled={expired} onclick={review.onApprove}>
         {approveLabel(plan)}
       </button>
-    {:else if onOpenReview}
-      <button type="button" class="btn final" disabled={expired} onclick={onOpenReview}>
+    {:else if review.onOpenReview}
+      <button type="button" class="btn final" disabled={expired} onclick={review.onOpenReview}>
         Open review window
       </button>
     {/if}
   </div>
-  {#if mode === "approve" && onTestOnDump && !canTestOnDump && testOnDumpReason}
-    <p class="reason">Test on dump is unavailable. {testOnDumpReason}</p>
+  {#if review.mode === "approve" && review.onTestOnDump && !review.canTestOnDump && review.testOnDumpReason}
+    <p class="reason">Test on dump is unavailable. {review.testOnDumpReason}</p>
   {/if}
 </section>
 

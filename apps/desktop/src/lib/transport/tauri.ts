@@ -1,30 +1,19 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { Outcome, Request, ResponseEnvelope, ServiceEvent, Transport } from "@mirno/contracts";
-import { envelopeFor, errorOutcome, Listeners, toServiceError } from "./shared";
+import { hostError, invokeHost } from "./host";
+import { envelopeFor, Listeners } from "./shared";
 
 /**
- * Talks to the native host through its two commands, `request` and `subscribe`.
- *
- * A command that rejects means the host cannot serve, for example because startup failed. The
- * rejection is a `ServiceError` with code `APP_NOT_RUNNING` and a readable message, and `send`
- * returns it as an error outcome so the interface can show it in place of the app.
+ * Talks to the native host through its two commands, `request` and `subscribe`. A command that
+ * rejects is returned by `send` as an error outcome so the interface can show it in place of the app.
  */
 export function createTauriTransport(): Transport {
   const listeners = new Listeners();
   let subscription: Promise<void> | null = null;
 
   return {
-    async send(request: Request): Promise<Outcome> {
-      const envelope = envelopeFor(request);
-      try {
-        const answer = await invoke<ResponseEnvelope>("request", { envelope });
-        if (answer.requestId !== envelope.requestId) {
-          return errorOutcome("INTERNAL", "The service answered a different request.");
-        }
-        return answer.outcome;
-      } catch (error) {
-        return { kind: "error", error: toServiceError(error) };
-      }
+    send(request: Request): Promise<Outcome> {
+      return invokeHost<ResponseEnvelope>("request", envelopeFor(request));
     },
 
     async subscribe(listener: (event: ServiceEvent) => void): Promise<() => void> {
@@ -38,7 +27,7 @@ export function createTauriTransport(): Transport {
         await subscription;
       } catch (error) {
         subscription = null;
-        throw toServiceError(error);
+        throw hostError(error);
       }
       return listeners.add(listener);
     },

@@ -1,6 +1,7 @@
 /** Display helpers. Every string that came from a database passes through `inert` first. */
 
 import type { Cell, Environment, Permission } from "@mirno/contracts";
+import { environmentLabel, permissionLabel } from "@mirno/views";
 import type { ViewColumn, ViewTarget } from "./model";
 
 // Control characters and bidirectional overrides can hide or reorder text. Show them as escapes.
@@ -11,31 +12,7 @@ export function inert(text: string): string {
   return text.replace(UNSAFE, (ch) => `\\u{${ch.codePointAt(0)?.toString(16) ?? "?"}}`);
 }
 
-export function environmentLabel(environment: Environment): string {
-  switch (environment) {
-    case "local":
-      return "Local";
-    case "sandbox":
-      return "Sandbox";
-    case "productionDump":
-      return "Production dump";
-    case "production":
-      return "Production";
-    case "unclassified":
-      return "Unknown";
-  }
-}
-
-export function permissionLabel(permission: Permission): string {
-  switch (permission) {
-    case "readOnly":
-      return "Read only";
-    case "reviewChanges":
-      return "Review changes";
-    case "restricted":
-      return "Restricted";
-  }
-}
+export { environmentLabel, permissionLabel };
 
 export type Tone = "accent" | "info" | "review" | "production";
 

@@ -26,6 +26,7 @@
   --mirno-shadow-color: rgb(20 47 51 / 0.18);
 }
 
+/* The dark values below are written twice. test/tokens.test.ts fails when the copies differ. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;

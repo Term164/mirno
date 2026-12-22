@@ -9,7 +9,6 @@
     ResultChart,
     ResultGrid,
     SqlView,
-    ColumnTypeScanner,
     StateNotice,
     formatCount,
     formatDuration,
@@ -127,9 +126,7 @@
     if (!result) return [];
     void result.rows.revision;
     void result.rows.rowCount;
-    const scanner = new ColumnTypeScanner(result.columns);
-    scanner.update(result.rows);
-    return scanner.columns();
+    return result.rows.types.read(result.columns, result.rows);
   });
 
   const truncation = $derived(result?.summary?.truncated ?? null);
@@ -458,6 +455,7 @@
     flex: none;
   }
   .grid {
+    display: grid;
     flex: 1;
     min-height: 0;
     margin: 0 8px;

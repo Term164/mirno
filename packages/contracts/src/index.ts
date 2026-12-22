@@ -117,3 +117,4 @@ export type { TurnId } from "./generated/TurnId";
 export type { TurnOutcome } from "./generated/TurnOutcome";
 export * from "./client";
 export { defaults, type ShortcutName } from "./defaults";
+export * from "./exhaustive";

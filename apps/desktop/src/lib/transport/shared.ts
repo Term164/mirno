@@ -4,7 +4,6 @@ import {
   type Outcome,
   type Request,
   type RequestEnvelope,
-  type ServiceError,
   type ServiceEvent,
 } from "@mirno/contracts";
 
@@ -29,53 +28,6 @@ export function envelopeFor(request: Request): RequestEnvelope {
 
 export function errorOutcome(code: ErrorCode, message: string): Outcome {
   return { kind: "error", error: { code, message } };
-}
-
-const ERROR_CODES: ReadonlySet<string> = new Set<ErrorCode>([
-  "UNSUPPORTED_PROTOCOL",
-  "INVALID_REQUEST",
-  "NOT_FOUND",
-  "APP_NOT_RUNNING",
-  "NOT_PAIRED",
-  "PERMISSION_DENIED",
-  "GRANT_REQUIRED",
-  "GRANT_EXPIRED",
-  "TARGET_CHANGED",
-  "IDENTITY_MISMATCH",
-  "DISCONNECTED",
-  "CONNECTION_FAILED",
-  "SQL_NOT_UNDERSTOOD",
-  "SQL_NOT_READ_ONLY",
-  "SQL_MULTIPLE_STATEMENTS",
-  "SQL_FUNCTION_NOT_APPROVED",
-  "MISSING_BINDING",
-  "DATABASE_ERROR",
-  "TIMED_OUT",
-  "CANCELLED",
-  "RESULT_EXPIRED",
-  "CONSUMER_STALLED",
-  "BUSY",
-  "CAPABILITY_DISABLED",
-  "PREVIEW_EXPIRED",
-  "CONFLICT",
-  "NAME_TAKEN",
-  "PASSWORD_NEEDED",
-  "PASSPHRASE_NEEDED",
-  "OUTCOME_UNKNOWN",
-  "PROVIDER_UNAVAILABLE",
-  "SECURE_STORAGE_UNAVAILABLE",
-  "INTERNAL",
-]);
-
-/** Turns whatever a rejected command or socket produced into a safe service error. */
-export function toServiceError(value: unknown): ServiceError {
-  if (typeof value === "object" && value !== null) {
-    const { code, message } = value as { code?: unknown; message?: unknown };
-    if (typeof code === "string" && ERROR_CODES.has(code) && typeof message === "string") {
-      return value as ServiceError;
-    }
-  }
-  return { code: "INTERNAL", message: "The app could not reach its service." };
 }
 
 /** Shares one host subscription between any number of listeners. */

@@ -4,6 +4,15 @@
 
   import type { NoticeAction, NoticeTone } from "./notice";
 
+  /** A Record, so a new tone fails the type check until it has an icon. */
+  const ICONS: Record<NoticeTone, typeof Info> = {
+    neutral: Info,
+    info: Clock,
+    review: TriangleAlert,
+    production: CircleAlert,
+    success: CircleCheck,
+  };
+
   interface Props {
     tone?: NoticeTone;
     title: string;
@@ -26,6 +35,7 @@
     compact = false,
     children,
   }: Props = $props();
+  const Icon = $derived(ICONS[tone]);
 </script>
 
 <section
@@ -35,17 +45,7 @@
   aria-label={live === "none" ? title : undefined}
 >
   <span class="icon" aria-hidden="true">
-    {#if tone === "production"}
-      <CircleAlert size={16} />
-    {:else if tone === "review"}
-      <TriangleAlert size={16} />
-    {:else if tone === "success"}
-      <CircleCheck size={16} />
-    {:else if tone === "info"}
-      <Clock size={16} />
-    {:else}
-      <Info size={16} />
-    {/if}
+    <Icon size={16} />
   </span>
   <div class="text">
     <p class="title">{title}</p>

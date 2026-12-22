@@ -1,4 +1,11 @@
-import type { ChangePlan, NamedCell, RecoveryCoverage, RowChange } from "@mirno/contracts";
+import {
+  unknownKind,
+  type ChangePlan,
+  type Environment,
+  type NamedCell,
+  type RecoveryCoverage,
+  type RowChange,
+} from "@mirno/contracts";
 
 export type ChangeVerb = "Update" | "Delete" | "Insert" | "Change";
 
@@ -94,4 +101,19 @@ export function reviewCell(row: RowChange, column: ReviewColumn): NamedCell["val
   const source =
     column.role === "key" ? row.key : column.role === "before" ? row.before : row.after;
   return findNamed(source, column.column);
+}
+
+/** Which colour a review carries. Targets that hold real data, or are not classified, look serious. */
+export function reviewTone(environment: Environment): "production" | "accent" {
+  switch (environment) {
+    case "production":
+    case "unclassified":
+      return "production";
+    case "local":
+    case "sandbox":
+    case "productionDump":
+      return "accent";
+    default:
+      return unknownKind(environment, "production", "environment");
+  }
 }
