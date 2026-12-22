@@ -91,6 +91,7 @@ export const threadHandlers = {
           thread.id,
           request.connectionId,
           request.providerId,
+          message,
           request.text,
         ),
       0,

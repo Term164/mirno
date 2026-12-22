@@ -55,6 +55,7 @@ export class SimulatedAgent {
     threadId: string,
     connectionId: string,
     providerId: string,
+    question: Message,
     text: string,
   ): Promise<void> {
     const state = this.#state;
@@ -193,7 +194,7 @@ export class SimulatedAgent {
 
     record();
     this.#turns.set(threadId, turn);
-    state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId } });
+    state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId, question } });
     await sleep(0);
     const scenario = scenarioFor(text, this.#scenarios);
     for (const step of scenario.steps) {

@@ -614,3 +614,24 @@ async fn a_provider_that_hung_up_and_hangs_can_still_be_stopped() {
     let (outcome, error) = wait_turn_finished(&mut h.rx).await;
     assert_eq!((outcome, error), (TurnOutcome::Stopped, None));
 }
+
+#[tokio::test]
+async fn the_start_of_an_answer_carries_the_question_that_was_stored() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() =
+        script(|_, _, _, _| Box::pin(async { Ok(TurnOutcome::Completed) }));
+    let thread = h.thread().await;
+    let Response::SendPrompt { message } = prompt(&h, &thread, LOCAL, "go").await.unwrap() else {
+        panic!("wrong response")
+    };
+    let question = loop {
+        if let ServiceEvent::Agent {
+            event: AgentEvent::TurnStarted { question, .. },
+        } = h.rx.recv().await.unwrap()
+        {
+            break question;
+        }
+    };
+    assert_eq!(question, message);
+    assert_eq!(thread_of(&h, &thread).await.messages[0], message);
+}

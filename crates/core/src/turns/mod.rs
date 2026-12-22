@@ -90,9 +90,10 @@ impl Service {
         };
         let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
+        let question = user_message.clone();
         tokio::spawn(async move {
             let _guard = guard;
-            service.run_turn(turn, provider, prompt).await;
+            service.run_turn(turn, provider, prompt, question).await;
         });
         Ok(user_message)
     }

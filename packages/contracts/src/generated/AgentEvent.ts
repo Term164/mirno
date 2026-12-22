@@ -2,6 +2,7 @@
 import type { AccessDecision } from "./AccessDecision";
 import type { AccessRequest } from "./AccessRequest";
 import type { AccessRequestId } from "./AccessRequestId";
+import type { Message } from "./Message";
 import type { MessageId } from "./MessageId";
 import type { MessagePart } from "./MessagePart";
 import type { ServiceError } from "./ServiceError";
@@ -20,6 +21,7 @@ export type AgentEvent =
       threadId: ThreadId;
       messageId: MessageId;
       providerId: string;
+      question: Message;
     }
   | {
       kind: "textDelta";

@@ -579,6 +579,7 @@
       "description": "`change` numbers the changes to one message, from 1. `ActiveTurn` says which are in a snapshot.",
       "oneOf": [
         {
+          "description": "Carries the question, because the reply to `SendPrompt` can arrive after the first events.",
           "type": "object",
           "properties": {
             "kind": {
@@ -596,6 +597,9 @@
             },
             "providerId": {
               "type": "string"
+            },
+            "question": {
+              "$ref": "#/$defs/Message"
             }
           },
           "additionalProperties": false,
@@ -604,7 +608,8 @@
             "turnId",
             "threadId",
             "messageId",
-            "providerId"
+            "providerId",
+            "question"
           ]
         },
         {
@@ -810,45 +815,53 @@
         }
       ]
     },
-    "ToolActivity": {
+    "Message": {
       "type": "object",
       "properties": {
-        "callId": {
+        "id": {
           "type": "string"
         },
-        "tool": {
+        "threadId": {
           "type": "string"
         },
-        "summary": {
-          "description": "Past-tense verb and count, such as \"Read 3 table definitions\".",
-          "type": "string"
+        "role": {
+          "$ref": "#/$defs/MessageRole"
         },
-        "detail": {
+        "author": {
+          "description": "Provider display name for agent messages.",
           "type": [
             "string",
             "null"
           ]
         },
-        "state": {
-          "$ref": "#/$defs/ToolState"
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MessagePart"
+          }
+        },
+        "createdAt": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
       "required": [
-        "callId",
-        "tool",
-        "summary",
-        "state"
+        "id",
+        "threadId",
+        "role",
+        "target",
+        "parts",
+        "createdAt"
       ]
     },
-    "ToolState": {
+    "MessageRole": {
       "type": "string",
       "enum": [
-        "running",
-        "succeeded",
-        "denied",
-        "failed",
-        "cancelled"
+        "user",
+        "agent"
       ]
     },
     "MessagePart": {
@@ -975,6 +988,47 @@
             "text"
           ]
         }
+      ]
+    },
+    "ToolActivity": {
+      "type": "object",
+      "properties": {
+        "callId": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "summary": {
+          "description": "Past-tense verb and count, such as \"Read 3 table definitions\".",
+          "type": "string"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ToolState"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "callId",
+        "tool",
+        "summary",
+        "state"
+      ]
+    },
+    "ToolState": {
+      "type": "string",
+      "enum": [
+        "running",
+        "succeeded",
+        "denied",
+        "failed",
+        "cancelled"
       ]
     },
     "AccessRequest": {

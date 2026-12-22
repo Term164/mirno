@@ -8,7 +8,7 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AgentEvent, MessagePart, ServiceError, ToolCall, ToolOutput, ToolState, TurnOutcome,
+    AgentEvent, Message, MessagePart, ServiceError, ToolCall, ToolOutput, ToolState, TurnOutcome,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -61,12 +61,14 @@ impl Service {
         turn: Arc<TurnCtx>,
         provider: Arc<dyn AgentProvider>,
         prompt: Prompt,
+        question: Message,
     ) {
         self.publish_agent(AgentEvent::TurnStarted {
             turn_id: turn.turn_id.clone(),
             thread_id: turn.thread_id.clone(),
             message_id: turn.message_id.clone(),
             provider_id: turn.provider_id.clone(),
+            question,
         })
         .await;
 

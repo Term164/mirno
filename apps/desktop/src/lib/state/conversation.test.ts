@@ -5,6 +5,15 @@ import { Conversation } from "./conversation.svelte";
 const base = { turnId: "t1", threadId: "th1", messageId: "m1" };
 const name = () => "Codex";
 const target = { projectId: "p", connectionId: "c", revision: 1, database: "d" };
+const question: Message = {
+  id: "q1",
+  threadId: "th1",
+  role: "user",
+  author: null,
+  target,
+  parts: [{ kind: "text", text: "Which country?" }],
+  createdAt: "2026-12-22T09:59:00Z",
+};
 const request: AccessRequest = {
   id: "ar1",
   actor: { kind: "agent", providerId: "codex", threadId: "th1" },
@@ -20,7 +29,7 @@ describe("conversation", () => {
   it("builds one message from streamed events in arrival order", () => {
     const c = new Conversation("th1", name);
     const events: AgentEvent[] = [
-      { kind: "turnStarted", ...base, providerId: "codex" },
+      { kind: "turnStarted", ...base, providerId: "codex", question },
       { kind: "textDelta", ...base, change: 1, text: "Slovenia " },
       {
         kind: "tool",
@@ -50,8 +59,8 @@ describe("conversation", () => {
       { kind: "turnFinished", ...base, outcome: "completed", error: null },
     ];
     for (const event of events) c.apply(event);
-    expect(c.messages).toHaveLength(1);
-    const message = c.messages[0]!;
+    expect(c.messages.map((m) => m.id)).toEqual(["q1", "m1"]);
+    const message = c.messages[1]!;
     expect(message.parts.map((p) => p.kind)).toEqual(["text", "tool", "text"]);
     expect(message.parts[0]).toEqual({ kind: "text", text: "Slovenia " });
     expect(message.parts[1]).toMatchObject({ kind: "tool", activity: { state: "succeeded" } });
@@ -60,26 +69,42 @@ describe("conversation", () => {
     expect(c.activeTurn).toBeNull();
   });
 
+  it("shows a question above its answer, whichever of the reply and the events comes first", () => {
+    const reply = (c: Conversation) => c.addUserMessage(question);
+    const events = (c: Conversation) => {
+      c.apply({ kind: "turnStarted", ...base, providerId: "codex", question });
+      c.apply({ kind: "textDelta", ...base, change: 1, text: "Slovenia" });
+    };
+    for (const order of [
+      [reply, events],
+      [events, reply],
+    ]) {
+      const c = new Conversation("th1", name);
+      for (const step of order) step(c);
+      expect(c.messages.map((m) => m.id)).toEqual(["q1", "m1"]);
+    }
+  });
+
   it("creates the message when a delta arrives before turnStarted", () => {
     const c = new Conversation("th1", name);
     c.apply({ kind: "textDelta", ...base, change: 1, text: "Hi" });
-    c.apply({ kind: "turnStarted", ...base, providerId: "codex" });
-    expect(c.messages).toHaveLength(1);
-    expect(c.messages[0]!.parts).toEqual([{ kind: "text", text: "Hi" }]);
+    c.apply({ kind: "turnStarted", ...base, providerId: "codex", question });
+    expect(c.messages.map((m) => m.id)).toEqual(["q1", "m1"]);
+    expect(c.messages[1]!.parts).toEqual([{ kind: "text", text: "Hi" }]);
     expect(c.running).toBe(true);
   });
 
   it("records a failed turn with its error", () => {
     const c = new Conversation("th1", name);
-    c.apply({ kind: "turnStarted", ...base, providerId: "codex" });
+    c.apply({ kind: "turnStarted", ...base, providerId: "codex", question });
     c.apply({
       kind: "turnFinished",
       ...base,
       outcome: "failed",
       error: { code: "PROVIDER_UNAVAILABLE", message: "gone" },
     });
-    expect(c.messages[0]!.error?.message).toBe("gone");
-    expect(c.messages[0]!.outcome).toBe("failed");
+    expect(c.messages[1]!.error?.message).toBe("gone");
+    expect(c.messages[1]!.outcome).toBe("failed");
   });
 });
 
@@ -100,7 +125,7 @@ describe("a conversation loaded from the service", () => {
     activeTurn,
   });
   const active = (change: number): ActiveTurn => ({ turnId: "t1", messageId: "m1", change });
-  const started: AgentEvent = { kind: "turnStarted", ...base, providerId: "codex" };
+  const started: AgentEvent = { kind: "turnStarted", ...base, providerId: "codex", question };
   const delta = (change: number, text: string): AgentEvent => ({
     kind: "textDelta",
     ...base,

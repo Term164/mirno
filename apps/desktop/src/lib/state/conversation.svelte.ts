@@ -137,9 +137,15 @@ export class Conversation {
     return held === Number.POSITIVE_INFINITY || ("change" in event && event.change <= held);
   }
 
-  addUserMessage(message: Message): void {
+  /** Adds a question, above its answer when that is already here. */
+  addUserMessage(message: Message, answer?: MessageId): void {
     if (this.messages.some((m) => m.id === message.id)) return;
-    this.messages = [...this.messages, fromMessage(message)];
+    const at = this.messages.findIndex((m) => m.id === answer);
+    this.messages = this.messages.toSpliced(
+      at < 0 ? this.messages.length : at,
+      0,
+      fromMessage(message),
+    );
   }
 
   #ensure(messageId: MessageId, fallback?: Partial<UiMessage>): UiMessage {
@@ -177,6 +183,8 @@ export class Conversation {
     if (hasMessage(event) && this.#isHeld(event)) return;
     switch (event.kind) {
       case "turnStarted": {
+        // The reply that also brings the question can still be on its way.
+        this.addUserMessage(event.question, event.messageId);
         const message = this.#ensure(event.messageId);
         this.#replace(message, (m) => {
           m.turnId = event.turnId;

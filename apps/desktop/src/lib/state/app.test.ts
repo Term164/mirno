@@ -776,6 +776,7 @@ describe("after the link to the service came back", () => {
       threadId: thread.id,
       messageId: missed.id,
       providerId: "codex",
+      question: stored[0]!,
     });
     expect(conversation.running).toBe(true);
     transport.service.messages.set(thread.id, [
