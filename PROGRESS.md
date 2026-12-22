@@ -50,8 +50,8 @@ Run on macOS on 2026-12-22. All passed.
 | `pnpm check`                                | Types                                    |
 | `pnpm test`                                 | Views, MCP view and desktop components   |
 | `pnpm lint:rust`                            | Clippy, no warnings                      |
-| `pnpm test:rust`                            | 446 Rust tests                           |
-| `pnpm test:servers`                         | The tests that need PostgreSQL and MySQL |
+| `pnpm test:rust`                            | 769 Rust tests                           |
+| `pnpm test:servers`                         | 147 tests on PostgreSQL 18 and MySQL 8.4 |
 | `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                    |
 | `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source  |
 | `pnpm build:desktop`                        | The macOS app bundle                     |
