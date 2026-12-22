@@ -1,10 +1,10 @@
 //! Asking a person for access, and what comes of the answer.
 
-use super::Wanted;
+use super::{Coverage, Wanted};
 use crate::{
     AccessPrompt, Service,
     runtime::ConnRuntime,
-    state::AccessAnswer,
+    state::{AccessAnswer, Refusal, TurnCtx},
     util::{invalid, not_found},
 };
 use mirno_contracts::{
@@ -12,7 +12,7 @@ use mirno_contracts::{
     GrantAction, Message, MessagePart, ServiceError, TableRef,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, time::Instant};
 
 fn describe_tables(tables: &[TableRef]) -> String {
     if tables.is_empty() {
@@ -70,11 +70,43 @@ impl Service {
         Ok(())
     }
 
-    /// Asks a person for what is wanted and waits for the answer.
+    /// Asks a person for what is wanted, one question at a time in a turn. An agent can make
+    /// several calls at once, and one answer often settles all of them.
     pub(super) async fn request_access(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
         purpose: &str,
+    ) -> Result<(), ServiceError> {
+        let Some(turn) = self.turn_for(wanted.actor) else {
+            return self.ask_person(wanted, purpose, None).await;
+        };
+        let since = Instant::now();
+        let mut refusal = turn.refusal.lock().await;
+        if let Some(refusal) = refusal.as_ref().filter(|r| r.answers(wanted, since)) {
+            return Err(refusal.error.clone());
+        }
+        if turn.stopped() {
+            return Err(ServiceError::new(
+                ErrorCode::Cancelled,
+                "The turn was stopped.",
+            ));
+        }
+        if let Coverage::Covered(_) = self.check_grants(wanted).await? {
+            return Ok(());
+        }
+        let answer = self.ask_person(wanted, purpose, Some(&turn)).await;
+        *refusal = answer
+            .as_ref()
+            .err()
+            .map(|error| Refusal::new(wanted, error.clone()));
+        answer
+    }
+
+    async fn ask_person(
+        self: &Arc<Self>,
+        wanted: Wanted<'_>,
+        purpose: &str,
+        turn: Option<&TurnCtx>,
     ) -> Result<(), ServiceError> {
         let Wanted {
             actor, rt, tables, ..
@@ -102,8 +134,6 @@ impl Service {
             provider_name: leaves_device.then_some(provider_name).flatten(),
             leaves_device,
         };
-        let turn = self.turn_for(actor);
-
         if rt.rules().grants_local_agents && !leaves_device {
             // A local database is one scope: the grant covers every table.
             let local = AccessRequest {
@@ -113,7 +143,7 @@ impl Service {
             let grant = self
                 .create_grant(&local, rt, Vec::new(), "auto-local")
                 .await?;
-            if let Some(turn) = &turn {
+            if let Some(turn) = turn {
                 self.push_part(
                     turn,
                     MessagePart::Notice {
@@ -129,7 +159,7 @@ impl Service {
         }
 
         let mut rx = self.pending_access.open(request.clone());
-        if let Some(turn) = &turn {
+        if let Some(turn) = turn {
             self.push_part(
                 turn,
                 MessagePart::Access {
@@ -140,15 +170,15 @@ impl Service {
             .await;
         }
         self.publish_agent(AgentEvent::AccessRequested {
-            turn_id: turn.as_ref().map(|t| t.turn_id.clone()),
-            thread_id: turn.as_ref().map(|t| t.thread_id.clone()),
-            message_id: turn.as_ref().map(|t| t.message_id.clone()),
+            turn_id: turn.map(|t| t.turn_id.clone()),
+            thread_id: turn.map(|t| t.thread_id.clone()),
+            message_id: turn.map(|t| t.message_id.clone()),
             request: request.clone(),
         })
         .await;
 
         let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        let mut stop = turn.as_ref().map(|t| t.stop.subscribe());
+        let mut stop = turn.map(|t| t.stop.subscribe());
         let stopped = async {
             match stop.as_mut() {
                 Some(rx) => {
@@ -166,7 +196,7 @@ impl Service {
             () = tokio::time::sleep(wait) => self.withdraw(&request.id, &mut rx, AccessDecision::Expired, "No one answered the access request in time.").await,
             () = stopped => self.withdraw(&request.id, &mut rx, AccessDecision::Denied, "The turn was stopped before access was answered.").await,
         };
-        if let Some(turn) = &turn {
+        if let Some(turn) = turn {
             self.set_access_decision(turn, &request.id, decision).await;
         }
         self.publish_agent(AgentEvent::AccessResolved {
@@ -192,6 +222,19 @@ impl Service {
             Ok(AccessAnswer::Allowed) => (Ok(()), AccessDecision::Allowed),
             _ => (Err(reason.to_owned()), decision),
         }
+    }
+
+    /// Closes a question whose turn has ended, for example because the agent's program did.
+    pub(crate) async fn expire_request(&self, turn: &TurnCtx, id: &AccessRequestId) {
+        self.pending_access
+            .deny(id, "The turn ended before access was answered.");
+        let decision = AccessDecision::Expired;
+        self.set_access_decision(turn, id, decision).await;
+        self.publish_agent(AgentEvent::AccessResolved {
+            request_id: id.clone(),
+            decision,
+        })
+        .await;
     }
 
     /// A stored request nobody waits for any more, for example because Mirno was closed while it

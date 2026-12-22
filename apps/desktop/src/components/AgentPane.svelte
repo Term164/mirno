@@ -91,7 +91,7 @@
   {#if provider}
     <p class={["disclosure", provider.leavesDevice && "leaves"]}>
       {#if provider.leavesDevice}
-        <strong>Data you allow is sent to {provider.name}, which runs off this device.</strong>
+        <strong>Data you allow leaves this device through {provider.name}.</strong>
       {:else}
         Runs on this device. Nothing is sent elsewhere.
       {/if}

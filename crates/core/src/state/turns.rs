@@ -1,5 +1,8 @@
-use crate::util::Guard;
-use mirno_contracts::{Actor, ErrorCode, MessageId, MessagePart, ServiceError, ThreadId, TurnId};
+use crate::{access::Wanted, util::Guard};
+use mirno_contracts::{
+    Actor, ConnectionId, ErrorCode, GrantAction, MessageId, MessagePart, ServiceError, TableRef,
+    ThreadId, TurnId,
+};
 use std::{
     collections::HashMap,
     sync::{
@@ -7,7 +10,7 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use tokio::sync::watch;
+use tokio::{sync::watch, time::Instant};
 
 pub(crate) struct TurnCtx {
     pub turn_id: TurnId,
@@ -18,6 +21,37 @@ pub(crate) struct TurnCtx {
     pub draft: Draft,
     /// Held while the draft is read and stored.
     pub storing: tokio::sync::Mutex<()>,
+    /// Held while a person is asked for access. Keeps the last answer when it was a no.
+    pub refusal: tokio::sync::Mutex<Option<Refusal>>,
+}
+
+/// A no to a question. It also answers the same question asked while it was open.
+pub(crate) struct Refusal {
+    at: Instant,
+    connection: ConnectionId,
+    actions: Vec<GrantAction>,
+    tables: Vec<TableRef>,
+    pub error: ServiceError,
+}
+
+impl Refusal {
+    pub(crate) fn new(wanted: Wanted<'_>, error: ServiceError) -> Self {
+        Self {
+            at: Instant::now(),
+            connection: wanted.rt.id().clone(),
+            actions: wanted.actions.to_vec(),
+            tables: wanted.tables.to_vec(),
+            error,
+        }
+    }
+
+    /// Whether it answers a call that has waited `since` then.
+    pub(crate) fn answers(&self, wanted: Wanted<'_>, since: Instant) -> bool {
+        self.at >= since
+            && self.connection == *wanted.rt.id()
+            && self.actions == wanted.actions
+            && self.tables == wanted.tables
+    }
 }
 
 /// The message as far as it is written. Every change has a number, so whoever reads it in the

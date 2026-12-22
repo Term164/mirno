@@ -324,8 +324,12 @@ async fn a_session_with_other_tools_is_stopped_before_it_says_anything() {
         "[\"mcp__mirno__list_targets\"]",
         "[\"mcp__mirno__list_targets\",\"Bash\"]",
     );
-    for start in [prints(&more), String::new()] {
-        let fake = fake(&format!("{start}\n{}\nsleep 30", says("Hello"))).await;
+    for start in [
+        format!("{}\n{}", prints(&more), says("Hello")),
+        says("Hello"),
+        prints(TOOL),
+    ] {
+        let fake = fake(&format!("{start}\nsleep 30")).await;
         let began = Instant::now();
         let ran = run(&fake, prompt()).await;
         assert_eq!(
@@ -405,10 +409,28 @@ async fn a_dropped_answer_leaves_nothing_running() {
     panic!("still running");
 }
 
+/// Patience is about order. It never stands in for trust.
+#[tokio::test]
+async fn no_call_passes_before_the_session_is_trusted() {
+    let notes = Arc::new(Notes::default());
+    let gate = Arc::new(Gate::new(notes.clone(), Duration::ZERO));
+    gate.announce();
+    let call = tokio::spawn({
+        let gate = Arc::clone(&gate);
+        async move { gate.call(ToolCall::ListTargets {}).await }
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(notes.0.lock().unwrap().is_empty());
+    gate.trust();
+    call.await.unwrap().unwrap();
+    assert_eq!(*notes.0.lock().unwrap(), ["tool list_targets"]);
+}
+
 #[tokio::test]
 async fn a_call_waits_for_the_words_before_it() {
     let notes = Arc::new(Notes::default());
     let gate = Arc::new(Gate::new(notes.clone(), Duration::from_secs(5)));
+    gate.trust();
     let call = tokio::spawn({
         let gate = Arc::clone(&gate);
         async move { gate.call(ToolCall::ListTargets {}).await }
@@ -419,6 +441,7 @@ async fn a_call_waits_for_the_words_before_it() {
     call.await.unwrap().unwrap();
     assert_eq!(*notes.0.lock().unwrap(), ["words", "tool list_targets"]);
     let hasty = Gate::new(notes, Duration::from_millis(10));
+    hasty.trust();
     assert!(
         hasty.call(ToolCall::ListTargets {}).await.is_ok(),
         "a call is never lost"

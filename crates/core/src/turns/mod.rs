@@ -69,6 +69,7 @@ impl Service {
             stop,
             draft: Draft::default(),
             storing: tokio::sync::Mutex::default(),
+            refusal: tokio::sync::Mutex::default(),
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {

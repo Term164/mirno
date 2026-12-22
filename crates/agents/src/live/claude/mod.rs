@@ -49,6 +49,10 @@ fn failed(message: &str) -> ServiceError {
     ServiceError::new(ErrorCode::ProviderUnavailable, message).with_action(NextAction::Retry)
 }
 
+fn unverified() -> ServiceError {
+    failed("Claude Code answered before it said which tools it has.")
+}
+
 /// How long one tool call may take: a person may have to allow it, and then it runs.
 fn tool_timeout_ms() -> u64 {
     let (grants, limits) = (&defaults().grants, &defaults().limits);
@@ -224,16 +228,16 @@ async fn converse(
         "parent_tool_use_id": null,
     });
     running.say(&question.to_string()).await.map_err(broken)?;
-    let (mut trusted, mut spoke) = (false, false);
+    let mut spoke = false;
     while let Some(line) = running.hear().await.map_err(broken)? {
         let text = match stream::read(&line) {
             Heard::Ready => {
-                trusted = true;
+                gate.trust();
                 continue;
             }
             Heard::NotIsolated(error) => return Err(error),
             Heard::Finished(outcome) => return Ok(outcome),
-            Heard::ToolAnnounced if trusted => {
+            Heard::ToolAnnounced if gate.is_trusted() => {
                 gate.announce();
                 continue;
             }
@@ -242,12 +246,11 @@ async fn converse(
                 spoke = true;
                 text
             }
-            Heard::NewText | Heard::ToolAnnounced | Heard::Nothing => continue,
+            Heard::ToolAnnounced => return Err(unverified()),
+            Heard::NewText | Heard::Nothing => continue,
         };
-        if !trusted {
-            return Err(failed(
-                "Claude Code answered before it said which tools it has.",
-            ));
+        if !gate.is_trusted() {
+            return Err(unverified());
         }
         // Nobody listens any more, so there is nobody to answer.
         if events.send(ProviderEvent::Text(text)).await.is_err() {
@@ -287,12 +290,13 @@ impl AgentProvider for ClaudeCode {
             _ = stop.wait_for(|stopped| *stopped) => Ok(End::Stopped),
             result = converse(&mut running, &prompt, &gate, &events) => result.map(End::Finished),
         };
+        // The key goes first, so nothing is read while the program takes its time to leave.
+        pass.end().await;
         if matches!(end, Ok(End::Finished(_))) {
             running.finish().await;
         } else {
             running.end().await;
         }
-        pass.end().await;
         match end? {
             End::Stopped => Ok(TurnOutcome::Stopped),
             End::Finished(outcome) => outcome.map(|()| TurnOutcome::Completed),
