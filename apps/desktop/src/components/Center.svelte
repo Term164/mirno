@@ -2,7 +2,7 @@
   import { PanelLeft, PanelRight } from "@lucide/svelte";
   import { Mark, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import EmptyWorkspace from "./EmptyWorkspace.svelte";
   import IconButton from "./IconButton.svelte";
   import { viewOf } from "./tab-views";
@@ -13,15 +13,14 @@
     agentDocked: boolean;
     railOpen: boolean;
     agentOpen: boolean;
-    onToggleRail: () => void;
-    onToggleAgent: () => void;
-    onNewThread: () => void;
   }
 
-  let { railDocked, agentDocked, railOpen, agentOpen, onToggleRail, onToggleAgent }: Props =
-    $props();
+  let { railDocked, agentDocked, railOpen, agentOpen }: Props = $props();
 
   const app = useApp();
+  const commands = useCommands();
+  const toggleRail = $derived(commands.get("toggleRail"));
+  const toggleAgent = $derived(commands.get("toggleAgent"));
   const tab = $derived(app.tabs.active);
 
   const identity = $derived.by(() => {
@@ -45,9 +44,9 @@
       <IconButton
         icon={PanelLeft}
         label="Show project pane"
-        shortcut={shortcutLabel("toggleRail")}
+        shortcut={toggleRail.shortcutLabel ?? undefined}
         expanded={railOpen}
-        onclick={onToggleRail}
+        onclick={() => void toggleRail.run()}
       />
       <Mark size={20} />
     {/if}
@@ -77,9 +76,9 @@
       <IconButton
         icon={PanelRight}
         label="Show agent pane"
-        shortcut={shortcutLabel("toggleAgent")}
+        shortcut={toggleAgent.shortcutLabel ?? undefined}
         expanded={agentOpen}
-        onclick={onToggleAgent}
+        onclick={() => void toggleAgent.run()}
       />
     {/if}
   </header>

@@ -1,10 +1,12 @@
 <script lang="ts">
   import { Plus, X } from "@lucide/svelte";
   import { useApp } from "../context";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
+  const commands = useCommands();
   let renaming = $state<string | null>(null);
   let draft = $state("");
 
@@ -106,7 +108,11 @@
       </div>
     {/each}
   </div>
-  <IconButton icon={Plus} label="New SQL tab" onclick={() => void app.queries.newQueryTab()} />
+  <IconButton
+    icon={Plus}
+    label={commands.get("newTab").label}
+    onclick={() => void commands.get("newTab").run()}
+  />
 </div>
 
 <style>

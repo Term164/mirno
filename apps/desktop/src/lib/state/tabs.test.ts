@@ -38,7 +38,7 @@ describe("each kind of tab describes itself", () => {
     expect(tab.label(lookup)).toBe("Close test accounts");
     expect(tab.connectionOf(lookup)).toBe(other.id);
     expect(tab.renamable).toBe(false);
-    expect(tab.connectionRemoved(other)).toBe("unaffected");
+    expect(tab.connectionRemoved()).toBe("unaffected");
   });
 
   it("falls back to plain words while a proposal is not loaded", () => {

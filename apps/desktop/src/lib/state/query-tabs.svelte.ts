@@ -174,7 +174,7 @@ export class QueryTabs {
         params: [],
       });
       const tab = this.openArtifact(workspace, response.artifact, true);
-      tab.focusRequest += 1;
+      tab.focus.request();
       void this.#host.connections.loadCatalog(connection.id);
       return tab;
     } catch (error) {
@@ -208,7 +208,7 @@ export class QueryTabs {
         connectionId,
       });
       const copy = this.openArtifact(workspace, response.artifact, true);
-      copy.focusRequest += 1;
+      copy.focus.request();
       void this.#host.connections.loadCatalog(connectionId);
       const name = this.#host.connection(connectionId)?.name ?? "the other connection";
       announcer.say(`Copied to ${name}. The copy has not been run.`);

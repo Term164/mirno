@@ -5,7 +5,7 @@
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import { suggestQuestions } from "../lib/suggest";
   import Composer from "./Composer.svelte";
   import IconButton from "./IconButton.svelte";
@@ -19,6 +19,7 @@
   let { docked, onToggle }: Props = $props();
   const app = useApp();
   const ui = useUi();
+  const commands = useCommands();
 
   let scroller: HTMLDivElement;
   let pinned = true;
@@ -95,7 +96,7 @@
     <IconButton
       icon={docked ? PanelRightClose : X}
       label={docked ? "Collapse agent pane" : "Close agent pane"}
-      shortcut={shortcutLabel("toggleAgent")}
+      shortcut={commands.get("toggleAgent").shortcutLabel ?? undefined}
       onclick={onToggle}
     />
   </header>
@@ -166,7 +167,10 @@
               <li>
                 <button
                   type="button"
-                  onclick={() => ((app.threads.composerText = suggestion), (ui.composerFocus += 1))}
+                  onclick={() => (
+                    (app.threads.composerText = suggestion),
+                    ui.composerFocus.request()
+                  )}
                 >
                   {suggestion}
                 </button>

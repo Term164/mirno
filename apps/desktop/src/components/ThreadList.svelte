@@ -32,7 +32,6 @@
 
   function open(thread: ThreadSummary): void {
     void app.threads.open(thread.id);
-    ui.composerFocus += 0;
   }
 
   function startRename(thread: ThreadSummary): void {

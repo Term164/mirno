@@ -13,11 +13,13 @@
   import type { CatalogTable } from "@mirno/contracts";
   import { StateNotice, TargetBadge, formatCount } from "@mirno/views";
   import { useApp, useUi } from "../context";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import { relativeTime } from "../lib/dates";
   import { previewQuery } from "../lib/sql";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
+  const commands = useCommands();
   const ui = useUi();
 
   const connection = $derived(app.connection(ui.explorerConnectionId) ?? app.defaultConnection);
@@ -191,7 +193,7 @@
     <button
       type="button"
       class="add-first"
-      onclick={() => void app.openSetup({ projectId: app.addTarget })}
+      onclick={() => void commands.get("addConnection").run()}
     >
       Add a connection
     </button>
@@ -229,7 +231,7 @@
             <DropdownMenu.Separator class="menu-sep" />
             <DropdownMenu.Item
               class="mirno-menu-item"
-              onSelect={() => void app.openSetup({ projectId: app.addTarget })}
+              onSelect={() => void commands.get("addConnection").run()}
             >
               Add a connection…
             </DropdownMenu.Item>

@@ -3,8 +3,10 @@
   import { DropdownMenu } from "bits-ui";
   import { presentTarget, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
+  import { useCommands } from "../lib/commands/commands.svelte";
 
   const app = useApp();
+  const commands = useCommands();
   const defaultConnection = $derived(app.defaultConnection);
   const defaultTone = $derived(defaultConnection ? presentTarget(defaultConnection).tone : null);
 </script>
@@ -38,7 +40,7 @@
         <DropdownMenu.Separator class="menu-sep" />
         <DropdownMenu.Item
           class="mirno-menu-item"
-          onSelect={() => void app.openSetup({ projectId: app.addTarget })}
+          onSelect={() => void commands.get("addConnection").run()}
         >
           <span class="check"><Plus size={14} aria-hidden="true" /></span>
           Add a connection…

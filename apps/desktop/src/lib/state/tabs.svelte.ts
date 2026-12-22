@@ -14,6 +14,7 @@ import type {
   ServiceError,
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
+import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { parametersAt, type Caret, type LocatedStatement } from "../statements";
 import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
@@ -87,8 +88,8 @@ export class QueryTab implements TabBase {
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
   selectionFrom = $state(0);
   selectionTo = $state(0);
-  /** Bumped to move focus into the editor. */
-  focusRequest = $state(0);
+  /** Asks the editor to take focus. */
+  readonly focus = new FocusSignal();
   /** Set when the person removed the connection this tab used. The SQL stays, nothing can run. */
   removed = $state.raw<{ name: string; dialect: Dialect } | null>(null);
 

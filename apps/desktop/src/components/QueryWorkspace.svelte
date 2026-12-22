@@ -10,10 +10,10 @@
     formatUtc,
   } from "@mirno/views";
   import { useApp } from "../context";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import { completionSchema } from "../lib/sql";
   import { prefs } from "../lib/prefs.svelte";
   import { EDITOR_MIN_PX, SPLIT_RANGE } from "../lib/layout";
-  import { shortcutLabel } from "../lib/shortcuts";
   import { runLabel, type QueryTab } from "../lib/state/tabs.svelte";
   import ParamsPanel from "./ParamsPanel.svelte";
   import ResultsPane from "./ResultsPane.svelte";
@@ -26,6 +26,10 @@
   let { tab }: Props = $props();
 
   const app = useApp();
+  const commands = useCommands();
+  const runStatement = $derived(commands.get("runStatement"));
+  const runScript = $derived(commands.get("runScript"));
+  const cancelQuery = $derived(commands.get("cancelQuery"));
   let host: HTMLDivElement;
   let hostHeight = $state(600);
 
@@ -120,7 +124,8 @@
           label="SQL for {tab.title} on {connection?.name ??
             tab.removed?.name ??
             'a removed connection'}"
-          focusRequest={tab.focusRequest}
+          focus={tab.focus}
+          keys={commands.editorKeys}
           running={tab.running}
           onChange={(text) => tab.setSql(text)}
           onSelection={(from, to, head) => {
@@ -128,8 +133,6 @@
             tab.selectionTo = to;
             tab.cursor = head;
           }}
-          onRunStatement={() => void app.runner.run(tab, "statement")}
-          onRunScript={() => void app.runner.run(tab, "script")}
         />
       {/if}
     </div>
@@ -251,9 +254,9 @@
         <button
           type="button"
           class="tool secondary"
-          disabled={runDisabled || tab.running}
-          onclick={() => void app.runner.run(tab, "script")}
-          title="Runs the whole editor text. {shortcutLabel('runScript')}"
+          disabled={runScript.disabled !== undefined || tab.running}
+          onclick={() => void runScript.run()}
+          title="Runs the whole editor text. {runScript.shortcutLabel}"
         >
           Run script
         </button>
@@ -261,8 +264,8 @@
           <button
             type="button"
             class="run stop"
-            onclick={() => void app.runner.cancel(tab)}
-            aria-label="Stop the running query. {shortcutLabel('cancelQuery')}"
+            onclick={() => void cancelQuery.run()}
+            aria-label="Stop the running query. {cancelQuery.shortcutLabel}"
           >
             <Square size={14} aria-hidden="true" /> Stop
           </button>
@@ -272,10 +275,8 @@
             class="run"
             disabled={runDisabled}
             aria-describedby={runDisabled ? `run-reason-${tab.id}` : undefined}
-            title="{shortcutLabel(
-              'runStatement',
-            )} runs the selection or the statement under the cursor"
-            onclick={() => void app.runner.run(tab, "statement")}
+            title="{runStatement.shortcutLabel} runs the selection or the statement under the cursor"
+            onclick={() => void runStatement.run()}
           >
             <Play size={14} aria-hidden="true" />
             {connection ? runLabel(connection) : "Run"}

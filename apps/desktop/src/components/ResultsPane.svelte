@@ -17,7 +17,7 @@
   } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";
   import ChartBuilder from "./ChartBuilder.svelte";
@@ -31,6 +31,7 @@
   let { tab }: Props = $props();
 
   const app = useApp();
+  const commands = useCommands();
   const ui = useUi();
 
   const connection = $derived(app.connection(tab.connectionId));
@@ -40,7 +41,7 @@
   // The editor already shows this version's SQL, so it is shown once: View SQL goes to the editor.
   const sameSql = $derived(version !== null && version.sql === tab.sql);
   function toggleSql(): void {
-    if (sameSql) tab.focusRequest += 1;
+    if (sameSql) tab.focus.request();
     else tab.sqlOpen = !tab.sqlOpen;
   }
   const stale = $derived(result !== null && result.status === "ready" && !connected);
@@ -95,7 +96,7 @@
       case "reconnect":
         return connection ? make(() => void app.connections.connect(connection.id)) : [];
       case "editSql":
-        return make(() => (tab.focusRequest += 1));
+        return make(() => tab.focus.request());
       case "fillBindings":
         return make(() => (tab.missingBindings = true));
       case "copyToCurrentRevision":
@@ -240,9 +241,8 @@
             <StateNotice
               tone="neutral"
               title={tab.isCopy ? "Nothing has run on this copy" : "Nothing has run yet"}
-              body="Results appear here after you press {runName}. {shortcutLabel(
-                'runStatement',
-              )} runs the statement under the cursor."
+              body="Results appear here after you press {runName}. {commands.get('runStatement')
+                .shortcutLabel} runs the statement under the cursor."
             />
           </div>
         {/if}
@@ -309,9 +309,8 @@
               tone="info"
               compact
               title="Running on {targetName}"
-              body="{formatCount(result.rows.loadedCount)} rows so far. {shortcutLabel(
-                'cancelQuery',
-              )} stops it."
+              body="{formatCount(result.rows.loadedCount)} rows so far. {commands.get('cancelQuery')
+                .shortcutLabel} stops it."
               live="none"
             />
           </div>
