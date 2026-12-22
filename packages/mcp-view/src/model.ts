@@ -7,46 +7,30 @@
  * plain error state, never a partial render.
  */
 
-import type { Cell, ChartSpec, ColumnType, Environment, Permission } from "@mirno/contracts";
+import type {
+  Cell,
+  ChartSpec,
+  ColumnType,
+  Environment,
+  Permission,
+  ResultEnvelope,
+  ResultSchema,
+  ViewChoice,
+  ViewColumn,
+  ViewParam,
+} from "@mirno/contracts";
 
-export const RESULT_SCHEMA = "mirno.result/1";
+export const RESULT_SCHEMA: ResultSchema = "mirno.result/1";
 export const ROWS_META_KEY = "mirno/rows";
 
-export interface ViewColumn {
-  id: string;
-  name: string;
-  type: ColumnType;
-}
-
-export interface ViewTarget {
-  name: string;
-  project: string | null;
-  environment: Environment;
-  permission: Permission;
-  /** Replaces the permission text, for example "18 Dec snapshot". */
-  detail: string | null;
-}
-
-export interface ViewParam {
-  label: string;
-  value: string;
-}
-
-export interface ViewResult {
-  title: string;
-  sample: boolean;
-  target: ViewTarget;
-  sql: string;
-  params: ViewParam[];
-  note: string | null;
+/** The envelope once it is checked, with the rows that came apart from it. */
+export interface ViewResult extends Omit<ResultEnvelope, "schema" | "executedAt" | "view"> {
+  /** Missing only when the server sent something else. The view then leaves the line out. */
   executedAt: string | null;
-  columns: ViewColumn[];
+  /** May hold fewer rows than `rowCount`. */
   rows: Cell[][];
-  /** Rows the whole result holds. May exceed `rows.length`. */
-  rowCount: number;
-  truncated: boolean;
-  chart: ChartSpec | null;
-  preferred: "table" | "chart";
+  /** The chart only when there is one that can be drawn. */
+  preferred: ViewChoice;
 }
 
 export type Parsed =

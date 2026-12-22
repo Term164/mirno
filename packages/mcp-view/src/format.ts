@@ -1,8 +1,14 @@
 /** Display helpers. Every string that came from a database passes through `inert` first. */
 
-import { unknownKind, type Cell, type Environment, type Permission } from "@mirno/contracts";
+import {
+  unknownKind,
+  type Cell,
+  type Environment,
+  type Permission,
+  type ViewColumn,
+  type ViewTarget,
+} from "@mirno/contracts";
 import { environmentLabel, permissionLabel } from "@mirno/views";
-import type { ViewColumn, ViewTarget } from "./model";
 
 // Control characters and bidirectional overrides can hide or reorder text. Show them as escapes.
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;

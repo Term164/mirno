@@ -1,7 +1,6 @@
 <script lang="ts">
-  import type { Cell } from "@mirno/contracts";
+  import type { Cell, ViewColumn } from "@mirno/contracts";
   import { describeCell } from "../format";
-  import type { ViewColumn } from "../model";
 
   let { cell, column }: { cell: Cell; column: ViewColumn } = $props();
 
