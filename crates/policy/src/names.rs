@@ -1,15 +1,17 @@
 //! Identifier handling shared by the walker, the grant checks and messages.
 
+use mirno_contracts::Dialect;
 use sqlparser::ast::{Ident, ObjectName, ObjectNamePart};
 
 use crate::limits::MAX_ECHOED_NAME;
 
-/// Unquoted identifiers fold to lower case. Quoted identifiers keep their spelling.
-pub(crate) fn ident_name(ident: &Ident) -> String {
-    if ident.quote_style.is_some() {
-        ident.value.clone()
-    } else {
+/// PostgreSQL folds unquoted identifiers to lower case. SQLite and MySQL names are kept as
+/// written, and the service resolves them to the catalog's spelling.
+pub(crate) fn ident_name(dialect: Dialect, ident: &Ident) -> String {
+    if dialect == Dialect::Postgres && ident.quote_style.is_none() {
         ident.value.to_lowercase()
+    } else {
+        ident.value.clone()
     }
 }
 

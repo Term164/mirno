@@ -6,9 +6,9 @@ use std::ops::ControlFlow;
 
 use mirno_contracts::{Dialect, ErrorCode, ServiceError, TableRef};
 use sqlparser::ast::{
-    ArrayElemTypeDef, BinaryOperator, DataType, Expr, Function, FunctionArguments, Ident,
-    JoinConstraint, JoinOperator, ObjectName, Query, Select, SelectItem, SetExpr, TableFactor,
-    TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
+    ArrayElemTypeDef, BinaryOperator, DataType, Expr, Function, FunctionArg, FunctionArgExpr,
+    FunctionArguments, Ident, JoinConstraint, JoinOperator, ObjectName, Query, Select, SelectItem,
+    SetExpr, TableAlias, TableFactor, TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
 };
 
 use crate::functions::{self, Position};
@@ -48,6 +48,8 @@ pub(crate) struct Walker {
     scopes: Vec<HashSet<String>>,
     /// Scopes for the queries inside `WITH`, keyed by the address of the inner query.
     pending: HashMap<usize, HashSet<String>>,
+    /// Lower-cased names and aliases of every relation in the statement, for whole-row references.
+    relations: HashSet<String>,
     tables: Ordered<TableRef>,
     columns: Ordered<String>,
     functions: Ordered<String>,
@@ -74,11 +76,40 @@ const CATALOG_TYPES: &[&str] = &[
     "regcollation",
 ];
 
-/// SQLite tables that expose settings or raw database pages instead of rows.
-fn is_sqlite_internal(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    lower.starts_with("pragma_")
-        || matches!(lower.as_str(), "sqlite_dbpage" | "dbstat" | "sqlite_stmt")
+/// Catalog, statistics and settings relations. They hold sampled values and statement text of
+/// restricted columns, and the metadata tools already provide schema information.
+fn is_system_relation(dialect: Dialect, schema: &str, name: &str) -> bool {
+    let schema = schema.to_lowercase();
+    let name = name.to_lowercase();
+    match dialect {
+        Dialect::Postgres => {
+            matches!(schema.as_str(), "information_schema" | "pg_catalog")
+                || schema.starts_with("pg_")
+                || (schema.is_empty() && name.starts_with("pg_"))
+        }
+        Dialect::Mysql => matches!(
+            schema.as_str(),
+            "information_schema" | "mysql" | "performance_schema" | "sys"
+        ),
+        Dialect::Sqlite => {
+            name.starts_with("sqlite_")
+                || name.starts_with("pragma_")
+                || matches!(name.as_str(), "dbstat")
+        }
+    }
+}
+
+fn alias_of(factor: &TableFactor) -> Option<&TableAlias> {
+    match factor {
+        TableFactor::Table { alias, .. }
+        | TableFactor::Derived { alias, .. }
+        | TableFactor::Function { alias, .. }
+        | TableFactor::TableFunction { alias, .. }
+        | TableFactor::UNNEST { alias, .. }
+        | TableFactor::NestedJoin { alias, .. }
+        | TableFactor::JsonTable { alias, .. } => alias.as_ref(),
+        _ => None,
+    }
 }
 
 impl Walker {
@@ -87,20 +118,38 @@ impl Walker {
             dialect,
             scopes: Vec::new(),
             pending: HashMap::new(),
+            relations: HashSet::new(),
             tables: Ordered::new(),
             columns: Ordered::new(),
             functions: Ordered::new(),
         }
     }
 
+    fn star(&mut self) {
+        self.columns.push("*".to_owned());
+    }
+
     pub(crate) fn run(mut self, query: &Query) -> Result<Touched, ServiceError> {
         match query.visit(&mut self) {
             ControlFlow::Break(error) => Err(error),
-            ControlFlow::Continue(()) => Ok(Touched {
-                tables: self.tables.items,
-                columns: self.columns.items,
-                functions: self.functions.items,
-            }),
+            ControlFlow::Continue(()) => {
+                // PostgreSQL lets a relation name or alias stand for its whole row, which reads
+                // every column. Scope is not resolved, so any such name counts.
+                if self.dialect == Dialect::Postgres
+                    && self
+                        .columns
+                        .items
+                        .iter()
+                        .any(|c| c != "*" && self.relations.contains(c))
+                {
+                    self.star();
+                }
+                Ok(Touched {
+                    tables: self.tables.items,
+                    columns: self.columns.items,
+                    functions: self.functions.items,
+                })
+            }
         }
     }
 
@@ -148,6 +197,23 @@ impl Walker {
         }
         match functions::check(self.dialect, &function.name, Position::Scalar) {
             Ok(name) => {
+                if let FunctionArguments::List(list) = &function.args {
+                    for arg in &list.args {
+                        let (FunctionArg::Unnamed(arg)
+                        | FunctionArg::Named { arg, .. }
+                        | FunctionArg::ExprNamed { arg, .. }) = arg;
+                        match arg {
+                            FunctionArgExpr::Expr(_) => {}
+                            FunctionArgExpr::QualifiedWildcard(_)
+                            | FunctionArgExpr::WildcardWithOptions(_) => self.star(),
+                            FunctionArgExpr::Wildcard => {
+                                if name != "count" {
+                                    self.star();
+                                }
+                            }
+                        }
+                    }
+                }
                 self.functions.push(name);
                 ControlFlow::Continue(())
             }
@@ -163,13 +229,23 @@ impl Walker {
         };
         let reference = match parts.as_slice() {
             [table] => {
-                let key = ident_name(table);
-                if self
-                    .scopes
-                    .last()
-                    .is_some_and(|visible| visible.contains(&key))
-                {
-                    return ControlFlow::Continue(());
+                let key = ident_name(self.dialect, table);
+                if let Some(visible) = self.scopes.last() {
+                    if visible.contains(&key) {
+                        self.relations.insert(key.to_lowercase());
+                        return ControlFlow::Continue(());
+                    }
+                    // SQLite and MySQL fold case for these names, PostgreSQL's folding was done above.
+                    if self.dialect != Dialect::Postgres
+                        && visible
+                            .iter()
+                            .any(|v| v.to_lowercase() == key.to_lowercase())
+                    {
+                        return stop(not_understood(format!(
+                            "The name {} matches a WITH name only by letter case, which is ambiguous, so the statement was refused.",
+                            echo(&key)
+                        )));
+                    }
                 }
                 TableRef {
                     schema: String::new(),
@@ -177,8 +253,8 @@ impl Walker {
                 }
             }
             [schema, table] => TableRef {
-                schema: ident_name(schema),
-                name: ident_name(table),
+                schema: ident_name(self.dialect, schema),
+                name: ident_name(self.dialect, table),
             },
             _ => {
                 return stop(not_understood(format!(
@@ -187,12 +263,16 @@ impl Walker {
                 )));
             }
         };
-        if self.dialect == Dialect::Sqlite && is_sqlite_internal(&reference.name) {
-            return stop(not_read_only(format!(
-                "The SQLite internal table {} is not available because it exposes settings or raw pages.",
-                echo(&reference.name)
-            )));
+        if is_system_relation(self.dialect, &reference.schema, &reference.name) {
+            return stop(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "The system relation {} cannot be read through a query. Use the schema browser for metadata.",
+                    echo(&reference.name)
+                ),
+            ));
         }
+        self.relations.insert(reference.name.to_lowercase());
         self.tables.push(reference);
         ControlFlow::Continue(())
     }
@@ -208,19 +288,24 @@ impl Walker {
     }
 
     fn using_columns(&mut self, constraint: &JoinConstraint) {
-        if let JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) = constraint {
-            for name in names {
-                if let Some(ident) = plain_parts(name).and_then(|p| p.last().copied()) {
-                    self.column(ident);
+        match constraint {
+            JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) => {
+                for name in names {
+                    if let Some(ident) = plain_parts(name).and_then(|p| p.last().copied()) {
+                        self.column(ident);
+                    }
                 }
             }
+            // NATURAL compares every column the two sides share, without naming them.
+            JoinConstraint::Natural => self.star(),
+            JoinConstraint::On(_) | JoinConstraint::None => {}
         }
     }
 
-    fn joins(&mut self, from: &TableWithJoins) {
-        self.nested_joins(&from.relation);
+    fn joins(&mut self, from: &TableWithJoins) -> Flow {
+        self.nested_joins(&from.relation)?;
         for join in &from.joins {
-            self.nested_joins(&join.relation);
+            self.nested_joins(&join.relation)?;
             match &join.join_operator {
                 JoinOperator::Join(c)
                 | JoinOperator::Inner(c)
@@ -238,17 +323,44 @@ impl Walker {
                 | JoinOperator::RightAnti(c)
                 | JoinOperator::StraightJoin(c)
                 | JoinOperator::AsOf { constraint: c, .. } => self.using_columns(c),
-                _ => {}
+                JoinOperator::CrossApply
+                | JoinOperator::OuterApply
+                | JoinOperator::ArrayJoin
+                | JoinOperator::LeftArrayJoin
+                | JoinOperator::InnerArrayJoin => {
+                    return stop(not_understood("This kind of join is not supported."));
+                }
             }
         }
+        ControlFlow::Continue(())
     }
 
-    fn nested_joins(&mut self, factor: &TableFactor) {
+    fn nested_joins(&mut self, factor: &TableFactor) -> Flow {
         if let TableFactor::NestedJoin {
             table_with_joins, ..
         } = factor
         {
-            self.joins(table_with_joins);
+            return self.joins(table_with_joins);
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Checks every branch of a set operation. Nested queries are checked when they are visited.
+    fn set_expr(body: &SetExpr) -> Flow {
+        match body {
+            SetExpr::Select(_) | SetExpr::Query(_) | SetExpr::Values(_) => {
+                ControlFlow::Continue(())
+            }
+            SetExpr::SetOperation { left, right, .. } => {
+                Self::set_expr(left)?;
+                Self::set_expr(right)
+            }
+            SetExpr::Table(_) => stop(not_understood(
+                "TABLE is not accepted. Write SELECT * FROM the table instead.",
+            )),
+            SetExpr::Insert(_) | SetExpr::Update(_) | SetExpr::Delete(_) | SetExpr::Merge(_) => {
+                stop(not_read_only("A query that changes data is not a read."))
+            }
         }
     }
 
@@ -290,35 +402,11 @@ impl Visitor for Walker {
                 "This query uses a clause that is not supported.",
             ));
         }
-        match query.body.as_ref() {
-            SetExpr::Select(_)
-            | SetExpr::Query(_)
-            | SetExpr::SetOperation { .. }
-            | SetExpr::Values(_)
-            | SetExpr::Table(_) => {}
-            SetExpr::Insert(_) | SetExpr::Update(_) | SetExpr::Delete(_) | SetExpr::Merge(_) => {
-                return stop(not_read_only("A query that changes data is not a read."));
-            }
-        }
-        if let SetExpr::Table(table) = query.body.as_ref() {
-            let Some(name) = table.table_name.as_ref() else {
-                return stop(not_understood("TABLE needs a table name."));
-            };
-            let key = ident_name(name);
-            if table.schema_name.is_some() || !visible.contains(&key) {
-                self.tables.push(TableRef {
-                    schema: table
-                        .schema_name
-                        .as_ref()
-                        .map(ident_name)
-                        .unwrap_or_default(),
-                    name: key,
-                });
-            }
-        }
+        Self::set_expr(&query.body)?;
         if let Some(with) = &query.with {
             for cte in &with.cte_tables {
-                let name = ident_name(&cte.alias.name);
+                let name = ident_name(self.dialect, &cte.alias.name);
+                self.relations.insert(name.to_lowercase());
                 // A name is in scope for later siblings. With RECURSIVE it is in scope for itself too.
                 if with.recursive {
                     visible.insert(name.clone());
@@ -360,20 +448,27 @@ impl Visitor for Walker {
             ));
         }
         for item in &select.projection {
-            if matches!(
-                item,
-                SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..)
-            ) {
-                self.columns.push("*".to_owned());
+            match item {
+                SelectItem::UnnamedExpr(_)
+                | SelectItem::ExprWithAlias { .. }
+                | SelectItem::ExprWithAliases { .. } => {}
+                SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => self.star(),
             }
         }
         for from in &select.from {
-            self.joins(from);
+            self.joins(from)?;
         }
         ControlFlow::Continue(())
     }
 
     fn pre_visit_table_factor(&mut self, factor: &TableFactor) -> Flow {
+        if let Some(alias) = alias_of(factor) {
+            self.relations.insert(alias.name.value.to_lowercase());
+            // A column list renames columns by position, which reads all of them.
+            if !alias.columns.is_empty() {
+                self.star();
+            }
+        }
         match factor {
             TableFactor::Table {
                 name, args: None, ..
@@ -413,7 +508,7 @@ impl Visitor for Walker {
                     self.column(last);
                 }
             }
-            Expr::Wildcard(_) | Expr::QualifiedWildcard(..) => self.columns.push("*".to_owned()),
+            Expr::Wildcard(_) | Expr::QualifiedWildcard(..) => self.star(),
             Expr::Function(function) => return self.function(function),
             Expr::Cast { data_type, .. } => return self.data_type(data_type),
             Expr::Convert {

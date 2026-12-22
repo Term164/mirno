@@ -103,7 +103,13 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
             "The text contains a null character, so it was refused.",
         ));
     }
-    if scan(dialect, sql).executable_comment {
+    let scanned = scan(dialect, sql);
+    if let Some(what) = scanned.lexer_difference {
+        return Err(not_understood(format!(
+            "The text uses {what}, which the server may read differently from this check, so it was refused."
+        )));
+    }
+    if scanned.executable_comment {
         return Err(not_understood(
             "A comment that the server would run as SQL (/*! or /*+) was found, so the statement was refused.",
         ));

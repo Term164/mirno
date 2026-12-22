@@ -81,6 +81,9 @@ pub(crate) struct Scan {
     pub segments: Vec<Segment>,
     /// A comment the server would execute was found outside strings and identifiers.
     pub executable_comment: bool,
+    /// Text whose meaning depends on server settings or on engine-only syntax, so that the
+    /// parser and the server may read it differently.
+    pub lexer_difference: Option<&'static str>,
 }
 
 fn is_ident_byte(byte: u8) -> bool {
@@ -154,12 +157,21 @@ fn skip_dollar_quote(bytes: &[u8], open: usize) -> Option<usize> {
     Some(found.map_or(bytes.len(), |p| body + p + tag.len()))
 }
 
+/// `U&'...'` and `U&"..."`: PostgreSQL decodes escapes inside, so the real name or text differs.
+fn is_unicode_escape(bytes: &[u8], quote: usize) -> bool {
+    quote >= 2
+        && bytes[quote - 1] == b'&'
+        && matches!(bytes[quote - 2], b'u' | b'U')
+        && (quote < 3 || !is_ident_byte(bytes[quote - 3]))
+}
+
 pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
     let rules = rules(dialect);
     let bytes = sql.as_bytes();
     let n = bytes.len();
     let mut segments = Vec::new();
     let mut executable_comment = false;
+    let mut lexer_difference: Option<&'static str> = None;
     let mut raw_start = 0usize;
     let mut first: Option<usize> = None;
     let mut last = 0usize;
@@ -213,16 +225,28 @@ pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
                 }
                 at = end;
             }
+            b'\'' | b'"' if dialect == Dialect::Postgres && is_unicode_escape(bytes, at) => {
+                lexer_difference.get_or_insert("a Unicode escape (U&)");
+                let end = skip_quoted(bytes, at, false);
+                significant!(at, end);
+                at = end;
+            }
             b'\'' => {
                 let e_string = rules.e_strings
                     && at > 0
                     && matches!(bytes[at - 1], b'e' | b'E')
                     && (at < 2 || !is_ident_byte(bytes[at - 2]));
                 let end = skip_quoted(bytes, at, rules.backslash_strings || e_string);
+                if dialect == Dialect::Mysql && bytes[at..end].contains(&b'\\') {
+                    lexer_difference.get_or_insert("a backslash inside a string");
+                }
                 significant!(at, end);
                 at = end;
             }
             b'"' => {
+                if dialect == Dialect::Mysql {
+                    lexer_difference.get_or_insert("double-quoted text");
+                }
                 let end = skip_quoted(
                     bytes,
                     at,
@@ -270,5 +294,6 @@ pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
     Scan {
         segments,
         executable_comment,
+        lexer_difference,
     }
 }

@@ -74,7 +74,6 @@ fn sqlite_analytics() {
         "SELECT ?, ?2, ?",
         "SELECT group_concat(name, ', ') FROM users",
         "SELECT typeof(x), printf('%.2f', total), iif(total > 0, 'a', 'b'), ifnull(a, 0) FROM t",
-        "SELECT * FROM sqlite_master WHERE type = 'table'",
         "SELECT main.users.id FROM main.users",
     ];
     for sql in queries {
@@ -110,7 +109,6 @@ fn postgres_analytics() {
         "SELECT * FROM ONLY users",
         "SELECT x::numeric(10, 2), y::text[], z::timestamptz FROM t",
         "SELECT * FROM users TABLESAMPLE SYSTEM (10)",
-        "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'",
         "SELECT a FROM t GROUP BY GROUPING SETS ((a), ())",
         "SELECT a FROM t GROUP BY ROLLUP (a, b)",
         "SELECT * FROM t WHERE a = ANY($1)",

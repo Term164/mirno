@@ -271,13 +271,13 @@ fn tables_must_be_covered_when_the_grant_lists_any() {
         )
         .is_ok()
     );
-    assert!(
-        check(&actor, &[table("", "orders")], &[], &grants).is_ok(),
-        "unambiguous by name"
+    denied(
+        check(&actor, &[table("", "orders")], &[], &grants),
+        ErrorCode::PermissionDenied,
     );
-    assert!(
-        check(&actor, &[table("PUBLIC", "Orders")], &[], &grants).is_ok(),
-        "case does not matter"
+    denied(
+        check(&actor, &[table("PUBLIC", "Orders")], &[], &grants),
+        ErrorCode::PermissionDenied,
     );
     let error = denied(
         check(&actor, &[table("public", "payments")], &[], &grants),
@@ -347,7 +347,7 @@ fn an_unqualified_name_must_not_be_ambiguous() {
     // The same name listed twice in one schema is still one table.
     let mut duplicated = grant(actor.clone());
     duplicated.tables = vec![table("public", "users"), table("public", "users")];
-    assert!(check(&actor, &[table("", "users")], &[], &[duplicated]).is_ok());
+    assert!(check(&actor, &[table("public", "users")], &[], &[duplicated]).is_ok());
 }
 
 #[test]

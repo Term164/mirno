@@ -13,5 +13,7 @@ Updated 2026-12-22.
 
 ## Known gaps
 
-- Policy, found in review on 2026-12-22 and being fixed before anything uses it: whole-row references and `TABLE t` were not reported as reading every column; an unqualified table name could match a grant in another schema; table names were compared without regard to case.
-- Also from review, same fix: `TABLE t` inside set operations escaped the table scope; `t.*` as a function argument and `NATURAL JOIN` escaped the column check; PostgreSQL `U&"..."` names were not decoded; a MySQL CTE could hide a table that differs only in case.
+- PostgreSQL and MySQL stay unavailable until M2. Their sessions must pin `standard_conforming_strings = on` and a known `sql_mode`, and refuse a system schema as the default database, because the classifier assumes all three.
+- The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
+- SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
+- Windows code paths have not been run on Windows.

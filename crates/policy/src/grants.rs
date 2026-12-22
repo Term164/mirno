@@ -25,59 +25,23 @@ enum Liveness {
     Revoked,
 }
 
-fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
-}
-
-/// Whether the grant's table can be what `wanted` names, given the connection's default schema.
-fn names_match(granted: &TableRef, wanted: &TableRef, default_schema: Option<&str>) -> bool {
-    if !same(&granted.name, &wanted.name) {
-        return false;
-    }
-    if wanted.schema.is_empty() {
-        return true;
-    }
-    let schema = if granted.schema.is_empty() {
+/// The schema a name resolves to: an empty schema means the connection's default.
+fn schema_of<'a>(table: &'a TableRef, default_schema: Option<&'a str>) -> &'a str {
+    if table.schema.is_empty() {
         default_schema.unwrap_or_default()
     } else {
-        granted.schema.as_str()
-    };
-    same(schema, &wanted.schema)
-}
-
-fn effective_schema<'a>(granted: &'a TableRef, default_schema: Option<&'a str>) -> String {
-    if granted.schema.is_empty() {
-        default_schema.unwrap_or_default().to_lowercase()
-    } else {
-        granted.schema.to_lowercase()
+        &table.schema
     }
 }
 
-/// An unqualified name matches only when it points at one table: the connection's default schema
-/// breaks a tie, and otherwise every match must be in the same schema.
+/// Table and schema names compare exactly. An unqualified name means the default schema, so with
+/// no default schema it matches only grant entries that also have no schema.
 fn covers(grant: &Grant, wanted: &TableRef, default_schema: Option<&str>) -> bool {
-    let matches: Vec<&TableRef> = grant
+    let schema = schema_of(wanted, default_schema);
+    grant
         .tables
         .iter()
-        .filter(|granted| names_match(granted, wanted, default_schema))
-        .collect();
-    if !wanted.schema.is_empty() {
-        return !matches.is_empty();
-    }
-    if let Some(default) = default_schema
-        && matches
-            .iter()
-            .any(|g| effective_schema(g, default_schema) == default.to_lowercase())
-    {
-        return true;
-    }
-    let mut schemas: Vec<String> = matches
-        .iter()
-        .map(|g| effective_schema(g, default_schema))
-        .collect();
-    schemas.sort();
-    schemas.dedup();
-    schemas.len() == 1
+        .any(|granted| granted.name == wanted.name && schema_of(granted, default_schema) == schema)
 }
 
 fn denied_name(entry: &str) -> String {
@@ -102,10 +66,18 @@ fn shortfall(
     if !grant.tables.is_empty() {
         for table in tables {
             if !covers(grant, table, target.schema.as_deref()) {
+                let hint = if table.schema.is_empty() && target.schema.is_none() {
+                    " Write the table with its schema, such as schema.table."
+                } else {
+                    ""
+                };
                 return Some(
                     ServiceError::new(
                         ErrorCode::PermissionDenied,
-                        format!("The grant does not cover the table {}.", table_label(table)),
+                        format!(
+                            "The grant does not cover the table {}.{hint}",
+                            table_label(table)
+                        ),
                     )
                     .with_action(NextAction::RequestAccess),
                 );

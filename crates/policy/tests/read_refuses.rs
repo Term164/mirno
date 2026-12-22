@@ -4,7 +4,8 @@ mod common;
 use common::{ALL, read, refusal, refused_with};
 use mirno_contracts::Dialect::{self, Mysql, Postgres, Sqlite};
 use mirno_contracts::ErrorCode::{
-    self, SqlFunctionNotApproved, SqlMultipleStatements, SqlNotReadOnly, SqlNotUnderstood,
+    self, PermissionDenied, SqlFunctionNotApproved, SqlMultipleStatements, SqlNotReadOnly,
+    SqlNotUnderstood,
 };
 
 struct Case(&'static [Dialect], &'static str, ErrorCode);
@@ -66,7 +67,8 @@ fn more_than_one_statement() {
 #[test]
 fn quoting_follows_each_engines_rules() {
     // MySQL reads the backslash as an escape, so this is one statement with one string.
-    read(Mysql, "SELECT 'a\\' ; DROP TABLE t; --'");
+    // MySQL's meaning of a backslash depends on sql_mode, so it is refused rather than guessed.
+    refusal(Mysql, "SELECT 'a\\' ; DROP TABLE t; --'");
     read(Postgres, "SELECT E'a\\' ; DROP TABLE t; --'");
     // PostgreSQL comments nest.
     read(Postgres, "/* /* */ DROP TABLE x; */ SELECT 1");
@@ -387,11 +389,15 @@ fn functions_off_the_list() {
         lite("SELECT changes()"),
         lite("SELECT main.lower('A')"),
         lite("SELECT * FROM pragma_table_info('t')"),
-        Case(LITE, "SELECT * FROM pragma_database_list", SqlNotReadOnly),
+        Case(LITE, "SELECT * FROM pragma_database_list", PermissionDenied),
         lite("SELECT * FROM pragma_function_list()"),
-        Case(LITE, "SELECT * FROM sqlite_dbpage", SqlNotReadOnly),
-        Case(LITE, "SELECT * FROM dbstat", SqlNotReadOnly),
-        Case(LITE, "SELECT * FROM main.pragma_table_info", SqlNotReadOnly),
+        Case(LITE, "SELECT * FROM sqlite_dbpage", PermissionDenied),
+        Case(LITE, "SELECT * FROM dbstat", PermissionDenied),
+        Case(
+            LITE,
+            "SELECT * FROM main.pragma_table_info",
+            PermissionDenied,
+        ),
         lite("SELECT * FROM t WHERE x = load_extension('a')"),
         lite("SELECT * FROM t ORDER BY randomblob(1000000)"),
         lite("SELECT sum(a) FILTER (WHERE load_extension('x')) FROM t"),
