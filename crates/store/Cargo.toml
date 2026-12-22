@@ -16,6 +16,7 @@ workspace = true
 os-keyring = ["dep:keyring"]
 
 [dependencies]
+aes-gcm.workspace = true
 chrono.workspace = true
 mirno-contracts.workspace = true
 rusqlite.workspace = true

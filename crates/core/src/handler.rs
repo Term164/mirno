@@ -51,6 +51,7 @@ impl Service {
                 });
                 Ok(Response::Bootstrap {
                     app_version: self.app_version.clone(),
+                    content_storage: self.store.content().clone(),
                     projects,
                     connections: self.all_runtimes().iter().map(|rt| rt.view()).collect(),
                     providers: self.provider_infos(),

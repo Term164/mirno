@@ -17,7 +17,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
-use mirno_core::{EndpointPolicy, MemorySecrets, SetupConfig, SetupHost, SetupTarget};
+use mirno_core::{
+    ContentKey, EndpointPolicy, MemorySecrets, SecretKey, SecretStore, SetupConfig, SetupHost,
+    SetupTarget,
+};
 use mirno_drivers::{Endpoint, ServerEndpoint, TlsPolicy};
 use mirno_fixtures::Servers;
 
@@ -160,11 +163,32 @@ impl SetupHost for BridgeSetupHost {
     }
 }
 
+/// Holds the key for the bridge's own synthetic conversations, so they survive a restart. The app
+/// keeps its key in the system's credential store, which the bridge must never touch.
+const DEV_KEY_FILE: &str = "dev-content-key";
+
+fn dev_secrets(data_dir: &Path) -> MemorySecrets {
+    let secrets = MemorySecrets::new();
+    let path = data_dir.join(DEV_KEY_FILE);
+    let key = std::fs::read_to_string(&path).or_else(|_| {
+        let (_, key) = ContentKey::generate();
+        std::fs::create_dir_all(data_dir)?;
+        std::fs::write(&path, key.expose())?;
+        Ok::<_, std::io::Error>(key.expose().to_owned())
+    });
+    match key.map(|key| secrets.set(&SecretKey::Content, &mirno_contracts::SecretText::new(key))) {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "the development key could not be used"),
+        Err(error) => tracing::warn!(%error, "the development key could not be kept"),
+    }
+    secrets
+}
+
 /// Setup for the bridge: fixtures only, secrets in memory, nothing from the real keychain.
 #[must_use]
 pub fn bridge_setup(data_dir: &Path, servers: Option<Servers>) -> SetupConfig {
     SetupConfig::new(
-        Arc::new(MemorySecrets::new()),
+        Arc::new(dev_secrets(data_dir)),
         Arc::new(BridgeSetupHost::new(data_dir, servers.clone())),
     )
     .with_endpoints(Arc::new(FixtureEndpoints::new(data_dir, servers)))

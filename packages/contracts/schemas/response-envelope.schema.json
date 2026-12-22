@@ -73,6 +73,9 @@
             "appVersion": {
               "type": "string"
             },
+            "contentStorage": {
+              "$ref": "#/$defs/ContentStorage"
+            },
             "projects": {
               "type": "array",
               "items": {
@@ -96,6 +99,7 @@
           "required": [
             "kind",
             "appVersion",
+            "contentStorage",
             "projects",
             "connections",
             "providers"
@@ -750,6 +754,61 @@
             "kind"
           ],
           "additionalProperties": false
+        }
+      ]
+    },
+    "ContentStorage": {
+      "description": "What happens to conversations and SQL when Mirno closes.",
+      "oneOf": [
+        {
+          "description": "They are kept, encrypted with a key from the system's credential store.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "kept"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "There is no key to encrypt them with, so they stay in memory only.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sessionOnly"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "description": "The key for the earlier ones is gone. They were set aside in the named file, and new\nones are kept.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "setAside"
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ]
         }
       ]
     },

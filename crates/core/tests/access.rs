@@ -655,7 +655,13 @@ async fn a_request_left_open_by_a_crash_is_shown_as_expired() {
     // The files as a crash would leave them, while the request is still open.
     let copy = tempfile::tempdir().unwrap();
     copy_folder(&h.dir, copy.path());
-    let after = Harness::build(Some(copy.path().to_path_buf()), |_| {}, false).await;
+    let after = Harness::build_with(
+        Some(copy.path().to_path_buf()),
+        |_| {},
+        false,
+        Some(h.secrets.clone()),
+    )
+    .await;
     assert_eq!(
         stored_decision(&after, &thread).await,
         AccessDecision::Expired

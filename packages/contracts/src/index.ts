@@ -30,6 +30,7 @@ export type { Connection } from "./generated/Connection";
 export type { ConnectionDraft } from "./generated/ConnectionDraft";
 export type { ConnectionId } from "./generated/ConnectionId";
 export type { ConnectionStatus } from "./generated/ConnectionStatus";
+export type { ContentStorage } from "./generated/ContentStorage";
 export type { Dialect } from "./generated/Dialect";
 export type { DraftEndpoint } from "./generated/DraftEndpoint";
 export type { DraftSecrets } from "./generated/DraftSecrets";

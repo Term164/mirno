@@ -71,14 +71,15 @@ fn artifact(id: &str) -> Artifact {
 
 #[test]
 fn newer_schema_is_refused_with_a_clear_error() {
+    let secrets = MemorySecrets::new();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("m.db");
-    drop(Store::open(&path).unwrap());
+    drop(Store::open(&path, &secrets).unwrap());
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.pragma_update(None, "user_version", SCHEMA_VERSION + 1)
         .unwrap();
     drop(raw);
-    let err = Store::open(&path).err().unwrap();
+    let err = Store::open(&path, &secrets).err().unwrap();
     assert!(matches!(err, StoreError::NewerSchema { .. }));
     assert!(err.to_string().contains("newer Mirno"));
 }
@@ -86,10 +87,11 @@ fn newer_schema_is_refused_with_a_clear_error() {
 #[cfg(unix)]
 #[test]
 fn file_is_private() {
+    let secrets = MemorySecrets::new();
     use std::os::unix::fs::PermissionsExt;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("m.db");
-    let store = Store::open(&path).unwrap();
+    let store = Store::open(&path, &secrets).unwrap();
     store.with(|db| db.upsert_project(&project())).unwrap();
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
@@ -407,11 +409,12 @@ fn a_user_connection_round_trips_and_removal_keeps_history() {
 }
 
 #[test]
-fn the_third_migration_runs_forward_on_an_older_file_and_keeps_its_data() {
+fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
+    let secrets = MemorySecrets::new();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("m.db");
     {
-        let store = Store::open(&path).unwrap();
+        let store = Store::open(&path, &secrets).unwrap();
         store.with(|db| db.upsert_project(&project())).unwrap();
         store
             .with(|db| db.upsert_connection(&record(vec![])))
@@ -419,11 +422,11 @@ fn the_third_migration_runs_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+        "DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
-    let store = Store::open(&path).unwrap();
+    let store = Store::open(&path, &secrets).unwrap();
     assert_eq!(
         store
             .with(|db| db.get_connection(&"con_a".into()))

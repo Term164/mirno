@@ -138,7 +138,8 @@ impl Service {
         } = config;
         std::fs::create_dir_all(&data_dir).map_err(|e| internal("data directory", &e))?;
         let path = data_dir.join(DATABASE_FILE);
-        let store = tokio::task::spawn_blocking(move || Store::open(&path))
+        let secrets = Arc::clone(&setup.secrets);
+        let store = tokio::task::spawn_blocking(move || Store::open(&path, secrets.as_ref()))
             .await
             .map_err(|e| internal("open store", &e))?
             .map_err(|e| match e {

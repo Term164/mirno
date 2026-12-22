@@ -8,6 +8,7 @@ import {
   type Catalog,
   type Connection,
   type ConnectionId,
+  type ContentStorage,
   type Environment,
   type Grant,
   type Project,
@@ -90,6 +91,8 @@ export class AppState {
   failure = $state.raw<ServiceError | null>(null);
   link = $state<Link>("connected");
   appVersion = $state("");
+  /** What happens to conversations and SQL when Mirno closes. */
+  contentStorage = $state.raw<ContentStorage>({ kind: "kept" });
   projects = $state.raw<Project[]>([]);
   connections = $state.raw<Connection[]>([]);
   providers = $state.raw<Provider[]>([]);
@@ -294,6 +297,7 @@ export class AppState {
       this.#unsubscribe = await this.client.subscribe((event) => this.handle(event));
       const boot = await this.client.request({ kind: "bootstrap" });
       this.appVersion = boot.appVersion;
+      this.contentStorage = boot.contentStorage;
       this.projects = boot.projects;
       this.connections = boot.connections;
       this.providers = boot.providers;

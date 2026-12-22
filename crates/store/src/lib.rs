@@ -1,14 +1,16 @@
 //! Application metadata in a private SQLite file, separate from every user database.
 //!
 //! Only definitions and safe metadata are stored: never result rows, secrets or SQL literals in
-//! audit events. Blocking calls run on `spawn_blocking` through [`Store::call`].
+//! audit events. What people and agents write is sealed, see [`content`]. Blocking calls run on `spawn_blocking` through [`Store::call`].
 
+mod content;
 mod db;
 mod error;
 mod migrations;
 mod records;
 mod secrets;
 
+pub use content::ContentKey;
 pub use db::Db;
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
@@ -19,6 +21,7 @@ pub use records::{
 pub use secrets::KeyringStore;
 pub use secrets::{MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal};
 
+use mirno_contracts::ContentStorage;
 use rusqlite::Connection;
 use std::{
     path::Path,
@@ -33,31 +36,47 @@ const MEMORY_RETRY: Duration = Duration::from_millis(50);
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
+    content: ContentStorage,
 }
 
 impl Store {
-    /// Opens or creates the file, applies forward migrations and refuses a newer schema.
-    pub fn open(path: &Path) -> Result<Self, StoreError> {
+    /// Opens or creates the file, applies forward migrations and refuses a newer schema. The key
+    /// for sealed content comes from `secrets`.
+    pub fn open(path: &Path, secrets: &dyn SecretStore) -> Result<Self, StoreError> {
         create_private_file(path)?;
         let conn = Connection::open(path)?;
-        Self::prepare(conn, true)
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        // Deleted text is overwritten, not only forgotten.
+        conn.pragma_update(None, "secure_delete", true)?;
+        Self::prepare(conn, |conn| content::prepare(conn, path, secrets))
     }
 
     /// An in-memory store for tests of other crates.
     pub fn open_in_memory() -> Result<Self, StoreError> {
-        Self::prepare(Connection::open_in_memory()?, false)
+        Self::prepare(Connection::open_in_memory()?, |conn| {
+            content::prepare_in_memory(conn)?;
+            Ok(ContentStorage::Kept)
+        })
     }
 
-    fn prepare(mut conn: Connection, wal: bool) -> Result<Self, StoreError> {
+    /// What happens to messages and SQL when the app closes.
+    #[must_use]
+    pub fn content(&self) -> &ContentStorage {
+        &self.content
+    }
+
+    fn prepare(
+        mut conn: Connection,
+        content: impl FnOnce(&Connection) -> Result<ContentStorage, StoreError>,
+    ) -> Result<Self, StoreError> {
         conn.pragma_update(None, "foreign_keys", true)?;
-        if wal {
-            conn.pragma_update(None, "journal_mode", "WAL")?;
-            conn.pragma_update(None, "synchronous", "NORMAL")?;
-        }
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         migrations::migrate(&mut conn)?;
+        let content = content(&conn)?;
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
+            content,
         })
     }
 

@@ -83,10 +83,25 @@ contract! {
 }
 
 contract! {
+    /// What happens to conversations and SQL when Mirno closes.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum ContentStorage {
+        /// They are kept, encrypted with a key from the system's credential store.
+        Kept,
+        /// There is no key to encrypt them with, so they stay in memory only.
+        SessionOnly { reason: String },
+        /// The key for the earlier ones is gone. They were set aside in the named file, and new
+        /// ones are kept.
+        SetAside { file: String },
+    }
+}
+
+contract! {
     /// Each variant answers the request with the same `kind`.
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum Response {
-        Bootstrap { app_version: String, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
+        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
         Connect { connection: Connection },
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },

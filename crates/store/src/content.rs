@@ -1,0 +1,278 @@
+//! Keeps what people and agents write unreadable in the metadata file.
+//!
+//! Messages, SQL, titles, parameter values, proposals and receipts are sealed with AES-256-GCM.
+//! The key is made here and lives in the operating system's credential store, never in the file.
+//! Names of projects, connections, tables and columns, times, grants and audit events stay
+//! readable: the service needs them before it has a key.
+//!
+//! Sealing happens inside SQL through two functions that only this connection has. Each value is
+//! bound to its column and row, so it cannot be moved to another place in the file.
+//!
+//! Without a usable key nothing sensitive reaches the disk. The content tables then exist in
+//! memory only, under the same names, and what an earlier run kept stays untouched in the file.
+
+use crate::{SecretKey, SecretStore, StoreError, create_private_file};
+use aes_gcm::{
+    Aes256Gcm, Nonce,
+    aead::{Aead, Generate, Key, KeyInit, Payload},
+};
+use mirno_contracts::{ContentStorage, SecretText};
+use rusqlite::{
+    Connection, OptionalExtension,
+    functions::{Context, FunctionFlags},
+    types::ValueRef,
+};
+use std::path::Path;
+
+/// First byte of every sealed value.
+const FORMAT: u8 = 1;
+const NONCE_BYTES: usize = 12;
+const KEY_BYTES: usize = 32;
+/// Sealed with the key and kept in the file, to recognise the key again.
+const KEY_CHECK_PLACE: &str = "content_key.sealed";
+const KEY_CHECK_TEXT: &str = "mirno";
+
+/// Tables with sealed columns, parents first. The second entry names a row.
+const SEALED: &[(&str, &str, &[&str])] = &[
+    ("threads", "id", &["title"]),
+    ("messages", "id", &["parts_json"]),
+    (
+        "artifacts",
+        "id",
+        &["title", "draft_sql", "draft_params_json"],
+    ),
+    (
+        "artifact_versions",
+        "artifact_id || '#' || version",
+        &["sql", "params_json", "chart_json", "note", "result_json"],
+    ),
+    ("saved_queries", "id", &["title", "sql"]),
+    ("proposals", "id", &["json"]),
+    ("receipts", "id", &["json"]),
+];
+
+/// The key for sealed content.
+pub struct ContentKey {
+    cipher: Aes256Gcm,
+}
+
+impl ContentKey {
+    /// A new random key, and the text that goes into the credential store.
+    #[must_use]
+    pub fn generate() -> (Self, SecretText) {
+        let key = Key::<Aes256Gcm>::generate();
+        let text: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        let cipher = Aes256Gcm::new(&key);
+        (Self { cipher }, SecretText::new(text))
+    }
+
+    fn parse(text: &SecretText) -> Option<Self> {
+        let text = text.expose();
+        if text.len() != KEY_BYTES * 2 || !text.is_ascii() {
+            return None;
+        }
+        let bytes = (0..KEY_BYTES)
+            .map(|at| u8::from_str_radix(text.get(at * 2..at * 2 + 2)?, 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        let cipher = Aes256Gcm::new_from_slice(&bytes).ok()?;
+        Some(Self { cipher })
+    }
+
+    fn seal(&self, place: &str, text: &[u8]) -> Option<Vec<u8>> {
+        let nonce = Nonce::generate();
+        let payload = Payload {
+            msg: text,
+            aad: place.as_bytes(),
+        };
+        let sealed = self.cipher.encrypt(&nonce, payload).ok()?;
+        let mut out = Vec::with_capacity(1 + NONCE_BYTES + sealed.len());
+        out.push(FORMAT);
+        out.extend_from_slice(&nonce);
+        out.extend_from_slice(&sealed);
+        Some(out)
+    }
+
+    fn open(&self, place: &str, value: &[u8]) -> Option<String> {
+        let (format, rest) = value.split_first()?;
+        if *format != FORMAT {
+            return None;
+        }
+        let (nonce, sealed) = rest.split_at_checked(NONCE_BYTES)?;
+        let payload = Payload {
+            msg: sealed,
+            aad: place.as_bytes(),
+        };
+        let nonce = Nonce::try_from(nonce).ok()?;
+        let text = self.cipher.decrypt(&nonce, payload).ok()?;
+        String::from_utf8(text).ok()
+    }
+
+    fn check(&self) -> Option<Vec<u8>> {
+        self.seal(KEY_CHECK_PLACE, KEY_CHECK_TEXT.as_bytes())
+    }
+
+    fn made(&self, check: &[u8]) -> bool {
+        self.open(KEY_CHECK_PLACE, check).as_deref() == Some(KEY_CHECK_TEXT)
+    }
+}
+
+fn failed(what: &'static str) -> rusqlite::Error {
+    rusqlite::Error::UserFunctionError(what.into())
+}
+
+/// `<table>.<column>` and the row, which together are the place a value is bound to.
+fn place(ctx: &Context<'_>) -> rusqlite::Result<String> {
+    Ok(format!(
+        "{}/{}",
+        ctx.get::<String>(0)?,
+        ctx.get::<String>(1)?
+    ))
+}
+
+/// Gives the connection `mirno_seal(column, row, text)` and `mirno_open(column, row, sealed)`.
+/// NULL stays NULL.
+fn install(conn: &Connection, key: ContentKey) -> Result<(), StoreError> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DIRECTONLY;
+    let key = std::sync::Arc::new(key);
+    let sealing = std::sync::Arc::clone(&key);
+    conn.create_scalar_function("mirno_seal", 3, flags, move |ctx| match ctx.get_raw(2) {
+        ValueRef::Null => Ok(None),
+        ValueRef::Text(text) => sealing
+            .seal(&place(ctx)?, text)
+            .map(Some)
+            .ok_or_else(|| failed("a value could not be sealed")),
+        _ => Err(failed("only text can be sealed")),
+    })?;
+    conn.create_scalar_function("mirno_open", 3, flags, move |ctx| match ctx.get_raw(2) {
+        ValueRef::Null => Ok(None),
+        ValueRef::Blob(sealed) => key
+            .open(&place(ctx)?, sealed)
+            .map(Some)
+            .ok_or_else(|| failed("a sealed value could not be opened")),
+        _ => Err(failed("a value was not sealed")),
+    })?;
+    Ok(())
+}
+
+/// Finds or makes the key and prepares the connection for content. A problem with the credential
+/// store is not an error: the content then stays in memory, and the answer says why.
+pub(crate) fn prepare(
+    conn: &Connection,
+    path: &Path,
+    secrets: &dyn SecretStore,
+) -> Result<ContentStorage, StoreError> {
+    let check: Option<Vec<u8>> = conn
+        .query_row("SELECT sealed FROM content_key", [], |row| row.get(0))
+        .optional()?;
+    let stored = match secrets.get(&SecretKey::Content) {
+        Ok(stored) => stored,
+        Err(error) => return keep_in_memory(conn, error.to_string()),
+    };
+    match (stored.as_ref().and_then(ContentKey::parse), check) {
+        (Some(key), Some(check)) if key.made(&check) => {
+            install(conn, key)?;
+            Ok(ContentStorage::Kept)
+        }
+        (Some(key), check) => adopt(conn, path, key, check.is_some()),
+        (None, check) => {
+            let (key, text) = ContentKey::generate();
+            // The key has to be safe before anything is sealed with it.
+            let kept = secrets
+                .set(&SecretKey::Content, &text)
+                .and_then(|()| secrets.get(&SecretKey::Content));
+            match kept {
+                Ok(Some(read)) if read.expose() == text.expose() => {
+                    adopt(conn, path, key, check.is_some())
+                }
+                Ok(_) => keep_in_memory(
+                    conn,
+                    "The system's credential store did not keep the key.".to_owned(),
+                ),
+                Err(error) => keep_in_memory(conn, error.to_string()),
+            }
+        }
+    }
+}
+
+/// Starts using a key this file has not seen. Text from before sealing is sealed now. Content
+/// sealed with a key that is gone cannot be read, so it is set aside in a copy of the file.
+fn adopt(
+    conn: &Connection,
+    path: &Path,
+    key: ContentKey,
+    unreadable: bool,
+) -> Result<ContentStorage, StoreError> {
+    let check = key
+        .check()
+        .ok_or_else(|| failed("a value could not be sealed"))?;
+    let aside = if unreadable {
+        Some(copy_aside(conn, path)?)
+    } else {
+        None
+    };
+    install(conn, key)?;
+    let tx = conn.unchecked_transaction()?;
+    for (table, row, columns) in SEALED {
+        if unreadable {
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+            continue;
+        }
+        let sealed: Vec<String> = columns
+            .iter()
+            .map(|column| format!("{column} = mirno_seal('{table}.{column}', {row}, {column})"))
+            .collect();
+        tx.execute(&format!("UPDATE {table} SET {}", sealed.join(", ")), [])?;
+    }
+    tx.execute(
+        "INSERT INTO content_key (id, sealed) VALUES (1, ?1)
+         ON CONFLICT(id) DO UPDATE SET sealed = excluded.sealed",
+        [check],
+    )?;
+    tx.commit()?;
+    // Pages that held readable text are rewritten, in the file and in its journal.
+    conn.execute_batch("VACUUM")?;
+    conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
+    Ok(match aside {
+        Some(file) => ContentStorage::SetAside { file },
+        None => ContentStorage::Kept,
+    })
+}
+
+/// Copies the whole file next to itself and returns the name of the copy.
+fn copy_aside(conn: &Connection, path: &Path) -> Result<String, StoreError> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let ending = path.extension().unwrap_or_default().to_string_lossy();
+    let name = format!(
+        "{stem}-unreadable-{}.{ending}",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S%3f")
+    );
+    let copy = path.with_file_name(&name);
+    create_private_file(&copy)?;
+    conn.execute("VACUUM INTO ?1", [copy.to_string_lossy()])?;
+    Ok(name)
+}
+
+/// Puts empty content tables in memory in front of those in the file. SQLite finds temporary
+/// tables first, so every query works on them and the file keeps what it has.
+fn keep_in_memory(conn: &Connection, reason: String) -> Result<ContentStorage, StoreError> {
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    for (table, _, _) in SEALED {
+        let made_by: String = conn.query_row(
+            "SELECT sql FROM main.sqlite_schema WHERE type = 'table' AND name = ?1",
+            [table],
+            |row| row.get(0),
+        )?;
+        let in_memory = made_by
+            .replacen("CREATE TABLE", "CREATE TEMP TABLE", 1)
+            // A temporary table cannot refer to one in the file.
+            .replace(" REFERENCES projects(id)", "");
+        conn.execute_batch(&in_memory)?;
+    }
+    install(conn, ContentKey::generate().0)?;
+    Ok(ContentStorage::SessionOnly { reason })
+}
+
+/// A key for a store that lives in memory anyway.
+pub(crate) fn prepare_in_memory(conn: &Connection) -> Result<(), StoreError> {
+    install(conn, ContentKey::generate().0)
+}

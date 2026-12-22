@@ -388,7 +388,7 @@ impl<'a> Db<'a> {
         created_at: &str,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO threads (id, project_id, title, pinned, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+            "INSERT INTO threads (id, project_id, title, pinned, created_at, updated_at) VALUES (?1, ?2, mirno_seal('threads.title', ?1, ?3), ?4, ?5, ?5)",
             params![thread.id.as_str(), thread.project_id.as_str(), thread.title, thread.pinned, created_at],
         )?;
         Ok(())
@@ -398,7 +398,7 @@ impl<'a> Db<'a> {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, project_id, title, pinned, updated_at FROM threads WHERE id = ?1",
+                &format!("{THREAD_SELECT} WHERE id = ?1"),
                 [id.as_str()],
                 thread_row,
             )
@@ -415,21 +415,21 @@ impl<'a> Db<'a> {
         match search.map(str::trim).filter(|s| !s.is_empty()) {
             Some(text) => {
                 let pattern = like_pattern(text);
-                let mut stmt = self.conn.prepare(
-                    "SELECT id, project_id, title, pinned, updated_at FROM threads
-                     WHERE project_id = ?1 AND (title LIKE ?2 ESCAPE '\\' OR id IN
-                        (SELECT thread_id FROM messages WHERE parts_json LIKE ?2 ESCAPE '\\'))
-                     ORDER BY pinned DESC, updated_at DESC, id DESC",
-                )?;
+                let mut stmt = self.conn.prepare(&format!(
+                    "{THREAD_SELECT} WHERE project_id = ?1 AND
+                        (mirno_open('threads.title', id, title) LIKE ?2 ESCAPE '\\' OR EXISTS
+                            (SELECT 1 FROM messages WHERE thread_id = threads.id AND
+                             mirno_open('messages.parts_json', messages.id, parts_json) LIKE ?2 ESCAPE '\\'))
+                     ORDER BY pinned DESC, updated_at DESC, id DESC"
+                ))?;
                 for row in stmt.query_map(params![project.as_str(), pattern], thread_row)? {
                     out.push(row?);
                 }
             }
             None => {
-                let mut stmt = self.conn.prepare(
-                    "SELECT id, project_id, title, pinned, updated_at FROM threads
-                     WHERE project_id = ?1 ORDER BY pinned DESC, updated_at DESC, id DESC",
-                )?;
+                let mut stmt = self.conn.prepare(&format!(
+                    "{THREAD_SELECT} WHERE project_id = ?1 ORDER BY pinned DESC, updated_at DESC, id DESC"
+                ))?;
                 for row in stmt.query_map([project.as_str()], thread_row)? {
                     out.push(row?);
                 }
@@ -446,7 +446,7 @@ impl<'a> Db<'a> {
         now: &str,
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE threads SET title = COALESCE(?2, title), pinned = COALESCE(?3, pinned), updated_at = ?4 WHERE id = ?1",
+            "UPDATE threads SET title = COALESCE(mirno_seal('threads.title', ?1, ?2), title), pinned = COALESCE(?3, pinned), updated_at = ?4 WHERE id = ?1",
             params![id.as_str(), title, pinned, now],
         )?;
         if changed == 0 {
@@ -482,7 +482,7 @@ impl<'a> Db<'a> {
 
     pub fn insert_message(&self, message: &Message) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, mirno_seal('messages.parts_json', ?1, ?6), ?7)",
             params![
                 message.id.as_str(),
                 message.thread_id.as_str(),
@@ -502,7 +502,7 @@ impl<'a> Db<'a> {
         parts: &[MessagePart],
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE messages SET parts_json = ?2 WHERE id = ?1",
+            "UPDATE messages SET parts_json = mirno_seal('messages.parts_json', ?1, ?2) WHERE id = ?1",
             params![id.as_str(), json(&parts)?],
         )?;
         if changed == 0 {
@@ -545,7 +545,7 @@ impl<'a> Db<'a> {
         self.transaction(|db| {
             db.conn.execute(
                 "INSERT INTO artifacts (id, project_id, thread_id, title, target_json, copied_from, draft_sql, draft_params_json, closed, created_at, updated_at, created_by_json)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0, ?9, ?9, ?10)",
+                 VALUES (?1, ?2, ?3, mirno_seal('artifacts.title', ?1, ?4), ?5, ?6, mirno_seal('artifacts.draft_sql', ?1, ?7), mirno_seal('artifacts.draft_params_json', ?1, ?8), 0, ?9, ?9, ?10)",
                 params![
                     artifact.id.as_str(),
                     artifact.target.project_id.as_str(),
@@ -646,7 +646,7 @@ impl<'a> Db<'a> {
         now: &str,
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE artifacts SET title = COALESCE(?2, title), draft_sql = ?3, draft_params_json = ?4, updated_at = ?5 WHERE id = ?1",
+            "UPDATE artifacts SET title = COALESCE(mirno_seal('artifacts.title', ?1, ?2), title), draft_sql = mirno_seal('artifacts.draft_sql', ?1, ?3), draft_params_json = mirno_seal('artifacts.draft_params_json', ?1, ?4), updated_at = ?5 WHERE id = ?1",
             params![id.as_str(), title, sql, params_json(params_in, persist_values)?, now],
         )?;
         if changed == 0 {
@@ -700,7 +700,7 @@ impl<'a> Db<'a> {
     ) -> Result<(), StoreError> {
         self.conn.execute(
             "INSERT INTO artifact_versions (artifact_id, version, sql, params_json, chart_json, note, message_id, created_at, result_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, mirno_seal('artifact_versions.sql', ?1 || '#' || ?2, ?3), mirno_seal('artifact_versions.params_json', ?1 || '#' || ?2, ?4), mirno_seal('artifact_versions.chart_json', ?1 || '#' || ?2, ?5), mirno_seal('artifact_versions.note', ?1 || '#' || ?2, ?6), ?7, ?8, mirno_seal('artifact_versions.result_json', ?1 || '#' || ?2, ?9))",
             params![
                 id.as_str(),
                 version.version,
@@ -723,7 +723,7 @@ impl<'a> Db<'a> {
         summary: &ResultSummary,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE artifact_versions SET result_json = ?3 WHERE artifact_id = ?1 AND version = ?2",
+            "UPDATE artifact_versions SET result_json = mirno_seal('artifact_versions.result_json', artifact_id || '#' || version, ?3) WHERE artifact_id = ?1 AND version = ?2",
             params![id.as_str(), version, json(summary)?],
         )?;
         Ok(())
@@ -736,7 +736,7 @@ impl<'a> Db<'a> {
         chart: Option<&ChartSpec>,
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE artifact_versions SET chart_json = ?3 WHERE artifact_id = ?1 AND version = ?2",
+            "UPDATE artifact_versions SET chart_json = mirno_seal('artifact_versions.chart_json', artifact_id || '#' || version, ?3) WHERE artifact_id = ?1 AND version = ?2",
             params![id.as_str(), version, chart.map(json).transpose()?],
         )?;
         if changed == 0 {
@@ -747,7 +747,7 @@ impl<'a> Db<'a> {
 
     fn artifact_from_raw(&self, raw: ArtifactRaw) -> Result<Artifact, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT version, sql, params_json, chart_json, note, message_id, created_at, result_json
+            "SELECT version, mirno_open('artifact_versions.sql', artifact_id || '#' || version, sql), mirno_open('artifact_versions.params_json', artifact_id || '#' || version, params_json), mirno_open('artifact_versions.chart_json', artifact_id || '#' || version, chart_json), mirno_open('artifact_versions.note', artifact_id || '#' || version, note), message_id, created_at, mirno_open('artifact_versions.result_json', artifact_id || '#' || version, result_json)
              FROM artifact_versions WHERE artifact_id = ?1 ORDER BY version",
         )?;
         let rows = stmt
@@ -795,7 +795,7 @@ impl<'a> Db<'a> {
 
     pub fn insert_saved_query(&self, query: &SavedQuery) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO saved_queries (id, project_id, title, sql, target_json, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO saved_queries (id, project_id, title, sql, target_json, updated_at) VALUES (?1, ?2, mirno_seal('saved_queries.title', ?1, ?3), mirno_seal('saved_queries.sql', ?1, ?4), ?5, ?6)",
             params![
                 query.id.as_str(),
                 query.target.project_id.as_str(),
@@ -810,7 +810,7 @@ impl<'a> Db<'a> {
 
     pub fn list_saved_queries(&self, project: &ProjectId) -> Result<Vec<SavedQuery>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, title, sql, target_json, updated_at FROM saved_queries WHERE project_id = ?1 ORDER BY updated_at DESC, id DESC",
+            "SELECT id, mirno_open('saved_queries.title', id, title), mirno_open('saved_queries.sql', id, sql), target_json, updated_at FROM saved_queries WHERE project_id = ?1 ORDER BY updated_at DESC, id DESC",
         )?;
         let rows = stmt
             .query_map([project.as_str()], |r| {
@@ -1042,7 +1042,7 @@ impl<'a> Db<'a> {
 
     pub fn put_proposal(&self, proposal: &Proposal) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO proposals (id, project_id, created_at, json) VALUES (?1, ?2, ?3, ?4)
+            "INSERT INTO proposals (id, project_id, created_at, json) VALUES (?1, ?2, ?3, mirno_seal('proposals.json', ?1, ?4))
              ON CONFLICT(id) DO UPDATE SET json = excluded.json",
             params![
                 proposal.id.as_str(),
@@ -1058,7 +1058,7 @@ impl<'a> Db<'a> {
         let text = self
             .conn
             .query_row(
-                "SELECT json FROM proposals WHERE id = ?1",
+                "SELECT mirno_open('proposals.json', id, json) FROM proposals WHERE id = ?1",
                 [id.as_str()],
                 |r| r.get::<_, String>(0),
             )
@@ -1068,7 +1068,7 @@ impl<'a> Db<'a> {
 
     pub fn list_proposals(&self, project: &ProjectId) -> Result<Vec<Proposal>, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT json FROM proposals WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
+            "SELECT mirno_open('proposals.json', id, json) FROM proposals WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
         )?;
         let rows = stmt
             .query_map([project.as_str()], |r| r.get::<_, String>(0))?
@@ -1078,7 +1078,7 @@ impl<'a> Db<'a> {
 
     pub fn put_receipt(&self, project: &ProjectId, receipt: &Receipt) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO receipts (id, project_id, json) VALUES (?1, ?2, ?3)
+            "INSERT INTO receipts (id, project_id, json) VALUES (?1, ?2, mirno_seal('receipts.json', ?1, ?3))
              ON CONFLICT(id) DO UPDATE SET json = excluded.json",
             params![receipt.id.as_str(), project.as_str(), json(receipt)?],
         )?;
@@ -1089,7 +1089,7 @@ impl<'a> Db<'a> {
         let text = self
             .conn
             .query_row(
-                "SELECT json FROM receipts WHERE id = ?1",
+                "SELECT mirno_open('receipts.json', id, json) FROM receipts WHERE id = ?1",
                 [id.as_str()],
                 |r| r.get::<_, String>(0),
             )
@@ -1100,7 +1100,7 @@ impl<'a> Db<'a> {
     pub fn list_receipts(&self, project: &ProjectId) -> Result<Vec<Receipt>, StoreError> {
         let mut stmt = self
             .conn
-            .prepare("SELECT json FROM receipts WHERE project_id = ?1 ORDER BY id DESC")?;
+            .prepare("SELECT mirno_open('receipts.json', id, json) FROM receipts WHERE project_id = ?1 ORDER BY id DESC")?;
         let rows = stmt
             .query_map([project.as_str()], |r| r.get::<_, String>(0))?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1118,6 +1118,8 @@ fn project_row(r: &Row<'_>) -> rusqlite::Result<Project> {
         sample_data: r.get(3)?,
     })
 }
+
+const THREAD_SELECT: &str = "SELECT id, project_id, mirno_open('threads.title', id, title), pinned, updated_at FROM threads";
 
 fn thread_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
     Ok(ThreadSummary {
@@ -1224,8 +1226,7 @@ fn user_from_raw(raw: UserRaw) -> Result<UserConnectionRecord, StoreError> {
     })
 }
 
-const MESSAGE_SELECT: &str =
-    "SELECT id, thread_id, role, author, target_json, parts_json, created_at FROM messages";
+const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json), created_at FROM messages";
 
 type MessageRaw = (
     String,
@@ -1263,7 +1264,7 @@ fn message_from_raw(raw: MessageRaw) -> Result<Message, StoreError> {
     })
 }
 
-const ARTIFACT_SELECT: &str = "SELECT id, thread_id, title, target_json, copied_from, draft_sql, draft_params_json, updated_at FROM artifacts";
+const ARTIFACT_SELECT: &str = "SELECT id, thread_id, mirno_open('artifacts.title', id, title), target_json, copied_from, mirno_open('artifacts.draft_sql', id, draft_sql), mirno_open('artifacts.draft_params_json', id, draft_params_json), updated_at FROM artifacts";
 
 struct ArtifactRaw {
     id: String,

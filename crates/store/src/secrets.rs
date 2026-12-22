@@ -33,15 +33,19 @@ impl SecretKind {
 
 /// Names one secret. Never holds the secret itself.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct SecretKey {
-    pub connection_id: ConnectionId,
-    pub kind: SecretKind,
+pub enum SecretKey {
+    /// The key that seals messages and SQL in the metadata file.
+    Content,
+    Connection {
+        connection_id: ConnectionId,
+        kind: SecretKind,
+    },
 }
 
 impl SecretKey {
     #[must_use]
     pub fn new(connection_id: &ConnectionId, kind: SecretKind) -> Self {
-        Self {
+        Self::Connection {
             connection_id: connection_id.clone(),
             kind,
         }
@@ -50,7 +54,13 @@ impl SecretKey {
     /// The account name used in the credential store.
     #[must_use]
     pub fn account(&self) -> String {
-        format!("{}/{}", self.connection_id, self.kind.label())
+        match self {
+            Self::Content => "content-key".to_owned(),
+            Self::Connection {
+                connection_id,
+                kind,
+            } => format!("{connection_id}/{}", kind.label()),
+        }
     }
 }
 
@@ -110,13 +120,15 @@ impl MemorySecrets {
         self.unavailable.store(unavailable, Ordering::SeqCst);
     }
 
-    /// How many secrets are held. Tests use it to see that deleting really deletes.
+    /// How many secrets of connections are held. Tests use it to see that deleting really deletes.
     #[must_use]
     pub fn len(&self) -> usize {
         self.entries
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .len()
+            .keys()
+            .filter(|key| matches!(key, SecretKey::Connection { .. }))
+            .count()
     }
 
     #[must_use]
