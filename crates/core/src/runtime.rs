@@ -371,32 +371,35 @@ impl Service {
         rt: &Arc<ConnRuntime>,
         fingerprint: String,
     ) -> Result<(), ServiceError> {
-        let first = {
-            let mut expected = rt.expected_identity.guard();
-            match expected.as_deref() {
-                Some(known) if known == fingerprint => return Ok(()),
-                Some(_) => {
-                    return Err(ServiceError::new(
-                        ErrorCode::IdentityMismatch,
-                        format!(
-                            "{} is no longer the database Mirno connected to before. Execution is blocked.",
-                            rt.name()
-                        ),
-                    )
-                    .with_action(NextAction::OpenConnectionSettings));
+        let known = rt.expected_identity.guard().clone();
+        let same = match known {
+            Some(known) => known == fingerprint,
+            None => {
+                let (id, revision, seen) = (rt.id().clone(), rt.revision(), fingerprint.clone());
+                let learned = self
+                    .store
+                    .call(move |db| db.learn_identity(&id, revision, &seen))
+                    .await
+                    .map_err(store_error)?;
+                if !learned && rt.is_retired() {
+                    return Err(rt.retired_error());
                 }
-                None => {
-                    *expected = Some(fingerprint.clone());
-                    true
+                if learned {
+                    // Only what is saved counts as known, so a failed write is tried again.
+                    *rt.expected_identity.guard() = Some(fingerprint);
                 }
+                learned
             }
         };
-        if first {
-            let id = rt.id().clone();
-            self.store
-                .call(move |db| db.set_identity_fingerprint(&id, &fingerprint))
-                .await
-                .map_err(store_error)?;
+        if !same {
+            return Err(ServiceError::new(
+                ErrorCode::IdentityMismatch,
+                format!(
+                    "{} is no longer the database Mirno connected to before. Execution is blocked.",
+                    rt.name()
+                ),
+            )
+            .with_action(NextAction::OpenConnectionSettings));
         }
         Ok(())
     }

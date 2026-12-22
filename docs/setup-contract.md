@@ -438,7 +438,7 @@ Outcome:
       },
       "accessScript": {
         "kind": "unavailable",
-        "reason": "The table list could not be read, so Mirno cannot write grants that leave out the restricted columns. Fix the connection and check again."
+        "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
       }
     }
   }
@@ -532,13 +532,8 @@ Outcome:
         "kind": "notChecked"
       },
       "accessScript": {
-        "kind": "script",
-        "sql": "CREATE ROLE \"reader\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nGRANT CONNECT ON DATABASE \"app\" TO \"reader\";\nGRANT USAGE ON SCHEMA \"public\" TO \"reader\";\nGRANT SELECT ON ALL TABLES IN SCHEMA \"public\" TO \"reader\";\n",
-        "notes": [
-          "Mirno never runs this script. Give it to your database administrator.",
-          "Replace <REPLACE_WITH_A_STRONG_PASSWORD> with a strong password, then enter the same password in Mirno.",
-          "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC."
-        ]
+        "kind": "unavailable",
+        "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
       }
     }
   }

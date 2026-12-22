@@ -151,14 +151,8 @@ impl Service {
                 .collect();
             restricted_here.sort();
             if Service::is_view(&catalog, &table.name) {
-                let named = rt
-                    .restricted
-                    .iter()
-                    .map(|(t, c)| format!("{t}.{c}"))
-                    .min()
-                    .unwrap_or_default();
                 return Err(refusal(format!(
-                    "This query reads {}, a view or virtual table. Mirno cannot tell whether it exposes a restricted column such as {named}, so it was not run. Query the underlying tables without the restricted columns instead.",
+                    "This query reads {}, a view or virtual table. Mirno cannot tell whether it exposes a restricted column, so it was not run. Query the underlying tables instead.",
                     table.name
                 )));
             }

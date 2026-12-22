@@ -77,11 +77,14 @@ pub(crate) fn title_from_prompt(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Readable form of a value for model-visible text.
-pub(crate) fn cell_text(cell: &Cell) -> String {
+/// A value as a model sees it. Text from the database is a plain string, so whatever is not text,
+/// or not all of it, has another JSON type and cannot be mistaken for it. Numbers stay strings,
+/// because JSON readers round large ones.
+pub(crate) fn model_value(cell: &Cell) -> serde_json::Value {
+    use serde_json::json;
     match cell {
-        Cell::Null => "NULL".to_owned(),
-        Cell::Bool { v } => v.to_string(),
+        Cell::Null => serde_json::Value::Null,
+        Cell::Bool { v } => json!(v),
         Cell::Int { v }
         | Cell::Decimal { v }
         | Cell::Float { v }
@@ -89,16 +92,15 @@ pub(crate) fn cell_text(cell: &Cell) -> String {
         | Cell::Date { v }
         | Cell::Time { v }
         | Cell::Timestamp { v, .. }
-        | Cell::Uuid { v } => v.clone(),
-        Cell::Text { v, truncated, .. } => {
-            if *truncated {
-                format!("{v}…")
-            } else {
-                v.clone()
-            }
-        }
-        Cell::Bytes { size } => format!("<binary, {size} bytes>"),
-        Cell::Unsupported { type_name } => format!("<unsupported type {type_name}>"),
+        | Cell::Uuid { v } => json!(v),
+        Cell::Text {
+            v,
+            truncated: false,
+            ..
+        } => json!(v),
+        Cell::Text { v, bytes, .. } => json!({ "text": v, "truncated": true, "bytes": bytes }),
+        Cell::Bytes { size } => json!({ "binary": true, "bytes": size }),
+        Cell::Unsupported { type_name } => json!({ "unsupportedType": type_name }),
     }
 }
 
@@ -110,6 +112,30 @@ pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_missing_value_and_the_word_null_look_different_to_a_model() {
+        use mirno_contracts::Cell;
+        let row = [
+            Cell::Null,
+            Cell::text("NULL"),
+            Cell::Int {
+                v: "9007199254740993".into(),
+            },
+            Cell::Text {
+                v: "ab".into(),
+                truncated: true,
+                bytes: 9,
+            },
+            Cell::Bytes { size: 3 },
+            Cell::text("<binary, 3 bytes>"),
+        ];
+        let shown: Vec<_> = row.iter().map(super::model_value).collect();
+        assert_eq!(
+            serde_json::Value::from(shown).to_string(),
+            r#"[null,"NULL","9007199254740993",{"text":"ab","truncated":true,"bytes":9},{"binary":true,"bytes":3},"<binary, 3 bytes>"]"#
+        );
+    }
+
     #[test]
     fn names_match_without_regard_to_case_in_any_alphabet() {
         assert!(super::same_ignoring_case("Recovery_Code", "recovery_code"));

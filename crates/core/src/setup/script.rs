@@ -130,7 +130,7 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
         }
         Dialect::Sqlite => return AccessScript::NotNeeded,
     }
-    if input.catalog.is_some() {
+    if !input.restricted.is_empty() {
         notes.push(
             "Only the tables the checked account could see are listed. A table created later needs its own grant."
                 .to_owned(),
@@ -203,15 +203,21 @@ fn grants(
     tables: Option<&[&CatalogTable]>,
     notes: &mut Vec<String>,
 ) -> Result<Vec<Grant>, String> {
-    if input.restricted.is_empty() {
-        return Ok(vec![Grant::Everything]);
-    }
     let Some(tables) = tables else {
         return Err(
-            "The table list could not be read, so Mirno cannot write grants that leave out the restricted columns. Fix the connection and check again."
+            "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
                 .to_owned(),
         );
     };
+    if input.restricted.is_empty() {
+        notes.push(match input.dialect {
+            Dialect::Mysql => {
+                "The grant covers every table in this database, including tables created later."
+            }
+            _ => "The grant covers every table in this schema today. A table created later needs its own grant.",
+        }.to_owned());
+        return Ok(vec![Grant::Everything]);
+    }
     if tables.is_empty() {
         return Err(
             "The checked account sees no tables in this schema, so there is nothing to list. Check again with an account that can read the table definitions."

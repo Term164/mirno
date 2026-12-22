@@ -1032,6 +1032,65 @@ async fn removal_needs_a_native_confirmation_and_keeps_history_readable() {
 }
 
 #[tokio::test]
+async fn a_removal_that_cannot_be_saved_keeps_the_stored_login() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
+    raw.busy_timeout(Duration::from_secs(5)).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER full_disk BEFORE UPDATE OF removed_at ON connections \
+         BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )
+    .unwrap();
+    let remove = || {
+        call(
+            &h,
+            SetupRequest::RemoveConnection {
+                connection_id: c.id.clone(),
+            },
+        )
+    };
+    remove().await.unwrap_err();
+    assert_eq!(load(&h, &c.id).await.1.password, SecretState::Stored);
+    raw.execute_batch("DROP TRIGGER full_disk").unwrap();
+    remove().await.unwrap();
+    assert!(h.secrets.is_empty());
+}
+
+#[tokio::test]
+async fn a_login_that_should_be_gone_is_removed_at_the_next_start() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), keep()).await.unwrap();
+    // What is left when the credential store fails while an old entry is being deleted.
+    h.secrets
+        .set(
+            &SecretKey::new(&c.id, SecretKind::Password),
+            &SecretText::new("left behind".to_owned()),
+        )
+        .unwrap();
+    let h = h.restart().await;
+    assert!(h.secrets.is_empty());
+}
+
+#[tokio::test]
+async fn an_edit_must_say_which_revision_it_was_made_from() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), keep()).await.unwrap();
+    let mut late = edit(&c, draft(&p, "Renamed"));
+    late.base_revision = None;
+    assert_eq!(
+        save(&h, late, keep()).await.unwrap_err().code,
+        ErrorCode::Conflict
+    );
+}
+
+#[tokio::test]
 async fn lowering_protection_needs_a_native_confirmation() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");
@@ -1638,7 +1697,11 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
         },
     };
     let report = check(&h, d.clone(), keep()).await;
-    let (sql, _) = script_of(&report);
+    let (sql, notes) = script_of(&report);
+    // The grant covers the whole database, so the notes must not promise less.
+    let notes = notes.join(" ");
+    assert!(notes.contains("created later"), "{notes}");
+    assert!(!notes.contains("needs its own grant"), "{notes}");
     assert!(sql.contains("CREATE USER 'o''brien\\\\'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;"), "{sql}");
     assert!(sql.contains("GRANT SELECT ON `ap\\_p\\%`.* TO"), "{sql}");
     assert!(sql.contains("GRANT SELECT ON performance_schema.metadata_locks TO"));
@@ -1656,22 +1719,25 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
 }
 
 #[tokio::test]
-async fn with_restricted_columns_and_no_readable_catalog_there_is_no_script() {
+async fn without_a_readable_catalog_there_is_no_script() {
     let h = Harness::new().await;
     let p = project(&h, "Mine").await;
     // Nothing answers at this address, so no catalog can be read.
-    let mut d = draft(&p, "A");
-    d.restricted_columns = vec![RestrictedColumn {
+    let restricted = RestrictedColumn {
         table: "t".into(),
         column: "c".into(),
-    }];
-    let report = check(&h, d, keep()).await;
-    assert_eq!(report.outcome, CheckOutcome::Failed);
-    match report.access_script {
-        AccessScript::Unavailable { reason } => {
-            assert!(reason.contains("could not be read"), "{reason}")
+    };
+    for columns in [vec![], vec![restricted]] {
+        let mut d = draft(&p, "A");
+        d.restricted_columns = columns;
+        let report = check(&h, d, keep()).await;
+        assert_eq!(report.outcome, CheckOutcome::Failed);
+        match report.access_script {
+            AccessScript::Unavailable { reason } => {
+                assert!(reason.contains("could not be read"), "{reason}")
+            }
+            other => panic!("{other:?}"),
         }
-        other => panic!("{other:?}"),
     }
 }
 

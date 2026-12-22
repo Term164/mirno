@@ -808,7 +808,6 @@ impl Service {
         let version = self
             .store
             .call(move |db| {
-                db.update_draft(&id, None, &version_sql, &version_params, persist, &created)?;
                 db.add_version(
                     &id,
                     ArtifactVersion {
@@ -827,7 +826,6 @@ impl Service {
             })
             .await
             .map_err(store_error)?;
-        self.remember_params(artifact_id, None, &params, &rt);
         self.remember_params(artifact_id, Some(version), &params, &rt);
         if let Ok(view) = self.load_artifact(artifact_id).await {
             self.hub

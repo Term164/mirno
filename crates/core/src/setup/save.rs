@@ -16,10 +16,10 @@ use crate::{
 };
 use mirno_contracts::{
     Actor, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, DraftServer, DraftTls,
-    Environment, ErrorCode, IdentityFinding, NextAction, Project, ProjectId, RestrictedColumn,
-    SecretState, ServiceError, ServiceEvent, SetupLimits, SetupResponse, defaults::Setup,
+    Environment, ErrorCode, IdentityFinding, Project, ProjectId, RestrictedColumn, SecretState,
+    ServiceError, ServiceEvent, SetupLimits, SetupResponse, defaults::Setup,
 };
-use mirno_store::{SecretHome, SecretKey, SecretKind, UserConnectionRecord};
+use mirno_store::{SecretHome, SecretKind, UserConnectionRecord};
 use std::{sync::Arc, time::Duration};
 
 fn limits_view(limits: &Setup) -> SetupLimits {
@@ -200,8 +200,9 @@ impl Service {
             return Err(invalid(problem));
         }
         let existing = self.editable_runtime(&valid)?;
-        if let (Some(rt), Some(base)) = (&existing, valid.base_revision)
-            && base != rt.revision()
+        // An edit that does not say what it was made from counts as an old one.
+        if let Some(rt) = &existing
+            && valid.base_revision != Some(rt.revision())
         {
             return Err(ServiceError::new(
                 ErrorCode::Conflict,
@@ -445,23 +446,15 @@ impl Service {
                 "The removal was not confirmed. Nothing was removed.",
             ));
         }
-        // Stored secrets go first. If the credential store cannot be reached, nothing changes.
-        for (home, kind) in [
+        // Stored secrets go first, and come back if anything after them fails.
+        let kinds: Vec<SecretKind> = [
             (user.password_home, SecretKind::Password),
             (user.ssh_passphrase_home, SecretKind::SshPassphrase),
-        ] {
-            if home == SecretHome::Keychain
-                && let Err(error) = self.secret_delete(SecretKey::new(&id, kind)).await
-            {
-                return Err(ServiceError::new(
-                    ErrorCode::SecureStorageUnavailable,
-                    format!(
-                        "{error} The stored login could not be removed, so the connection stays."
-                    ),
-                )
-                .with_action(NextAction::Retry));
-            }
-        }
+        ]
+        .into_iter()
+        .filter_map(|(home, kind)| (home == SecretHome::Keychain).then_some(kind))
+        .collect();
+        let undo = self.take_secrets(&id, &kinds).await?;
         let at = stamp(self.clock.now());
         let (connection, project_id, was_default) = (
             id.clone(),
@@ -479,7 +472,8 @@ impl Service {
             named
         };
         let stored_at = at.clone();
-        self.store
+        let stored = self
+            .store
             .call(move |db| {
                 db.transaction(|db| {
                     db.mark_connection_removed(&connection, &stored_at)?;
@@ -492,8 +486,11 @@ impl Service {
                     Ok(())
                 })
             })
-            .await
-            .map_err(store_error)?;
+            .await;
+        if let Err(error) = stored {
+            self.undo_secrets(undo).await;
+            return Err(store_error(error));
+        }
         self.setup.mark_removed(&id);
         self.remove_runtime(&id, &at).await?;
         let event = self.audit_event(

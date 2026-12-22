@@ -104,7 +104,7 @@ fn revision_bumps_only_when_configuration_changes() {
         .unwrap();
     assert_eq!(first.record.revision, 1);
     store
-        .with(|db| db.set_identity_fingerprint(&"con_a".into(), "fp"))
+        .with(|db| db.learn_identity(&"con_a".into(), 1, "fp"))
         .unwrap();
     let same = store
         .with(|db| db.upsert_connection(&record(vec![])))
@@ -117,6 +117,31 @@ fn revision_bumps_only_when_configuration_changes() {
     assert!(changed.revision_bumped);
     assert_eq!(changed.record.revision, 2);
     assert_eq!(changed.record.identity_fingerprint, None);
+}
+
+#[test]
+fn an_identity_is_learned_once_and_only_by_the_current_revision() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| db.upsert_connection(&record(vec![])))
+        .unwrap();
+    let learn = |revision, fingerprint: &str| {
+        store
+            .with(|db| db.learn_identity(&"con_a".into(), revision, fingerprint))
+            .unwrap()
+    };
+    // A session opened for another revision cannot say which database this connection is.
+    assert!(!learn(2, "old endpoint"));
+    assert!(learn(1, "fp"));
+    // The same answer again is fine. Another one does not replace it.
+    assert!(learn(1, "fp"));
+    assert!(!learn(1, "other"));
+    let kept = store
+        .with(|db| db.get_connection(&"con_a".into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(kept.identity_fingerprint.as_deref(), Some("fp"));
 }
 
 #[test]

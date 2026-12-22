@@ -267,3 +267,64 @@ async fn a_newer_schema_stops_the_service_with_a_clear_error() {
     let error = Service::start(config).await.err().unwrap();
     assert!(error.message.contains("newer Mirno"), "{error:?}");
 }
+
+#[tokio::test]
+async fn running_one_statement_or_an_old_version_leaves_the_saved_script_alone() {
+    let h = Harness::new().await;
+    let artifact = h.artifact(LOCAL).await;
+    let script = "select id from accounts;\nselect name from accounts;";
+    h.req(Request::UpdateDraft {
+        artifact_id: artifact.id.clone(),
+        title: None,
+        sql: script.into(),
+        params: vec![],
+    })
+    .await
+    .unwrap();
+    h.run(&artifact.id, "select id from accounts")
+        .await
+        .unwrap();
+    let h = h.restart().await;
+    let Response::GetArtifact { artifact } = h
+        .req(Request::GetArtifact {
+            artifact_id: artifact.id,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(artifact.draft_sql, script);
+    assert_eq!(artifact.versions[0].sql, "select id from accounts");
+}
+
+#[tokio::test]
+async fn an_identity_that_could_not_be_saved_blocks_until_it_can() {
+    let mut h = Harness::new().await;
+    let artifact = h.artifact(LOCAL).await;
+    let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
+    raw.busy_timeout(Duration::from_secs(5)).unwrap();
+    raw.execute_batch(
+        "CREATE TRIGGER full_disk BEFORE UPDATE OF identity_fingerprint ON connections \
+         BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let mut rx = h.service.open_session().1;
+        if let Ok((query, _)) = h.run(&artifact.id, "select id from accounts").await {
+            let seen = watch_query(&mut rx, None, &query, false).await;
+            assert!(matches!(seen.terminals[..], [QueryEvent::Failed { .. }]));
+        }
+    }
+    assert!(
+        h.db(LOCAL).executed().is_empty(),
+        "nothing may run before the identity is saved"
+    );
+    raw.execute_batch("DROP TRIGGER full_disk").unwrap();
+    let (query, _) = h
+        .run(&artifact.id, "select id from accounts")
+        .await
+        .unwrap();
+    let seen = watch_query(&mut h.rx, Some(&h.session), &query, true).await;
+    assert!(matches!(seen.terminals[..], [QueryEvent::Finished { .. }]));
+}

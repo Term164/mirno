@@ -231,16 +231,20 @@ impl<'a> Db<'a> {
         raws.into_iter().map(connection_from_raw).collect()
     }
 
-    pub fn set_identity_fingerprint(
+    /// Records which database a connection reached first. False when the connection has moved on
+    /// to another revision, or has already learned another database.
+    pub fn learn_identity(
         &self,
         id: &ConnectionId,
+        revision: u32,
         fingerprint: &str,
-    ) -> Result<(), StoreError> {
-        self.conn.execute(
-            "UPDATE connections SET identity_fingerprint = ?2 WHERE id = ?1",
-            params![id.as_str(), fingerprint],
+    ) -> Result<bool, StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET identity_fingerprint = ?3
+             WHERE id = ?1 AND revision = ?2 AND (identity_fingerprint IS NULL OR identity_fingerprint = ?3)",
+            params![id.as_str(), revision, fingerprint],
         )?;
-        Ok(())
+        Ok(changed == 1)
     }
 
     // ---- connections people add ----

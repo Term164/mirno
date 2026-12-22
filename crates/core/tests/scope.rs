@@ -435,3 +435,55 @@ async fn one_question_covers_the_definition_and_the_first_read_of_a_table() {
         .unwrap();
     assert_eq!(h.confirm.prompt_count(), 1);
 }
+
+#[tokio::test]
+async fn a_foreign_key_never_names_a_hidden_column_or_a_table_that_only_looks_visible() {
+    let mut h = Harness::new().await;
+    let key = |table: &str, column: &str| CatalogForeignKey {
+        columns: vec!["account_id".into()],
+        referenced_table: table.into(),
+        referenced_columns: vec![column.into()],
+    };
+    for table in h.db(SANDBOX).catalog.lock().unwrap().iter_mut() {
+        if table.name == "events" {
+            table.foreign_keys = vec![
+                key("accounts", "id"),
+                key("accounts", "country"),
+                key("finance.accounts", "ledger_id"),
+            ];
+        }
+    }
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    // The person lets the agent see both tables, and denies one column of accounts.
+    let call = spawn_call(&host, describe(SANDBOX, "accounts"));
+    allow(&mut h, &["country"]).await;
+    call.await.unwrap().unwrap();
+    let call = spawn_call(&host, describe(SANDBOX, "events"));
+    allow(&mut h, &[]).await;
+    let out = call.await.unwrap().unwrap();
+    assert!(
+        out.text.contains("references \"accounts\" (\"id\")"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("country"), "{}", out.text);
+    assert!(!out.text.contains("ledger_id"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn refusing_a_view_names_no_restricted_column_from_elsewhere() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let error = host
+        .call(run_call(LOCAL, "select id from v_accounts"))
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("v_accounts"), "{}", error.message);
+    assert!(
+        !error.message.contains("recovery_code"),
+        "{}",
+        error.message
+    );
+}

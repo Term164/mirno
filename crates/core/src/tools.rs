@@ -6,7 +6,9 @@ use crate::{
     query::{Launch, Terminal},
     runtime::ConnRuntime,
     turns::TurnCtx,
-    util::{cell_text, invalid, not_found, quote, stamp, store_error, untrusted},
+    util::{
+        invalid, model_value, not_found, quote, same_ignoring_case, stamp, store_error, untrusted,
+    },
 };
 use async_trait::async_trait;
 use mirno_agents::ToolHost;
@@ -319,21 +321,34 @@ impl Service {
 
     /// Applies what the grants allow to one table: denied columns disappear, and so do indexes and
     /// foreign keys that would name a hidden column or a table outside the grants.
-    fn redact(table: &CatalogTable, visible: &[TableRef], auth: &Authorization) -> CatalogTable {
-        let denied: Vec<String> = auth
-            .denied_columns
-            .iter()
-            .map(|c| c.rsplit('.').next().unwrap_or(c).to_lowercase())
-            .collect();
-        let hidden = |name: &str| denied.contains(&name.to_lowercase());
+    fn redact(
+        rt: &ConnRuntime,
+        table: &CatalogTable,
+        visible: &[(TableRef, Authorization)],
+        auth: &Authorization,
+    ) -> CatalogTable {
+        let hidden = |auth: &Authorization, name: &str| {
+            auth.denied_columns
+                .iter()
+                .any(|denied| same_ignoring_case(denied, name))
+        };
         let mut out = table.clone();
-        out.columns.retain(|c| !hidden(&c.name));
-        out.indexes.retain(|i| !i.columns.iter().any(|c| hidden(c)));
+        out.columns.retain(|c| !hidden(auth, &c.name));
+        out.indexes
+            .retain(|i| !i.columns.iter().any(|c| hidden(auth, c)));
         out.foreign_keys.retain(|fk| {
-            !fk.columns.iter().any(|c| hidden(c))
-                && visible
-                    .iter()
-                    .any(|v| v.name.eq_ignore_ascii_case(&fk.referenced_table))
+            // Definitions name a table in another schema as `schema.table`.
+            let target = visible.iter().find(|(v, _)| {
+                if rt.same_name(&v.schema, &table.schema) {
+                    rt.same_name(&v.name, &fk.referenced_table)
+                } else {
+                    rt.same_name(&format!("{}.{}", v.schema, v.name), &fk.referenced_table)
+                }
+            });
+            !fk.columns.iter().any(|c| hidden(auth, c))
+                && target.is_some_and(|(_, theirs)| {
+                    !fk.referenced_columns.iter().any(|c| hidden(theirs, c))
+                })
         });
         out
     }
@@ -376,7 +391,6 @@ impl Service {
                 ));
             }
         }
-        let visible: Vec<TableRef> = allowed.iter().map(|(t, _)| t.clone()).collect();
         let needle = query.trim().to_lowercase();
         let matches: Vec<CatalogTable> = catalog
             .tables
@@ -385,7 +399,7 @@ impl Service {
                 let (_, auth) = allowed
                     .iter()
                     .find(|(r, _)| r.schema == t.schema && r.name == t.name)?;
-                Some(Self::redact(t, &visible, auth))
+                Some(Self::redact(&rt, t, &allowed, auth))
             })
             .filter(|t| {
                 needle.is_empty()
@@ -495,13 +509,10 @@ impl Service {
                 name: t.name.clone(),
             })
             .collect();
-        let visible: Vec<TableRef> = self
+        let visible = self
             .authorized_tables(actor, &rt, &[GrantAction::ReadMetadata], &all)
-            .await?
-            .into_iter()
-            .map(|(t, _)| t)
-            .collect();
-        let found = Self::redact(found, &visible, auth);
+            .await?;
+        let found = Self::redact(&rt, found, &visible, auth);
         let text = format!(
             "Table definition as of {}. Columns marked RESTRICTED cannot be read.\n{}",
             catalog.indexed_at,
@@ -645,7 +656,7 @@ impl Service {
         if auth.may_share_rows {
             if let Some(page) = &page {
                 for row in Self::rows_of(page, self.limits.agent_summary_rows) {
-                    let cells: Vec<String> = row.iter().map(cell_text).collect();
+                    let cells: Vec<serde_json::Value> = row.iter().map(model_value).collect();
                     block.push_str(&format!(
                         "\nrow: {}",
                         serde_json::to_string(&cells).unwrap_or_default()

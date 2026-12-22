@@ -393,6 +393,55 @@ impl Service {
         Ok(undo)
     }
 
+    /// Deletes stored secrets and returns what is needed to put them back. All go, or none.
+    pub(crate) async fn take_secrets(
+        &self,
+        id: &mirno_contracts::ConnectionId,
+        kinds: &[SecretKind],
+    ) -> Result<Vec<(SecretKey, Option<SecretText>)>, ServiceError> {
+        let mut undo = Vec::new();
+        for kind in kinds {
+            let key = SecretKey::new(id, *kind);
+            let taken = match self.secret_get(key.clone()).await {
+                Ok(before) => self.secret_delete(key.clone()).await.map(|()| before),
+                Err(error) => Err(error),
+            };
+            match taken {
+                Ok(before) => undo.push((key, before)),
+                Err(error) => {
+                    self.undo_secrets(undo).await;
+                    return Err(ServiceError::new(
+                        ErrorCode::SecureStorageUnavailable,
+                        format!(
+                            "{error} The stored login could not be removed, so the connection stays."
+                        ),
+                    )
+                    .with_action(NextAction::Retry));
+                }
+            }
+        }
+        Ok(undo)
+    }
+
+    /// Deletes entries a connection no longer uses. They are left behind when the credential store
+    /// fails during [`Self::delete_superseded`]; the connection's own record says what should exist.
+    pub(crate) async fn sweep_secrets(
+        &self,
+        id: &mirno_contracts::ConnectionId,
+        homes: (SecretHome, SecretHome),
+    ) {
+        for (home, kind) in [
+            (homes.0, SecretKind::Password),
+            (homes.1, SecretKind::SshPassphrase),
+        ] {
+            if home != SecretHome::Keychain
+                && self.secret_delete(SecretKey::new(id, kind)).await.is_err()
+            {
+                tracing::warn!("an obsolete stored secret could not be removed");
+            }
+        }
+    }
+
     /// Puts earlier values back, or removes what did not exist. Failures are logged without values.
     pub(crate) async fn undo_secrets(&self, undo: Vec<(SecretKey, Option<SecretText>)>) {
         for (key, before) in undo {

@@ -544,11 +544,14 @@ async fn restricted_columns_are_refused_through_alias_star_view_and_cte() {
     for sql in refused {
         let error = host.call(run_call(LOCAL, sql)).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
-        assert!(
-            error.message.contains("recovery_code"),
-            "{sql}: {}",
-            error.message
-        );
+        // A view is refused without naming a column, because the column may be in a table the agent
+        // knows nothing about.
+        let expected = if sql.contains("v_accounts") {
+            "restricted column"
+        } else {
+            "recovery_code"
+        };
+        assert!(error.message.contains(expected), "{sql}: {}", error.message);
     }
     assert!(h.db(LOCAL).executed().is_empty());
     host.call(run_call(LOCAL, "select id, email from accounts"))
