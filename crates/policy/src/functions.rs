@@ -231,6 +231,10 @@ const COMMON: &[&str] = &[
 ];
 
 const POSTGRES_ONLY: &[&str] = &[
+    // Approved only with a small written size. See `builders`.
+    "format",
+    "lpad",
+    "rpad",
     // aggregates
     "array_agg",
     "json_agg",
@@ -375,6 +379,9 @@ const POSTGRES_ONLY: &[&str] = &[
 ];
 
 const MYSQL_ONLY: &[&str] = &[
+    // Approved only with a small written size. See `builders`.
+    "lpad",
+    "rpad",
     // Operators that run the function of the same name, and a safe number formatter.
     "like",
     "regexp",

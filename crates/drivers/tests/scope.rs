@@ -80,7 +80,7 @@ fn denied() -> ReadScope {
         denied_columns: ["t", "u", "pk"]
             .iter()
             .map(|t| DeniedColumn {
-                table: table(t),
+                table: Some(table(t)),
                 column: "SeCrEt".to_owned(),
             })
             .collect(),
@@ -160,6 +160,28 @@ const ALLOWED: &[&str] = &[
     "WITH c AS (SELECT id, name FROM t) SELECT * FROM c ORDER BY id",
     "SELECT name, (SELECT count(*) FROM u WHERE u.tid = t.id) FROM t ORDER BY id",
 ];
+
+#[tokio::test]
+async fn a_column_denied_in_any_table_is_refused_like_one_denied_by_table() {
+    let mut p = pair().await;
+    let anywhere = ReadScope {
+        tables: None,
+        denied_columns: vec![DeniedColumn {
+            table: None,
+            column: "SeCrEt".to_owned(),
+        }],
+    };
+    for sql in REFUSED {
+        let error = with_scope(p.a.as_mut(), sql, &anywhere)
+            .await
+            .expect_err(sql);
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}");
+        assert!(!error.message.contains("alpha"), "{sql}");
+    }
+    for sql in ALLOWED {
+        with_scope(p.a.as_mut(), sql, &anywhere).await.expect(sql);
+    }
+}
 
 #[tokio::test]
 async fn denied_columns_are_refused_by_the_engine_in_every_shape() {

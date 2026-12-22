@@ -5,6 +5,8 @@
 //! features off, so none of the server code is linked into it.
 
 mod sample;
+#[cfg(feature = "server")]
+pub use sample::server_config;
 pub use sample::{SampleError, sample_config};
 
 #[cfg(feature = "server")]
