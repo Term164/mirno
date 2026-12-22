@@ -13,6 +13,8 @@ use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 pub(crate) enum Phase {
     Connect,
     Prepare,
+    /// Preparing a statement under a scope. Only what depends on the statement's text is shown.
+    PrepareChecked,
     Run,
 }
 
@@ -21,6 +23,19 @@ const FORWARDED_AT_PREPARE: &[u16] = &[
     1046, 1049, 1051, 1052, 1054, 1055, 1060, 1064, 1066, 1109, 1111, 1140, 1146, 1222, 1241, 1247,
     1248, 1250, 1305, 1318, 1356, 1582, 1583, 1630, 3065,
 ];
+
+/// What a statement under a scope may be told when it does not prepare: codes whose text depends
+/// on the statement alone. A failed prepare holds no lock, so nothing has judged the tables, and a
+/// text that depends on a table or a column would tell whether a name outside the scope exists.
+/// Everything else gets the fixed answer.
+const FORWARDED_WHEN_CHECKED: &[u16] =
+    &[1064, 1066, 1111, 1241, 1247, 1248, 1250, 1582, 1583, 3065];
+
+/// Server errors that come with the end of the connection that got them. The connection is not
+/// usable after one of these, whatever the statement was.
+pub(crate) fn ends_connection(code: u16) -> bool {
+    matches!(code, 1053 | 1077 | 1152 | 1927)
+}
 
 fn first_line(message: &str) -> String {
     let first = message.lines().next().unwrap_or_default();
@@ -89,7 +104,7 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
         1317 => DriverError::new(ErrorCode::Cancelled, "The query was interrupted."),
         1205 | 3572 => database("Another session holds a lock on a table this needs. Try again."),
         1213 => database("The server stopped the query to resolve a deadlock. Try again."),
-        1053 | 1077 | 1152 | 1927 => DriverError::new(
+        code if ends_connection(code) => DriverError::new(
             ErrorCode::Disconnected,
             "The database connection was closed by the server.",
         )
@@ -113,6 +128,12 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
         1235 | 1295 => database("The server cannot prepare that kind of statement."),
         _ if phase == Phase::Prepare && FORWARDED_AT_PREPARE.contains(&code) => {
             database(&first_line(message))
+        }
+        _ if phase == Phase::PrepareChecked && FORWARDED_WHEN_CHECKED.contains(&code) => {
+            database(&first_line(message))
+        }
+        _ if phase == Phase::PrepareChecked && FORWARDED_AT_PREPARE.contains(&code) => {
+            database("The statement could not be completed.")
         }
         _ => database("The database could not run that statement."),
     }

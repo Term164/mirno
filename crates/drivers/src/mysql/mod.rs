@@ -13,6 +13,8 @@ mod catalog;
 mod errors;
 mod grants;
 mod guard;
+#[cfg(test)]
+mod live_tests;
 mod locks;
 mod names;
 mod plan;
@@ -30,7 +32,7 @@ use async_trait::async_trait;
 use errors::{Phase, map};
 use guard::engine;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
-use mysql_async::Conn;
+use mysql_async::{Conn, prelude::Queryable};
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -70,7 +72,23 @@ async fn open(
     )
     .await;
     match attempt {
-        Ok(Ok(conn)) => Ok((conn, route)),
+        Ok(Ok(mut conn)) => {
+            // The same fixed settings on every connection, so no list is cut by a default that
+            // an administrator chose for the server.
+            let settled = tokio::time::timeout(
+                Duration::from_millis(engine::CONNECT_TIMEOUT_MS),
+                conn.query_drop(engine::fixed_session_settings()),
+            )
+            .await;
+            match settled {
+                Ok(Ok(())) => Ok((conn, route)),
+                Ok(Err(error)) => Err(map(&error, Phase::Connect)),
+                Err(_) => Err(DriverError::new(
+                    ErrorCode::ConnectionFailed,
+                    "The server did not answer in time.",
+                )),
+            }
+        }
         Ok(Err(error)) => Err(map(&error, Phase::Connect)),
         Err(_) => Err(DriverError::new(
             ErrorCode::ConnectionFailed,
@@ -116,6 +134,11 @@ pub(crate) async fn connect(
         server.clone(),
         credentials.clone(),
         (control, control_route),
+        established
+            .identity
+            .fingerprint
+            .trim_start_matches("mysql:")
+            .to_owned(),
     );
     let (jobs, inbox) = mpsc::unbounded_channel();
     let capabilities = established.capabilities.clone();
@@ -148,7 +171,18 @@ async fn establish(
     role: SessionRole,
 ) -> Result<Established, DriverError> {
     let facts = account::inspect(conn, &server.database).await?;
-    let (_, violation) = account::load_rights(conn)
+    // Both connections must reach the same server, or the second one would answer for another.
+    match account::server_uuid(control).await {
+        Ok(uuid) if uuid == facts.uuid => {}
+        Ok(_) => {
+            return Err(DriverError::new(
+                ErrorCode::ConnectionFailed,
+                "The second connection reached another server than the first. Mirno did not connect.",
+            ));
+        }
+        Err(error) => return Err(map(&error, Phase::Connect)),
+    }
+    let (_, violation) = account::load_rights(conn, None)
         .await
         .map_err(|e| map(&e, Phase::Connect))?;
     let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());

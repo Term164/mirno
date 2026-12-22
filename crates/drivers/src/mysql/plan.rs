@@ -1,6 +1,8 @@
-//! Reads the text of `EXPLAIN FORMAT=TREE` into nodes.
+//! Reads the text of `EXPLAIN FORMAT=TREE` into nodes, and judges the tables of `EXPLAIN
+//! FORMAT=JSON`.
 
 use mirno_contracts::ExplainNode;
+use serde_json::{Map, Value};
 
 const INDENT: usize = 4;
 
@@ -46,6 +48,44 @@ fn split_estimate(text: &str) -> (&str, Option<String>, Option<u64>) {
         }
     }
     (&trimmed[..start], cost, rows)
+}
+
+/// A node of the plan that names a table is an engine table when it carries the storage engine's
+/// statistics. The tables of the information schema that take no lock are filled by the server
+/// itself, have no engine and carry none, whatever alias they were given. A node that stands for a
+/// subquery that was materialised carries the plan of that subquery, whose own nodes are judged in
+/// turn. A node with no name is a message, such as "no matching row in const table".
+fn is_engine_table(table: &Map<String, Value>) -> bool {
+    if !table.contains_key("table_name") || table.contains_key("materialized_from_subquery") {
+        return true;
+    }
+    table.contains_key("rows_examined_per_scan") && table.contains_key("cost_info")
+}
+
+fn only_engine_nodes(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            let own = match map.get("table") {
+                Some(Value::Object(table)) => is_engine_table(table),
+                _ => true,
+            };
+            own && map.values().all(only_engine_nodes)
+        }
+        Value::Array(items) => items.iter().all(only_engine_nodes),
+        _ => true,
+    }
+}
+
+/// True when every table node of an `EXPLAIN FORMAT=JSON` plan is an engine table, so each of them
+/// took a metadata lock that the lock list shows. A plan that cannot be read is not accepted.
+#[must_use]
+pub(crate) fn only_engine_tables(raw: &str) -> bool {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(plan) => {
+            plan.get("query_block").is_some_and(Value::is_object) && only_engine_nodes(&plan)
+        }
+        Err(_) => false,
+    }
 }
 
 #[must_use]
@@ -107,6 +147,57 @@ fn nest(
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
+
+    const ENGINE: &str = r#"{"query_block":{"select_id":1,"nested_loop":[{"table":{"table_name":"x",
+        "access_type":"ALL","rows_examined_per_scan":2,"filtered":"100.00",
+        "cost_info":{"read_cost":"0.25"}}}]}}"#;
+
+    #[test]
+    fn a_plan_of_engine_tables_is_accepted() {
+        assert!(only_engine_tables(ENGINE));
+        // No tables, a constant that was read before execution, and a message in place of a table.
+        assert!(only_engine_tables(
+            r#"{"query_block":{"select_id":1,"message":"No tables used"}}"#
+        ));
+        assert!(only_engine_tables(
+            r#"{"query_block":{"select_id":1,"message":"no matching row in const table",
+            "table":{"materialized_from_subquery":{"query_block":{"select_id":2,"message":"Zero limit"}}}}}"#
+        ));
+        // A union result is not a table node.
+        assert!(only_engine_tables(
+            r#"{"query_block":{"union_result":{"table_name":"<union1,2>","access_type":"ALL",
+            "query_specifications":[]}}}"#
+        ));
+    }
+
+    #[test]
+    fn a_table_node_without_statistics_is_refused_wherever_it_sits_and_whatever_it_is_called() {
+        let bare = r#"{"table_name":"zz","access_type":"ALL","used_columns":["A"]}"#;
+        for plan in [
+            format!(r#"{{"query_block":{{"select_id":1,"table":{bare}}}}}"#),
+            format!(
+                r#"{{"query_block":{{"select_id":1,"message":"No tables used",
+                "optimized_away_subqueries":[{{"query_block":{{"select_id":2,"table":{bare}}}}}]}}}}"#
+            ),
+            format!(
+                r#"{{"query_block":{{"select_id":1,"table":{{"table_name":"d","access_type":"system",
+                "rows_examined_per_scan":1,"cost_info":{{}},
+                "materialized_from_subquery":{{"query_block":{{"select_id":2,"table":{bare}}}}}}}}}}}"#
+            ),
+            // A name made to look like a node the server makes itself.
+            r#"{"query_block":{"select_id":1,"table":{"table_name":"<union1,2>","access_type":"ALL"}}}"#
+                .to_owned(),
+        ] {
+            assert!(!only_engine_tables(&plan), "{plan}");
+        }
+    }
+
+    #[test]
+    fn a_plan_that_cannot_be_read_is_not_accepted() {
+        for raw in ["", "not json", "[]", "{}", r#"{"query_block":3}"#] {
+            assert!(!only_engine_tables(raw), "{raw}");
+        }
+    }
 
     #[test]
     fn a_tree_becomes_nested_nodes_with_estimates() {

@@ -17,8 +17,9 @@
 //!   opens a new one. Callers see that as a short wait.
 
 use super::{
-    Established, account, catalog,
-    errors::{Phase, map},
+    Established, account,
+    catalog::{self, Listed},
+    errors::{Phase, ends_connection, map},
     grants::{Rights, Violation},
     guard::engine,
     locks::{self, ColumnRef, Facts, GeneratedColumn, LockRow, Outcome, probe_sql},
@@ -116,6 +117,8 @@ struct Running {
 pub(super) struct Shared {
     server: ServerEndpoint,
     credentials: Credentials,
+    /// The server this session was made for. Every control connection must reach it.
+    expected_uuid: String,
     control: tokio::sync::Mutex<Option<Control>>,
     running: tokio::sync::Mutex<Option<Running>>,
 }
@@ -125,10 +128,12 @@ impl Shared {
         server: ServerEndpoint,
         credentials: Credentials,
         control: (Conn, LocalRoute),
+        expected_uuid: String,
     ) -> Arc<Self> {
         Arc::new(Self {
             server,
             credentials,
+            expected_uuid,
             control: tokio::sync::Mutex::new(Some(Control {
                 conn: control.0,
                 _route: control.1,
@@ -201,7 +206,15 @@ impl Shared {
             let mut control = match slot.take() {
                 Some(control) => control,
                 None => {
-                    let (conn, route) = super::open(&self.server, &self.credentials).await.ok()?;
+                    let (mut conn, route) =
+                        super::open(&self.server, &self.credentials).await.ok()?;
+                    // A new connection can land on another server, behind a balancer or after a
+                    // failover. What it says about locks and rights would be about that one.
+                    let same = account::server_uuid(&mut conn).await.ok()?;
+                    if same != self.expected_uuid {
+                        let _ = conn.disconnect().await;
+                        return None;
+                    }
                     Control {
                         conn,
                         _route: route,
@@ -218,8 +231,9 @@ impl Shared {
                     *slot = Some(control);
                     return Some(value);
                 }
-                // The server answered with an error: the connection is fine, the work is not.
-                Ok(Err(mysql_async::Error::Server(_))) => {
+                // The server answered with an error: the connection is fine, the work is not. Unless
+                // the error is the end of the connection, as when it was killed while it was idle.
+                Ok(Err(mysql_async::Error::Server(failure))) if !ends_connection(failure.code) => {
                     *slot = Some(control);
                     return None;
                 }
@@ -230,86 +244,117 @@ impl Shared {
         None
     }
 
-    /// The locks held by connection `id`.
-    async fn read_locks(&self, id: u32) -> Option<Vec<LockRow>> {
-        self.on_control(move |conn| Box::pin(account::read_locks(conn, id)))
-            .await
-    }
-
-    /// The account's rights as they are now.
-    async fn read_rights(&self) -> Option<(Rights, Option<Violation>)> {
-        self.on_control(|conn| Box::pin(account::load_rights(conn)))
-            .await
-    }
-
-    async fn read_views(&self, database: &str) -> Option<Vec<String>> {
-        let database = database.to_owned();
+    /// The locks held by connection `id`. The control connection takes the roles of that
+    /// connection first, because what it may read depends on them.
+    async fn read_locks(&self, id: u32, roles: &str) -> Option<Vec<LockRow>> {
+        let roles = roles.to_owned();
         self.on_control(move |conn| {
-            let database = database.clone();
+            let roles = roles.clone();
             Box::pin(async move {
-                let rows = catalog::fetch(
-                    conn,
-                    "SELECT TABLE_NAME FROM information_schema.TABLES \
-                     WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'VIEW'",
-                    &database,
-                )
-                .await?;
-                Ok(rows.iter().map(|r| rows::text(r, 0)).collect())
+                account::use_roles(conn, &roles).await?;
+                account::read_locks(conn, id).await
             })
         })
         .await
     }
 
-    async fn read_generated(&self, database: &str) -> Option<Vec<GeneratedColumn>> {
+    /// The account's rights as they are now, with the roles that are active on the connection that
+    /// runs the statement.
+    async fn read_rights(&self, active_roles: &str) -> Option<(Rights, Option<Violation>)> {
+        let active_roles = active_roles.to_owned();
+        self.on_control(move |conn| {
+            let active_roles = active_roles.clone();
+            Box::pin(async move { account::load_rights(conn, Some(&active_roles)).await })
+        })
+        .await
+    }
+
+    /// How many metadata locks the server has failed to record so far.
+    async fn read_lock_loss(&self) -> Option<u64> {
+        self.on_control(|conn| Box::pin(account::read_lock_loss(conn)))
+            .await?
+    }
+
+    /// Runs a list query on the control connection. The list is bounded, and a list that was cut
+    /// short is reported as such.
+    async fn read_list<T, F>(
+        &self,
+        sql: &'static str,
+        database: &str,
+        roles: &str,
+        build: F,
+    ) -> Option<Listed<T>>
+    where
+        T: Send + 'static,
+        F: Fn(&[mysql_async::Row]) -> T + Send + Sync + Copy + 'static,
+    {
         let database = database.to_owned();
+        let roles = roles.to_owned();
         self.on_control(move |conn| {
             let database = database.clone();
+            let roles = roles.clone();
             Box::pin(async move {
-                let rows = catalog::fetch(
-                    conn,
-                    "SELECT TABLE_NAME, COLUMN_NAME, GENERATION_EXPRESSION \
-                     FROM information_schema.COLUMNS \
-                     WHERE TABLE_SCHEMA = ? AND GENERATION_EXPRESSION <> ''",
-                    &database,
-                )
-                .await?;
-                Ok(rows
-                    .iter()
+                // The information schema only lists what the connection may see, so the roles
+                // must be those of the connection that ran the statement.
+                account::use_roles(conn, &roles).await?;
+                Ok(match catalog::fetch(conn, sql, &database).await? {
+                    Listed::Complete(rows) => Listed::Complete(build(&rows)),
+                    Listed::TooMany => Listed::TooMany,
+                })
+            })
+        })
+        .await
+    }
+
+    async fn read_views(&self, database: &str, roles: &str) -> Option<Listed<Vec<String>>> {
+        self.read_list(
+            "SELECT TABLE_NAME FROM information_schema.TABLES \
+             WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'VIEW'",
+            database,
+            roles,
+            |rows| rows.iter().map(|r| rows::text(r, 0)).collect(),
+        )
+        .await
+    }
+
+    async fn read_generated(
+        &self,
+        database: &str,
+        roles: &str,
+    ) -> Option<Listed<Vec<GeneratedColumn>>> {
+        self.read_list(
+            "SELECT TABLE_NAME, COLUMN_NAME, GENERATION_EXPRESSION \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = ? AND GENERATION_EXPRESSION <> ''",
+            database,
+            roles,
+            |rows| {
+                rows.iter()
                     .map(|r| GeneratedColumn {
                         table: rows::text(r, 0),
                         column: rows::text(r, 1),
                         expression: rows::text(r, 2),
                     })
-                    .collect())
-            })
-        })
+                    .collect()
+            },
+        )
         .await
     }
 
-    async fn read_columns(&self, database: &str) -> Option<Vec<ColumnRef>> {
-        let database = database.to_owned();
-        self.on_control(move |conn| {
-            let database = database.clone();
-            Box::pin(async move {
-                let rows = catalog::fetch(
-                    conn,
-                    "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
-                     WHERE TABLE_SCHEMA = ?",
-                    &database,
-                )
-                .await?;
-                if rows.len() > engine::MAX_CATALOG_ROWS {
-                    return Err(mysql_async::Error::Other("too many columns".into()));
-                }
-                Ok(rows
-                    .iter()
+    async fn read_columns(&self, database: &str, roles: &str) -> Option<Listed<Vec<ColumnRef>>> {
+        self.read_list(
+            "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?",
+            database,
+            roles,
+            |rows| {
+                rows.iter()
                     .map(|r| ColumnRef {
                         table: rows::text(r, 0),
                         column: rows::text(r, 1),
                     })
-                    .collect())
-            })
-        })
+                    .collect()
+            },
+        )
         .await
     }
 
@@ -492,6 +537,16 @@ impl Batcher {
     }
 }
 
+/// What was true when a checked job began, and what every later check compares with.
+struct Baseline {
+    /// The statement counters of the connection that runs the statement.
+    counters: BTreeMap<String, u64>,
+    /// Metadata locks the server had failed to record so far.
+    lost: u64,
+    /// The roles active on the connection that runs the statement.
+    roles: String,
+}
+
 struct Collected {
     columns: Vec<ResultColumn>,
     /// Held back until the checks pass. Empty when rows were streamed.
@@ -550,7 +605,7 @@ impl Worker {
                 {
                     Err(error) => Err(error),
                     Ok((mut conn, ctx)) => {
-                        let outcome = self.preflight(&mut conn, &ctx).await;
+                        let outcome = self.preflight(&mut conn, &ctx).await.map(|_| ());
                         self.finish(conn, &ctx, outcome).await
                     }
                 };
@@ -774,38 +829,35 @@ impl Worker {
         let lock_wait = timeout.as_secs().clamp(1, engine::MAX_LOCK_WAIT_SECS);
         let statistics = if fresh_statistics { "0" } else { "DEFAULT" };
         format!(
-            "SET NAMES utf8mb4 COLLATE utf8mb4_0900_ai_ci; \
-             SET SESSION sql_mode = '{}', time_zone = '+00:00', max_execution_time = {millis}, \
+            "{}; SET SESSION max_execution_time = {millis}, \
              lock_wait_timeout = {lock_wait}, innodb_lock_wait_timeout = {lock_wait}, \
-             sql_select_limit = DEFAULT, group_concat_max_len = {}, \
              information_schema_stats_expiry = {statistics}, \
              transaction_read_only = ON, autocommit = ON",
-            engine::SQL_MODE,
-            engine::GROUP_CONCAT_MAX_LEN
+            engine::fixed_session_settings(),
         )
     }
 
-    /// The server and the database must still be the ones this session was made for.
-    async fn preflight(&self, conn: &mut Conn, ctx: &Ctx) -> Result<(), DriverError> {
+    /// The server and the database must still be the ones this session was made for. Returns the
+    /// roles that are active on this connection, read in the same statement.
+    async fn preflight(&self, conn: &mut Conn, ctx: &Ctx) -> Result<String, DriverError> {
         let row: Option<Row> = self
             .step(
                 ctx,
                 Phase::Run,
-                conn.query_first("SELECT @@server_uuid, DATABASE()"),
+                conn.query_first("SELECT @@server_uuid, DATABASE(), CURRENT_ROLE()"),
             )
             .await?;
-        let matches = row.is_some_and(|row| {
-            rows::text(&row, 0) == self.expected_uuid
-                && rows::opt_text(&row, 1).is_some_and(|d| self.names.same(&d, &self.database))
+        let matches = row.as_ref().is_some_and(|row| {
+            rows::text(row, 0) == self.expected_uuid
+                && rows::opt_text(row, 1).is_some_and(|d| self.names.same(&d, &self.database))
         });
-        if matches {
-            Ok(())
-        } else {
-            Err(DriverError::new(
+        match row {
+            Some(row) if matches => Ok(rows::opt_text(&row, 2).unwrap_or_default()),
+            _ => Err(DriverError::new(
                 ErrorCode::IdentityMismatch,
                 "This is not the server or database this connection was set up for.",
             )
-            .session_lost())
+            .session_lost()),
         }
     }
 
@@ -814,17 +866,8 @@ impl Worker {
         conn: &mut Conn,
         ctx: &Ctx,
     ) -> Result<BTreeMap<String, u64>, DriverError> {
-        let rows: Vec<Row> = self
-            .step(
-                ctx,
-                Phase::Run,
-                conn.query("SHOW SESSION STATUS LIKE 'Com\\_%'"),
-            )
-            .await?;
-        Ok(rows
-            .iter()
-            .filter_map(|row| Some((rows::text(row, 0), rows::opt_uint(row, 1)?)))
-            .collect())
+        self.step(ctx, Phase::Run, account::read_counters(conn))
+            .await
     }
 
     /// Opens the read-only transaction and, when statements are checked, proves the lock list
@@ -836,11 +879,11 @@ impl Worker {
         timeout: Duration,
         fresh_statistics: bool,
         checked: bool,
-    ) -> Result<Option<BTreeMap<String, u64>>, DriverError> {
+    ) -> Result<Option<Baseline>, DriverError> {
         let settings = Self::settings_sql(timeout, fresh_statistics);
         self.step(ctx, Phase::Run, conn.query_drop(settings))
             .await?;
-        self.preflight(conn, ctx).await?;
+        let roles = self.preflight(conn, ctx).await?;
         let baseline = if checked {
             // Held until the transaction ends, so the lock list must show it.
             let taken: Option<Option<i64>> = self
@@ -849,7 +892,16 @@ impl Worker {
             if taken != Some(Some(1)) {
                 return Err(locks::Refusal::ListUnavailable.into_error());
             }
-            Some(self.counters(conn, ctx).await?)
+            let lost = self
+                .shared
+                .read_lock_loss()
+                .await
+                .ok_or_else(|| locks::Refusal::ListUnavailable.into_error())?;
+            Some(Baseline {
+                counters: self.counters(conn, ctx).await?,
+                lost,
+                roles,
+            })
         } else {
             None
         };
@@ -863,18 +915,41 @@ impl Worker {
     }
 
     /// Judges the locks connection `id` holds against the scope, with the account's rights as they
-    /// are now, read on the control connection. Returns those rights.
-    async fn judge_locks(&self, id: u32, scope: &ReadScope) -> Result<Rights, Verdict> {
+    /// are now, read on the control connection under the roles of connection `id` itself. Returns
+    /// those rights.
+    async fn judge_locks(
+        &self,
+        id: u32,
+        scope: &ReadScope,
+        base: &Baseline,
+    ) -> Result<Rights, Verdict> {
         if !self.lock_list_ok {
             return Err(Verdict::Unjudged);
         }
-        let held = self.shared.read_locks(id).await.ok_or(Verdict::Unjudged)?;
-        let (rights, violation) = self.shared.read_rights().await.ok_or(Verdict::Unjudged)?;
+        let held = self
+            .shared
+            .read_locks(id, &base.roles)
+            .await
+            .ok_or(Verdict::Unjudged)?;
+        // Read after the lock list: a lock that was lost before this point is not in the list.
+        let lost = self
+            .shared
+            .read_lock_loss()
+            .await
+            .ok_or(Verdict::Unjudged)?;
+        locks::judge_lock_loss(base.lost, lost)
+            .map_err(|refusal| Verdict::Refused(refusal.into_error()))?;
+        let (rights, violation) = self
+            .shared
+            .read_rights(&base.roles)
+            .await
+            .ok_or(Verdict::Unjudged)?;
         if let Some(violation) = violation {
             return Err(Verdict::Refused(
                 locks::Refusal::Account(violation).into_error(),
             ));
         }
+        let too_many = || Verdict::Refused(locks::Refusal::TooManyObjects.into_error());
         let mut views: Option<Vec<String>> = None;
         let mut generated: Option<Vec<GeneratedColumn>> = None;
         let mut columns: Option<Vec<ColumnRef>> = None;
@@ -892,28 +967,29 @@ impl Worker {
                 Outcome::Allowed => return Ok(rights),
                 Outcome::Refused(refusal) => return Err(Verdict::Refused(refusal.into_error())),
                 Outcome::NeedViews => {
-                    views = Some(
-                        self.shared
-                            .read_views(&self.database)
-                            .await
-                            .ok_or(Verdict::Unjudged)?,
-                    );
+                    views = match self.shared.read_views(&self.database, &base.roles).await {
+                        Some(Listed::Complete(found)) => Some(found),
+                        Some(Listed::TooMany) => return Err(too_many()),
+                        None => return Err(Verdict::Unjudged),
+                    };
                 }
                 Outcome::NeedGenerated(_) => {
-                    generated = Some(
-                        self.shared
-                            .read_generated(&self.database)
-                            .await
-                            .ok_or(Verdict::Unjudged)?,
-                    );
+                    generated = match self
+                        .shared
+                        .read_generated(&self.database, &base.roles)
+                        .await
+                    {
+                        Some(Listed::Complete(found)) => Some(found),
+                        Some(Listed::TooMany) => return Err(too_many()),
+                        None => return Err(Verdict::Unjudged),
+                    };
                 }
                 Outcome::NeedColumns => {
-                    columns = Some(
-                        self.shared
-                            .read_columns(&self.database)
-                            .await
-                            .ok_or(Verdict::Unjudged)?,
-                    );
+                    columns = match self.shared.read_columns(&self.database, &base.roles).await {
+                        Some(Listed::Complete(found)) => Some(found),
+                        Some(Listed::TooMany) => return Err(too_many()),
+                        None => return Err(Verdict::Unjudged),
+                    };
                 }
             }
         }
@@ -923,10 +999,16 @@ impl Worker {
     /// statement names, in branches that never run, behind views and inside functions, and the
     /// transaction keeps those locks, so a statement outside the scope is refused before it
     /// returns a row. `EXPLAIN` is not free of evaluation: the server reads constant tables and
-    /// evaluates constant subqueries while it plans, so this check is not silent about data. (Preparing
-    /// alone leaves no lock behind. The server was asked.) The `EXPLAIN` is one `Com_select`, which
-    /// the counter check after the statement allows for. A view over tables the account cannot read
-    /// cannot be explained and is refused, and every other failure gets one fixed answer.
+    /// evaluates constant subqueries while it plans, so this check is not silent about data.
+    /// (Preparing alone leaves no lock behind. The server was asked.) The `EXPLAIN` is one
+    /// `Com_select`, which the counter check after the statement allows for.
+    ///
+    /// The plan is the second witness, in the form `FORMAT=JSON`: it names every table the
+    /// statement reads, constant ones and those in subqueries included. Tables that take no lock
+    /// leave no trace in the lock list, and the plan names the alias and not the table, so it
+    /// cannot say which table a node is. It can say whether the node is an engine table, and a
+    /// node that is not one is refused. A view over tables the account cannot read cannot be
+    /// explained and is refused, and every other failure gets one fixed answer.
     async fn precheck(
         &self,
         conn: &mut Conn,
@@ -934,6 +1016,7 @@ impl Worker {
         sql: &str,
         params: &[QueryParam],
         scope: &ReadScope,
+        base: &Baseline,
     ) -> Result<(Rights, u64), DriverError> {
         let fixed = |lost: bool| {
             let mut error = DriverError::new(
@@ -949,7 +1032,10 @@ impl Worker {
             Some(stop) if stop != Stop::Timeout => self.gave_up(ctx),
             _ => fixed(true),
         };
-        let statement = match self.drive(ctx, conn.prep(format!("EXPLAIN {sql}"))).await {
+        let statement = match self
+            .drive(ctx, conn.prep(format!("EXPLAIN FORMAT=JSON {sql}")))
+            .await
+        {
             None => return Err(gave_up()),
             Some(Ok(statement)) => statement,
             // Statements that cannot be explained are not reads.
@@ -971,32 +1057,38 @@ impl Worker {
             }
         };
         let planned = match Self::bind(&statement, params) {
-            Ok(bound) => self.drive(ctx, conn.exec_drop(&statement, bound)).await,
+            Ok(bound) => {
+                self.drive(ctx, conn.exec::<Row, _, _>(&statement, bound))
+                    .await
+            }
             Err(error) => {
                 let _ = conn.close(statement).await;
                 return Err(error);
             }
         };
         let _ = conn.close(statement).await;
-        match planned {
+        let plan = match planned {
             None => return Err(gave_up()),
-            Some(Ok(())) => {}
+            Some(Ok(found)) => found.first().map(|row| rows::text(row, 0)),
             // It failed after it took its locks. Those say where it was headed, and then the
             // refusal is the answer. Otherwise the answer is the same fixed error for every cause.
             Some(Err(error)) => {
                 if let Some(stop) = ctx.pending_stop() {
                     return Err(stop_error(stop));
                 }
-                return Err(match self.judge_locks(conn.id(), scope).await {
+                return Err(match self.judge_locks(conn.id(), scope, base).await {
                     Err(Verdict::Refused(refusal)) => refusal,
                     Ok(_) | Err(Verdict::Unjudged) => fixed(error.is_fatal()),
                 });
             }
-        }
+        };
         let rights = self
-            .judge_locks(conn.id(), scope)
+            .judge_locks(conn.id(), scope, base)
             .await
             .map_err(Verdict::into_error)?;
+        if !plan.as_deref().is_some_and(plan::only_engine_tables) {
+            return Err(locks::Refusal::SystemTable.into_error());
+        }
         Ok((rights, locks::PRECHECK_SELECTS))
     }
 
@@ -1008,27 +1100,21 @@ impl Worker {
         conn: &mut Conn,
         ctx: &Ctx,
         scope: &ReadScope,
-        baseline: &BTreeMap<String, u64>,
+        base: &Baseline,
         before: &Rights,
         own_selects: u64,
     ) -> Result<(), DriverError> {
-        // The checks below must see every row, whatever limit the statement ran under.
-        self.step(
-            ctx,
-            Phase::Run,
-            conn.query_drop("SET SESSION sql_select_limit = DEFAULT"),
-        )
-        .await?;
         // The lock list comes first: reading the counters takes a lock of its own.
         let now = self
-            .judge_locks(conn.id(), scope)
+            .judge_locks(conn.id(), scope, base)
             .await
             .map_err(Verdict::into_error)?;
         if &now != before {
             return Err(locks::Refusal::RightsChanged.into_error());
         }
         let after = self.counters(conn, ctx).await?;
-        locks::judge_counters(baseline, &after, own_selects).map_err(locks::Refusal::into_error)
+        locks::judge_counters(&base.counters, &after, own_selects)
+            .map_err(locks::Refusal::into_error)
     }
 
     /// A checked statement that failed or timed out says nothing about tables outside the scope.
@@ -1039,12 +1125,13 @@ impl Worker {
         &self,
         conn: &Conn,
         scope: &ReadScope,
+        base: &Baseline,
         error: DriverError,
     ) -> DriverError {
         if error.session_lost || error.code == ErrorCode::Cancelled {
             return error;
         }
-        match self.judge_locks(conn.id(), scope).await {
+        match self.judge_locks(conn.id(), scope, base).await {
             Ok(_) => error,
             Err(Verdict::Refused(refusal)) => refusal,
             Err(Verdict::Unjudged) => DriverError::new(
@@ -1052,6 +1139,27 @@ impl Worker {
                 "The statement could not be completed.",
             ),
         }
+    }
+
+    /// Prepares a statement. A statement that does not prepare leaves no lock behind, because the
+    /// server releases what it opened when the statement fails, so nothing has judged which tables
+    /// it names. Under a restricted scope the error is therefore one of the few that depend on the
+    /// text alone, or one fixed answer, see [`Phase::PrepareChecked`]: a guess at a column of a
+    /// table outside the scope gets the same answer as a guess at a column that is not there.
+    /// Without a restriction there is nothing to keep out and the server's own message is shown.
+    async fn prepare(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        sql: &str,
+        scope: &ReadScope,
+    ) -> Result<Statement, DriverError> {
+        let phase = if scope.is_open() {
+            Phase::Prepare
+        } else {
+            Phase::PrepareChecked
+        };
+        self.step(ctx, phase, conn.prep(sql)).await
     }
 
     fn bind(statement: &Statement, params: &[QueryParam]) -> Result<Params, DriverError> {
@@ -1093,12 +1201,18 @@ impl Worker {
         timeout: Duration,
     ) -> Result<Vec<CatalogTable>, DriverError> {
         self.begin(conn, ctx, timeout, true, false).await?;
-        let tables = self
+        let listed = self
             .step(ctx, Phase::Run, catalog::load(conn, &self.database))
             .await?;
-        match ctx.pending_stop() {
-            Some(stop) => Err(stop_error(stop)),
-            None => Ok(tables),
+        if let Some(stop) = ctx.pending_stop() {
+            return Err(stop_error(stop));
+        }
+        match listed {
+            Listed::Complete(tables) => Ok(tables),
+            Listed::TooMany => Err(DriverError::new(
+                ErrorCode::DatabaseError,
+                "This database has more tables and columns than Mirno lists.",
+            )),
         }
     }
 
@@ -1115,7 +1229,7 @@ impl Worker {
         let baseline = self.begin(conn, ctx, timeout, false, checked).await?;
         // The statement itself must prepare on its own and return rows. This keeps anything that
         // is not a read, and anything that only parses after the EXPLAIN prefix, out.
-        let own = self.step(ctx, Phase::Prepare, conn.prep(sql)).await?;
+        let own = self.prepare(conn, ctx, sql, scope).await?;
         let returns_rows = !own.columns().is_empty();
         let _ = conn.close(own).await;
         if !returns_rows {
@@ -1125,18 +1239,14 @@ impl Worker {
             ));
         }
         let statement = self
-            .step(
-                ctx,
-                Phase::Prepare,
-                conn.prep(format!("EXPLAIN FORMAT=TREE {sql}")),
-            )
+            .prepare(conn, ctx, &format!("EXPLAIN FORMAT=TREE {sql}"), scope)
             .await?;
         let checks = match &baseline {
-            Some(_) => match self.precheck(conn, ctx, sql, params, scope).await {
+            Some(base) => match self.precheck(conn, ctx, sql, params, scope, base).await {
                 Ok(found) => Some(found),
                 Err(error) => {
                     let _ = conn.close(statement).await;
-                    return Err(self.mask_failure(conn, scope, error).await);
+                    return Err(self.mask_failure(conn, scope, base, error).await);
                 }
             },
             None => None,
@@ -1146,15 +1256,15 @@ impl Worker {
             .step(ctx, Phase::Run, conn.exec(&statement, bound))
             .await;
         let _ = conn.close(statement).await;
-        let fetched = match fetched {
-            Ok(fetched) => fetched,
-            Err(error) if checks.is_some() => {
-                return Err(self.mask_failure(conn, scope, error).await);
+        let fetched = match (fetched, &baseline) {
+            (Ok(fetched), _) => fetched,
+            (Err(error), Some(base)) => {
+                return Err(self.mask_failure(conn, scope, base, error).await);
             }
-            Err(error) => return Err(error),
+            (Err(error), None) => return Err(error),
         };
-        if let (Some(baseline), Some((rights, own_selects))) = (&baseline, &checks) {
-            self.verify(conn, ctx, scope, baseline, rights, *own_selects)
+        if let (Some(base), Some((rights, own_selects))) = (&baseline, &checks) {
+            self.verify(conn, ctx, scope, base, rights, *own_selects)
                 .await?;
         }
         if let Some(stop) = ctx.pending_stop() {
@@ -1183,7 +1293,7 @@ impl Worker {
         let checked = self.needs_check(&query.scope);
         let baseline = self.begin(conn, ctx, query.timeout, false, checked).await?;
         let statement = self
-            .step(ctx, Phase::Prepare, conn.prep(query.sql.as_str()))
+            .prepare(conn, ctx, query.sql.as_str(), &query.scope)
             .await?;
         let outcome = self
             .run_statement(conn, ctx, &statement, query, sink, baseline.as_ref())
@@ -1199,17 +1309,17 @@ impl Worker {
         statement: &Statement,
         query: &ReadQuery,
         sink: &mpsc::Sender<DriverEvent>,
-        baseline: Option<&BTreeMap<String, u64>>,
+        baseline: Option<&Baseline>,
     ) -> Result<QueryStats, DriverError> {
-        let Some(baseline) = baseline else {
+        let Some(base) = baseline else {
             return self.execute(conn, ctx, statement, query, sink, None).await;
         };
         let (rights, own_selects) = match self
-            .precheck(conn, ctx, &query.sql, &query.params, &query.scope)
+            .precheck(conn, ctx, &query.sql, &query.params, &query.scope, base)
             .await
         {
             Ok(found) => found,
-            Err(error) => return Err(self.mask_failure(conn, &query.scope, error).await),
+            Err(error) => return Err(self.mask_failure(conn, &query.scope, base, error).await),
         };
         self.execute(
             conn,
@@ -1217,7 +1327,7 @@ impl Worker {
             statement,
             query,
             sink,
-            Some((baseline, &rights, own_selects)),
+            Some((base, &rights, own_selects)),
         )
         .await
     }
@@ -1229,7 +1339,7 @@ impl Worker {
         statement: &Statement,
         query: &ReadQuery,
         sink: &mpsc::Sender<DriverEvent>,
-        checks: Option<(&BTreeMap<String, u64>, &Rights, u64)>,
+        checks: Option<(&Baseline, &Rights, u64)>,
     ) -> Result<QueryStats, DriverError> {
         let baseline = checks.map(|(baseline, _, _)| baseline);
         if statement.columns().is_empty() {
@@ -1271,10 +1381,12 @@ impl Worker {
         let collected = match ran {
             Ok(collected) => collected,
             // A failed statement is judged by its locks before its error is shown.
-            Err(error) if checks.is_some() => {
-                return Err(self.mask_failure(conn, &query.scope, error).await);
+            Err(error) => {
+                return Err(match baseline {
+                    Some(base) => self.mask_failure(conn, &query.scope, base, error).await,
+                    None => error,
+                });
             }
-            Err(error) => return Err(error),
         };
         if let Some((baseline, rights, own_selects)) = checks {
             self.verify(conn, ctx, &query.scope, baseline, rights, own_selects)
@@ -1374,6 +1486,7 @@ impl Worker {
         let mut emitted = 0_u64;
         let mut total_bytes = 0_usize;
         let mut truncated = None;
+        let mut cut_at = None;
         loop {
             if ctx.killed_at().is_some() {
                 // The job is stopping: what is still coming is thrown away.
@@ -1390,14 +1503,14 @@ impl Worker {
             };
             if emitted >= max_rows {
                 truncated = Some(TruncationReason::RowLimit);
-                self.kill(ctx).await;
+                cut_at = Some(self.cut(ctx).await);
                 break;
             }
             let cells = convert(&shape, row, query.cell_preview_bytes);
             let weight: usize = cells.iter().map(Cell::weight).sum();
             if total_bytes.saturating_add(weight) > query.max_bytes {
                 truncated = Some(TruncationReason::ByteLimit);
-                self.kill(ctx).await;
+                cut_at = Some(self.cut(ctx).await);
                 break;
             }
             total_bytes += weight;
@@ -1409,7 +1522,9 @@ impl Worker {
                     .await?;
             }
         }
-        if truncated.is_some() && !self.drain(ctx, &mut result).await {
+        if let Some(cut_at) = cut_at
+            && !self.drain_cut(ctx, &mut result, cut_at).await
+        {
             return Err(self.gave_up(ctx));
         }
         if !hold && let Some(batch) = batcher.finish() {
@@ -1423,6 +1538,30 @@ impl Worker {
             emitted,
             truncated,
         })
+    }
+
+    /// The result reached its row or byte limit. The statement is killed so the server stops
+    /// producing rows, and what is still in flight is read and dropped. This is how a result is
+    /// cut and not a stop of the job: it starts no stop clock, so the checks that follow are not
+    /// held to the time the server takes to stop. Returns when the kill was answered.
+    async fn cut(&self, ctx: &Ctx) -> Instant {
+        self.shared.kill_running(ctx.id).await;
+        Instant::now()
+    }
+
+    /// Reads and drops the rest of a result that was cut, for as long as the grace allows after
+    /// the cut. False when the server does not finish in that time, or the connection broke, or
+    /// the job was stopped meanwhile and the server did not stop in time.
+    async fn drain_cut(&self, ctx: &Ctx, result: &mut Streamed<'_>, cut_at: Instant) -> bool {
+        let until = cut_at + self.grace;
+        loop {
+            match tokio::time::timeout_at(until, self.drive(ctx, result.next())).await {
+                Err(_) | Ok(None) => return false,
+                Ok(Some(Ok(Some(_)))) => {}
+                Ok(Some(Ok(None))) => return true,
+                Ok(Some(Err(error))) => return !error.is_fatal(),
+            }
+        }
     }
 
     /// Emits during streaming. A stop kills the statement and drains it before the error returns,
