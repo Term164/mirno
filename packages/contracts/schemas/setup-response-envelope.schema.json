@@ -134,7 +134,7 @@
               "type": "boolean"
             },
             "identity": {
-              "description": "`same` when the database Mirno already knows stays the expected one. `willBeLearned`\nwhen the endpoint changed or the person accepted a different database, so the next\nconnection decides which database this is.",
+              "description": "`same` when the database Mirno expects is known after the save: it stayed, or it is\nthe one the person accepted. `willBeLearned` when the endpoint changed or nothing\nwas known yet, so the next connection decides which database this is.",
               "$ref": "#/$defs/IdentityFinding"
             }
           },
@@ -698,6 +698,13 @@
         "identity": {
           "$ref": "#/$defs/IdentityFinding"
         },
+        "identityToken": {
+          "description": "Names the database that answered, when one did. Opaque: carry it into\n`acceptDatabase` and never show it. A save that accepts it binds to exactly this database.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "agentAccess": {
           "$ref": "#/$defs/AgentAccess"
         },
@@ -881,7 +888,7 @@
           "const": "willBeLearned"
         },
         {
-          "description": "The endpoint is the same but another database answered. Saving needs\n`acceptDifferentDatabase`.",
+          "description": "The endpoint is the same but another database answered. Saving needs\n`acceptDatabase` with the report's `identityToken`.",
           "type": "string",
           "const": "different"
         }
@@ -1223,7 +1230,6 @@
             "BUSY",
             "CAPABILITY_DISABLED",
             "PREVIEW_EXPIRED",
-            "CONFLICT",
             "OUTCOME_UNKNOWN",
             "PROVIDER_UNAVAILABLE",
             "SECURE_STORAGE_UNAVAILABLE",
@@ -1239,6 +1245,26 @@
           "description": "The server or file behind the connection is not the one that was configured.",
           "type": "string",
           "const": "IDENTITY_MISMATCH"
+        },
+        {
+          "description": "What the person looked at is out of date: the connection changed after it was opened.",
+          "type": "string",
+          "const": "CONFLICT"
+        },
+        {
+          "description": "A connection or project name is already in use in its scope. Choosing another name fixes it.",
+          "type": "string",
+          "const": "NAME_TAKEN"
+        },
+        {
+          "description": "A stored password belongs to another server, user or route. Enter it again.",
+          "type": "string",
+          "const": "PASSWORD_NEEDED"
+        },
+        {
+          "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
+          "type": "string",
+          "const": "PASSPHRASE_NEEDED"
         }
       ]
     },

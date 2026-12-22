@@ -41,6 +41,7 @@
         aria-describedby={describedby}
         aria-invalid={invalid}
         bind:value={setup.values.name}
+        oninput={() => setup.clearProblem("name")}
         onblur={() => setup.touch("name")}
       />
     {/snippet}

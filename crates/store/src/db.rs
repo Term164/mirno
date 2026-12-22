@@ -247,6 +247,19 @@ impl<'a> Db<'a> {
         Ok(changed == 1)
     }
 
+    /// Replaces the recorded identity of a connection with one the person accepted.
+    pub fn set_identity(&self, id: &ConnectionId, fingerprint: &str) -> Result<(), StoreError> {
+        let changed = self.conn.execute(
+            "UPDATE connections SET identity_fingerprint = ?2 WHERE id = ?1",
+            params![id.as_str(), fingerprint],
+        )?;
+        if changed == 1 {
+            Ok(())
+        } else {
+            Err(StoreError::NotFound)
+        }
+    }
+
     // ---- connections people add ----
 
     /// Inserts or replaces the configuration of a connection the person added. The matching

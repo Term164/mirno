@@ -6,6 +6,7 @@
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
+  import { closeThisWindow, watchWindowClose } from "../../lib/window-close";
   import CheckSection from "./CheckSection.svelte";
   import ConnectionSection from "./ConnectionSection.svelte";
   import DatabaseSection from "./DatabaseSection.svelte";
@@ -55,16 +56,19 @@
     }
   });
 
+  /**
+   * Ends the window. Only the host can do that, so this asks it to. What was typed is dropped
+   * when the window goes, not before: if the host does not close it, the person still has it.
+   */
   function closeWindow(): void {
-    if (!setup) return;
-    setup.dispose();
-    window.close();
-    // A window the page did not open may refuse. Say so instead of doing nothing.
+    void closeThisWindow().catch(() => undefined);
+    // A window the host or the browser did not close stays. Say so instead of doing nothing.
     setTimeout(() => {
-      if (document.visibilityState !== "hidden") setup.closeHint = true;
+      if (setup && document.visibilityState !== "hidden") setup.closeHint = true;
     }, 300);
   }
 
+  /** Cancel and Close ask first when there is input nobody saved. */
   function onClose(): void {
     if (!setup) return;
     if (setup.requestClose()) closeWindow();
@@ -81,22 +85,20 @@
     onClose();
   }
 
-  function onBeforeUnload(event: BeforeUnloadEvent): void {
-    if (setup?.dirty && !setup.removed) event.preventDefault();
-  }
-
   onMount(() => {
     if (setup) void setup.load();
+    // The host asks before it closes this window: the title bar, the keyboard and Quit all come
+    // here. With unsaved input the page answers "stay" and asks the person itself.
+    return watchWindowClose({
+      beforeClose: async () => setup?.requestClose() ?? true,
+      unsaved: () => Boolean(setup?.dirty && !setup.removed),
+    });
   });
 
   onDestroy(() => setup?.dispose());
 </script>
 
-<svelte:window
-  onkeydown={onKeyDown}
-  onbeforeunload={onBeforeUnload}
-  onpagehide={() => setup?.dispose()}
-/>
+<svelte:window onkeydown={onKeyDown} onpagehide={() => setup?.dispose()} />
 
 <div class="mirno-view setup" style:--form-max="{defaults.setupWindow.formMaxPx}px">
   <header class="top" style:height="{defaults.layout.topBarPx}px">
@@ -212,7 +214,7 @@
         </div>
       </main>
     </div>
-    <SetupFooter {onClose} />
+    <SetupFooter {onClose} onDiscard={closeWindow} />
   {/if}
 
   <div class="mirno-sr-only" role="status" aria-live="polite">{announcer.polite}</div>

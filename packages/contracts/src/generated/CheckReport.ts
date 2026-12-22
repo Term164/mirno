@@ -16,6 +16,11 @@ export type CheckReport = {
   hostKey: HostKeyFinding | null;
   server: ServerFacts | null;
   identity: IdentityFinding;
+  /**
+   * Names the database that answered, when one did. Opaque: carry it into
+   * `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
+   */
+  identityToken: string | null;
   agentAccess: AgentAccess;
   accessScript: AccessScript;
 };

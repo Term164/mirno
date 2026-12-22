@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "The main window may call the two service commands and nothing else. No plugin is installed that a webview could call; the native confirmation is opened from Rust.",
+  "description": "The main window may call the two service commands and answer when the host asks to close it. Nothing else. No plugin is installed that a webview could call; the native confirmation is opened from Rust.",
   "windows": ["main"],
-  "permissions": ["allow-request", "allow-subscribe"]
+  "permissions": ["allow-request", "allow-subscribe", "allow-watch-close", "allow-answer-close"]
 }

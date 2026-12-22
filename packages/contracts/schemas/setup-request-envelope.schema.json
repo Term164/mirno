@@ -87,9 +87,12 @@
             "secrets": {
               "$ref": "#/$defs/DraftSecrets"
             },
-            "acceptDifferentDatabase": {
-              "description": "Its own field: the person says the endpoint now answers with another database.",
-              "type": "boolean"
+            "acceptDatabase": {
+              "description": "The `identityToken` of a report that showed another database, after the person\nchose to use it. The service stores it as the database this connection expects, so\nwhichever database answers later is compared with the one that was shown.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "keepSecretsForSessionOnly": {
               "description": "Keep new secrets in memory only. Needed when the credential store is unavailable.",
@@ -101,7 +104,6 @@
             "kind",
             "draft",
             "secrets",
-            "acceptDifferentDatabase",
             "keepSecretsForSessionOnly"
           ]
         },

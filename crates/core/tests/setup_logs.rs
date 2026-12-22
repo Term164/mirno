@@ -125,7 +125,7 @@ async fn no_log_line_holds_a_secret() {
         SetupRequest::SaveDraft {
             draft: draft.clone(),
             secrets: secrets.clone(),
-            accept_different_database: false,
+            accept_database: None,
             keep_secrets_for_session_only: false,
         },
     )
@@ -136,7 +136,7 @@ async fn no_log_line_holds_a_secret() {
         SetupRequest::SaveDraft {
             draft,
             secrets,
-            accept_different_database: false,
+            accept_database: None,
             keep_secrets_for_session_only: false,
         },
     )

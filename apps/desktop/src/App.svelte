@@ -8,6 +8,7 @@
   import { AppState } from "./lib/state/app.svelte";
   import type { InitialView } from "./lib/state/initial";
   import { observesConnection } from "./lib/transport";
+  import { watchWindowClose } from "./lib/window-close";
 
   interface Props {
     client: MirnoClient | null;
@@ -23,6 +24,7 @@
   if (app) provideApp(app);
 
   let stopObserving: (() => void) | undefined;
+  let stopWatchingClose: (() => void) | undefined;
   let everConnected = false;
 
   async function begin(): Promise<void> {
@@ -36,6 +38,7 @@
 
   onMount(() => {
     if (!app) return;
+    stopWatchingClose = watchWindowClose({ beforeClose: () => app.beforeClose() });
     if (transport && observesConnection(transport)) {
       stopObserving = transport.onState((state) => {
         const previous = app.link;
@@ -50,6 +53,7 @@
 
   onDestroy(() => {
     stopObserving?.();
+    stopWatchingClose?.();
     app?.dispose();
   });
 </script>

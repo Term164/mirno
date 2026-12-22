@@ -16,9 +16,11 @@ export type SetupRequest =
       draft: ConnectionDraft;
       secrets: DraftSecrets;
       /**
-       * Its own field: the person says the endpoint now answers with another database.
+       * The `identityToken` of a report that showed another database, after the person
+       * chose to use it. The service stores it as the database this connection expects, so
+       * whichever database answers later is compared with the one that was shown.
        */
-      acceptDifferentDatabase: boolean;
+      acceptDatabase: string | null;
       /**
        * Keep new secrets in memory only. Needed when the credential store is unavailable.
        */

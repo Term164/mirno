@@ -92,14 +92,14 @@ async fn save(
     draft: ConnectionDraft,
     secrets: DraftSecrets,
 ) -> Result<(Connection, SecretStates, bool), ServiceError> {
-    save_with(h, draft, secrets, false, false).await
+    save_with(h, draft, secrets, None, false).await
 }
 
 async fn save_with(
     h: &Harness,
     draft: ConnectionDraft,
     secrets: DraftSecrets,
-    different: bool,
+    accept: Option<&str>,
     session_only: bool,
 ) -> Result<(Connection, SecretStates, bool), ServiceError> {
     match call(
@@ -107,7 +107,7 @@ async fn save_with(
         SetupRequest::SaveDraft {
             draft,
             secrets,
-            accept_different_database: different,
+            accept_database: accept.map(str::to_owned),
             keep_secrets_for_session_only: session_only,
         },
     )
@@ -215,7 +215,7 @@ async fn a_secret_never_appears_in_an_answer_an_event_debug_output_or_a_file() {
     let request = SetupRequest::SaveDraft {
         draft: draft(&p, "Billing"),
         secrets: password(SENTINEL),
-        accept_different_database: false,
+        accept_database: None,
         keep_secrets_for_session_only: false,
     };
     assert!(!format!("{request:?}").contains(SENTINEL));
@@ -304,7 +304,7 @@ async fn an_unavailable_credential_store_offers_session_only_and_says_so() {
     assert_eq!(error.code, ErrorCode::SecureStorageUnavailable);
     assert!(error.message.contains("this session"), "{error:?}");
     assert!(h.secrets.is_empty());
-    let (c, states, _) = save_with(&h, draft(&p, "A"), password(SENTINEL), false, true)
+    let (c, states, _) = save_with(&h, draft(&p, "A"), password(SENTINEL), None, true)
         .await
         .unwrap();
     assert_eq!(states.password, SecretState::SessionOnly);
@@ -373,12 +373,23 @@ async fn a_stored_password_is_not_carried_to_another_server_or_user() {
             panic!()
         };
         change(server);
-        let error = save(&h, d, keep()).await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidRequest);
+        let error = save(&h, d.clone(), keep()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PasswordNeeded);
         assert!(
             error.message.contains("Enter the password again"),
             "{error:?}"
         );
+        // A check refuses the same way, with the same code, so the window need not decide.
+        let refused = call(
+            &h,
+            SetupRequest::CheckDraft {
+                draft: d,
+                secrets: keep(),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PasswordNeeded);
     }
 }
 
@@ -398,10 +409,10 @@ async fn keep_is_refused_for_a_changed_host_even_when_the_store_was_locked_at_st
         server.host = "elsewhere.test".into();
     }
     let error = save(&h, moved.clone(), keep()).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert_eq!(error.code, ErrorCode::PasswordNeeded);
     h.secrets.set_unavailable(false);
     let error = save(&h, moved, keep()).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert_eq!(error.code, ErrorCode::PasswordNeeded);
     // With the store back and the same binding, keeping works and the password is read again.
     let (_, states, _) = save(&h, edit(&c, draft(&p, "A renamed")), keep())
         .await
@@ -521,7 +532,13 @@ async fn the_password_is_bound_to_everything_that_decides_which_server_gets_it()
             change(server);
         }
         let error = save(&h, d, keep()).await.unwrap_err();
-        assert_eq!(error.code, ErrorCode::InvalidRequest, "{what}: {error:?}");
+        // Turning TLS off on a remote host is refused first, by its own rule.
+        let expected = if what == "tls off" {
+            ErrorCode::InvalidRequest
+        } else {
+            ErrorCode::PasswordNeeded
+        };
+        assert_eq!(error.code, expected, "{what}: {error:?}");
     }
     // The dialect too.
     let mut d = edit(&c, ssh_with(&p, "jump.test", KEY_A, "me"));
@@ -575,7 +592,8 @@ async fn the_passphrase_follows_its_key_and_ssh_login_but_not_the_pinned_host_ke
         ("ssh host", with(&|x| x.host = "jump2.test".into())),
         ("ssh user", with(&|x| x.user = "other".into())),
     ] {
-        assert!(save(&h, d, keep()).await.is_err(), "{what}");
+        let error = save(&h, d, keep()).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PassphraseNeeded, "{what}");
     }
     // The passphrase never leaves this computer, so a re-pinned host key does not ask for it again.
     let (_, states, _) = save(&h, with(&|x| x.host_key = Some(KEY_B.into())), keep())
@@ -700,7 +718,7 @@ async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
             SetupRequest::SaveDraft {
                 draft: d,
                 secrets: keep(),
-                accept_different_database: false,
+                accept_database: None,
                 keep_secrets_for_session_only: false,
             },
         )
@@ -724,7 +742,7 @@ async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
             SetupRequest::SaveDraft {
                 draft: moved,
                 secrets: password("x"),
-                accept_different_database: false,
+                accept_database: None,
                 keep_secrets_for_session_only: false,
             },
         )
@@ -820,7 +838,7 @@ async fn changing_a_connection_ends_its_grants_but_renaming_does_not() {
     };
     server.user = "other".into();
     let error = save(&h, moved.clone(), keep()).await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert_eq!(error.code, ErrorCode::PasswordNeeded);
     let (c3, _, changed) = save(&h, moved, password("pw2")).await.unwrap();
     assert!(changed);
     assert_eq!(c3.revision, c2.revision + 1);
@@ -1091,6 +1109,20 @@ async fn an_edit_must_say_which_revision_it_was_made_from() {
 }
 
 #[tokio::test]
+async fn a_taken_name_is_not_a_changed_revision() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), keep()).await.unwrap();
+    let taken = save(&h, draft(&p, "a"), keep()).await.unwrap_err();
+    assert_eq!(taken.code, ErrorCode::NameTaken);
+    let mut late = edit(&c, draft(&p, "B"));
+    late.base_revision = Some(c.revision + 7);
+    let moved = save(&h, late, keep()).await.unwrap_err();
+    assert_eq!(moved.code, ErrorCode::Conflict);
+}
+
+#[tokio::test]
 async fn lowering_protection_needs_a_native_confirmation() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");
@@ -1182,7 +1214,7 @@ async fn project_names_are_unique_and_renamable() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.code, ErrorCode::Conflict);
+    assert_eq!(error.code, ErrorCode::NameTaken);
     let SetupResponse::RenameProject { project } = call(
         &h,
         SetupRequest::RenameProject {
@@ -1577,13 +1609,117 @@ async fn a_different_database_after_an_endpoint_change_needs_explicit_acceptance
     let blocked = run_to_end(&h, &artifact.id).await;
     assert_eq!(blocked, Some(ErrorCode::IdentityMismatch));
     // The person can accept the new database as its own field in the save request.
-    let (c3, _, changed) = save_with(&h, edit(&c2, draft_at(&p, "A", 5433)), keep(), true, false)
-        .await
-        .unwrap();
+    let token = report
+        .identity_token
+        .clone()
+        .expect("the report names the database");
+    let (c3, _, changed) = save_with(
+        &h,
+        edit(&c2, draft_at(&p, "A", 5433)),
+        keep(),
+        Some(&token),
+        false,
+    )
+    .await
+    .unwrap();
     assert!(changed);
     assert_eq!(c3.revision, c2.revision + 1);
     let artifact = h.artifact(&c3.id.to_string()).await;
     assert_eq!(run_to_end(&h, &artifact.id).await, None);
+}
+
+#[tokio::test]
+async fn accepting_another_database_binds_to_the_one_the_report_showed() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let other = add_server(&h, "db.test:5433");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft_at(&p, "A", 5433), keep()).await.unwrap();
+    let artifact = h.artifact(&c.id.to_string()).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Another database answers, and the check shows which one.
+    *other.fingerprint.lock().unwrap() = "fp-shown".into();
+    let report = check(&h, edit(&c, draft_at(&p, "A", 5433)), keep()).await;
+    assert_eq!(report.identity, IdentityFinding::Different);
+    let shown = report.identity_token.clone().expect("a token");
+    assert!(!format!("{report:?}").contains("fp-shown") || shown == "fp-shown");
+    // A third database answers before the person saves. The acceptance names the shown one.
+    *other.fingerprint.lock().unwrap() = "fp-third".into();
+    let saved = call(
+        &h,
+        SetupRequest::SaveDraft {
+            draft: edit(&c, draft_at(&p, "A", 5433)),
+            secrets: keep(),
+            accept_database: Some(shown.clone()),
+            keep_secrets_for_session_only: false,
+        },
+    )
+    .await
+    .unwrap();
+    let SetupResponse::SaveDraft {
+        connection,
+        identity,
+        ..
+    } = saved
+    else {
+        panic!()
+    };
+    assert_eq!(identity, IdentityFinding::Same);
+    let artifact = h.artifact(&connection.id.to_string()).await;
+    // The third one is refused as usual, the accepted one is let in.
+    assert_eq!(
+        run_to_end(&h, &artifact.id).await,
+        Some(ErrorCode::IdentityMismatch)
+    );
+    *other.fingerprint.lock().unwrap() = "fp-shown".into();
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
+    // The same token again changes nothing and moves nothing.
+    let (_, _, changed) = save_with(
+        &h,
+        edit(&connection, draft_at(&p, "A", 5433)),
+        keep(),
+        Some(&shown),
+        false,
+    )
+    .await
+    .unwrap();
+    assert!(!changed);
+}
+
+#[tokio::test]
+async fn a_check_that_never_connected_names_no_database() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    h.connector.failures.lock().unwrap().insert(
+        "db.test:5432".into(),
+        mirno_drivers::DriverError::new(ErrorCode::ConnectionFailed, "Refused."),
+    );
+    let report = check(&h, draft(&p, "A"), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::Failed);
+    assert_eq!(report.identity_token, None);
+}
+
+#[tokio::test]
+async fn a_check_loads_stored_secrets_the_store_could_not_give_at_start() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    h.secrets.set_unavailable(true);
+    let h = h.restart().await;
+    h.secrets.set_unavailable(false);
+    h.connector.attempts.lock().unwrap().clear();
+    let report = check(&h, edit(&c, draft(&p, "A")), keep()).await;
+    assert_eq!(report.outcome, CheckOutcome::Connected);
+    let attempts = h.connector.attempts.lock().unwrap();
+    assert!(
+        attempts
+            .iter()
+            .any(|(_, _, pw)| pw.as_deref() == Some(SENTINEL)),
+        "the check signed in without the stored password: {attempts:?}"
+    );
 }
 
 /// Runs the artifact and returns the code it failed with, if it failed.
@@ -2125,7 +2261,7 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     let ssh = ssh_draft(&project.id, None);
     exchange(&h, &mut x, "checkDraft (host key to confirm)", "The check stops before login. Put `hostKey.fingerprint` in the draft's `ssh.hostKey` to accept it.", SetupRequest::CheckDraft { draft: ssh, secrets: keep() }).await.unwrap();
 
-    let SetupResponse::SaveDraft { connection, .. } = exchange(&h, &mut x, "saveDraft", "The password is stored; the answer says only that. `identity` tells whether the known database is kept (`same`) or learned again (`willBeLearned`).", SetupRequest::SaveDraft { draft: d.clone(), secrets, accept_different_database: false, keep_secrets_for_session_only: false }).await.unwrap() else { panic!() };
+    let SetupResponse::SaveDraft { connection, .. } = exchange(&h, &mut x, "saveDraft", "The password is stored; the answer says only that. `identity` tells whether the known database is kept (`same`) or learned again (`willBeLearned`).", SetupRequest::SaveDraft { draft: d.clone(), secrets, accept_database: None, keep_secrets_for_session_only: false }).await.unwrap() else { panic!() };
     exchange(
         &h,
         &mut x,
@@ -2142,7 +2278,7 @@ async fn the_contract_document_shows_what_the_service_really_answers() {
     if let DraftEndpoint::Postgres { server } = &mut changed.endpoint {
         server.host = "other.test".into();
     }
-    exchange(&h, &mut x, "saveDraft (refused)", "Errors use the ordinary error shape. A stored password stays with the server and user it was entered for.", SetupRequest::SaveDraft { draft: changed, secrets: keep(), accept_different_database: false, keep_secrets_for_session_only: false }).await.unwrap_err();
+    exchange(&h, &mut x, "saveDraft (refused)", "Errors use the ordinary error shape. A stored password stays with the server and user it was entered for.", SetupRequest::SaveDraft { draft: changed, secrets: keep(), accept_database: None, keep_secrets_for_session_only: false }).await.unwrap_err();
     exchange(
         &h,
         &mut x,

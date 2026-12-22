@@ -3,10 +3,13 @@
   import { useSetup } from "../../lib/setup/context";
 
   interface Props {
+    /** Cancel or Close: asks first when there is unsaved input. */
     onClose: () => void;
+    /** Closes now and drops what was typed. Only offered after the question. */
+    onDiscard: () => void;
   }
 
-  let { onClose }: Props = $props();
+  let { onClose, onDiscard }: Props = $props();
 
   const setup = useSetup();
   const blocker = $derived(setup.saveBlocker);
@@ -17,8 +20,9 @@
         ? "Waiting for you to confirm the lower protection in the Mirno dialog. Nothing is saved until you do."
         : null,
   );
-  const conflict = $derived(setup.saveError?.code === "CONFLICT" && setup.editing);
-  const unchecked = $derived(setup.report === null && !setup.editing);
+  const reload = $derived(setup.reloadOffered);
+  const taken = $derived(setup.saveError?.code === "NAME_TAKEN");
+  const note = $derived(setup.checkNote);
 
   let alertBox = $state<HTMLElement | undefined>();
   let keepButton = $state<HTMLButtonElement | undefined>();
@@ -40,10 +44,10 @@
       <StateNotice
         tone="production"
         compact
-        title={conflict ? "The connection changed" : "It was not saved"}
+        title={reload ? "The connection changed" : taken ? "The name is taken" : "It was not saved"}
         body={setup.saveError.message}
         live="alert"
-        actions={conflict
+        actions={reload
           ? [{ label: "Discard my input and reload", onclick: () => void setup.reload() }]
           : []}
       >
@@ -69,7 +73,7 @@
         >
           Keep editing
         </button>
-        <button type="button" class="s-btn danger" onclick={onClose}>
+        <button type="button" class="s-btn danger" onclick={onDiscard}>
           Close and drop my input
         </button>
       </div>
@@ -99,7 +103,7 @@
         type="button"
         class="s-btn primary"
         aria-disabled={blocker ? "true" : undefined}
-        aria-describedby={blocker ? "save-blocker" : unchecked ? "save-hint" : undefined}
+        aria-describedby={blocker ? "save-blocker check-note" : "check-note"}
         onclick={() => void setup.save()}
       >
         {setup.saving ? "Saving" : setup.editing ? "Save changes" : "Add connection"}
@@ -107,9 +111,8 @@
     </div>
     {#if blocker}
       <p id="save-blocker" class="reason">{blocker}</p>
-    {:else if unchecked}
-      <p id="save-hint" class="reason">This connection has not been checked yet.</p>
     {/if}
+    <p id="check-note" class="reason" data-checked={note.checked}>{note.text}</p>
   {/if}
 </footer>
 

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   FINGERPRINT,
   OTHER_FINGERPRINT,
+  TOKEN,
   createMemorySetupTransport,
   newDraft,
   passedReport,
@@ -106,16 +107,61 @@ describe("secrets in requests", () => {
     expect(state.password.change).toBe("keep");
   });
 
-  it("asks for the password again when the host changed and a stored one is kept", async () => {
+  it("lets the service decide that a stored password no longer fits, and puts its words beside the field", async () => {
     const { state, transport } = await open({
       draft: existing(),
       secrets: { password: "stored", sshPassphrase: "notSet" },
+      refuseKeep: { password: true },
     });
     state.values.host = "other.example.test";
+    // The window does not guess. Nothing blocks until the service has answered.
+    expect(state.errors["password"]).toBeUndefined();
     await state.save();
-    expect(state.errors["password"]).toMatch(/Enter the password again/);
-    expect(sent(transport.requests, "saveDraft")).toHaveLength(0);
+    expect(sent(transport.requests, "saveDraft")).toHaveLength(1);
+    expect(state.saved).toBeNull();
+    expect(state.saveError).toBeNull();
+    expect(state.problem("password")).toMatch(/Enter the password again/);
+    expect(state.password.change).toBe("set");
+    expect(state.focusProblem).toBe(1);
+    // Typing the password goes on from there, and the old refusal does not block.
+    state.typeSecret("password", SECRET);
+    expect(state.problem("password")).toBeNull();
+    await state.check();
+    expect(state.report).not.toBeNull();
+  });
+
+  it("asks the service again after a refusal, so changing the host back is enough", async () => {
+    const { state } = await open({
+      draft: existing(),
+      secrets: { password: "stored", sshPassphrase: "notSet" },
+      refuseKeep: { password: true },
+    });
+    await state.check();
     expect(state.problem("password")).not.toBeNull();
+    state.chooseSecretOption("password", "keep");
+    await state.check();
+    // Still refused: the same answer, not a stale one, and no other check ran in between.
+    expect(state.checkError).toBeNull();
+    expect(state.problem("password")).not.toBeNull();
+  });
+
+  it("puts a refused passphrase beside the passphrase", async () => {
+    const draft = existing();
+    if (draft.endpoint.kind !== "postgres") throw new Error("unexpected");
+    draft.endpoint.server.ssh = {
+      host: "jump.example.test",
+      port: 22,
+      user: "me",
+      hostKey: FINGERPRINT,
+      auth: { kind: "keyFile", path: "/keys/a" },
+    };
+    const { state } = await open({
+      draft,
+      secrets: { password: "notSet", sshPassphrase: "stored" },
+      refuseKeep: { sshPassphrase: true },
+    });
+    await state.check();
+    expect(state.problem("sshPassphrase")).toMatch(/passphrase again/);
   });
 
   it("drops the typed text after a successful save and states the new secret state", async () => {
@@ -339,7 +385,32 @@ describe("another database answers", () => {
     state.differentChoice = "use";
     expect(state.saveBlocker).toBeNull();
     await state.save();
-    expect(sent(transport.requests, "saveDraft")[0]?.acceptDifferentDatabase).toBe(true);
+    // The save carries what the report named, not a bare yes.
+    expect(sent(transport.requests, "saveDraft")[0]?.acceptDatabase).toBe(TOKEN);
+  });
+
+  it("is settled once saved: the old report does not ask again", async () => {
+    const { state, transport } = await open({ reports: [different] });
+    fill(state);
+    await state.check();
+    state.differentChoice = "use";
+    await state.save();
+    expect(state.saved).not.toBeNull();
+    expect(state.saveBlocker).toBeNull();
+    expect(state.report).toBeNull();
+    expect(state.differentChoice).toBeNull();
+    state.values.name = "Billing 2";
+    await state.save();
+    expect(sent(transport.requests, "saveDraft")[1]?.acceptDatabase).toBeNull();
+  });
+
+  it("keeps the report after a save that accepted nothing", async () => {
+    const { state } = await open();
+    fill(state);
+    await state.check();
+    await state.save();
+    expect(state.report).not.toBeNull();
+    expect(state.reportFresh).toBe(true);
   });
 
   it("never sends the acceptance when the report is out of date", async () => {
@@ -350,7 +421,7 @@ describe("another database answers", () => {
     state.values.database = "other";
     expect(state.reportFresh).toBe(false);
     await state.save();
-    expect(sent(transport.requests, "saveDraft")[0]?.acceptDifferentDatabase).toBe(false);
+    expect(sent(transport.requests, "saveDraft")[0]?.acceptDatabase).toBeNull();
   });
 });
 
@@ -385,6 +456,36 @@ describe("errors", () => {
     expect(state.saveError).toBeNull();
   });
 
+  it("tells a taken name from a changed connection", async () => {
+    const { state } = await open({
+      draft: existing(),
+      saveErrors: [
+        { code: "NAME_TAKEN", message: "This project already has a connection called Billing." },
+      ],
+    });
+    state.values.name = "Other";
+    await state.save();
+    expect(state.saveError?.code).toBe("NAME_TAKEN");
+    expect(state.problem("name")).toMatch(/already has a connection/);
+    expect(state.focusProblem).toBe(1);
+    expect(state.reloadOffered).toBe(false);
+    // Another name is the fix, and it does not stay blocked.
+    state.clearProblem("name");
+    state.values.name = "Third";
+    await state.save();
+    expect(state.saved).not.toBeNull();
+  });
+
+  it("offers a reload only for a changed connection", async () => {
+    const { state } = await open({
+      draft: existing(),
+      saveErrors: [{ code: "CONFLICT", message: "This connection was changed." }],
+    });
+    state.values.name = "Renamed";
+    await state.save();
+    expect(state.reloadOffered).toBe(true);
+  });
+
   it("puts a failed file dialog beside its own field", async () => {
     const { state } = await open();
     state.values.engine = "sqlite";
@@ -409,6 +510,96 @@ describe("errors", () => {
     await state.check();
     expect(state.serviceGone).toBe(true);
     expect(state.checkError?.code).toBe("DISCONNECTED");
+  });
+});
+
+describe("a field problem that is no longer in use", () => {
+  it("does not block a check or a save once its field is hidden", async () => {
+    const { state, transport } = await open();
+    fill(state);
+    state.values.ssh = true;
+    state.values.sshHost = "jump.example.test";
+    state.values.sshPort = "22";
+    state.values.sshUser = "me";
+    state.values.sshAuth = "keyFile";
+    state.values.sshKeyPath = "/keys/a";
+    const transportSend = state.client.transport.send.bind(state.client.transport);
+    state.client.transport.send = async (request) =>
+      request.kind === "chooseFile"
+        ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
+        : transportSend(request);
+    await state.chooseFile("sshKeyFile");
+    expect(state.errors["sshKeyPath"]).toBe("No dialog.");
+    state.values.sshAuth = "agent";
+    expect(state.errors["sshKeyPath"]).toBeUndefined();
+    state.values.ssh = false;
+    await state.check();
+    expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
+  });
+
+  it("blocks again when the field comes back", async () => {
+    const { state } = await open();
+    state.values.engine = "sqlite";
+    const send = state.client.transport.send.bind(state.client.transport);
+    state.client.transport.send = async (request) =>
+      request.kind === "chooseFile"
+        ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
+        : send(request);
+    await state.chooseFile("sqliteFile");
+    state.setEngine("sqlite");
+    expect(state.errors["sqlitePath"]).toBe("No dialog.");
+  });
+});
+
+describe("what the footer says about the check", () => {
+  it("says nothing was checked for a new form and for a saved connection alike", async () => {
+    const fresh = await open();
+    expect(fresh.state.checkNote).toEqual({
+      checked: false,
+      text: "These settings have not been checked.",
+    });
+    const saved = await open({ draft: existing() });
+    expect(saved.state.editing).toBe(true);
+    expect(saved.state.checkNote.checked).toBe(false);
+  });
+
+  it("says the exact values were checked, and takes it back after any edit", async () => {
+    const { state } = await open({ draft: existing() });
+    await state.check();
+    expect(state.checkNote.checked).toBe(true);
+    expect(state.checkNote.text).toMatch(/These settings were checked/);
+    state.values.host = "elsewhere.example.test";
+    expect(state.checkNote.checked).toBe(false);
+    expect(state.checkNote.text).toMatch(/changed the settings after the last check/);
+    state.values.host = "db.example.test";
+    expect(state.checkNote.checked).toBe(true);
+  });
+
+  it("says a failed check failed", async () => {
+    const { state } = await open({
+      reports: [
+        passedReport({
+          outcome: "failed",
+          steps: [{ step: "login", status: "failed", message: "Login failed." }],
+          server: null,
+          identity: "notChecked",
+          identityToken: null,
+        }),
+      ],
+    });
+    fill(state);
+    await state.check();
+    expect(state.checkNote).toEqual({
+      checked: true,
+      text: "These settings were checked and the check failed.",
+    });
+  });
+
+  it("allows a save without a check", async () => {
+    const { state, transport } = await open();
+    fill(state);
+    await state.save();
+    expect(sent(transport.requests, "saveDraft")).toHaveLength(1);
   });
 });
 
@@ -491,5 +682,42 @@ describe("projects", () => {
     await state.submitProject();
     expect(state.problem("projectName")).toMatch(/exists/);
     expect(state.projectEditor).not.toBeNull();
+  });
+});
+
+describe("closing", () => {
+  it("lets a clean window close and asks before dropping input", async () => {
+    const { state } = await open();
+    expect(state.requestClose()).toBe(true);
+    state.values.name = "Typed";
+    expect(state.requestClose()).toBe(false);
+    expect(state.closeAsk).toBe(true);
+    state.keepEditing();
+    expect(state.closeAsk).toBe(false);
+  });
+
+  it("keeps the typed password until the window really goes", async () => {
+    const { state } = await open();
+    state.typeSecret("password", SECRET);
+    expect(state.requestClose()).toBe(false);
+    state.keepEditing();
+    expect(state.password.text).toBe(SECRET);
+    state.dispose();
+    expect(state.password.text).toBe("");
+  });
+
+  it("closes without asking after a removal or when nothing is typed", async () => {
+    const { state } = await open({ draft: existing() });
+    await state.remove();
+    state.values.name = "Typed after the removal";
+    expect(state.requestClose()).toBe(true);
+  });
+
+  it("stays asking when the host asks again while the question is showing", async () => {
+    const { state } = await open();
+    state.values.name = "Typed";
+    expect(state.requestClose()).toBe(false);
+    expect(state.requestClose()).toBe(false);
+    expect(state.closeAsk).toBe(true);
   });
 });

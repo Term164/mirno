@@ -188,7 +188,7 @@ fn resolve_one(
     bound_unchanged: bool,
     session_only: bool,
     max_chars: usize,
-    refusal: &str,
+    refusal: (ErrorCode, &str),
 ) -> Result<Resolved, ServiceError> {
     let accepts_one = binding.is_some();
     let keep_binding = binding.clone();
@@ -206,7 +206,10 @@ fn resolve_one(
             // Decided by whether a secret is held, never by whether its value could be loaded:
             // a locked store must not let a changed host through.
             if old.home != SecretHome::None && !bound_unchanged {
-                return Err(invalid(format!("Enter the {what} again. {refusal}")));
+                return Err(ServiceError::new(
+                    refusal.0,
+                    format!("Enter the {what} again. {}", refusal.1),
+                ));
             }
             Ok(keep_old(old))
         }
@@ -287,7 +290,10 @@ pub(crate) fn resolve_secrets(
         old_password == new_password,
         session_only,
         max_chars,
-        "The stored one belongs to another server or user.",
+        (
+            ErrorCode::PasswordNeeded,
+            "The stored one belongs to another server, user, route or TLS setting.",
+        ),
     )?;
     let ssh_passphrase = resolve_one(
         "SSH key passphrase",
@@ -297,7 +303,10 @@ pub(crate) fn resolve_secrets(
         old_passphrase == new_passphrase,
         session_only,
         max_chars,
-        "The stored one belongs to another SSH host, user or key.",
+        (
+            ErrorCode::PassphraseNeeded,
+            "The stored one belongs to another SSH host, user or key.",
+        ),
     )?;
     Ok(ResolvedSecrets {
         password,

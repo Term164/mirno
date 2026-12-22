@@ -744,18 +744,35 @@ export class AppState {
     });
   }
 
-  /** Stores what was typed in every project. Shows the tab that could not be stored, if any. */
-  async saveAll(): Promise<boolean> {
+  /**
+   * Stores what was typed in every project before the window closes. When that fails the window
+   * stays and shows the tab. Closing it again drops the change, so it can always be closed.
+   */
+  async beforeClose(): Promise<boolean> {
     const tabs = this.#queryTabs();
     const saved = await Promise.allSettled(tabs.map((tab) => tab.editor.flush()));
-    const unsaved = tabs.find((_, index) => saved[index]?.status === "rejected");
-    if (!unsaved) return true;
-    const home = this.#homeOf(unsaved.id);
-    if (home) {
-      home.tabs.activeId = unsaved.id;
+    let shown = false;
+    tabs.forEach((tab, index) => {
+      const outcome = saved[index];
+      if (outcome?.status !== "rejected" || tab.closeRefused) return;
+      this.#refuseClose(tab, outcome.reason, "Close the window again to drop the last change.");
+      const home = this.#homeOf(tab.id);
+      if (shown || !home) return;
+      shown = true;
+      home.tabs.activeId = tab.id;
       this.workspace = home;
-    }
-    return false;
+    });
+    return !shown;
+  }
+
+  /** Keeps a tab whose last change could not be stored, and says how to drop that change. */
+  #refuseClose(tab: QueryTab, reason: unknown, how: string): void {
+    tab.closeRefused = true;
+    tab.editor.saveError = {
+      code: "INTERNAL",
+      message: `${toServiceError(reason).message} ${how}`,
+    };
+    announcer.say(tab.editor.saveError.message, "assertive");
   }
 
   /** Stops everything that works for a tab that leaves the screen. */
@@ -834,13 +851,7 @@ export class AppState {
       try {
         await tab.editor.flush();
       } catch (error) {
-        const { message } = toServiceError(error);
-        tab.closeRefused = true;
-        tab.editor.saveError = {
-          code: "INTERNAL",
-          message: `${message} Close the tab again to drop the last change.`,
-        };
-        announcer.say(tab.editor.saveError.message, "assertive");
+        this.#refuseClose(tab, error, "Close the tab again to drop the last change.");
         return;
       } finally {
         tab.closing = false;

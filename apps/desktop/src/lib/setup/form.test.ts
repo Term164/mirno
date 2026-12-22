@@ -7,7 +7,7 @@ import {
   isLowering,
   portAfterEngineChange,
   secretChanges,
-  secretStillBound,
+  fieldInUse,
   toDraft,
   validateValues,
   type FormValues,
@@ -159,22 +159,19 @@ describe("secrets", () => {
     expect(none.password).toEqual({ kind: "keep" });
   });
 
-  it("says a stored secret no longer belongs when engine, host, user, route or TLS change", () => {
-    const original = server({ connectionId: "con_1" });
-    const same = { ...original };
-    expect(secretStillBound(original, same, "password")).toBe(true);
-    for (const change of [
-      { host: "other.example.test" },
-      { port: "5433" },
-      { user: "writer" },
-      { tls: "loopbackOnly" as const },
-      { caFile: "/tmp/ca.pem" },
-      { ssh: true, sshHost: "jump.test", sshPort: "22", sshUser: "me" },
-      { engine: "mysql" as const },
-    ]) {
-      expect(secretStillBound(original, { ...original, ...change }, "password")).toBe(false);
-    }
-    expect(secretStillBound(null, original, "password")).toBe(true);
+  it("counts only the fields the form still shows", () => {
+    const base = server({});
+    expect(fieldInUse(base, "sqlitePath")).toBe(false);
+    expect(fieldInUse({ ...base, engine: "sqlite" }, "sqlitePath")).toBe(true);
+    expect(fieldInUse({ ...base, engine: "sqlite" }, "password")).toBe(false);
+    expect(fieldInUse(base, "caFile")).toBe(true);
+    expect(fieldInUse({ ...base, tls: "loopbackOnly" }, "caFile")).toBe(false);
+    const keyed = { ...base, ssh: true, sshAuth: "keyFile" as const };
+    expect(fieldInUse(keyed, "sshKeyPath")).toBe(true);
+    expect(fieldInUse(keyed, "sshPassphrase")).toBe(true);
+    expect(fieldInUse({ ...keyed, sshAuth: "agent" }, "sshKeyPath")).toBe(false);
+    expect(fieldInUse({ ...keyed, ssh: false }, "sshPassphrase")).toBe(false);
+    expect(fieldInUse(base, "name")).toBe(true);
   });
 });
 

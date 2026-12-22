@@ -12,6 +12,7 @@ pub struct Defaults {
     pub changes: Changes,
     pub grants: Grants,
     pub setup: Setup,
+    pub windows: Windows,
     pub layout: Layout,
 }
 
@@ -151,6 +152,15 @@ pub struct SetupWindow {
     pub height_px: u32,
     pub min_width_px: u32,
     pub min_height_px: u32,
+}
+
+/// What the host does about closing a window.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Windows {
+    /// How long a page has to answer "close" or "stay" before the host closes the window anyway,
+    /// so a page that hangs can still be closed.
+    pub close_answer_ms: u64,
 }
 
 /// Pane sizes and the ranges a person can drag them through. The desktop app reads the same file.

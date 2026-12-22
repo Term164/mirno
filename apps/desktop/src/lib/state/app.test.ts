@@ -425,12 +425,25 @@ describe("what a person typed", () => {
     saves.fail(lost);
     app.setSql(tab, "SELECT 2");
     await app.selectProject(other.id);
-    expect(await app.saveAll()).toBe(false);
+    expect(await app.beforeClose()).toBe(false);
     expect(app.projectId).toBe(first);
     expect(app.tabs.activeId).toBe(tab.id);
+    expect(tab.editor.saveError?.message).toContain("Close the window again");
     saves.fail(null);
-    expect(await app.saveAll()).toBe(true);
+    expect(await app.beforeClose()).toBe(true);
     expect(transport.service.artifacts.get(tab.artifactId)?.draftSql).toBe("SELECT 2");
+  });
+
+  it("lets the window close on the second try when a change cannot be stored", async () => {
+    const { app, transport } = await open("fresh");
+    const tab = (await app.newQueryTab({ sql: "SELECT 1" }))!;
+    gate(transport, "updateDraft").fail(lost);
+    app.setSql(tab, "SELECT 2");
+    expect(await app.beforeClose()).toBe(false);
+    expect(await app.beforeClose()).toBe(true);
+    // A new change is asked about again.
+    app.setSql(tab, "SELECT 3");
+    expect(await app.beforeClose()).toBe(false);
   });
 
   it("stores unsaved text once the service is back", async () => {
