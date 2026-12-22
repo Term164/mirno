@@ -18,7 +18,15 @@ use std::collections::HashSet;
 
 const MAIN: &str = "main";
 
+/// Table-valued functions the policy approves in `FROM`. The authorizer reports a read of each as
+/// if it were a table, but they hold no stored data: what they return comes from their arguments,
+/// and a column an argument reads is reported on its own.
+const TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
+
 pub(crate) struct ActiveScope {
+    /// Lowercase names of the approved table functions that no real table, view or virtual table
+    /// in `main` replaces. A real object of the same name is read as the table it is.
+    functions: HashSet<String>,
     tables: Option<Vec<(String, String)>>,
     denied: Vec<DeniedColumn>,
     /// Lowercase names of virtual and shadow tables. Only filled when a column is denied.
@@ -63,6 +71,21 @@ impl ActiveScope {
                 "The scope for this read could not be established.",
             )
         };
+        let mut functions: HashSet<String> = TABLE_FUNCTIONS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        {
+            let mut statement = db
+                .prepare("SELECT name FROM pragma_table_list WHERE schema = 'main'")
+                .map_err(failed)?;
+            let names = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(failed)?;
+            for name in names {
+                functions.remove(&name.map_err(failed)?.to_ascii_lowercase());
+            }
+        }
         let mut blocked = HashSet::new();
         let mut generated = Vec::new();
         let mut views = HashSet::new();
@@ -142,6 +165,7 @@ impl ActiveScope {
                     .collect()
             }),
             denied: scope.denied_columns.clone(),
+            functions,
             blocked,
             generated,
             views,
@@ -165,6 +189,9 @@ impl ActiveScope {
         let table_denied = || Denial::Table(label(table));
         if !same(schema, MAIN) {
             return Err(table_denied());
+        }
+        if self.functions.contains(&table.to_ascii_lowercase()) {
+            return Ok(());
         }
         // Statistics tables hold sampled values, the schema table holds SQL text with literals,
         // and the eponymous modules expose engine internals.
