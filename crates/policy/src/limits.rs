@@ -18,3 +18,5 @@ pub(crate) const MAX_PARAMETERS: u32 = 65_535;
 pub(crate) const MAX_ECHOED_NAME: usize = 64;
 /// Most characters that `lpad`, `rpad` or the widths in a PostgreSQL `format` template may ask for.
 pub(crate) const MAX_PADDED_CHARACTERS: usize = 10_000;
+/// Most values one PostgreSQL `format` template may insert, counting repeats.
+pub(crate) const MAX_TEMPLATE_VALUES: usize = 32;

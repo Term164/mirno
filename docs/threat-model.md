@@ -60,3 +60,4 @@ Everything in the untrusted group is input. Only the service opens database sess
 - Parsing SQL is defence in depth. The database account's own privileges decide what a query can really reach.
 - An agent CLI may send what it is given to a remote model. Mirno shows this before sharing; it cannot control what the provider does afterwards.
 - A person or program that already controls the user account can read what that account can read.
+- Text functions can still multiply sizes, for example by joining a long value to itself in several steps. The SQL check refuses only calls that ask for a large size outright. The time limit and the server's own limit on one value (1 GB on PostgreSQL, `max_allowed_packet` on MySQL) bound the rest.

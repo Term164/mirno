@@ -582,6 +582,17 @@ fn postgres_format_is_approved_only_with_a_written_template_of_bounded_width() {
             "{sql}"
         );
     }
+    // One long value must not be repeated without bound.
+    read(
+        Postgres,
+        &format!("SELECT format('{}', a) FROM t", "%1$s".repeat(32)),
+    );
+    for template in ["%1$s", "%s", "%I", "%-5L"] {
+        refusal(
+            Postgres,
+            &format!("SELECT format('{}', a) FROM t", template.repeat(33)),
+        );
+    }
     for sql in [
         "SELECT format(template, a) FROM t",
         "SELECT format('%' || n || 's', a) FROM t",
