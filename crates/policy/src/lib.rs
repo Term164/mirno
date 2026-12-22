@@ -32,13 +32,19 @@ pub struct ReadStatement {
     /// Lower-cased column identifiers mentioned anywhere, plus `*` for wildcards.
     pub columns: Vec<String>,
     pub functions: Vec<String>,
-    /// PostgreSQL only: every name the statement spells, keywords included, as the server reads
-    /// it. See `prepare::postgres_identifiers`. Empty for the other engines.
-    pub identifiers: Vec<String>,
-    /// PostgreSQL only: the names that directly follow a dot and are not followed by `(`. A name
-    /// written like that, `x.f`, is a column, or when there is no such column the call `f(x)`.
-    /// Names of approved functions that read one value are left out. See
-    /// `prepare::postgres_names`.
+    /// Empty for every engine but PostgreSQL.
+    pub names: SpelledNames,
+}
+
+/// The names a PostgreSQL statement spells, as the server reads them. The driver compares them
+/// with the functions of the connection's schema.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SpelledNames {
+    /// Every name, keywords included.
+    pub all: Vec<String>,
+    /// The names that directly follow a dot and are not followed by `(`. A name written like that,
+    /// `x.f`, is a column, or when there is no such column the call `f(x)`. Names of approved
+    /// functions that read one value are left out.
     pub after_dot: Vec<String>,
 }
 

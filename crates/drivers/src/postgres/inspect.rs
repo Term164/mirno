@@ -141,8 +141,6 @@ async fn bounded<T>(
     }
 }
 
-/// Reads the lock list of backend `pid`. A backend that holds no virtual transaction lock is not
-/// inside a transaction, so its list says nothing: that is "could not check", never "nothing locked".
 /// One row of the walk: a locked relation (no child) or an edge from a relation to its parent.
 struct WalkRow {
     oid: i64,
@@ -213,6 +211,8 @@ fn read_walk_row(row: &tokio_postgres::Row) -> Result<Option<WalkRow>, Failure> 
     }))
 }
 
+/// Reads the lock list of backend `pid`. A backend that holds no virtual transaction lock is not
+/// inside a transaction, so its list says nothing: that is "could not check", never "nothing locked".
 pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failure> {
     let rows = bounded(client.query(WALK, &[&pid])).await?;
     if rows.is_empty() {

@@ -99,9 +99,9 @@ pub struct Plan {
 /// people's consoles ignore them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatementNames {
-    /// Every word, keywords included (see `ReadStatement::identifiers`).
+    /// Every word, keywords included (see `SpelledNames` in the policy crate).
     pub all: Vec<String>,
-    /// The words directly after a dot that may be calls (see `ReadStatement::after_dot`).
+    /// The words directly after a dot that may be calls.
     pub after_dot: Vec<String>,
 }
 

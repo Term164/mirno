@@ -243,8 +243,8 @@ impl Drop for TestDb {
 pub fn names_of(sql: &str) -> StatementNames {
     mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
         .map(|statement| StatementNames {
-            all: statement.identifiers,
-            after_dot: statement.after_dot,
+            all: statement.names.all,
+            after_dot: statement.names.after_dot,
         })
         .unwrap_or_default()
 }

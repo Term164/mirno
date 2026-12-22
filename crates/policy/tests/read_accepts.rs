@@ -304,7 +304,7 @@ fn functions_are_reported_lower_case_without_schema() {
 
 #[test]
 fn postgres_reports_every_name_the_statement_spells() {
-    let names = |sql: &str| read(Postgres, sql).identifiers;
+    let names = |sql: &str| read(Postgres, sql).names.all;
     let found = names(
         r#"SELECT CEIL(x), "MixedCase", t.f, (t).g, substring(a FROM 1), now() AT TIME ZONE 'UTC' FROM app.t -- hidden
            /* hidden2 */ WHERE a = 'in_string'"#,
@@ -334,7 +334,7 @@ fn postgres_reports_every_name_the_statement_spells() {
     let long = "a".repeat(80);
     assert!(names(&format!("SELECT {long} FROM t")).contains(&"a".repeat(63)));
     // Other engines do not need it.
-    assert!(read(Mysql, "SELECT 1").identifiers.is_empty());
+    assert!(read(Mysql, "SELECT 1").names.all.is_empty());
 }
 
 #[test]
@@ -347,7 +347,7 @@ fn a_unicode_escaped_name_is_refused() {
 
 #[test]
 fn postgres_reports_the_names_after_a_dot_that_may_be_calls() {
-    let after = |sql: &str| read(Postgres, sql).after_dot;
+    let after = |sql: &str| read(Postgres, sql).names.after_dot;
     let found = after(
         r#"SELECT (1).pg_sleep, ('x'::text) . current_setting, x.pg_cancel_backend, t.row_to_json,
                   t /* c */ . "To_JSONB", u.name, app.t.f, s.count, s.upper, lower(u.id)
@@ -377,14 +377,14 @@ fn postgres_reports_the_names_after_a_dot_that_may_be_calls() {
 fn postgres_names_are_cut_where_the_server_cuts_them() {
     // 62 ASCII bytes and a two-byte letter: the letter would end at byte 64.
     let split = format!("{}é", "a".repeat(62));
-    let found = read(Postgres, &format!("SELECT {split}x FROM t")).identifiers;
+    let found = read(Postgres, &format!("SELECT {split}x FROM t")).names.all;
     assert!(found.contains(&"a".repeat(62)), "{found:?}");
     // The cut is at 63 bytes when that is the end of a letter.
     let exact = format!("{}é", "a".repeat(61));
-    let found = read(Postgres, &format!("SELECT {exact} FROM t")).identifiers;
+    let found = read(Postgres, &format!("SELECT {exact} FROM t")).names.all;
     assert!(found.contains(&exact), "{found:?}");
     // Only A to Z are folded: the server does not fold other letters.
-    let found = read(Postgres, "SELECT É, Ab FROM t").identifiers;
+    let found = read(Postgres, "SELECT É, Ab FROM t").names.all;
     assert!(found.contains(&"É".to_owned()), "{found:?}");
     assert!(found.contains(&"ab".to_owned()), "{found:?}");
 }

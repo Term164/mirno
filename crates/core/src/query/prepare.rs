@@ -185,8 +185,8 @@ impl Service {
             .await?
         };
         let names = StatementNames {
-            all: statement.identifiers,
-            after_dot: statement.after_dot,
+            all: statement.names.all,
+            after_dot: statement.names.after_dot,
         };
         Ok((auth, tables, names))
     }

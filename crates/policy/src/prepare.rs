@@ -7,6 +7,7 @@ use sqlparser::dialect::{Dialect as SqlDialect, MySqlDialect, PostgreSqlDialect,
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 
+use crate::SpelledNames;
 use crate::functions;
 use crate::limits::{
     MAX_NESTING, MAX_PARAMETERS, MAX_STATEMENT_BYTES, MAX_TOKENS, WORKER_STACK_BYTES,
@@ -36,11 +37,8 @@ pub(crate) struct Review {
     pub assigns: bool,
     /// A placeholder that has a name instead of a position.
     pub named_parameter: bool,
-    /// Every name the statement spells, in any position, as PostgreSQL reads it. Empty for the
-    /// other engines.
-    pub identifiers: Vec<String>,
-    /// Names after a dot that may be a call. Empty for the other engines.
-    pub after_dot: Vec<String>,
+    /// Empty for every engine but PostgreSQL.
+    pub names: SpelledNames,
 }
 
 pub(crate) fn not_understood(message: impl Into<String>) -> ServiceError {
@@ -233,10 +231,10 @@ impl TokenReader {
 pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError> {
     refuse_unreliable_text(dialect, sql)?;
     let tokens = tokenize(dialect, sql)?;
-    let (identifiers, after_dot) = if dialect == Dialect::Postgres {
+    let names = if dialect == Dialect::Postgres {
         postgres_names(&tokens)?
     } else {
-        (Vec::new(), Vec::new())
+        SpelledNames::default()
     };
     let mut reader = TokenReader {
         dialect,
@@ -247,8 +245,7 @@ pub(crate) fn review(dialect: Dialect, sql: &str) -> Result<Review, ServiceError
             locks: false,
             assigns: false,
             named_parameter: false,
-            identifiers,
-            after_dot,
+            names,
         },
         lead_found: false,
         previous_colon: false,
@@ -300,9 +297,8 @@ fn postgres_name(word: &sqlparser::tokenizer::Word) -> String {
 /// driver to compare with the real columns and functions. A name followed by `(` is a call the
 /// tree shows, and a name of an approved function that reads one value cannot reach anything the
 /// statement could not read, so both are left out.
-fn postgres_names(tokens: &[Token]) -> Result<(Vec<String>, Vec<String>), ServiceError> {
-    let mut names: Vec<String> = Vec::new();
-    let mut after_dot: Vec<String> = Vec::new();
+fn postgres_names(tokens: &[Token]) -> Result<SpelledNames, ServiceError> {
+    let mut names = SpelledNames::default();
     let significant: Vec<(usize, &Token)> = tokens
         .iter()
         .enumerate()
@@ -334,15 +330,15 @@ fn postgres_names(tokens: &[Token]) -> Result<(Vec<String>, Vec<String>), Servic
         if dotted
             && !matches!(at(1), Some(Token::LParen))
             && !functions::reads_one_value(&name)
-            && !after_dot.contains(&name)
+            && !names.after_dot.contains(&name)
         {
-            after_dot.push(name.clone());
+            names.after_dot.push(name.clone());
         }
-        if !names.contains(&name) {
-            names.push(name);
+        if !names.all.contains(&name) {
+            names.all.push(name);
         }
     }
-    Ok((names, after_dot))
+    Ok(names)
 }
 
 /// Parses exactly one statement. More than one is refused as such.
