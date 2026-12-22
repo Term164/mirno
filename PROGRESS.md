@@ -40,6 +40,8 @@ Updated 2026-12-22.
 
 **Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
 
+**Upkeep.** After M2 the whole code was audited for complexity, mixed concerns and repeated knowledge, and every item was fixed: the drivers, the service, the contracts, the MCP server and the window are split by what they own. Two fresh reviews, one of the Rust side and one of the window, compared old and new behaviour. No Rust test was dropped. The window review also found defects that were older than the split. They are fixed and have tests.
+
 ## Checks
 
 Run on macOS on 2026-12-22. All passed.
@@ -48,10 +50,10 @@ Run on macOS on 2026-12-22. All passed.
 | ------------------------------------------- | --------------------------------------------------------- |
 | `pnpm format:check`                         | Formatting                                                |
 | `pnpm check`                                | Types                                                     |
-| `pnpm test`                                 | 511 tests of views, MCP view and desktop                  |
+| `pnpm test`                                 | 518 tests of views, MCP view and desktop                  |
 | `pnpm lint:rust`                            | Clippy, no warnings                                       |
-| `pnpm test:rust`                            | 769 Rust tests                                            |
-| `pnpm test:servers`                         | 147 tests on PostgreSQL 18 and MySQL 8.4                  |
+| `pnpm test:rust`                            | 806 Rust tests                                            |
+| `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                  |
 | `pnpm test:parity`                          | 70 comparisons of the real service with the in-memory one |
 | `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                     |
 | `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source                   |
