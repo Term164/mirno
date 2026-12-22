@@ -1,0 +1,821 @@
+//! Reads `SHOW GRANTS` and decides whether an account is a verified reader.
+//!
+//! The parser is strict: a line or a privilege it does not know fails the account. The only rights
+//! a verified reader has are `USAGE` on everything, `SELECT` and `SHOW VIEW` on named schemas that
+//! are not system schemas, and `SELECT` on the lock list.
+
+use super::guard::engine;
+use super::names::{maybe_same, same_column};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Tok {
+    Word(String),
+    Ident(String),
+    Str(String),
+    At,
+    Dot,
+    Star,
+    Comma,
+    Open,
+    Close,
+}
+
+fn tokenize(line: &str) -> Option<Vec<Tok>> {
+    let mut tokens = Vec::new();
+    let mut chars = line.chars().peekable();
+    while let Some(&c) = chars.peek() {
+        match c {
+            c if c.is_whitespace() => {
+                chars.next();
+            }
+            '@' => {
+                chars.next();
+                tokens.push(Tok::At);
+            }
+            '.' => {
+                chars.next();
+                tokens.push(Tok::Dot);
+            }
+            '*' => {
+                chars.next();
+                tokens.push(Tok::Star);
+            }
+            ',' => {
+                chars.next();
+                tokens.push(Tok::Comma);
+            }
+            '(' => {
+                chars.next();
+                tokens.push(Tok::Open);
+            }
+            ')' => {
+                chars.next();
+                tokens.push(Tok::Close);
+            }
+            '`' | '"' | '\'' => {
+                chars.next();
+                let mut text = String::new();
+                loop {
+                    let next = chars.next()?;
+                    if next == c {
+                        if chars.peek() == Some(&c) {
+                            chars.next();
+                            text.push(c);
+                        } else {
+                            break;
+                        }
+                    } else {
+                        text.push(next);
+                    }
+                }
+                tokens.push(if c == '\'' {
+                    Tok::Str(text)
+                } else {
+                    Tok::Ident(text)
+                });
+            }
+            c if c.is_ascii_alphabetic() || c == '_' => {
+                let mut word = String::new();
+                while let Some(&next) = chars.peek() {
+                    if next.is_ascii_alphanumeric() || next == '_' {
+                        word.push(next.to_ascii_uppercase());
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
+                tokens.push(Tok::Word(word));
+            }
+            _ => return None,
+        }
+    }
+    Some(tokens)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Privilege {
+    pub name: String,
+    pub columns: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Object {
+    Global,
+    /// A schema name or a pattern with `%` and `_`.
+    Schema(String),
+    Table {
+        schema: String,
+        table: String,
+    },
+    /// Routines and other object kinds.
+    Other,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Role {
+    pub name: String,
+    pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Line {
+    Grant {
+        privileges: Vec<Privilege>,
+        object: Object,
+        grant_option: bool,
+    },
+    Roles {
+        roles: Vec<Role>,
+        admin_option: bool,
+    },
+    Proxy,
+}
+
+struct Cursor {
+    tokens: Vec<Tok>,
+    at: usize,
+}
+
+impl Cursor {
+    fn peek(&self) -> Option<&Tok> {
+        self.tokens.get(self.at)
+    }
+
+    fn peek_at(&self, ahead: usize) -> Option<&Tok> {
+        self.tokens.get(self.at + ahead)
+    }
+
+    fn next(&mut self) -> Option<Tok> {
+        let token = self.tokens.get(self.at).cloned();
+        self.at += 1;
+        token
+    }
+
+    fn word(&mut self, expected: &str) -> Option<()> {
+        match self.next()? {
+            Tok::Word(w) if w == expected => Some(()),
+            _ => None,
+        }
+    }
+
+    fn name(&mut self) -> Option<String> {
+        match self.next()? {
+            Tok::Ident(s) | Tok::Str(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn account(&mut self) -> Option<Role> {
+        let name = self.name()?;
+        match self.next()? {
+            Tok::At => {}
+            _ => return None,
+        }
+        let host = self.name()?;
+        Some(Role { name, host })
+    }
+
+    fn done(&self) -> bool {
+        self.at >= self.tokens.len()
+    }
+}
+
+/// Reads one line of `SHOW GRANTS`. `None` for anything not understood.
+pub(crate) fn parse_line(line: &str) -> Option<Line> {
+    let mut cursor = Cursor {
+        tokens: tokenize(line)?,
+        at: 0,
+    };
+    cursor.word("GRANT")?;
+    if matches!(cursor.peek(), Some(Tok::Ident(_))) && matches!(cursor.peek_at(1), Some(Tok::At)) {
+        return parse_roles(&mut cursor);
+    }
+    let mut privileges = Vec::new();
+    loop {
+        let mut words = Vec::new();
+        while let Some(Tok::Word(w)) = cursor.peek() {
+            if w == "ON" {
+                break;
+            }
+            words.push(w.clone());
+            cursor.next();
+        }
+        if words.is_empty() {
+            return None;
+        }
+        let columns = if matches!(cursor.peek(), Some(Tok::Open)) {
+            cursor.next();
+            let mut columns = Vec::new();
+            loop {
+                columns.push(cursor.name()?);
+                match cursor.next()? {
+                    Tok::Comma => {}
+                    Tok::Close => break,
+                    _ => return None,
+                }
+            }
+            Some(columns)
+        } else {
+            None
+        };
+        privileges.push(Privilege {
+            name: words.join(" "),
+            columns,
+        });
+        match cursor.peek()? {
+            Tok::Comma => {
+                cursor.next();
+            }
+            Tok::Word(w) if w == "ON" => break,
+            _ => return None,
+        }
+    }
+    cursor.word("ON")?;
+    if privileges.iter().any(|p| p.name == "PROXY") {
+        return Some(Line::Proxy);
+    }
+    let object = match cursor.peek()? {
+        Tok::Word(_) => {
+            while !matches!(cursor.peek(), Some(Tok::Word(w)) if w == "TO") {
+                cursor.next()?;
+            }
+            Object::Other
+        }
+        Tok::Star => {
+            cursor.next();
+            if !matches!(cursor.next()?, Tok::Dot) || !matches!(cursor.next()?, Tok::Star) {
+                return None;
+            }
+            Object::Global
+        }
+        Tok::Ident(_) => {
+            let schema = cursor.name()?;
+            if !matches!(cursor.next()?, Tok::Dot) {
+                return None;
+            }
+            match cursor.next()? {
+                Tok::Star => Object::Schema(schema),
+                Tok::Ident(table) => Object::Table { schema, table },
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    cursor.word("TO")?;
+    cursor.account()?;
+    let grant_option = if cursor.done() {
+        false
+    } else {
+        cursor.word("WITH")?;
+        cursor.word("GRANT")?;
+        cursor.word("OPTION")?;
+        true
+    };
+    cursor.done().then_some(Line::Grant {
+        privileges,
+        object,
+        grant_option,
+    })
+}
+
+fn parse_roles(cursor: &mut Cursor) -> Option<Line> {
+    let mut roles = Vec::new();
+    loop {
+        roles.push(cursor.account()?);
+        match cursor.next()? {
+            Tok::Comma => {}
+            Tok::Word(w) if w == "TO" => break,
+            _ => return None,
+        }
+    }
+    cursor.account()?;
+    let admin_option = if cursor.done() {
+        false
+    } else {
+        cursor.word("WITH")?;
+        cursor.word("ADMIN")?;
+        cursor.word("OPTION")?;
+        true
+    };
+    cursor.done().then_some(Line::Roles {
+        roles,
+        admin_option,
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Piece {
+    Literal(char),
+    One,
+    Many,
+}
+
+/// Matches a schema name against a grant's schema pattern, ignoring case.
+fn pattern_matches(pattern: &str, name: &str) -> bool {
+    let mut pieces = Vec::new();
+    let mut chars = pattern.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => match chars.next() {
+                Some(next) => pieces.push(Piece::Literal(next)),
+                None => pieces.push(Piece::Literal('\\')),
+            },
+            '_' => pieces.push(Piece::One),
+            '%' => pieces.push(Piece::Many),
+            other => pieces.push(Piece::Literal(other)),
+        }
+    }
+    let name: Vec<char> = name.to_lowercase().chars().collect();
+    let folded: Vec<Piece> = pieces
+        .into_iter()
+        .map(|p| match p {
+            Piece::Literal(c) => Piece::Literal(c.to_lowercase().next().unwrap_or(c)),
+            other => other,
+        })
+        .collect();
+    fn walk(pieces: &[Piece], name: &[char]) -> bool {
+        match pieces.split_first() {
+            None => name.is_empty(),
+            Some((Piece::Many, rest)) => (0..=name.len()).any(|skip| walk(rest, &name[skip..])),
+            Some((Piece::One, rest)) => !name.is_empty() && walk(rest, &name[1..]),
+            Some((Piece::Literal(c), rest)) => name.first() == Some(c) && walk(rest, &name[1..]),
+        }
+    }
+    walk(&folded, &name)
+}
+
+/// A schema-level grant names a pattern, always: `_` and `%` are wildcards unless escaped, and
+/// `performance\_schema` is the same schema as `performance_schema`. The pattern is matched
+/// whether or not it looks like one.
+fn pattern_touches_system_schema(pattern: &str) -> bool {
+    engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| pattern_matches(pattern, system))
+}
+
+/// A table-level grant names its schema literally. An escaped name cannot appear there, but if one
+/// did it would be read as the schema it spells, so the pattern check applies as well.
+fn literal_touches_system_schema(schema: &str) -> bool {
+    engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| maybe_same(schema, system) || pattern_matches(schema, system))
+}
+
+/// What an account may read, as far as `SHOW GRANTS` says.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) struct Rights {
+    /// False when a line was not understood. Reading rights are then unknown, so every table
+    /// counts as readable.
+    unknown: bool,
+    global_select: bool,
+    schemas: Vec<String>,
+    tables: Vec<(String, String)>,
+    columns: Vec<(String, String, Vec<String>)>,
+    lock_list: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Access {
+    None,
+    /// Only these columns.
+    Columns(Vec<String>),
+    Full,
+}
+
+impl Rights {
+    #[cfg(test)]
+    pub fn can_read_lock_list(&self) -> bool {
+        self.lock_list
+    }
+
+    /// What the account can read of one table, ignoring case so that doubt counts as access.
+    pub fn select_access(&self, schema: &str, table: &str) -> Access {
+        if self.unknown || self.global_select {
+            return Access::Full;
+        }
+        if self.schemas.iter().any(|p| pattern_matches(p, schema))
+            || self
+                .tables
+                .iter()
+                .any(|(s, t)| maybe_same(s, schema) && maybe_same(t, table))
+        {
+            return Access::Full;
+        }
+        let mut granted: Vec<String> = Vec::new();
+        for (s, t, columns) in &self.columns {
+            if maybe_same(s, schema) && maybe_same(t, table) {
+                for column in columns {
+                    if !granted.iter().any(|g| same_column(g, column)) {
+                        granted.push(column.clone());
+                    }
+                }
+            }
+        }
+        if granted.is_empty() {
+            Access::None
+        } else {
+            Access::Columns(granted)
+        }
+    }
+}
+
+/// Why an account is not a verified reader. Ordered by how much it matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Violation {
+    NotRecognised,
+    Proxy,
+    ChangesData,
+    Administrative,
+    RunsCode,
+    GrantOption,
+    ReadsEverything,
+    SystemSchema,
+    NoLockList,
+}
+
+impl Violation {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::NotRecognised => {
+                "The rights of this account could not all be recognised, so they are treated as unsafe."
+            }
+            Self::Proxy => "This account can act as another account.",
+            Self::ChangesData => "This account can change data.",
+            Self::Administrative => "This account has administrative rights.",
+            Self::RunsCode => "This account can run stored code.",
+            Self::GrantOption => "This account can pass its rights on to others.",
+            Self::ReadsEverything => "This account can read every database, system ones included.",
+            Self::SystemSchema => "This account can read the server's own schemas.",
+            Self::NoLockList => {
+                "This account cannot read the lock list. Grant it SELECT on performance_schema.metadata_locks."
+            }
+        }
+    }
+}
+
+fn classify(privilege: &str) -> Violation {
+    match privilege {
+        "ALL"
+        | "ALL PRIVILEGES"
+        | "INSERT"
+        | "UPDATE"
+        | "DELETE"
+        | "CREATE"
+        | "DROP"
+        | "ALTER"
+        | "INDEX"
+        | "REFERENCES"
+        | "TRIGGER"
+        | "CREATE VIEW"
+        | "CREATE TEMPORARY TABLES"
+        | "LOCK TABLES" => Violation::ChangesData,
+        "EXECUTE" | "CREATE ROUTINE" | "ALTER ROUTINE" => Violation::RunsCode,
+        "SELECT" => Violation::ReadsEverything,
+        "USAGE" | "SHOW VIEW" => Violation::NotRecognised,
+        _ => Violation::Administrative,
+    }
+}
+
+/// Builds the reading rights and finds the first rule an account breaks. `complete` is false when
+/// some line could not be parsed.
+pub(crate) fn assess(lines: &[Line], complete: bool) -> (Rights, Option<Violation>) {
+    let mut rights = Rights {
+        unknown: !complete,
+        ..Rights::default()
+    };
+    let mut found: Vec<Violation> = Vec::new();
+    if !complete {
+        found.push(Violation::NotRecognised);
+    }
+    for line in lines {
+        match line {
+            Line::Proxy => found.push(Violation::Proxy),
+            Line::Roles { admin_option, .. } => {
+                if *admin_option {
+                    found.push(Violation::GrantOption);
+                }
+            }
+            Line::Grant {
+                privileges,
+                object,
+                grant_option,
+            } => {
+                if *grant_option {
+                    found.push(Violation::GrantOption);
+                }
+                assess_grant(privileges, object, &mut rights, &mut found);
+            }
+        }
+    }
+    if !rights.lock_list {
+        found.push(Violation::NoLockList);
+    }
+    (rights, found.into_iter().min())
+}
+
+fn assess_grant(
+    privileges: &[Privilege],
+    object: &Object,
+    rights: &mut Rights,
+    found: &mut Vec<Violation>,
+) {
+    match object {
+        Object::Other => found.push(Violation::NotRecognised),
+        Object::Global => {
+            for privilege in privileges {
+                if privilege.columns.is_some() {
+                    found.push(Violation::NotRecognised);
+                } else if privilege.name == "SELECT" {
+                    rights.global_select = true;
+                    found.push(Violation::ReadsEverything);
+                } else if privilege.name != "USAGE" {
+                    found.push(classify(&privilege.name));
+                }
+            }
+        }
+        Object::Schema(schema) => {
+            if pattern_touches_system_schema(schema) {
+                found.push(Violation::SystemSchema);
+            }
+            for privilege in privileges {
+                match (privilege.name.as_str(), &privilege.columns) {
+                    ("SELECT", None) => rights.schemas.push(schema.clone()),
+                    ("SHOW VIEW", None) => {}
+                    (name, _) => found.push(classify(name)),
+                }
+            }
+        }
+        Object::Table { schema, table } => {
+            let is_lock_list =
+                maybe_same(schema, engine::LOCK_SCHEMA) && maybe_same(table, engine::LOCK_TABLE);
+            if is_lock_list {
+                let only_select = privileges
+                    .iter()
+                    .all(|p| p.name == "SELECT" && p.columns.is_none());
+                if only_select {
+                    rights.lock_list = true;
+                } else {
+                    found.push(Violation::SystemSchema);
+                }
+                return;
+            }
+            if literal_touches_system_schema(schema) {
+                found.push(Violation::SystemSchema);
+            }
+            for privilege in privileges {
+                match (privilege.name.as_str(), &privilege.columns) {
+                    ("SELECT", None) => rights.tables.push((schema.clone(), table.clone())),
+                    ("SELECT", Some(columns)) => {
+                        rights
+                            .columns
+                            .push((schema.clone(), table.clone(), columns.clone()));
+                    }
+                    ("SHOW VIEW", None) => {}
+                    (name, _) => found.push(classify(name)),
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+
+    fn assess_text(lines: &[&str]) -> (Rights, Option<Violation>) {
+        let mut parsed = Vec::new();
+        let mut complete = true;
+        for line in lines {
+            match parse_line(line) {
+                Some(line) => parsed.push(line),
+                None => complete = false,
+            }
+        }
+        assess(&parsed, complete)
+    }
+
+    const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
+
+    #[test]
+    fn an_escaped_schema_name_is_still_a_system_schema() {
+        for schema in [
+            "performance\\_schema",
+            "information\\_schema",
+            "PERFORMANCE\\_SCHEMA",
+            "mysql",
+            "sys",
+            "perf%",
+            "performance_schem_",
+        ] {
+            let line = format!("GRANT SELECT ON `{schema}`.* TO `r`@`%`");
+            let (_, violation) = assess_text(&[&line, LOCKS]);
+            assert_eq!(violation, Some(Violation::SystemSchema), "{schema}");
+        }
+        // The escape alone is no reason to refuse a schema that is not a system one.
+        let (_, violation) = assess_text(&["GRANT SELECT ON `my\\_app`.* TO `r`@`%`", LOCKS]);
+        assert_eq!(violation, None);
+        // A table-level grant names its schema literally.
+        let (_, violation) = assess_text(&[
+            "GRANT SELECT ON `performance_schema`.`threads` TO `r`@`%`",
+            LOCKS,
+        ]);
+        assert_eq!(violation, Some(Violation::SystemSchema));
+    }
+
+    #[test]
+    fn the_fixture_reader_is_verified() {
+        let (rights, violation) = assess_text(&[
+            "GRANT USAGE ON *.* TO `r`@`%`",
+            "GRANT SELECT (`country`, `id`) ON `app`.`accounts` TO `r`@`%`",
+            "GRANT SELECT ON `app`.`events` TO `r`@`%`",
+            LOCKS,
+        ]);
+        assert_eq!(violation, None);
+        assert!(rights.can_read_lock_list());
+        assert_eq!(
+            rights.select_access("app", "accounts"),
+            Access::Columns(vec!["country".to_owned(), "id".to_owned()])
+        );
+        assert_eq!(rights.select_access("app", "events"), Access::Full);
+        assert_eq!(rights.select_access("app", "other"), Access::None);
+    }
+
+    #[test]
+    fn each_broken_rule_is_named() {
+        let cases = [
+            ("GRANT INSERT ON `app`.* TO `r`@`%`", Violation::ChangesData),
+            (
+                "GRANT SELECT, UPDATE (`a`) ON `app`.`t` TO `r`@`%`",
+                Violation::ChangesData,
+            ),
+            (
+                "GRANT ALL PRIVILEGES ON `app`.* TO `r`@`%`",
+                Violation::ChangesData,
+            ),
+            ("GRANT FILE ON *.* TO `r`@`%`", Violation::Administrative),
+            (
+                "GRANT BINLOG_ADMIN ON *.* TO `r`@`%`",
+                Violation::Administrative,
+            ),
+            ("GRANT SUPER ON *.* TO `r`@`%`", Violation::Administrative),
+            ("GRANT SELECT ON *.* TO `r`@`%`", Violation::ReadsEverything),
+            ("GRANT EXECUTE ON `app`.* TO `r`@`%`", Violation::RunsCode),
+            (
+                "GRANT SELECT ON `app`.* TO `r`@`%` WITH GRANT OPTION",
+                Violation::GrantOption,
+            ),
+            (
+                "GRANT USAGE ON *.* TO `r`@`%` WITH GRANT OPTION",
+                Violation::GrantOption,
+            ),
+            ("GRANT PROXY ON ''@'' TO `r`@`%`", Violation::Proxy),
+            (
+                "GRANT SELECT ON `mysql`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `MySQL`.`user` TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `sys`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `performance_schema`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `performance_schema`.`threads` TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT, INSERT ON `performance_schema`.`metadata_locks` TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            ("GRANT SELECT ON `%`.* TO `r`@`%`", Violation::SystemSchema),
+            (
+                "GRANT SELECT ON `_ysql`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT SELECT ON `my%`.* TO `r`@`%`",
+                Violation::SystemSchema,
+            ),
+            (
+                "GRANT EXECUTE ON FUNCTION `app`.`f` TO `r`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "REVOKE SELECT ON `mysql`.* FROM `r`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT SELECT ON `app`.* TO `r`@`%` AS `root`@`%`",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT SELECT ON `app`.* TO `r`@`%` garbage",
+                Violation::NotRecognised,
+            ),
+            ("something else", Violation::NotRecognised),
+            (
+                "GRANT SELECT ON `app`.`t` TO `r`@`%` WITH GRANT",
+                Violation::NotRecognised,
+            ),
+            (
+                "GRANT `r2`@`%` TO `r`@`%` WITH ADMIN OPTION",
+                Violation::GrantOption,
+            ),
+        ];
+        for (line, expected) in cases {
+            let (_, violation) = assess_text(&[line, LOCKS]);
+            assert_eq!(violation, Some(expected), "{line}");
+        }
+        let (_, violation) = assess_text(&["GRANT SELECT ON `app`.* TO `r`@`%`"]);
+        assert_eq!(violation, Some(Violation::NoLockList));
+        let (_, violation) = assess_text(&[
+            "GRANT SELECT ON `app`.* TO `r`@`%`",
+            "GRANT SELECT (`a`) ON `performance_schema`.`metadata_locks` TO `r`@`%`",
+        ]);
+        assert!(violation.is_some());
+    }
+
+    #[test]
+    fn wildcard_schemas_are_allowed_unless_they_could_match_a_system_schema() {
+        for line in [
+            "GRANT SELECT ON `lumen\\_%`.* TO `r`@`%`",
+            "GRANT SELECT, SHOW VIEW ON `app`.* TO `r`@`%`",
+            "GRANT SELECT ON `tenant\\_1`.* TO `r`@`%`",
+        ] {
+            let (_, violation) = assess_text(&[line, LOCKS]);
+            assert_eq!(violation, None, "{line}");
+        }
+        let (rights, _) = assess_text(&["GRANT SELECT ON `lumen\\_%`.* TO `r`@`%`", LOCKS]);
+        assert_eq!(rights.select_access("lumen_prod", "t"), Access::Full);
+        assert_eq!(rights.select_access("lumenXprod", "t"), Access::None);
+        assert_eq!(rights.select_access("other", "t"), Access::None);
+    }
+
+    #[test]
+    fn identifiers_may_be_quoted_with_either_quote_and_contain_quotes_and_dots() {
+        let line = parse_line("GRANT SELECT ON \"a.b\".\"t\"\"x\" TO \"r\"@\"%\"").expect("parse");
+        assert_eq!(
+            line,
+            Line::Grant {
+                privileges: vec![Privilege {
+                    name: "SELECT".to_owned(),
+                    columns: None
+                }],
+                object: Object::Table {
+                    schema: "a.b".to_owned(),
+                    table: "t\"x".to_owned()
+                },
+                grant_option: false
+            }
+        );
+        let line = parse_line("GRANT SELECT (`a``b`) ON `d`.`t` TO `r`@`%`").expect("parse");
+        assert!(matches!(
+            line,
+            Line::Grant { privileges, .. } if privileges[0].columns == Some(vec!["a`b".to_owned()])
+        ));
+    }
+
+    #[test]
+    fn roles_are_read_and_unknown_rights_make_every_table_readable() {
+        assert_eq!(
+            parse_line("GRANT `analyst`@`%`, `ops`@`localhost` TO `r`@`%`"),
+            Some(Line::Roles {
+                roles: vec![
+                    Role {
+                        name: "analyst".to_owned(),
+                        host: "%".to_owned()
+                    },
+                    Role {
+                        name: "ops".to_owned(),
+                        host: "localhost".to_owned()
+                    }
+                ],
+                admin_option: false
+            })
+        );
+        let (rights, violation) = assess_text(&["GRANT oops", LOCKS]);
+        assert_eq!(violation, Some(Violation::NotRecognised));
+        assert_eq!(rights.select_access("any", "table"), Access::Full);
+    }
+
+    #[test]
+    fn column_and_table_rights_combine_and_ignore_case() {
+        let (rights, violation) = assess_text(&[
+            "GRANT SELECT (`ID`) ON `App`.`Accounts` TO `r`@`%`",
+            "GRANT SELECT (`name`, `id`) ON `app`.`accounts` TO `r`@`%`",
+            LOCKS,
+        ]);
+        assert_eq!(violation, None);
+        assert_eq!(
+            rights.select_access("APP", "ACCOUNTS"),
+            Access::Columns(vec!["ID".to_owned(), "name".to_owned()])
+        );
+    }
+}
