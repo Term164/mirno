@@ -4,9 +4,11 @@
 //! serves a single connection through the tunnel. A listener on a local port is reachable by
 //! every program on the machine, so it is kept as narrow as the platform allows:
 //!
-//! - it takes one connection, made by this process, and closes at once afterwards;
-//! - it listens with a backlog of one, and gives up after a fixed wait;
-//! - it turns away a connection that another program made, and closes after a few of those;
+//! - it serves one connection, made by this process, and closes every later one unread;
+//! - it listens with a backlog of one, and gives the tunnel up after a fixed wait;
+//! - it turns away a connection that another program made, and gives up after a few of those;
+//! - it keeps its port until the route is dropped, even when it has given up. A freed port could
+//!   be taken by another program, which would then receive the driver's login;
 //! - the tunnel to the SSH host is opened first, so its failures are shown before anything
 //!   connects, and the database sees the SSH host, not this machine;
 //! - ending the route, by dropping it, ends the listener and the tunnel.
@@ -17,7 +19,7 @@
 
 use super::{
     check, failure,
-    limits::{ROUTE_ACCEPT_TIMEOUT, ROUTE_REJECTED_PEERS_MAX},
+    limits::{ROUTE_ACCEPT_RETRY, ROUTE_ACCEPT_TIMEOUT, ROUTE_REJECTED_PEERS_MAX},
     peer, ssh,
     stream::TunnelStream,
 };
@@ -99,12 +101,24 @@ async fn serve_once(
     mut tunnel: TunnelStream,
     wait: Duration,
 ) {
-    let Some(mut client) = accept_ours(&listener, address, wait).await else {
-        return;
-    };
-    // Nobody else may connect from here on.
-    drop(listener);
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut tunnel).await;
+    if let Some(mut client) = accept_ours(&listener, address, wait).await {
+        tokio::select! {
+            _ = tokio::io::copy_bidirectional(&mut client, &mut tunnel) => {}
+            () = turn_everyone_away(&listener) => {}
+        }
+    }
+    drop(tunnel);
+    turn_everyone_away(&listener).await;
+}
+
+/// Holds the port and closes whatever connects. Ends only when the route is dropped.
+async fn turn_everyone_away(listener: &TcpListener) {
+    loop {
+        if listener.accept().await.is_err() {
+            // Out of file handles, for example. The port stays held in the meantime.
+            tokio::time::sleep(ROUTE_ACCEPT_RETRY).await;
+        }
+    }
 }
 
 /// The first connection that this process made, or `None` on time out or too many strangers.

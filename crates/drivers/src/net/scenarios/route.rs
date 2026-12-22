@@ -50,6 +50,23 @@ async fn refused_soon(address: SocketAddr) {
     }
 }
 
+/// The route no longer serves anyone, but its port cannot be taken by another program, which
+/// could otherwise wait there for the driver and its login.
+async fn closed_but_still_held(address: SocketAddr) {
+    for _ in 0..3 {
+        let mut late = TcpStream::connect(address)
+            .await
+            .expect("the port is still held");
+        let mut heard = Vec::new();
+        let ended =
+            tokio::time::timeout(Duration::from_secs(5), late.read_to_end(&mut heard)).await;
+        assert!(ended.is_ok(), "a late connection was left waiting");
+        assert!(heard.is_empty(), "a late connection heard {heard:?}");
+    }
+    let taken = std::net::TcpListener::bind(address);
+    assert!(taken.is_err(), "another listener could take the port");
+}
+
 #[tokio::test]
 async fn without_a_tunnel_the_route_is_the_server_itself() {
     let server = endpoint("db.example", 5432, None);
@@ -91,21 +108,24 @@ async fn through_a_tunnel_the_route_is_a_loopback_port_that_serves_one_connectio
     let mut back = [0u8; 7];
     client.read_exact(&mut back).await.expect("echoed");
     assert_eq!(&back, b"through");
-    // The listener is gone: a second connection, from anyone, is refused.
-    refused_soon(address(&route)).await;
+    // A second connection, from anyone, is closed without a word.
+    closed_but_still_held(address(&route)).await;
     // The first connection still works.
     client.write_all(b"again").await.expect("writable");
     let mut back = [0u8; 5];
     client.read_exact(&mut back).await.expect("echoed");
     assert_eq!(&back, b"again");
+    drop(client);
+    wait_for_close(&fixture).await;
+    closed_but_still_held(address(&route)).await;
 }
 
 #[tokio::test]
-async fn a_route_nobody_uses_closes_after_the_wait() {
+async fn a_route_nobody_uses_closes_its_tunnel_after_the_wait_and_keeps_its_port() {
     let fixture = Fixture::start(&[Kind::Ed25519]).await;
     let route = route(&fixture, Duration::from_millis(300)).await;
-    refused_soon(address(&route)).await;
     wait_for_close(&fixture).await;
+    closed_but_still_held(address(&route)).await;
 }
 
 #[tokio::test]
@@ -180,7 +200,7 @@ async fn a_program_that_is_not_this_one_cannot_use_the_route() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn too_many_strangers_close_the_route() {
+async fn too_many_strangers_close_the_tunnel_but_cannot_take_the_port() {
     let fixture = Fixture::start(&[Kind::Ed25519]).await;
     let route = route(&fixture, Duration::from_secs(30)).await;
     let address = address(&route);
@@ -200,7 +220,8 @@ async fn too_many_strangers_close_the_route() {
         let _ = tokio::time::timeout(Duration::from_secs(10), output.read_to_end(&mut heard)).await;
         let _ = stranger.kill().await;
     }
-    refused_soon(address).await;
+    wait_for_close(&fixture).await;
+    closed_but_still_held(address).await;
 }
 
 async fn wait_for_close(fixture: &Fixture) {

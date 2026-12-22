@@ -29,7 +29,9 @@ pub(super) const CA_FILE_MAX_BYTES: u64 = 1024 * 1024;
 pub(super) const AGENT_KEYS_MAX: usize = 5;
 /// How long a local route waits for the connection it was made for.
 pub(super) const ROUTE_ACCEPT_TIMEOUT: Duration = Duration::from_secs(15);
-/// Connections from other programs a route turns away before it closes.
+/// Pause after a failed accept, so a shortage of file handles does not become a busy loop.
+pub(super) const ROUTE_ACCEPT_RETRY: Duration = Duration::from_millis(100);
+/// Connections from other programs a route turns away before it gives its tunnel up.
 pub(super) const ROUTE_REJECTED_PEERS_MAX: usize = 4;
 /// Asking the system which program owns a connection.
 pub(super) const PEER_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
