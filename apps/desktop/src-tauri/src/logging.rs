@@ -3,7 +3,7 @@ use tracing_subscriber::EnvFilter;
 /// Variable that overrides the filter. The default shows warnings from dependencies and
 /// information from Mirno. Row values, SQL text and credentials are never logged at those levels.
 const FILTER_VARIABLE: &str = "MIRNO_LOG";
-const DEFAULT_FILTER: &str = "warn,mirno_desktop=info,mirno_core=info,mirno_bridge=info";
+const DEFAULT_FILTER: &str = "warn,mirno_desktop=info,mirno_core=info";
 
 pub fn init() {
     let filter =

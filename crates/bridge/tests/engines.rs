@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 
 use mirno_agents::simulator::{SIMULATOR_ID, Simulator};
+use mirno_bridge::bridge_config;
 use mirno_bridge::server::FixtureConfirmation;
 use mirno_contracts::*;
 use mirno_core::{ClientSession, Service, ServiceConfig};
@@ -42,23 +43,12 @@ impl Rig {
     /// `change` can point the connections at something else before the service starts.
     async fn start_with(dialect: Dialect, change: impl FnOnce(&mut ServiceConfig)) -> Self {
         let data = tempfile::tempdir().unwrap();
-        let confirm = Arc::new(FixtureConfirmation::new(true));
-        let mut config = match dialect {
-            Dialect::Sqlite => mirno_bridge::sample_config(
-                data.path(),
-                "test",
-                confirm,
-                mirno_bridge::bridge_setup(data.path(), Servers::from_env().ok()),
-            ),
-            _ => mirno_bridge::server_config(
-                data.path(),
-                "test",
-                confirm,
-                mirno_bridge::bridge_setup(data.path(), Servers::from_env().ok()),
-                dialect,
-                &Servers::from_env().unwrap(),
-            ),
-        }
+        let mut config = bridge_config(
+            data.path(),
+            FixtureConfirmation::new(true),
+            dialect,
+            Servers::from_env().ok(),
+        )
         .unwrap();
         change(&mut config);
         let service = Service::start(config).await.unwrap();

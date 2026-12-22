@@ -48,7 +48,7 @@ impl Service {
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };
-        self.save_proposal(&proposal).await?;
+        self.add_proposal(&proposal).await?;
         if let Some(turn) = turn {
             self.push_part(
                 turn,

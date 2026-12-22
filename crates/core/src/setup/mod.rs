@@ -16,8 +16,8 @@ mod secrets;
 mod validate;
 
 pub use host::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
-    ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
+    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
 };
 
 pub(crate) use validate::to_endpoint;

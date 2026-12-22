@@ -3,6 +3,24 @@ use crate::{
     util::{not_found, stamp},
 };
 use mirno_contracts::{ConnectionId, ErrorCode, Proposal, ProposalId, ProposalState, ServiceError};
+use mirno_store::Moved;
+
+/// The state after a person discards a proposal. A state in which something was or may have been
+/// done to the database stays, because it is the record of that.
+fn discarded(state: &ProposalState) -> Option<ProposalState> {
+    match state {
+        ProposalState::Draft
+        | ProposalState::Previewed { .. }
+        | ProposalState::Expired
+        | ProposalState::Ineligible { .. }
+        | ProposalState::Discarded => Some(ProposalState::Discarded),
+        ProposalState::Executing
+        | ProposalState::Committed { .. }
+        | ProposalState::Conflict { .. }
+        | ProposalState::Failed { .. }
+        | ProposalState::OutcomeUnknown { .. } => None,
+    }
+}
 
 impl Service {
     pub(super) async fn proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
@@ -13,22 +31,21 @@ impl Service {
     }
 
     pub(super) async fn discard_proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
-        let mut proposal = self.proposal(id).await?;
-        match proposal.state {
-            ProposalState::Draft
-            | ProposalState::Previewed { .. }
-            | ProposalState::Expired
-            | ProposalState::Ineligible { .. }
-            | ProposalState::Discarded => proposal.state = ProposalState::Discarded,
-            _ => {
-                return Err(ServiceError::new(
-                    ErrorCode::Conflict,
-                    "This proposal has already been acted on and cannot be discarded.",
-                ));
+        let wanted = id.clone();
+        match self
+            .db(move |db| db.move_proposal(&wanted, discarded))
+            .await?
+            .ok_or_else(|| not_found("proposal"))?
+        {
+            Moved::Done(proposal) => {
+                self.publish_proposal(&proposal).await;
+                Ok(proposal)
             }
+            Moved::Refused(_) => Err(ServiceError::new(
+                ErrorCode::Conflict,
+                "This proposal has already been acted on and cannot be discarded.",
+            )),
         }
-        self.save_proposal(&proposal).await?;
-        Ok(proposal)
     }
 
     pub(super) async fn copy_proposal(
@@ -49,13 +66,14 @@ impl Service {
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };
-        self.save_proposal(&copy).await?;
+        self.add_proposal(&copy).await?;
         Ok(copy)
     }
 
-    pub(crate) async fn save_proposal(&self, proposal: &Proposal) -> Result<(), ServiceError> {
+    /// Keeps a new proposal and shows it.
+    pub(crate) async fn add_proposal(&self, proposal: &Proposal) -> Result<(), ServiceError> {
         let stored = proposal.clone();
-        self.db(move |db| db.put_proposal(&stored)).await?;
+        self.db(move |db| db.insert_proposal(&stored)).await?;
         self.publish_proposal(proposal).await;
         Ok(())
     }

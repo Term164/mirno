@@ -7,6 +7,8 @@ use mirno_contracts::{Connection, ConnectionId, Project, ProjectId, Response, Se
 impl Service {
     pub(super) async fn bootstrap(&self) -> Result<Response, ServiceError> {
         let mut projects = self.db(|db| db.list_projects()).await?;
+        // A build without the samples opens the same data folder. Their databases are not there.
+        projects.retain(|p| !p.sample_data || self.project_order.contains(&p.id));
         // Configured order first; anything else keeps the store's order after them.
         projects.sort_by_key(|p| {
             self.project_order

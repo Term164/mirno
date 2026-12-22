@@ -60,10 +60,12 @@ fn dialog_title(purpose: FilePurpose) -> &'static str {
     }
 }
 
-fn dialog_extensions(purpose: FilePurpose) -> Option<&'static [&'static str]> {
+/// The file endings the dialog offers. An SSH key has none of its own.
+fn dialog_extensions(purpose: FilePurpose) -> Option<&'static [String]> {
+    let known = &mirno_contracts::defaults().setup.file_extensions;
     match purpose {
-        FilePurpose::SqliteFile => Some(&["sqlite", "sqlite3", "db", "db3"]),
-        FilePurpose::CaFile => Some(&["pem", "crt", "cer"]),
+        FilePurpose::SqliteFile => Some(&known.sqlite),
+        FilePurpose::CaFile => Some(&known.certificate_authority),
         FilePurpose::SshKeyFile => None,
     }
 }

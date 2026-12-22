@@ -2762,6 +2762,7 @@ dependencies = [
  "mirno-core",
  "mirno-drivers",
  "mirno-fixtures",
+ "mirno-samples",
  "mysql_async",
  "serde",
  "serde_json",
@@ -2813,9 +2814,9 @@ name = "mirno-desktop"
 version = "0.1.0"
 dependencies = [
  "async-trait",
- "mirno-bridge",
  "mirno-contracts",
  "mirno-core",
+ "mirno-samples",
  "mirno-store",
  "rfd",
  "serde",
@@ -2888,6 +2889,21 @@ dependencies = [
  "chrono",
  "mirno-contracts",
  "sqlparser",
+]
+
+[[package]]
+name = "mirno-samples"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "mirno-agents",
+ "mirno-contracts",
+ "mirno-core",
+ "mirno-drivers",
+ "mirno-fixtures",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

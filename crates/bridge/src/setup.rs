@@ -19,15 +19,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
 use mirno_core::{
-    ContentKey, EndpointPolicy, MemorySecrets, SecretKey, SecretStore, SetupConfig, SetupHost,
-    SetupTarget,
+    ContentKey, EndpointPolicy, EndpointRefused, MemorySecrets, SecretKey, SecretStore,
+    SetupConfig, SetupHost, SetupTarget,
 };
 use mirno_drivers::{Endpoint, ServerEndpoint, TlsPolicy};
 use mirno_fixtures::Servers;
-
-/// Folder inside the data directory that holds the synthetic databases.
-const SAMPLE_DIR: &str = "sample";
-const SQLITE_EXTENSION: &str = "sqlite";
 
 /// Which endpoints the bridge allows.
 pub struct FixtureEndpoints {
@@ -67,9 +63,11 @@ impl FixtureEndpoints {
         resolved.starts_with(&self.data_dir)
     }
 
-    fn server_allowed(&self, server: &ServerEndpoint, mysql: bool) -> Result<(), String> {
+    fn server_allowed(&self, server: &ServerEndpoint, mysql: bool) -> Result<(), EndpointRefused> {
         let Some(servers) = &self.servers else {
-            return Err("The development bridge has no disposable servers to connect to. Start them with the servers script.".to_owned());
+            return Err(EndpointRefused(
+                "The development bridge has no disposable servers to connect to. Start them with the servers script.",
+            ));
         };
         let fixture = if mysql {
             &servers.mysql
@@ -77,12 +75,12 @@ impl FixtureEndpoints {
             &servers.postgres
         };
         if server.host != fixture.host || server.port != fixture.port {
-            return Err(
-                "The development bridge connects only to its disposable servers.".to_owned(),
-            );
+            return Err(EndpointRefused(
+                "The development bridge connects only to its disposable servers.",
+            ));
         }
         if server.ssh.is_some() {
-            return Err("The development bridge does not use SSH.".to_owned());
+            return Err(EndpointRefused("The development bridge does not use SSH."));
         }
         match &server.tls {
             TlsPolicy::Verify { ca_file: None } => Ok(()),
@@ -94,22 +92,20 @@ impl FixtureEndpoints {
             {
                 Ok(())
             }
-            _ => Err(
-                "The development bridge uses the certificates its disposable servers ship."
-                    .to_owned(),
-            ),
+            _ => Err(EndpointRefused(
+                "The development bridge uses the certificates its disposable servers ship.",
+            )),
         }
     }
 }
 
 impl EndpointPolicy for FixtureEndpoints {
-    fn permit(&self, endpoint: &Endpoint) -> Result<(), String> {
+    fn permit(&self, endpoint: &Endpoint) -> Result<(), EndpointRefused> {
         match endpoint {
             Endpoint::Sqlite { path } if self.inside_data_dir(path) => Ok(()),
-            Endpoint::Sqlite { .. } => Err(
-                "The development bridge opens only SQLite files inside its own data folder."
-                    .to_owned(),
-            ),
+            Endpoint::Sqlite { .. } => Err(EndpointRefused(
+                "The development bridge opens only SQLite files inside its own data folder.",
+            )),
             Endpoint::Postgres(server) => self.server_allowed(server, false),
             Endpoint::Mysql(server) => self.server_allowed(server, true),
         }
@@ -143,13 +139,18 @@ impl SetupHost for BridgeSetupHost {
         match purpose {
             FilePurpose::CaFile => Ok(self.servers.as_ref().map(|s| s.ca_file.clone())),
             FilePurpose::SqliteFile => {
-                let dir = self.data_dir.join(SAMPLE_DIR);
+                let dir = mirno_samples::folder(&self.data_dir);
+                let known = &mirno_contracts::defaults().setup.file_extensions.sqlite;
+                let is_sqlite = |path: &PathBuf| {
+                    path.extension()
+                        .is_some_and(|e| known.iter().any(|k| e == k.as_str()))
+                };
                 let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
                     .map(|entries| {
                         entries
                             .filter_map(Result::ok)
                             .map(|entry| entry.path())
-                            .filter(|path| path.extension().is_some_and(|e| e == SQLITE_EXTENSION))
+                            .filter(is_sqlite)
                             .collect()
                     })
                     .unwrap_or_default();

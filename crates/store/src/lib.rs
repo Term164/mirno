@@ -10,8 +10,8 @@ mod migrations;
 mod records;
 mod secrets;
 
-pub use content::ContentKey;
-pub use db::{Db, scrub_params};
+pub use content::{ContentKey, is_sealed};
+pub use db::{Db, Moved, scrub_params};
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
 pub use records::{
@@ -28,6 +28,9 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+
+/// How long to wait for another process that holds the file.
+const BUSY_WAIT: Duration = Duration::from_secs(5);
 
 /// Pause between attempts when the engine has no memory left.
 const MEMORY_RETRY: Duration = Duration::from_millis(50);
@@ -73,7 +76,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         // Sorting and temporary tables work on opened text, so they never use a file.
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_WAIT)?;
         migrations::migrate(&mut conn)?;
         let content = content(&conn)?;
         Ok(Self {

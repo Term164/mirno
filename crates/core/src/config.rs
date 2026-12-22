@@ -1,5 +1,5 @@
 use crate::{
-    Clock,
+    Clock, SystemClock,
     setup::{DriverHostKeyProbe, HostKeyProbe, SetupConfig},
 };
 use async_trait::async_trait;
@@ -9,7 +9,10 @@ use mirno_contracts::{
     defaults::{Grants, Limits, Setup, defaults},
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// Configuration of one connection. Secrets print as a placeholder and are never stored.
 #[derive(Debug, Clone)]
@@ -44,6 +47,30 @@ pub struct ServiceConfig {
     pub confirmation: Arc<dyn TrustedConfirmation>,
     /// Credential store, windows, file dialogs and the endpoints this host will talk to.
     pub setup: SetupConfig,
+}
+
+impl ServiceConfig {
+    /// What every host needs. It holds no projects, connections or agents yet: those a person
+    /// adds come from the data folder, and a host adds its own to the lists.
+    #[must_use]
+    pub fn new(
+        data_dir: &Path,
+        app_version: &str,
+        confirmation: Arc<dyn TrustedConfirmation>,
+        setup: SetupConfig,
+    ) -> Self {
+        Self {
+            data_dir: data_dir.to_path_buf(),
+            app_version: app_version.to_owned(),
+            clock: Arc::new(SystemClock),
+            agent_clock: Arc::new(SystemClock),
+            projects: Vec::new(),
+            connections: Vec::new(),
+            providers: Vec::new(),
+            confirmation,
+            setup,
+        }
+    }
 }
 
 /// Everything the person is shown in the native confirmation. Built by the service, never by

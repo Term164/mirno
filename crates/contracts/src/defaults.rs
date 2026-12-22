@@ -133,6 +133,15 @@ pub struct Setup {
     pub script_password_placeholder: String,
     /// Written into the MySQL account script where the client host belongs.
     pub script_host_placeholder: String,
+    pub file_extensions: FileExtensions,
+}
+
+/// The file endings a file dialog offers, without the dot.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileExtensions {
+    pub sqlite: Vec<String>,
+    pub certificate_authority: Vec<String>,
 }
 
 /// Where a new connection's port starts.

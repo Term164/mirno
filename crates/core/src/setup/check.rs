@@ -118,11 +118,8 @@ fn saved_host_key(existing: Option<&ConnRuntime>, host: &str, port: u16) -> Opti
 
 impl Service {
     pub(crate) fn permit_endpoint(&self, valid: &ValidDraft) -> Result<(), ServiceError> {
-        self.setup
-            .config
-            .endpoints
-            .permit(&to_endpoint(&valid.endpoint))
-            .map_err(|reason| ServiceError::new(ErrorCode::PermissionDenied, reason))
+        let endpoint = to_endpoint(&valid.endpoint);
+        Ok(self.setup.config.endpoints.permit(&endpoint)?)
     }
 
     /// The connection a draft edits, when it names one.

@@ -7,10 +7,9 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 
+use mirno_bridge::bridge_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
-use mirno_bridge::{bridge_setup, sample_config, server_config};
 use mirno_contracts::Dialect;
 use mirno_core::Service;
 use mirno_fixtures::Servers;
@@ -105,26 +104,18 @@ async fn run() -> Result<(), String> {
         std::env::var(TOKEN_VARIABLE).map_err(|_| format!("{TOKEN_VARIABLE} is not set"))?;
     let options = ServerOptions::new(args.origin, token);
 
-    let confirmation = Arc::new(FixtureConfirmation::new(args.confirm_allow));
-    // Writing the sample databases blocks, so keep it off the async threads.
-    let data_dir = args.data_dir.clone();
-    let version = env!("CARGO_PKG_VERSION");
     // The disposable servers, when they run, are the only remote endpoints setup may reach.
-    let fixtures = Servers::from_env().ok();
-    let setup = bridge_setup(&args.data_dir, fixtures.clone());
-    let config = match args.engine {
-        Dialect::Sqlite => tokio::task::spawn_blocking(move || {
-            sample_config(&data_dir, version, confirmation, setup)
-        })
-        .await
-        .map_err(|error| error.to_string())?,
-        engine => {
-            let servers = fixtures.ok_or_else(|| {
-                "MIRNO_SERVERS is not set or unreadable. Start the servers first.".to_owned()
-            })?;
-            server_config(&data_dir, version, confirmation, setup, engine, &servers)
-        }
+    let servers = Servers::from_env().ok();
+    if args.engine != Dialect::Sqlite && servers.is_none() {
+        return Err("MIRNO_SERVERS is not set or unreadable. Start the servers first.".to_owned());
     }
+    let confirmation = FixtureConfirmation::new(args.confirm_allow);
+    // Writing the sample databases blocks, so keep it off the async threads.
+    let config = tokio::task::spawn_blocking(move || {
+        bridge_config(&args.data_dir, confirmation, args.engine, servers)
+    })
+    .await
+    .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
     let service = Service::start(config)
         .await

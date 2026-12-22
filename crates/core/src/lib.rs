@@ -32,7 +32,7 @@ pub use mirno_store::{
 };
 pub use service::{ClientSession, POLICY_VERSION, Service};
 pub use setup::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
-    ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
+    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
 };
 pub use util::is_unsafe_char;

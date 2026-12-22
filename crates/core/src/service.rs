@@ -337,7 +337,10 @@ impl Service {
                 continue;
             }
             if let Err(reason) = self.setup.config.endpoints.permit(&endpoint) {
-                tracing::warn!(reason = %reason, "a stored connection is not allowed in this build and was skipped");
+                tracing::warn!(
+                    reason = reason.0,
+                    "a stored connection is not allowed in this build and was skipped"
+                );
                 continue;
             }
             self.sweep_secrets(&id, (user.password, user.ssh_passphrase))

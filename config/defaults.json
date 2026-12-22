@@ -60,7 +60,11 @@
     "postgresReservedPrefix": "pg_",
     "scriptUser": "mirno_reader",
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
-    "scriptHostPlaceholder": "<CLIENT_HOST>"
+    "scriptHostPlaceholder": "<CLIENT_HOST>",
+    "fileExtensions": {
+      "sqlite": ["sqlite", "sqlite3", "db", "db3"],
+      "certificateAuthority": ["pem", "crt", "cer"]
+    }
   },
   "windows": { "closeAnswerMs": 5000 },
   "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },

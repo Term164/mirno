@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
-use mirno_bridge::{FixtureEndpoints, bridge_setup, sample_config};
+use mirno_bridge::{FixtureEndpoints, bridge_config};
+use mirno_contracts::Dialect;
 use mirno_core::{EndpointPolicy, Service};
 use mirno_drivers::{Endpoint, ServerEndpoint, TlsPolicy};
 use mirno_fixtures::Servers;
@@ -34,11 +35,11 @@ struct Bridge {
 impl Bridge {
     async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let config = sample_config(
+        let config = bridge_config(
             dir.path(),
-            "test",
-            Arc::new(FixtureConfirmation::new(true)),
-            bridge_setup(dir.path(), Servers::from_env().ok()),
+            FixtureConfirmation::new(true),
+            Dialect::Sqlite,
+            Servers::from_env().ok(),
         )
         .unwrap();
         let service = Service::start(config).await.unwrap();
