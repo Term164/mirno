@@ -25,7 +25,7 @@ pub(crate) fn lock_list_sql(connection_id: u32) -> String {
 
 /// What a statement may change in the session counters. Only reads of tables show up as
 /// `Com_select`; the rest is what the driver itself runs around the statement.
-const ALLOWED_COUNTERS: [&str; 6] = [
+const ALLOWED_COUNTERS: &[&str] = &[
     // The server prepares the same statement again when a table it uses was reloaded.
     "Com_stmt_reprepare",
     "Com_begin",
@@ -177,7 +177,7 @@ pub(crate) enum Outcome {
     Allowed,
     Refused(Refusal),
     NeedViews,
-    NeedGenerated(Vec<String>),
+    NeedGenerated,
     NeedColumns,
 }
 
@@ -395,7 +395,7 @@ impl Judging<'_> {
             return Outcome::Allowed;
         }
         let Some(generated) = self.facts.generated else {
-            return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
+            return Outcome::NeedGenerated;
         };
         self.judge_denied(&denied_tables, generated, views)
     }

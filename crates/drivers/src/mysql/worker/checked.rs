@@ -228,7 +228,7 @@ impl Worker {
                         Err(cause) => return Err(Verdict::Unanswered(cause)),
                     };
                 }
-                Outcome::NeedGenerated(_) => {
+                Outcome::NeedGenerated => {
                     generated = match self
                         .shared
                         .read_generated(&self.database, &base.roles)
