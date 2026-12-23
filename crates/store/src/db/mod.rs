@@ -15,7 +15,7 @@ pub use artifacts::scrub_params;
 pub use proposals::Moved;
 
 use crate::StoreError;
-use rusqlite::{Connection, Transaction, TransactionBehavior};
+use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Typed access to the metadata tables. Obtained through [`crate::Store::call`].
@@ -47,6 +47,29 @@ fn unlabel<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
 impl<'a> Db<'a> {
     pub(crate) fn new(conn: &'a Connection) -> Self {
         Self { conn }
+    }
+
+    /// Every row of a query as a record. A record reads its columns by name, so a column that is
+    /// added or moved in a query cannot give another column's value.
+    fn query<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        record: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let mut statement = self.conn.prepare(sql)?;
+        statement.query_and_then(params, record)?.collect()
+    }
+
+    /// The first row of a query as a record, if there is one.
+    fn query_one<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        record: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        let mut statement = self.conn.prepare(sql)?;
+        statement.query_and_then(params, record)?.next().transpose()
     }
 
     /// Runs several statements atomically.

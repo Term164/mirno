@@ -254,6 +254,48 @@ fn revoking_all_grants_ends_every_open_grant_once() {
     assert_eq!(ended, 0);
 }
 
+/// The columns that are searched and the record that is returned say the same.
+#[test]
+fn a_revoked_grant_is_revoked_in_the_columns_and_in_the_record() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let connection = record(vec![]);
+    store.with(|db| db.upsert_connection(&connection)).unwrap();
+    let grant = Grant {
+        id: GrantId::from("grt_1"),
+        actor: Actor::Person,
+        project_id: connection.project_id.clone(),
+        connection_id: connection.id.clone(),
+        revision: 1,
+        actions: vec![GrantAction::RunQuery],
+        tables: vec![],
+        denied_columns: vec![],
+        created_at: "2026-01-01T00:00:00Z".to_owned(),
+        expires_at: "2026-01-02T00:00:00Z".to_owned(),
+        revoked_at: None,
+    };
+    store.with(|db| db.insert_grant(&grant)).unwrap();
+    let open = store
+        .with(|db| db.unrevoked_grants(&connection.id))
+        .unwrap();
+    assert_eq!(open, [grant.clone()]);
+    let revoked = store
+        .with(|db| db.revoke_grant(&grant.id, "2026-01-01T01:00:00Z"))
+        .unwrap();
+    assert_eq!(
+        revoked.unwrap().revoked_at.as_deref(),
+        Some("2026-01-01T01:00:00Z")
+    );
+    assert!(
+        store
+            .with(|db| db.unrevoked_grants(&connection.id))
+            .unwrap()
+            .is_empty()
+    );
+    let kept = store.with(|db| db.get_grant(&grant.id)).unwrap().unwrap();
+    assert_eq!(kept.revoked_at.as_deref(), Some("2026-01-01T01:00:00Z"));
+}
+
 #[test]
 fn the_creator_is_stored_and_unknown_artifacts_have_none() {
     let store = Store::open_in_memory().unwrap();
