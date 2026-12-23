@@ -51,11 +51,13 @@
     color: var(--mirno-ink);
     font-weight: 600;
     white-space: nowrap;
-    transition: background var(--mirno-duration-hover);
   }
 
+  /* The fade belongs to the pointer only. On the control itself it would also run when the theme
+     changes, and a window that is covered holds it, and the old colour, until it shows again. */
   .m-btn:hover:not(:disabled):not([aria-disabled="true"]) {
     background: var(--mirno-hover);
+    transition: background var(--mirno-duration-hover);
   }
 
   .m-btn.primary {
@@ -114,5 +116,71 @@
 
   select.m-input.small {
     height: var(--mirno-hit);
+  }
+
+  /* Drawn here because the Mac's web view takes the colour out of its own marks, and with it the
+     shape of a chosen one, as soon as the window is behind another. */
+  input:is([type="radio"], [type="checkbox"]) {
+    display: inline-grid;
+    place-content: center;
+    width: var(--mirno-mark);
+    height: var(--mirno-mark);
+    flex: none;
+    margin: 0;
+    vertical-align: middle;
+    border: 1px solid var(--mirno-edge);
+    background: var(--mirno-surface);
+    appearance: none;
+  }
+
+  input[type="radio"] {
+    border-radius: 50%;
+  }
+
+  input[type="checkbox"] {
+    border-radius: 3px;
+  }
+
+  input:is([type="radio"], [type="checkbox"]):checked {
+    border-color: var(--mirno-accent);
+    background: var(--mirno-accent);
+  }
+
+  input:is([type="radio"], [type="checkbox"]):checked::before {
+    content: "";
+    background: var(--mirno-on-accent);
+  }
+
+  input[type="radio"]:checked::before {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+  }
+
+  input[type="checkbox"]:checked::before {
+    width: 10px;
+    height: 10px;
+    clip-path: polygon(14% 47%, 5% 58%, 39% 88%, 96% 22%, 85% 12%, 37% 67%);
+  }
+
+  input:is([type="radio"], [type="checkbox"]):disabled {
+    border-style: dashed;
+    border-color: var(--mirno-edge);
+    background: var(--mirno-header-fill);
+  }
+
+  input:is([type="radio"], [type="checkbox"]):disabled::before {
+    background: var(--mirno-muted);
+  }
+
+  /* A forced palette replaces the colours above, so the system draws the marks there. */
+  @media (forced-colors: active) {
+    input:is([type="radio"], [type="checkbox"]) {
+      appearance: auto;
+    }
+
+    input:is([type="radio"], [type="checkbox"])::before {
+      content: none;
+    }
   }
 }

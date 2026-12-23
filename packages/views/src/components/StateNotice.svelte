@@ -144,9 +144,9 @@
     font: inherit;
     font-weight: 500;
     cursor: pointer;
-    transition: background var(--mirno-duration-hover);
   }
   .action:hover:not(:disabled) {
+    transition: background var(--mirno-duration-hover);
     background: var(--mirno-hover);
   }
   .action:disabled {

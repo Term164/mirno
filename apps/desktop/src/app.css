@@ -26,8 +26,6 @@
     line-height: 1.5;
     font-family: var(--mirno-font-sans);
     -webkit-tap-highlight-color: transparent;
-    /* Check marks keep the app's colour. The system's own fades in a window behind another. */
-    accent-color: var(--mirno-accent);
   }
 
   hr {

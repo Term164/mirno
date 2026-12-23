@@ -124,6 +124,7 @@
   --mirno-radius-card: var(--mirno-radius-panel);
   --mirno-radius-frame: 12px;
   --mirno-hit: 24px;
+  --mirno-mark: 14px;
   /* What sits over what, from the splitter handles up to the tooltip. */
   --mirno-z-grip: 5;
   --mirno-z-handle: 20;
