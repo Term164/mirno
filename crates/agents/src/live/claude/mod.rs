@@ -53,10 +53,15 @@ fn unverified() -> ServiceError {
     failed("Claude Code answered before it said which tools it has.")
 }
 
-/// How long one tool call may take: a person may have to allow it, and then it runs.
+/// How long one tool call may take: a person may have to allow it, and then it runs. Questions
+/// are asked one after the other, so a call can wait behind those of all the others.
 fn tool_timeout_ms() -> u64 {
     let (grants, limits) = (&defaults().grants, &defaults().limits);
-    let asking = grants.access_request_timeout_seconds.saturating_mul(1000);
+    let calls = u64::try_from(defaults().link.calls_per_connection_max).unwrap_or(u64::MAX);
+    let asking = grants
+        .access_request_timeout_seconds
+        .saturating_mul(1000)
+        .saturating_mul(calls);
     asking
         .saturating_add(limits.agent.timeout_ms)
         .saturating_add(limits.metadata.timeout_ms.saturating_mul(2))
@@ -204,11 +209,34 @@ impl ClaudeCode {
             (SOCKET_VARIABLE, pass.socket().into()),
             (KEY_VARIABLE, pass.key().into()),
         ];
-        launch.start().map_err(|error| {
+        let running = launch.start().map_err(|error| {
             tracing::warn!(%error, "Claude Code did not start");
             failed("Claude Code could not be started.")
-        })
+        })?;
+        if let Some(group) = running.group() {
+            pass.hand_to(group);
+        }
+        Ok(running)
     }
+}
+
+/// The next line. A session has to show what it can do within a set time. After that it may be
+/// waiting for a person, who can stop it.
+async fn next_line(running: &mut Running, gate: &Gate) -> Result<Option<String>, ServiceError> {
+    let heard = if gate.is_trusted() {
+        running.hear().await
+    } else {
+        let limit = Duration::from_millis(defaults().agents.start_timeout_ms);
+        tokio::time::timeout(limit, running.hear())
+            .await
+            .map_err(|_| failed("Claude Code did not start in time."))?
+    };
+    heard.map_err(broken)
+}
+
+fn broken(error: std::io::Error) -> ServiceError {
+    tracing::warn!(%error, "the link to Claude Code broke");
+    failed("Claude Code stopped unexpectedly.")
 }
 
 /// Asks the question and passes the answer on until the program is done or a person stops it.
@@ -218,10 +246,6 @@ async fn converse(
     gate: &Gate,
     events: &mpsc::Sender<ProviderEvent>,
 ) -> Result<Result<(), ServiceError>, ServiceError> {
-    let broken = |error: std::io::Error| {
-        tracing::warn!(%error, "the link to Claude Code broke");
-        failed("Claude Code stopped unexpectedly.")
-    };
     let question = json!({
         "type": "user",
         "message": { "role": "user", "content": [{ "type": "text", "text": briefing::message(prompt) }] },
@@ -229,7 +253,7 @@ async fn converse(
     });
     running.say(&question.to_string()).await.map_err(broken)?;
     let mut spoke = false;
-    while let Some(line) = running.hear().await.map_err(broken)? {
+    while let Some(line) = next_line(running, gate).await? {
         let text = match stream::read(&line) {
             Heard::Ready => {
                 gate.trust();

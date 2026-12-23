@@ -15,6 +15,10 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
+/// How often to look whether a program that was told to stop has left.
+#[cfg(unix)]
+const LOOK_AGAIN: Duration = Duration::from_millis(10);
+
 pub(super) struct Launch<'a> {
     pub program: &'a Path,
     pub arguments: Vec<OsString>,
@@ -62,10 +66,11 @@ impl Launch<'_> {
                 .take(most)
                 .read_to_string(&mut text)
                 .await?;
-            running.child.wait().await
+            Ok::<_, io::Error>(())
         };
         match tokio::time::timeout(limit, read).await {
             Ok(result) => {
+                running.finish().await;
                 result?;
                 Ok(text)
             }
@@ -131,29 +136,61 @@ impl Running {
         Ok((read > 0).then_some(line))
     }
 
-    /// Lets a program that is done leave by itself, and ends it when it does not.
+    /// The number of the program and of its process group.
+    pub(super) fn group(&self) -> Option<u32> {
+        self.child.id()
+    }
+
+    /// Lets a program that is done leave by itself, and ends it when it does not. What it started
+    /// and left behind is ended too.
     pub(super) async fn finish(mut self) {
         drop(self.input.take());
-        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
-        if tokio::time::timeout(grace, self.child.wait())
-            .await
-            .is_err()
-        {
+        if self.leaves().await {
+            self.clear().await;
+        } else {
             self.end().await;
         }
     }
 
     /// Asks the program and all it started to stop, then makes them.
     pub(super) async fn end(&mut self) {
-        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
         self.signal(false);
-        if tokio::time::timeout(grace, self.child.wait())
-            .await
-            .is_err()
-        {
-            self.signal(true);
-            let _ = self.child.wait().await;
-        }
+        self.leaves().await;
+        self.clear().await;
+    }
+
+    /// Ends what is left of the group, and then lets the system forget the program.
+    async fn clear(&mut self) {
+        self.signal(true);
+        let _ = self.child.wait().await;
+    }
+
+    /// Gives the program a moment to leave. It is only looked at and not waited for, because its
+    /// number has to stay taken until the rest of its group has been ended.
+    #[cfg(unix)]
+    async fn leaves(&mut self) -> bool {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let Some(program) = self
+            .child
+            .id()
+            .and_then(|id| Pid::from_raw(id.cast_signed()))
+        else {
+            return true;
+        };
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let left = async {
+            while matches!(waitid(WaitId::Pid(program), look), Ok(None)) {
+                tokio::time::sleep(LOOK_AGAIN).await;
+            }
+        };
+        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
+        tokio::time::timeout(grace, left).await.is_ok()
+    }
+
+    #[cfg(not(unix))]
+    async fn leaves(&mut self) -> bool {
+        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
+        tokio::time::timeout(grace, self.child.wait()).await.is_ok()
     }
 
     /// `child.id()` is empty once the program has been waited for, so its number is never used

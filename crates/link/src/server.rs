@@ -17,6 +17,8 @@ type Digested = [u8; 32];
 /// What a key opens.
 struct Admission {
     host: Arc<dyn ToolHost>,
+    /// The process group the key is for. Empty until that program has been started.
+    group: watch::Receiver<Option<u32>>,
     /// Turns true when the key is taken back. The connection made with it holds this receiver until
     /// its last call has ended.
     ended: watch::Receiver<bool>,
@@ -67,20 +69,22 @@ impl LinkServer {
         }
     }
 
-    /// Makes a key for `host`. It opens one connection, which lasts until the pass is ended or
-    /// dropped.
+    /// Makes a key for `host`. It opens one connection, for the program named with
+    /// [`Pass::hand_to`], which lasts until the pass is ended or dropped.
     #[must_use]
     pub fn admit(&self, host: Arc<dyn ToolHost>) -> Pass {
         let key = new_key();
         let id = digest(&key);
         let (end, ended) = watch::channel(false);
+        let (owner, group) = watch::channel(None);
         self.keys
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, Admission { host, ended });
+            .insert(id, Admission { host, group, ended });
         Pass {
             key,
             id,
+            owner,
             end,
             keys: Arc::clone(&self.keys),
             socket: self.socket.clone(),
@@ -102,6 +106,7 @@ impl Drop for LinkServer {
 pub struct Pass {
     key: String,
     id: Digested,
+    owner: watch::Sender<Option<u32>>,
     end: watch::Sender<bool>,
     keys: Keys,
     socket: PathBuf,
@@ -116,6 +121,12 @@ impl Pass {
     #[must_use]
     pub fn socket(&self) -> &Path {
         &self.socket
+    }
+
+    /// Names the process group that may use the key: the program it was made for and what that
+    /// starts. A connection that comes earlier waits for this.
+    pub fn hand_to(&self, group: u32) {
+        self.owner.send_replace(Some(group));
     }
 
     /// Takes the key back and waits until no call made with it is running.

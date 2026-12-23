@@ -2,6 +2,7 @@ use crate::wire::{FromClient, FromServer, LINK_VERSION, read, write};
 use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall};
 use std::{
     collections::HashMap,
+    io,
     path::Path,
     sync::{
         Arc, Mutex, PoisonError,
@@ -29,6 +30,8 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Answer>>>>>;
 pub struct Client {
     waiting: Waiting,
     next: AtomicU64,
+    #[cfg(unix)]
+    most: usize,
     #[cfg(unix)]
     writer: tokio::sync::Mutex<tokio::net::unix::OwnedWriteHalf>,
 }
@@ -61,7 +64,7 @@ impl Client {
             key: key.to_owned(),
         };
         let greeting = async {
-            write(&mut writer, &hello).await?;
+            write(&mut writer, &hello, most).await?;
             read::<FromServer>(&mut reader, most).await
         };
         let greeting =
@@ -100,6 +103,7 @@ impl Client {
         Ok(Self {
             waiting,
             next: AtomicU64::new(0),
+            most,
             writer: tokio::sync::Mutex::new(writer),
         })
     }
@@ -128,15 +132,25 @@ impl Client {
             .as_mut()
             .ok_or_else(gone)?
             .insert(id, tell);
-        self.send(&FromClient::Call { id, call }).await?;
+        if let Err(error) = self.send(&FromClient::Call { id, call }).await {
+            if let Some(open) = &mut *self.waiting.lock().unwrap_or_else(PoisonError::into_inner) {
+                open.remove(&id);
+            }
+            return Err(error);
+        }
         told.await.map_err(|_| gone())?
     }
 
     #[cfg(unix)]
     async fn send(&self, message: &FromClient) -> Result<(), ServiceError> {
-        write(&mut *self.writer.lock().await, message)
+        write(&mut *self.writer.lock().await, message, self.most)
             .await
-            .map_err(|_| gone())
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::FileTooLarge => {
+                    ServiceError::new(ErrorCode::InvalidRequest, "This call is too long.")
+                }
+                _ => gone(),
+            })
     }
 
     #[cfg(not(unix))]

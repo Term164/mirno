@@ -117,6 +117,8 @@ impl Service {
             }
         };
 
+        // A call that was given up leaves its query behind, and nobody waits for that any more.
+        self.queries.stop_for_thread(&turn.thread_id);
         let (outcome, error) = outcome_of(joined, turn.stopped());
         while let Ok(event) = events_rx.try_recv() {
             self.take_event(&turn, event).await;

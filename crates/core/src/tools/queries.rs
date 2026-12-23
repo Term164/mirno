@@ -9,7 +9,7 @@ use crate::{
 };
 use mirno_contracts::{
     Actor, ArtifactId, ConnectionId, ErrorCode, MessagePart, QueryParam, ResultPage, ResultSummary,
-    ServiceError, ToolOutput, ToolView, TruncationReason,
+    ServiceError, ToolOutput, ToolView, TruncationReason, defaults::Limits,
 };
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ fn result_text(
     artifact: &ArtifactId,
     page: Option<&ResultPage>,
     auth: &Authorization,
-    most_rows: usize,
+    limits: &Limits,
 ) -> String {
     let completeness = match summary.truncated {
         Some(TruncationReason::RowLimit) => "The result was cut at the row limit; more rows exist.",
@@ -56,18 +56,20 @@ fn result_text(
     );
     if auth.may_share_rows {
         let rows = page.map(|p| p.rows.as_slice()).unwrap_or_default();
-        let shown = &rows[..rows.len().min(most_rows)];
-        for row in shown {
+        let mut shown = 0;
+        for row in rows.iter().take(limits.agent_summary_rows) {
             let cells: Vec<serde_json::Value> = row.iter().map(model_value).collect();
+            let line = serde_json::to_string(&cells).unwrap_or_default();
+            if block.len() + line.len() > limits.agent_result_max_bytes {
+                block.push_str("\n(The next rows are too long to show. Select fewer columns.)");
+                break;
+            }
             block.push_str("\nrow: ");
-            block.push_str(&serde_json::to_string(&cells).unwrap_or_default());
+            block.push_str(&line);
+            shown += 1;
         }
-        if (summary.rows as usize) > shown.len() {
-            block.push_str(&format!(
-                "\n({} of {} rows shown)",
-                shown.len(),
-                summary.rows
-            ));
+        if (summary.rows as usize) > shown {
+            block.push_str(&format!("\n({shown} of {} rows shown)", summary.rows));
         }
     } else {
         block.push_str("\nRow values are not shared with you for this connection.");
@@ -158,13 +160,7 @@ impl Service {
         summary: ResultSummary,
     ) -> Result<Done, ServiceError> {
         let page = self.first_page(&summary.result_id);
-        let text = result_text(
-            &summary,
-            artifact,
-            page.as_ref(),
-            auth,
-            self.limits.agent_summary_rows,
-        );
+        let text = result_text(&summary, artifact, page.as_ref(), auth, &self.limits);
         let detail = format!("{} rows", summary.rows);
         let view = if auth.may_show_in_host {
             let artifact = self.load_artifact(artifact).await?;

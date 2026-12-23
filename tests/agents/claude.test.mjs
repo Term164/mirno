@@ -102,7 +102,7 @@ describe("Claude Code", () => {
     await ask(thread, OPEN, [{ say: "Yes." }]);
     await app.nextAgent("turnFinished");
     const question = app.notes("questions.ndjson").at(-1);
-    assert.match(question, /You: Looking\.[\s\S]*Counted\.[\s\S]*select count/);
+    assert.match(question, /"you":"Looking\.[\s\S]*Counted\.[\s\S]*select count/);
   });
 
   it("is gone after a person stops it, although it was waiting for access", async () => {

@@ -8,7 +8,8 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 /// Bumped on any incompatible change. The MCP server and the app can be of different versions.
 pub(crate) const LINK_VERSION: u32 = 1;
 
-#[derive(Debug, Serialize, Deserialize)]
+/// Has no `Debug`, because it can hold a key.
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FromClient {
     Hello { version: u32, key: String },
@@ -48,12 +49,18 @@ pub(crate) async fn read<T: DeserializeOwned>(
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "a message was not understood"))
 }
 
+/// Refuses a message the other side would not read, with `FileTooLarge` and before anything is
+/// sent, so the connection stays usable.
 pub(crate) async fn write(
     to: &mut (impl AsyncWrite + Unpin),
     message: &impl Serialize,
+    most: usize,
 ) -> io::Result<()> {
     let mut line = serde_json::to_vec(message).map_err(io::Error::other)?;
     line.push(b'\n');
+    if line.len() > most {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
     to.write_all(&line).await?;
     to.flush().await
 }

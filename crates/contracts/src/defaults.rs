@@ -36,6 +36,8 @@ pub struct Agents {
     /// The only variables that are passed on, when they are set. No key or token is among them.
     pub environment: Vec<String>,
     pub probe_timeout_ms: u64,
+    /// How long a session may take to show which tools it has.
+    pub start_timeout_ms: u64,
     pub stop_grace_ms: u64,
     pub announce_wait_ms: u64,
     pub message_max_bytes: usize,
@@ -123,6 +125,8 @@ pub struct Limits {
     pub cell_preview_bytes: usize,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
+    /// Rows are left out of what an agent reads once this much is written.
+    pub agent_result_max_bytes: usize,
     /// How much of a conversation a live agent is reminded of.
     pub agent_history_max_chars: usize,
     /// Most tables one schema search returns to an agent.

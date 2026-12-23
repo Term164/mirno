@@ -38,6 +38,14 @@ pub(super) fn instructions(prompt: &Prompt) -> String {
         })
 }
 
+/// One JSON object on one line. An answer can repeat text from a database, and in this form it
+/// can neither end the block it stands in nor look like the words of the person.
+fn one_line(speaker: &str, text: &str) -> String {
+    serde_json::json!({ speaker: text })
+        .to_string()
+        .replace("</", "<\\/")
+}
+
 /// The question, after what was said before and what the person attached.
 pub(super) fn message(prompt: &Prompt) -> String {
     let mut text = String::new();
@@ -45,10 +53,10 @@ pub(super) fn message(prompt: &Prompt) -> String {
         text.push_str("<earlier_in_this_conversation>\n");
         for said in &prompt.history {
             let speaker = match said.by {
-                Speaker::Person => "Person",
-                Speaker::Agent => "You",
+                Speaker::Person => "person",
+                Speaker::Agent => "you",
             };
-            let _ = writeln!(text, "{speaker}: {}\n", said.text.trim());
+            let _ = writeln!(text, "{}", one_line(speaker, said.text.trim()));
         }
         text.push_str("</earlier_in_this_conversation>\n\n");
     }

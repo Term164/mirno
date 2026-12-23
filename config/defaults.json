@@ -25,6 +25,7 @@
     "cellPreviewBytes": 4096,
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
+    "agentResultMaxBytes": 65536,
     "agentHistoryMaxChars": 24000,
     "searchResultTables": 25,
     "resultHandlesMax": 2048,
@@ -74,6 +75,7 @@
       "CLAUDE_CONFIG_DIR"
     ],
     "probeTimeoutMs": 10000,
+    "startTimeoutMs": 60000,
     "stopGraceMs": 1500,
     "announceWaitMs": 1000,
     "messageMaxBytes": 16777216,

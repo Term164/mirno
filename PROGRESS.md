@@ -1,17 +1,17 @@
 # Progress
 
-Updated 2026-12-22.
+Updated 2026-12-23.
 
 | Milestone              | State       |
 | ---------------------- | ----------- |
 | M0 · Risk checks       | Nearly done |
 | M1 · Vertical slice    | Gate met    |
 | M2 · Database parity   | Gate met    |
-| M3 · Live integrations | Not started |
+| M3 · Live integrations | In progress |
 | M4 · Recovery          | Not started |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M3, the first live integration with Codex. No provider has been contacted yet.
+**Next incomplete criterion:** M3, live sessions with Codex, and pairing with programs Mirno did not start.
 
 ## Gates
 
@@ -37,6 +37,22 @@ Updated 2026-12-22.
 - The server tests replay hostile statements with the SQL check switched off, so the engine rules are tested on their own. How they work is in [`docs/server-engines.md`](docs/server-engines.md).
 - Connections are added, checked and edited in their own window. Checked by hand in a browser with PostgreSQL and MySQL: a missing certificate authority, a wrong password and a good login each gave the right answer, and the new connection ran a query.
 - What people and agents write is encrypted in Mirno's own file. An older plain-text file is converted at the next start.
+
+**M3 · Live integrations.** "Real opt-in sessions run authorized reads. Revoking a grant stops future fetches. Manual IDE remains usable offline." Met with Claude Code 2.1.356 on 2026-12-23, on sample data. Open for Codex.
+
+- `pnpm test:agents:live` asks the real Claude Code three questions. It asked for access and read, answered a follow-up from the conversation, and was refused once its grants were revoked.
+- By hand with `pnpm dev:web --live-agents`: it drew a weekly chart, and it ignored and reported the instruction planted in a table comment.
+- Without an agent, tabs, queries and connections work as before.
+
+| Part of M3                                 | State                                                                                           |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| Claude Code                                | Works on macOS. Unavailable on Windows, with a reason. Not run on Linux.                        |
+| Conversation history                       | Done. A provider is only reminded of its own answers.                                           |
+| Codex                                      | Its isolated start was tried without a question. Not built. A live test needs usage to be left. |
+| Pairing with programs Mirno did not start  | Not built. They get `APP_NOT_RUNNING`.                                                          |
+| Views in T3 Code                           | Not built beyond the sample data.                                                               |
+| Choosing the agent's program by hand       | Not built. Mirno looks in the search path and the usual folders.                                |
+| Reviewed summary when the provider changes | Not built. The new provider starts without the conversation.                                    |
 
 **Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
 
@@ -70,6 +86,7 @@ Run on macOS on 2026-12-22. All passed.
 - The native window and access dialog have not been seen on screen on any platform. The dialog's text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.
 - An external client is not tied to a project yet. Without a grant it can list the names, environments and database types of every connection, and draft a proposal against any of them. It cannot read data. No external client can connect until pairing arrives in M3, and pairing must bind it to a project.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
+- Provider terms have not been reviewed. Anthropic's Commercial Terms apply to running Claude Code in a product, so an official build must wait for the owner and a lawyer.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
 - Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.

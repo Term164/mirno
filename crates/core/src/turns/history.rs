@@ -21,6 +21,7 @@ fn words(message: &Message) -> String {
 
 /// Questions this provider answered, each with its answer. What was asked of another provider
 /// stays between the person and that one. A question without an answer has nothing to add.
+/// Messages hold the name of a provider, so no two providers may share one.
 fn exchanges<'a>(messages: &'a [Message], provider: &str) -> Vec<(&'a Message, &'a Message)> {
     messages
         .iter()
@@ -31,6 +32,21 @@ fn exchanges<'a>(messages: &'a [Message], provider: &str) -> Vec<(&'a Message, &
                 && answered.author.as_deref() == Some(provider)
         })
         .collect()
+}
+
+/// Cuts at a character, and says so within the same length.
+fn shorten(text: &mut String, most: usize) {
+    const CUT: &str = " [The rest is left out.]";
+    if text.chars().count() <= most {
+        return;
+    }
+    let kept = most.saturating_sub(CUT.chars().count());
+    *text = text
+        .chars()
+        .take(kept)
+        .chain(CUT.chars())
+        .take(most)
+        .collect();
 }
 
 impl Service {
@@ -47,14 +63,22 @@ impl Service {
         for (asked, answered) in exchanges(&messages, provider).into_iter().rev() {
             let question = words(asked);
             let mut answer = words(answered);
+            let mut tabs = String::new();
             for line in self.tabs_of(answered).await {
-                answer.push_str("\n\n");
-                answer.push_str(&line);
+                tabs.push_str("\n\n");
+                tabs.push_str(&line);
             }
-            let size = question.chars().count() + answer.chars().count();
-            if answer.trim().is_empty() {
+            if answer.is_empty() && tabs.is_empty() {
                 continue;
             }
+            // A follow-up is about the latest answer, so of that one at least the start is kept,
+            // and its queries.
+            let left = room.saturating_sub(question.chars().count() + tabs.chars().count());
+            if history.is_empty() && left > 0 {
+                shorten(&mut answer, left);
+            }
+            answer.push_str(&tabs);
+            let size = question.chars().count() + answer.chars().count();
             if size > room {
                 break;
             }
