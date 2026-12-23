@@ -1,4 +1,4 @@
-use super::{Fixture, endpoint, quick, tunnel};
+use super::{Fixture, Settings, endpoint, quick, tunnel};
 use crate::{
     Credentials, SshAuth,
     net::{
@@ -128,7 +128,13 @@ async fn a_database_that_is_down_behind_the_ssh_host_is_told_so() {
         ssh.port = server.port;
     }
     let ssh = endpoint.ssh.clone().expect("a tunnel");
-    let error = open_tunnel_with(&endpoint, &ssh, &Credentials::default(), &quick())
+    // Windows tries a closed port for two seconds, and the test's SSH host answers nothing else
+    // until then.
+    let patient = Settings {
+        keepalive: Duration::from_secs(4),
+        ..quick()
+    };
+    let error = open_tunnel_with(&endpoint, &ssh, &Credentials::default(), &patient)
         .await
         .expect_err("refused behind the host");
     assert!(

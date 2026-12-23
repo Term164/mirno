@@ -6,6 +6,7 @@ use sqlparser::ast::Statement;
 use sqlparser::dialect::{Dialect as SqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
+use std::collections::HashSet;
 
 use crate::SpelledNames;
 use crate::functions;
@@ -299,6 +300,7 @@ fn postgres_name(word: &sqlparser::tokenizer::Word) -> String {
 /// statement could not read, so both are left out.
 fn postgres_names(tokens: &[Token]) -> Result<SpelledNames, ServiceError> {
     let mut names = SpelledNames::default();
+    let (mut spelled, mut after_dot) = (HashSet::new(), HashSet::new());
     let significant: Vec<(usize, &Token)> = tokens
         .iter()
         .enumerate()
@@ -330,11 +332,11 @@ fn postgres_names(tokens: &[Token]) -> Result<SpelledNames, ServiceError> {
         if dotted
             && !matches!(at(1), Some(Token::LParen))
             && !functions::reads_one_value(&name)
-            && !names.after_dot.contains(&name)
+            && after_dot.insert(name.clone())
         {
             names.after_dot.push(name.clone());
         }
-        if !names.all.contains(&name) {
+        if spelled.insert(name.clone()) {
             names.all.push(name);
         }
     }
