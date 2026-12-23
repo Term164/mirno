@@ -2,6 +2,9 @@ import type { ErrorCode } from "./generated/ErrorCode";
 import type { Outcome } from "./generated/Outcome";
 import type { Request } from "./generated/Request";
 import type { Response } from "./generated/Response";
+import type { ReviewOutcome } from "./generated/ReviewOutcome";
+import type { ReviewRequest } from "./generated/ReviewRequest";
+import type { ReviewResponse } from "./generated/ReviewResponse";
 import type { ServiceError } from "./generated/ServiceError";
 import type { ServiceEvent } from "./generated/ServiceEvent";
 import type { SetupOutcome } from "./generated/SetupOutcome";
@@ -32,6 +35,22 @@ export type SetupResponseOf<K extends SetupRequestKind> = Extract<SetupResponse,
  */
 export interface SetupTransport {
   send(request: SetupRequest): Promise<SetupOutcome>;
+  /** Present when the link can drop, so the window can say so and recover. */
+  onLink?(listener: (connected: boolean) => void): () => void;
+  /** Ends the link. */
+  close?(): void;
+}
+
+export type ReviewRequestKind = ReviewRequest["kind"];
+export type ReviewRequestOf<K extends ReviewRequestKind> = Extract<ReviewRequest, { kind: K }>;
+export type ReviewResponseOf<K extends ReviewRequestKind> = Extract<ReviewResponse, { kind: K }>;
+
+/**
+ * Carries review envelopes to the service. Like setup it is a surface of its own: the main
+ * window's transport has no review request, and this one has nothing else.
+ */
+export interface ReviewTransport {
+  send(request: ReviewRequest): Promise<ReviewOutcome>;
   /** Present when the link can drop, so the window can say so and recover. */
   onLink?(listener: (connected: boolean) => void): () => void;
   /** Ends the link. */

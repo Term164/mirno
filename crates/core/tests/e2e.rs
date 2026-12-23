@@ -318,6 +318,26 @@ impl mirno_core::Connector for Spy {
             scopes: Arc::clone(&self.scopes),
         }))
     }
+
+    async fn open_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &mirno_drivers::ServerIdentity,
+        set: mirno_drivers::ChangeSet,
+        limits: mirno_drivers::WriteLimits,
+    ) -> Result<Box<dyn mirno_drivers::ChangeWriter>, mirno_drivers::DriverError> {
+        mirno_core::DriverConnector
+            .open_writer(endpoint, credentials, expected, set, limits)
+            .await
+    }
+
+    async fn finish_interrupted_write(
+        &self,
+        endpoint: &Endpoint,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_drivers::finish_interrupted_write(endpoint).await
+    }
 }
 
 #[async_trait::async_trait]

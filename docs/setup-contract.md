@@ -638,11 +638,11 @@ Outcome:
         },
         "transactionalWrites": {
           "kind": "disabled",
-          "reason": "This build cannot change data."
+          "reason": "Connect to the database first."
         },
         "recovery": {
           "kind": "disabled",
-          "reason": "This build cannot change data."
+          "reason": "Connect to the database first."
         }
       }
     },

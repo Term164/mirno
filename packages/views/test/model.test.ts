@@ -1,6 +1,7 @@
-import type { Cell, ResultColumn } from "@mirno/contracts";
+import type { Cell, ResultColumn, RowChange } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { inert } from "../src/format/inert";
+import { exact, inert } from "../src/format/inert";
+import { differsOnlyInSpaces } from "../src/format/review";
 import {
   alignmentFor,
   copyText,
@@ -282,5 +283,39 @@ describe("monospace columns", () => {
     expect(isMonoColumn(col("a", "timestamp"))).toBe(true);
     expect(isMonoColumn(col("a", "int", "account_id"))).toBe(true);
     expect(isMonoColumn(col("a", "text", "country"))).toBe(false);
+  });
+});
+
+describe("values that a person compares", () => {
+  it("shows every character that a font would not draw", () => {
+    const texts = [
+      "bob",
+      "bob\u200b",
+      "bob\u00ad",
+      "bob\u200d",
+      "bob\ufe0f",
+      "b\u00a0ob",
+      "bob\u3164",
+    ];
+    const shown = texts.map(exact);
+    expect(new Set(shown).size).toBe(texts.length);
+    expect(shown.join("")).toMatch(/^[ -~]*$/);
+    // A family is one picture in an ordinary cell, and is taken apart only here.
+    expect(inert("👩‍👧")).toBe("👩‍👧");
+  });
+
+  it("says when only spaces differ", () => {
+    const row = (before: string, after: string): RowChange => {
+      const cell = (v: string) => ({ t: "text" as const, v, truncated: false, bytes: v.length });
+      return {
+        key: [],
+        before: [{ column: "name", value: cell(before) }],
+        after: [{ column: "name", value: cell(after) }],
+      };
+    };
+    expect(differsOnlyInSpaces(row("bob", "bob "), "name")).toBe(true);
+    expect(differsOnlyInSpaces(row("a b", "a\nb"), "name")).toBe(true);
+    expect(differsOnlyInSpaces(row("bob", "rob"), "name")).toBe(false);
+    expect(differsOnlyInSpaces(row("bob", "bob"), "name")).toBe(false);
   });
 });

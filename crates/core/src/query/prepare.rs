@@ -58,7 +58,7 @@ impl Prepared {
 /// Each one is passed on, also when the definitions do not show it. An engine may leave out what
 /// the account cannot read, and a view can still show it. Names match without regard to case, as
 /// they do in the checks before this one: a match too many only refuses more.
-fn denied_columns(
+pub(crate) fn denied_columns(
     default_schema: &str,
     known: &[CatalogTable],
     restricted: &RestrictedColumns,

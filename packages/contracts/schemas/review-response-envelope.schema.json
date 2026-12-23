@@ -1,0 +1,1369 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReviewResponseEnvelope",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "outcome": {
+      "$ref": "#/$defs/ReviewOutcome"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "requestId",
+    "outcome"
+  ],
+  "$defs": {
+    "ReviewOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ok"
+            },
+            "response": {
+              "$ref": "#/$defs/ReviewResponse"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "response"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "error"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "ReviewResponse": {
+      "description": "Each variant answers the request with the same `kind`.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loadReview"
+            },
+            "subject": {
+              "$ref": "#/$defs/ReviewSubject"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subject"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "preview"
+            },
+            "subject": {
+              "$ref": "#/$defs/ReviewSubject"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subject"
+          ]
+        },
+        {
+          "description": "`approved` is false when the person did not approve. Nothing was changed then.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "askApproval"
+            },
+            "subject": {
+              "$ref": "#/$defs/ReviewSubject"
+            },
+            "approved": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "subject",
+            "approved"
+          ]
+        }
+      ]
+    },
+    "ReviewSubject": {
+      "description": "One proposal with everything a person needs to judge it.",
+      "type": "object",
+      "properties": {
+        "projectName": {
+          "type": "string"
+        },
+        "connection": {
+          "$ref": "#/$defs/Connection"
+        },
+        "proposal": {
+          "$ref": "#/$defs/Proposal"
+        },
+        "receipt": {
+          "description": "Of the change, once it was applied or may have been.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Receipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "projectName",
+        "connection",
+        "proposal"
+      ]
+    },
+    "Connection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/Environment"
+        },
+        "dialect": {
+          "$ref": "#/$defs/Dialect"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "endpoint": {
+          "description": "File name or host and port. Never includes a user name or secret.",
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "snapshotAt": {
+          "description": "For dumps: when the snapshot was taken, as an RFC 3339 timestamp.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permission": {
+          "$ref": "#/$defs/Permission"
+        },
+        "userDefined": {
+          "description": "True for a connection the person added. Only those can be edited or removed.",
+          "type": "boolean",
+          "default": false
+        },
+        "status": {
+          "$ref": "#/$defs/ConnectionStatus"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/Capabilities"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "environment",
+        "dialect",
+        "revision",
+        "endpoint",
+        "database",
+        "permission",
+        "status",
+        "capabilities"
+      ]
+    },
+    "Environment": {
+      "description": "Unclassified connections are treated like production.",
+      "type": "string",
+      "enum": [
+        "local",
+        "sandbox",
+        "productionDump",
+        "production",
+        "unclassified"
+      ]
+    },
+    "Dialect": {
+      "type": "string",
+      "enum": [
+        "sqlite",
+        "postgres",
+        "mysql"
+      ]
+    },
+    "Permission": {
+      "description": "What the connection currently allows, shown separately from the environment name.",
+      "type": "string",
+      "enum": [
+        "readOnly",
+        "reviewChanges",
+        "restricted"
+      ]
+    },
+    "ConnectionStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disconnected"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connecting"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "connected"
+            },
+            "serverVersion": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "serverVersion"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "indexing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        }
+      ]
+    },
+    "ServiceError": {
+      "description": "An error that is safe to show. `message` never contains credentials, endpoints or row values.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/ErrorCode"
+        },
+        "message": {
+          "type": "string"
+        },
+        "nextAction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NextAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "message"
+      ]
+    },
+    "ErrorCode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "UNSUPPORTED_PROTOCOL",
+            "INVALID_REQUEST",
+            "NOT_FOUND",
+            "APP_NOT_RUNNING",
+            "NOT_PAIRED",
+            "PERMISSION_DENIED",
+            "GRANT_REQUIRED",
+            "GRANT_EXPIRED",
+            "DISCONNECTED",
+            "CONNECTION_FAILED",
+            "SQL_NOT_UNDERSTOOD",
+            "SQL_NOT_READ_ONLY",
+            "SQL_MULTIPLE_STATEMENTS",
+            "SQL_FUNCTION_NOT_APPROVED",
+            "MISSING_BINDING",
+            "DATABASE_ERROR",
+            "TIMED_OUT",
+            "CANCELLED",
+            "RESULT_EXPIRED",
+            "CONSUMER_STALLED",
+            "BUSY",
+            "CAPABILITY_DISABLED",
+            "PREVIEW_EXPIRED",
+            "OUTCOME_UNKNOWN",
+            "PROVIDER_UNAVAILABLE",
+            "SECURE_STORAGE_UNAVAILABLE",
+            "INTERNAL"
+          ]
+        },
+        {
+          "description": "The pinned revision no longer matches the configured connection.",
+          "type": "string",
+          "const": "TARGET_CHANGED"
+        },
+        {
+          "description": "The server or file behind the connection is not the one that was configured.",
+          "type": "string",
+          "const": "IDENTITY_MISMATCH"
+        },
+        {
+          "description": "What the person looked at is out of date: the connection changed after it was opened.",
+          "type": "string",
+          "const": "CONFLICT"
+        },
+        {
+          "description": "A connection or project name is already in use in its scope. Choosing another name fixes it.",
+          "type": "string",
+          "const": "NAME_TAKEN"
+        },
+        {
+          "description": "A stored password belongs to another server, user or route. Enter it again.",
+          "type": "string",
+          "const": "PASSWORD_NEEDED"
+        },
+        {
+          "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
+          "type": "string",
+          "const": "PASSPHRASE_NEEDED"
+        }
+      ]
+    },
+    "NextAction": {
+      "description": "A safe follow-up the interface can offer beside an error.",
+      "type": "string",
+      "enum": [
+        "retry",
+        "reconnect",
+        "runAgain",
+        "editSql",
+        "fillBindings",
+        "requestAccess",
+        "copyToCurrentRevision",
+        "openConnectionSettings",
+        "openProviderSetup",
+        "refreshPreview",
+        "compareChanges",
+        "checkOutcome",
+        "viewReason"
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "introspection": {
+          "$ref": "#/$defs/Capability"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/Capability"
+        },
+        "safeReads": {
+          "$ref": "#/$defs/Capability"
+        },
+        "explain": {
+          "$ref": "#/$defs/Capability"
+        },
+        "transactionalWrites": {
+          "$ref": "#/$defs/Capability"
+        },
+        "recovery": {
+          "$ref": "#/$defs/Capability"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "introspection",
+        "cancellation",
+        "safeReads",
+        "explain",
+        "transactionalWrites",
+        "recovery"
+      ]
+    },
+    "Capability": {
+      "description": "A capability is either enforced or disabled with a reason people can read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "available"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "disabled"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Proposal": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "title": {
+          "type": "string"
+        },
+        "intent": {
+          "type": "string"
+        },
+        "proposedSql": {
+          "type": "string"
+        },
+        "reverts": {
+          "description": "Set when this is the inverse of an earlier receipt.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/$defs/ProposalState"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "actor",
+        "target",
+        "title",
+        "intent",
+        "proposedSql",
+        "state",
+        "createdAt"
+      ]
+    },
+    "Actor": {
+      "description": "Assigned by the service from the authenticated channel. Never accepted from a client.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "person"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providerId",
+            "threadId"
+          ]
+        },
+        {
+          "description": "One connection of a paired program. What it was granted, ran or opened belongs to that\nconnection and not to the next one.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "externalClient"
+            },
+            "clientId": {
+              "$ref": "#/$defs/ClientId"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/ClientSessionId"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "clientId",
+            "sessionId",
+            "name"
+          ]
+        }
+      ]
+    },
+    "ClientId": {
+      "description": "A program a person paired with Mirno.",
+      "type": "string"
+    },
+    "ClientSessionId": {
+      "description": "One connection of a paired program.",
+      "type": "string"
+    },
+    "Target": {
+      "description": "Immutable reference carried by every tab, job, result, tool call and proposal.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "connectionId": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "connectionId",
+        "revision",
+        "database"
+      ]
+    },
+    "ProposalState": {
+      "oneOf": [
+        {
+          "description": "Inert. Nothing has been resolved against the database.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draft"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "previewed"
+            },
+            "previewId": {
+              "$ref": "#/$defs/PreviewId"
+            },
+            "plan": {
+              "$ref": "#/$defs/ChangePlan"
+            },
+            "recovery": {
+              "$ref": "#/$defs/RecoveryCoverage"
+            },
+            "server": {
+              "type": "string"
+            },
+            "previewedAt": {
+              "type": "string"
+            },
+            "expiresAt": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "previewId",
+            "plan",
+            "recovery",
+            "server",
+            "previewedAt",
+            "expiresAt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "expired"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ineligible"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "discarded"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "executing"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "committed"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        },
+        {
+          "description": "Confirmed that no rows were changed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "conflict"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/RowChange"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "summary",
+            "rows"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "error": {
+              "$ref": "#/$defs/ServiceError"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "error"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "outcomeUnknown"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        }
+      ]
+    },
+    "PreviewId": {
+      "description": "One look at what a proposal would change. An approval names it and works once.",
+      "type": "string"
+    },
+    "ChangePlan": {
+      "description": "Typed plan produced by the engine. Model text never reaches the writer.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "keyColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "changedColumns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RowChange"
+          }
+        },
+        "sql": {
+          "description": "Runs once for each row. Its values are the new ones of that row, then its key.",
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "keyColumns",
+        "changedColumns",
+        "rows",
+        "sql",
+        "warnings"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "RowChange": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        },
+        "before": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        },
+        "after": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NamedCell"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "before",
+        "after"
+      ]
+    },
+    "NamedCell": {
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "$ref": "#/$defs/Cell"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "column",
+        "value"
+      ]
+    },
+    "Cell": {
+      "description": "A database value that survives JSON without losing meaning.\n\nIntegers and decimals travel as strings because JavaScript numbers cannot hold\n64-bit integers or arbitrary precision.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "null"
+            }
+          },
+          "required": [
+            "t"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bool"
+            },
+            "v": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "int"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "decimal"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "Shortest round-trip text, including `NaN`, `Infinity` and `-Infinity`.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "float"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`bytes` is the full size when `truncated` is set.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "text"
+            },
+            "v": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean",
+              "default": false
+            },
+            "bytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "bytes"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "json"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "date"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "time"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "description": "`zoned` is false for wall-clock values that carry no offset.",
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "timestamp"
+            },
+            "v": {
+              "type": "string"
+            },
+            "zoned": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v",
+            "zoned"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "uuid"
+            },
+            "v": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "v"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "bytes"
+            },
+            "size": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "size"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "t": {
+              "type": "string",
+              "const": "unsupported"
+            },
+            "type": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "t",
+            "type"
+          ]
+        }
+      ]
+    },
+    "RecoveryCoverage": {
+      "oneOf": [
+        {
+          "description": "Holds only while the rows still match the recorded post-images.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revert"
+            },
+            "retentionDays": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "retentionDays"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "none"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "proposalId": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "title": {
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "state": {
+          "$ref": "#/$defs/ReceiptState"
+        },
+        "committedAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "recovery": {
+          "$ref": "#/$defs/RecoveryCoverage"
+        },
+        "recoveryExpiresAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reverts": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "revertedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "description": "Only while the outcome is unknown, once somebody checked.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutcomeEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "proposalId",
+        "target",
+        "title",
+        "rows",
+        "state",
+        "recovery"
+      ]
+    },
+    "ReceiptState": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "committed",
+        "notCommitted",
+        "unknown"
+      ]
+    },
+    "OutcomeEvidence": {
+      "description": "What a read found after the answer to a commit was lost. Someone else could have written the\nsame values, so it is evidence and not proof.",
+      "type": "object",
+      "properties": {
+        "checkedAt": {
+          "type": "string"
+        },
+        "newValues": {
+          "description": "Rows that are as the change would have left them.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "oldValues": {
+          "description": "Rows that still hold the old values.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "other": {
+          "description": "Rows that are neither, or are gone.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checkedAt",
+        "newValues",
+        "oldValues",
+        "other"
+      ]
+    }
+  }
+}

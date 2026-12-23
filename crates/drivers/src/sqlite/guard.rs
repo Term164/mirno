@@ -163,7 +163,7 @@ static ALLOWED_FUNCTIONS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
         .collect()
 });
 
-fn function_allowed(name: &str) -> bool {
+pub(crate) fn function_allowed(name: &str) -> bool {
     ALLOWED_FUNCTIONS.contains(name.to_ascii_lowercase().as_str())
 }
 
@@ -179,6 +179,7 @@ const INTERNAL_PRAGMAS: &[&str] = &[
     "table_xinfo",
     "table_list",
     "schema_version",
+    "application_id",
     "table_info",
     "index_list",
     "index_xinfo",
@@ -186,7 +187,7 @@ const INTERNAL_PRAGMAS: &[&str] = &[
     "foreign_key_list",
 ];
 
-fn pragma_allowed(mode: Mode, name: &str) -> bool {
+pub(crate) fn pragma_allowed(mode: Mode, name: &str) -> bool {
     let list = match mode {
         Mode::Setup => SETUP_PRAGMAS,
         Mode::Internal => INTERNAL_PRAGMAS,
@@ -226,6 +227,8 @@ fn authorize(guard: &Guard, context: &AuthContext<'_>) -> Authorization {
                 Err(Denial::Statement)
             }
         }
+        // The driver's own read transaction. No text of a caller can begin or end one.
+        AuthAction::Transaction { .. } if mode == Mode::Internal => Ok(()),
         _ => Err(Denial::Statement),
     };
     match verdict {
@@ -253,10 +256,25 @@ pub(crate) fn harden(db: &mut Connection, guard: &Arc<Guard>) -> Result<(), Driv
     super::functions::install(db).map_err(failed)?;
     db.busy_timeout(Duration::from_millis(engine::BUSY_TIMEOUT_MS))
         .map_err(failed)?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)
+    db.execute_batch("PRAGMA query_only = ON").map_err(failed)?;
+    bound(db).map_err(failed)?;
+    let query_only: i64 = db
+        .query_row("PRAGMA query_only", [], |row| row.get(0))
         .map_err(failed)?;
-    db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)
-        .map_err(failed)?;
+    if query_only != 1 {
+        return Err(DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "Read-only protection could not be established, so the connection was not opened.",
+        ));
+    }
+    Ok(())
+}
+
+/// What holds for every connection, the one that writes included: the schema is not trusted, no
+/// trigger runs, and statements and memory are bounded.
+pub(crate) fn bound(db: &Connection) -> rusqlite::Result<()> {
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     for (limit, value) in [
         (Limit::SQLITE_LIMIT_ATTACHED, 0),
         (Limit::SQLITE_LIMIT_SQL_LENGTH, engine::SQL_LENGTH),
@@ -274,35 +292,22 @@ pub(crate) fn harden(db: &mut Connection, guard: &Arc<Guard>) -> Result<(), Driv
         (Limit::SQLITE_LIMIT_TRIGGER_DEPTH, 0),
         (Limit::SQLITE_LIMIT_WORKER_THREADS, 0),
     ] {
-        db.set_limit(limit, value).map_err(failed)?;
+        db.set_limit(limit, value)?;
     }
     db.execute_batch(
-        "PRAGMA query_only = ON; PRAGMA trusted_schema = OFF; PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;",
-    )
-    .map_err(failed)?;
+        "PRAGMA trusted_schema = OFF; PRAGMA mmap_size = 0; PRAGMA cell_size_check = ON;",
+    )?;
     for (pragma, wanted) in [
         ("hard_heap_limit", engine::HEAP_HARD_LIMIT_BYTES),
         ("soft_heap_limit", engine::HEAP_SOFT_LIMIT_BYTES),
     ] {
         // 0 means no limit yet. A lower limit set elsewhere in the process stays.
-        let current: i64 = db
-            .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
-            .map_err(failed)?;
+        let current: i64 = db.query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))?;
         if current <= 0 || current > wanted {
             db.query_row(&format!("PRAGMA {pragma} = {wanted}"), [], |row| {
                 row.get::<_, i64>(0)
-            })
-            .map_err(failed)?;
+            })?;
         }
-    }
-    let query_only: i64 = db
-        .query_row("PRAGMA query_only", [], |row| row.get(0))
-        .map_err(failed)?;
-    if query_only != 1 {
-        return Err(DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "Read-only protection could not be established, so the connection was not opened.",
-        ));
     }
     Ok(())
 }

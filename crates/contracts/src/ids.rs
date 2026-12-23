@@ -41,6 +41,8 @@ ids! {
     AccessRequestId => "acc",
     ProposalId => "prp",
     ReceiptId => "rcp",
+    /// One look at what a proposal would change. An approval names it and works once.
+    PreviewId => "prv",
     /// A program a person paired with Mirno.
     ClientId => "cli",
     /// One connection of a paired program.

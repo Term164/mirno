@@ -1,7 +1,17 @@
-import { unknownKind, type Receipt } from "@mirno/contracts";
+import { unknownKind, type OutcomeEvidence, type Receipt } from "@mirno/contracts";
 import type { NoticeTone } from "../components/notice";
 import { pluralRows } from "./review";
 import { formatUtc } from "./time";
+
+/** What the last check of an unknown outcome found. It never says what happened. */
+export function evidenceSentence(found: OutcomeEvidence): string {
+  const parts = [
+    `${pluralRows(found.newValues)} with the new values`,
+    `${pluralRows(found.oldValues)} with the old values`,
+  ];
+  if (found.other > 0) parts.push(`${pluralRows(found.other)} with neither`);
+  return `Checked ${formatUtc(found.checkedAt)}: ${parts.join(", ")}. Someone else could have written the same values.`;
+}
 
 export interface ReceiptCopy {
   tone: NoticeTone;
@@ -34,7 +44,7 @@ export function receiptCopy(receipt: Receipt, environmentLabel: string): Receipt
       return {
         tone: "review",
         title: "The outcome is unknown",
-        body: "The connection closed during commit. Check the target before trying again.",
+        body: `The connection closed during commit. The outcome is unknown.${receipt.evidence ? ` ${evidenceSentence(receipt.evidence)}` : ""}`,
       };
     default:
       return unknownKind(

@@ -8,10 +8,10 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | M1 · Vertical slice    | Gate met    |
 | M2 · Database parity   | Gate met    |
 | M3 · Live integrations | In progress |
-| M4 · Recovery          | Not started |
+| M4 · Recovery          | In progress |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M3, a real answer from Codex. It needs an account with usage left.
+**Next incomplete criterion:** M4, changes on PostgreSQL and MySQL. M3 also waits for a real answer from Codex, which needs an account with usage left.
 
 ## Gates
 
@@ -56,6 +56,19 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | Views in T3 Code                           | Built, with real connections. Tested in a stand-in and with the installed Claude Code and Codex. Not looked at in T3 Code itself. |
 | Choosing the agent's program by hand       | Built. Tested with a stand-in that lies where Mirno does not look. The system's file dialog was seen on macOS.                    |
 | Reviewed summary when the provider changes | Built. Mirno drafts it, a person checks it, and only then it goes along.                                                          |
+
+**M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Open. SQLite works; the other two engines are next. How it works is in [`docs/changes.md`](docs/changes.md).
+
+- By hand with `pnpm dev:web` on sample data on 2026-12-23: the agent proposed to disable the three test accounts, the review showed the rows, and the change was saved. An edit from outside stopped the revert without writing anything. After current values were fetched, the revert was saved.
+- `crates/core/tests/changes.rs` covers conflicts, one-time approval, expiry, a refused journal, a lost answer, a stop at the commit and a restart, on real SQLite files.
+
+| Part of M4                       | State                                                                                 |
+| -------------------------------- | ------------------------------------------------------------------------------------- |
+| Review, approval and receipts    | Works on SQLite                                                                       |
+| Revert and unknown outcomes      | Works on SQLite                                                                       |
+| A person writes the change       | As an `UPDATE` in a tab, with Propose change. Editing cells in the grid is not built. |
+| PostgreSQL and MySQL             | Not built. The review gives the reason.                                               |
+| Testing a change on a dump first | Not built.                                                                            |
 
 ## Known gaps
 

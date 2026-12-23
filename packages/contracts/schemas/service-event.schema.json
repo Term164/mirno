@@ -2216,6 +2216,9 @@
               "type": "string",
               "const": "previewed"
             },
+            "previewId": {
+              "$ref": "#/$defs/PreviewId"
+            },
             "plan": {
               "$ref": "#/$defs/ChangePlan"
             },
@@ -2235,6 +2238,7 @@
           "additionalProperties": false,
           "required": [
             "kind",
+            "previewId",
             "plan",
             "recovery",
             "server",
@@ -2376,6 +2380,10 @@
         }
       ]
     },
+    "PreviewId": {
+      "description": "One look at what a proposal would change. An approval names it and works once.",
+      "type": "string"
+    },
     "ChangePlan": {
       "description": "Typed plan produced by the engine. Model text never reaches the writer.",
       "type": "object",
@@ -2402,13 +2410,8 @@
           }
         },
         "sql": {
+          "description": "Runs once for each row. Its values are the new ones of that row, then its key.",
           "type": "string"
-        },
-        "bindings": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/NamedCell"
-          }
         },
         "warnings": {
           "type": "array",
@@ -2424,7 +2427,6 @@
         "changedColumns",
         "rows",
         "sql",
-        "bindings",
         "warnings"
       ]
     },
@@ -2563,6 +2565,17 @@
             "string",
             "null"
           ]
+        },
+        "evidence": {
+          "description": "Only while the outcome is unknown, once somebody checked.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OutcomeEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "additionalProperties": false,
@@ -2583,6 +2596,40 @@
         "committed",
         "notCommitted",
         "unknown"
+      ]
+    },
+    "OutcomeEvidence": {
+      "description": "What a read found after the answer to a commit was lost. Someone else could have written the\nsame values, so it is evidence and not proof.",
+      "type": "object",
+      "properties": {
+        "checkedAt": {
+          "type": "string"
+        },
+        "newValues": {
+          "description": "Rows that are as the change would have left them.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "oldValues": {
+          "description": "Rows that still hold the old values.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "other": {
+          "description": "Rows that are neither, or are gone.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "checkedAt",
+        "newValues",
+        "oldValues",
+        "other"
       ]
     },
     "Project": {

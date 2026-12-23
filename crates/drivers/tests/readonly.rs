@@ -275,14 +275,9 @@ async fn capabilities_are_honest() {
     assert!(capabilities.cancellation.is_available());
     assert!(capabilities.safe_reads.is_available());
     assert!(capabilities.explain.is_available());
-    for disabled in [&capabilities.transactional_writes, &capabilities.recovery] {
-        assert_eq!(
-            *disabled,
-            mirno_contracts::Capability::disabled(
-                "Reviewed changes are not available in this build."
-            )
-        );
-    }
+    // A reviewed change goes through a writer of its own. The session stays read-only.
+    assert!(capabilities.transactional_writes.is_available());
+    assert!(capabilities.recovery.is_available());
     assert!(session.identity().server_version.starts_with("SQLite 3."));
     assert!(
         Path::new(&session.identity().fingerprint["sqlite:".len()..]).is_absolute()

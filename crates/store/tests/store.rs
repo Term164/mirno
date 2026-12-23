@@ -466,7 +466,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+        "ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -525,7 +525,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();
@@ -692,4 +692,100 @@ fn of_two_callers_acting_on_a_proposal_only_one_can() {
         .with(|db| db.move_proposal(&"prp_none".into(), |_| Some(ProposalState::Expired)))
         .unwrap();
     assert!(missing.is_none());
+}
+
+fn receipt(id: &str) -> Receipt {
+    Receipt {
+        id: id.into(),
+        proposal_id: "prp".into(),
+        target: proposal("prp").target,
+        title: "T".into(),
+        rows: 3,
+        state: ReceiptState::Pending,
+        committed_at: None,
+        recovery: RecoveryCoverage::Revert { retention_days: 7 },
+        recovery_expires_at: Some("2026-01-08T00:00:00.000Z".into()),
+        reverts: None,
+        reverted_by: None,
+        evidence: None,
+    }
+}
+
+fn recovery(expires_at: &str) -> Recovery {
+    Recovery {
+        expires_at: expires_at.into(),
+        content: SecretText::new("old and new values"),
+    }
+}
+
+#[test]
+fn a_way_back_is_kept_with_its_receipt_and_deleted_apart_from_it() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| {
+            db.durable_transaction(|db| {
+                db.insert_receipt(&receipt("rcp_1"))?;
+                db.insert_recovery(&"rcp_1".into(), &recovery("2026-01-08T00:00:00.000Z"))?;
+                db.insert_receipt(&receipt("rcp_2"))?;
+                db.insert_recovery(&"rcp_2".into(), &recovery("2026-01-09T00:00:00.000Z"))
+            })
+        })
+        .unwrap();
+    store
+        .with(|db| {
+            let kept = db.get_recovery(&"rcp_1".into())?.unwrap();
+            assert_eq!(kept.content.expose(), "old and new values");
+            assert!(!format!("{kept:?}").contains("old and new"));
+            assert_eq!(
+                db.expired_recoveries("2026-01-08T00:00:00.000Z")?,
+                ["rcp_1".into()]
+            );
+            assert!(db.delete_recovery(&"rcp_1".into())?);
+            assert!(!db.delete_recovery(&"rcp_1".into())?);
+            assert!(db.get_recovery(&"rcp_1".into())?.is_none());
+            assert_eq!(db.list_receipts(&"prj_a".into())?.len(), 2);
+            assert_eq!(db.all_receipts()?.len(), 2);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_receipt_without_its_way_back_is_not_kept() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let failed = store.with(|db| {
+        db.durable_transaction(|db| {
+            db.insert_receipt(&receipt("rcp_1"))?;
+            db.insert_recovery(&"rcp_other".into(), &recovery("x"))
+        })
+    });
+    assert!(failed.is_err());
+    assert!(store.with(|db| db.all_receipts()).unwrap().is_empty());
+}
+
+#[test]
+fn a_receipt_changes_only_when_the_change_says_so() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    store
+        .with(|db| {
+            db.insert_receipt(&receipt("rcp_1"))?;
+            let id = ReceiptId::from("rcp_1");
+            let same = db.change_receipt(&id, |r| {
+                r.rows = 99;
+                false
+            })?;
+            assert!(same.is_some());
+            assert_eq!(db.get_receipt(&id)?.unwrap(), receipt("rcp_1"));
+            db.change_receipt(&id, |r| {
+                r.state = ReceiptState::Unknown;
+                true
+            })?;
+            assert_eq!(db.get_receipt(&id)?.unwrap().state, ReceiptState::Unknown);
+            assert!(db.change_receipt(&"none".into(), |_| true)?.is_none());
+            Ok(())
+        })
+        .unwrap();
 }

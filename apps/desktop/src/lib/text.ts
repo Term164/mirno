@@ -1,3 +1,4 @@
+import { defaults } from "@mirno/contracts";
 import { formatUtc } from "@mirno/views/plain";
 
 const ISO = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\b/g;
@@ -11,6 +12,14 @@ export function humanizeTimestamps(text: string): string {
 export function sentenceCase(text: string): string {
   const first = text.charAt(0);
   return first === first.toUpperCase() ? text : first.toUpperCase() + text.slice(1);
+}
+
+/** A name for a change a person wrote: its SQL on one line, cut to the length of a title. */
+export function changeTitle(sql: string): string {
+  const line = sql.trim().replace(/\s+/g, " ");
+  const most = defaults.limits.threadTitleMaxChars;
+  const letters = [...line];
+  return letters.length > most ? `${letters.slice(0, most - 1).join("")}…` : line;
 }
 
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });

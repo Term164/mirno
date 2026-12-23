@@ -2,7 +2,7 @@ use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
     ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId,
     Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId,
-    QueryParam, Receipt, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
+    QueryParam, Receipt, ReceiptId, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
     StatementSpan, SummaryDraft, Thread, ThreadId, ThreadSummary, ViewTicket, contract,
 };
 
@@ -87,6 +87,16 @@ contract! {
         /// Opens the trusted review window. Does not approve anything.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
+        /// Keeps a change that a person wrote, as a draft. Nothing runs.
+        DraftChange { connection_id: ConnectionId, title: String, sql: String },
+        /// Drafts the way back from a receipt. It needs a review like any other change.
+        RevertReceipt { receipt_id: ReceiptId },
+        /// Reads the rows of a receipt with an unknown outcome. It decides nothing.
+        CheckOutcome { receipt_id: ReceiptId },
+        /// Only asks: the host's native confirmation decides what an unknown outcome was.
+        SettleOutcome { receipt_id: ReceiptId, saved: bool },
+        /// Only asks: the host's native confirmation deletes the way back. The receipt stays.
+        ForgetRecovery { receipt_id: ReceiptId },
 
         /// Asks the host to open the trusted setup window, for a new connection or for an
         /// existing one. It does nothing else: the window carries its own requests.
@@ -168,6 +178,11 @@ contract! {
         CopyProposal { proposal: Proposal },
         OpenReview,
         ListReceipts { receipts: Vec<Receipt> },
+        DraftChange { proposal: Proposal },
+        RevertReceipt { proposal: Proposal },
+        CheckOutcome { receipt: Receipt },
+        SettleOutcome { receipt: Receipt },
+        ForgetRecovery { receipt: Receipt },
         OpenSetup,
     }
 }

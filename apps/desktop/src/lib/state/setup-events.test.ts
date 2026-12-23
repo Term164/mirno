@@ -62,14 +62,14 @@ describe("setup events", () => {
       requests.push(request.kind);
       return send(request);
     };
-    app.setupOpener = (target) => {
+    app.pageOpener = (_surface, target) => {
       asked.push(target);
       return true;
     };
     await app.openSetup({ projectId: "prj_x", connectionId: null });
     expect(requests).toContain("openSetup");
     expect(asked).toEqual([{ projectId: "prj_x", connectionId: null }]);
-    app.setupOpener = () => false;
+    app.pageOpener = () => false;
     await app.openSetup();
     expect(app.railError?.message).toMatch(/blocked/);
   });

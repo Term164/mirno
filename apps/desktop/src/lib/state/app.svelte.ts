@@ -15,7 +15,7 @@ import {
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
-import { openSetupPage, type SetupAddressTarget } from "../setup/open";
+import { TAB_BLOCKED, openSurfacePage } from "../surface-page";
 import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
 import { Clock } from "./clock.svelte";
@@ -70,8 +70,8 @@ export class AppState implements StateHost {
     connection: (id) => this.connection(id),
     proposal: (id) => this.proposals.find(id),
   };
-  /** Shows the setup window once the service agreed. Replaced in tests. */
-  setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
+  /** Shows a second window once the service agreed. Replaced in tests. */
+  pageOpener: typeof openSurfacePage = openSurfacePage;
   #unsubscribe: (() => void) | null = null;
   #linkLost = false;
 
@@ -429,7 +429,7 @@ export class AppState implements StateHost {
   async openSetup(
     target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},
   ): Promise<void> {
-    const address: SetupAddressTarget = {
+    const address = {
       projectId: target.projectId ?? null,
       connectionId: target.connectionId ?? null,
     };
@@ -439,11 +439,6 @@ export class AppState implements StateHost {
       this.report(error);
       return;
     }
-    if (!this.setupOpener(address)) {
-      this.report({
-        code: "CAPABILITY_DISABLED",
-        message: "Your browser blocked the setup tab. Allow pop-ups for this page and try again.",
-      });
-    }
+    if (!this.pageOpener("setup", address)) this.report(TAB_BLOCKED);
   }
 }

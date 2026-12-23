@@ -4,18 +4,19 @@
 //! from [`crate::bridge_config`], so there is no path here to a connection that is not a fixture.
 //!
 //! Wire protocol, one JSON object per text frame:
-//! - client: `{"type":"hello","token":"...","surface":"main"|"setup"}` must be the first frame
+//! - client: `{"type":"hello","token":"...","surface":"main"|"setup"|"review"}` must be the first frame
 //!   (`surface` defaults to `main`). A `main` socket then sends `{"type":"subscribe"}` and
 //!   `{"type":"request","envelope":<RequestEnvelope>}`. A `setup` socket sends only
-//!   `{"type":"setupRequest","envelope":<SetupRequestEnvelope>}`.
+//!   `{"type":"setupRequest","envelope":<SetupRequestEnvelope>}`, and a `review` socket only
+//!   `{"type":"reviewRequest","envelope":<ReviewRequestEnvelope>}`.
 //! - server: `{"type":"ready"}`, `{"type":"subscribed"}`,
 //!   `{"type":"response","envelope":<ResponseEnvelope>}`, `{"type":"event","event":<ServiceEvent>}`,
-//!   `{"type":"setupResponse","envelope":<SetupResponseEnvelope>}`.
+//!   `{"type":"setupResponse","envelope":<SetupResponseEnvelope>}`,
+//!   `{"type":"reviewResponse","envelope":<ReviewResponseEnvelope>}`.
 //!
-//! The two surfaces never mix. A `main` socket cannot send a setup request and a `setup` socket
-//! cannot send an ordinary request or subscribe, so a tool call or any ordinary request cannot
-//! reach setup. A page learns it is the setup window from its address, `?surface=setup`, and then
-//! asks for the `setup` surface in its hello. Whatever the surface, the service still enforces its
+//! The surfaces never mix. A socket can send only the requests of its own surface, so a tool call
+//! or any ordinary request cannot reach setup or a review. A page learns which window it is from
+//! its address, `?surface=setup` or `?surface=review`, and asks for that surface in its hello. Whatever the surface, the service still enforces its
 //! own rules and the bridge's endpoint policy.
 
 use std::net::{Ipv4Addr, SocketAddr};
@@ -31,10 +32,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use mirno_contracts::{
-    RequestEnvelope, ResponseEnvelope, ServiceEvent, SetupRequestEnvelope, SetupResponseEnvelope,
-    defaults,
+    RequestEnvelope, ResponseEnvelope, ReviewRequestEnvelope, ReviewResponseEnvelope, ServiceEvent,
+    SetupRequestEnvelope, SetupResponseEnvelope, defaults,
 };
-use mirno_core::{AccessPrompt, Service, SetupSession, TrustedConfirmation};
+use mirno_core::{AccessPrompt, ReviewSession, Service, SetupSession, TrustedConfirmation};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -80,10 +81,10 @@ pub enum ServerError {
     Bind(#[from] std::io::Error),
 }
 
-/// Confirms agent access without asking anyone.
+/// Answers every dialog without asking anyone.
 ///
 /// This is safe only because the bridge serves nothing but synthetic fixtures: there is no real
-/// data behind a grant. It exists in the server feature so the desktop build cannot link it.
+/// data behind a grant or a change. It exists in the server feature so the desktop build cannot link it.
 pub struct FixtureConfirmation {
     allow: bool,
 }
@@ -109,6 +110,18 @@ impl TrustedConfirmation for FixtureConfirmation {
     }
 
     async fn confirm_pairing(&self, _prompt: mirno_core::PairingPrompt) -> bool {
+        self.allow
+    }
+
+    async fn confirm_change(&self, _prompt: mirno_core::ChangePrompt) -> bool {
+        self.allow
+    }
+
+    async fn confirm_settlement(&self, _prompt: mirno_core::SettlePrompt) -> bool {
+        self.allow
+    }
+
+    async fn confirm_forgetting(&self, _prompt: mirno_core::ForgetPrompt) -> bool {
         self.allow
     }
 }
@@ -225,6 +238,7 @@ enum Surface {
     #[default]
     Main,
     Setup,
+    Review,
 }
 
 #[derive(Deserialize)]
@@ -242,6 +256,9 @@ enum Inbound {
     SetupRequest {
         envelope: Box<SetupRequestEnvelope>,
     },
+    ReviewRequest {
+        envelope: Box<ReviewRequestEnvelope>,
+    },
 }
 
 #[derive(Serialize)]
@@ -249,15 +266,25 @@ enum Inbound {
 enum Outbound<'a> {
     Ready,
     Subscribed,
-    Response { envelope: &'a ResponseEnvelope },
-    Event { event: &'a ServiceEvent },
-    SetupResponse { envelope: &'a SetupResponseEnvelope },
+    Response {
+        envelope: &'a ResponseEnvelope,
+    },
+    Event {
+        event: &'a ServiceEvent,
+    },
+    SetupResponse {
+        envelope: &'a SetupResponseEnvelope,
+    },
+    ReviewResponse {
+        envelope: &'a ReviewResponseEnvelope,
+    },
 }
 
 /// An answer on its way back to the socket that asked.
 enum Answer {
     Main(ResponseEnvelope),
     Setup(SetupResponseEnvelope),
+    Review(ReviewResponseEnvelope),
 }
 
 fn encode(message: &Outbound<'_>) -> Option<Message> {
@@ -309,10 +336,11 @@ async fn send(socket: &mut WebSocket, message: &Outbound<'_>) -> bool {
     }
 }
 
-/// What a socket holds, by surface. Only the matching half exists.
+/// What a socket holds, by surface. Only the matching one exists.
 enum Handle {
     Main(Arc<mirno_core::ClientSession>),
     Setup(Arc<SetupSession>),
+    Review(Arc<ReviewSession>),
 }
 
 /// The requests of one socket that are still being answered.
@@ -340,6 +368,10 @@ impl Requests {
             (Ok(Inbound::SetupRequest { envelope }), Handle::Setup(session)) => {
                 let session = Arc::clone(session);
                 self.start(async move { Answer::Setup(session.handle(*envelope).await) })?;
+            }
+            (Ok(Inbound::ReviewRequest { envelope }), Handle::Review(session)) => {
+                let session = Arc::clone(session);
+                self.start(async move { Answer::Review(session.handle(*envelope).await) })?;
             }
             _ => return Err("unexpected message"),
         }
@@ -383,6 +415,10 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
             Handle::Setup(Arc::new(shared.service.open_setup_session())),
             None,
         ),
+        Surface::Review => (
+            Handle::Review(Arc::new(shared.service.open_review_session())),
+            None,
+        ),
     };
     let (responses, mut answers) = mpsc::channel::<Answer>(defaults().bridge.outbound_queue);
     let mut requests = Requests {
@@ -418,6 +454,9 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
                 Answer::Main(envelope) => send(&mut socket, &Outbound::Response { envelope }).await,
                 Answer::Setup(envelope) => {
                     send(&mut socket, &Outbound::SetupResponse { envelope }).await
+                }
+                Answer::Review(envelope) => {
+                    send(&mut socket, &Outbound::ReviewResponse { envelope }).await
                 }
             },
             event = next_event(&mut events), if subscribed => match event {

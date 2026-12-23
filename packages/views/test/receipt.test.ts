@@ -24,6 +24,19 @@ describe("receipt wording", () => {
     expect(receiptCopy(receipt("notCommitted"), "Production").title).toBe("Not saved");
   });
 
+  it("counts what a check found without saying what happened", () => {
+    const evidence = {
+      checkedAt: "2026-12-23T10:00:00Z",
+      newValues: 2,
+      oldValues: 1,
+      other: 0,
+    };
+    const { title, body } = receiptCopy(receipt("unknown", { evidence }), "Production");
+    expect(title).toBe("The outcome is unknown");
+    expect(body).toContain("2 rows with the new values, 1 row with the old values.");
+    expect(body).not.toMatch(/saved|neither/i);
+  });
+
   it("treats a state from a newer service as not confirmed", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const copy = receiptCopy(receipt("rolledBack"), "Production");

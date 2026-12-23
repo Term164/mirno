@@ -106,8 +106,8 @@ fn not_connected() -> Capabilities {
         cancellation: off(),
         safe_reads: off(),
         explain: off(),
-        transactional_writes: crate::writes::capability(),
-        recovery: crate::writes::capability(),
+        transactional_writes: off(),
+        recovery: off(),
     }
 }
 

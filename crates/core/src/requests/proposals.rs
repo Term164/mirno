@@ -1,43 +1,28 @@
 use crate::{
     Service,
-    util::{not_found, stamp},
+    changes::after_discard,
+    util::{invalid, not_found, stamp},
 };
 use mirno_contracts::{ConnectionId, ErrorCode, Proposal, ProposalId, ProposalState, ServiceError};
 use mirno_store::Moved;
 
-/// The state after a person discards a proposal. A state in which something was or may have been
-/// done to the database stays, because it is the record of that.
-fn discarded(state: &ProposalState) -> Option<ProposalState> {
-    match state {
-        ProposalState::Draft
-        | ProposalState::Previewed { .. }
-        | ProposalState::Expired
-        | ProposalState::Ineligible { .. }
-        | ProposalState::Discarded => Some(ProposalState::Discarded),
-        ProposalState::Executing
-        | ProposalState::Committed { .. }
-        | ProposalState::Conflict { .. }
-        | ProposalState::Failed { .. }
-        | ProposalState::OutcomeUnknown { .. } => None,
-    }
-}
-
 impl Service {
-    pub(super) async fn proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
+    pub(crate) async fn proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
         let id = id.clone();
         self.db(move |db| db.get_proposal(&id))
             .await?
             .ok_or_else(|| not_found("proposal"))
     }
 
-    pub(super) async fn discard_proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
+    pub(crate) async fn discard_proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
         let wanted = id.clone();
         match self
-            .db(move |db| db.move_proposal(&wanted, discarded))
+            .db(move |db| db.move_proposal(&wanted, after_discard))
             .await?
             .ok_or_else(|| not_found("proposal"))?
         {
             Moved::Done(proposal) => {
+                self.changes.end_preview(id);
                 self.publish_proposal(&proposal).await;
                 Ok(proposal)
             }
@@ -54,6 +39,11 @@ impl Service {
         connection: &ConnectionId,
     ) -> Result<Proposal, ServiceError> {
         let source = self.proposal(id).await?;
+        if source.reverts.is_some() {
+            return Err(invalid(
+                "A revert is only for the database that was changed. It cannot be copied.",
+            ));
+        }
         let copy = Proposal {
             id: ProposalId::generate(),
             thread_id: None,

@@ -1,4 +1,4 @@
-import type { ProposalState } from "@mirno/contracts";
+import type { Connection, Proposal, ProposalState, Receipt } from "@mirno/contracts";
 import type { NoticeSpec } from "./result-state";
 
 const notice = (
@@ -23,17 +23,17 @@ export function proposalNotice(
         "info",
         "Draft. No changes have been made.",
         "status",
-        `This change has not been previewed yet. Review is not available until Mirno has checked it against ${connectionName} and shown exactly which rows would change.`,
+        `The review looks up which rows would change in ${connectionName} and shows their old and new values.`,
       );
     case "expired":
       return notice(
         "review",
-        "The preview expired",
+        "This preview expired",
         "status",
-        "Nothing was changed. A new preview is needed before anyone can review this.",
+        "Fetch current values before approving. No changes have been made.",
       );
     case "ineligible":
-      return notice("review", "This cannot be reviewed", "status", state.reason);
+      return notice("review", "Mirno cannot apply this change", "status", state.reason);
     case "discarded":
       return notice("neutral", "Discarded. No changes were made.", "status");
     case "executing":
@@ -44,22 +44,109 @@ export function proposalNotice(
         "This window cannot cancel it. The result appears here when the database answers.",
       );
     case "conflict":
-      return notice(
-        "review",
-        "The data changed since the preview",
-        "status",
-        `${state.summary} Nothing was changed. ${state.rows.length} ${state.rows.length === 1 ? "row differs" : "rows differ"}.`,
-      );
+      return notice("review", state.summary, "status");
     case "failed":
-      return notice("production", "The change failed", "alert", state.error.message);
+      return notice("production", "The change was not made", "alert", state.error.message);
     case "outcomeUnknown":
       return notice(
         "review",
-        "The outcome is not known",
+        "The outcome is unknown",
         "status",
-        "The database connection was lost while applying this change. Check the database before trying again.",
+        "The connection closed during commit. Do not run the change again before you have checked the rows.",
       );
     default:
       return null;
+  }
+}
+
+/** Where a change stands, in a few words for a list. */
+export function changeStatus(state: ProposalState, receipt: Receipt | null): string {
+  switch (state.kind) {
+    case "draft":
+      return "Draft";
+    case "previewed":
+      return "Waiting for review";
+    case "expired":
+      return "Preview expired";
+    case "ineligible":
+      return "Cannot be applied";
+    case "discarded":
+      return "Discarded";
+    case "executing":
+      return "Being applied";
+    case "conflict":
+      return "Conflict, not saved";
+    case "failed":
+      return "Not saved";
+    case "committed":
+      return receipt?.revertedBy ? "Saved, then reverted" : "Saved";
+    case "outcomeUnknown":
+      return "Outcome unknown";
+  }
+}
+
+/** The receipt a change has once it ran. */
+export function receiptOf(proposal: Proposal, receipts: readonly Receipt[]): Receipt | null {
+  const { state } = proposal;
+  if (!("receiptId" in state)) return null;
+  return receipts.find((r) => r.id === state.receiptId) ?? null;
+}
+
+/** Whether the review window has something to do for this proposal. */
+export function isReviewable(state: ProposalState): boolean {
+  switch (state.kind) {
+    case "draft":
+    case "previewed":
+    case "expired":
+    case "ineligible":
+    case "conflict":
+    case "failed":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** What the two values of a conflicting row are called. */
+export const conflictWords = (proposal: Proposal) => ({
+  before: proposal.reverts ? "Saved" : "Reviewed",
+  after: "Current",
+});
+
+/** Why this connection takes no changes, or null when it does or has not been asked yet. */
+export function changesOff(connection: Connection): string | null {
+  if (connection.status.kind !== "connected") return null;
+  const { transactionalWrites, recovery } = connection.capabilities;
+  if (transactionalWrites.kind === "disabled") return transactionalWrites.reason;
+  return recovery.kind === "disabled" ? recovery.reason : null;
+}
+
+export type ReceiptAction = "revert" | "check" | "markSaved" | "markNotSaved" | "forget";
+
+export const RECEIPT_ACTION_LABELS: Record<ReceiptAction, string> = {
+  revert: "Revert",
+  check: "Check outcome",
+  markSaved: "Mark as saved",
+  markNotSaved: "Mark as not saved",
+  forget: "Delete old values",
+};
+
+/** What a person can do with a receipt now. */
+export function receiptActions(receipt: Receipt, now: number): ReceiptAction[] {
+  const kept =
+    receipt.recovery.kind === "revert" &&
+    receipt.revertedBy === null &&
+    (receipt.recoveryExpiresAt === null || Date.parse(receipt.recoveryExpiresAt) > now);
+  switch (receipt.state) {
+    case "committed":
+      return kept ? ["revert", "forget"] : [];
+    case "unknown": {
+      // Without the values nothing can be checked, and only the person can say what happened.
+      const decide: ReceiptAction[] =
+        receipt.evidence || !kept ? ["markSaved", "markNotSaved"] : [];
+      return kept ? ["check", ...decide, "forget"] : decide;
+    }
+    default:
+      return [];
   }
 }

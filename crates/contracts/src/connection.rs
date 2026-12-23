@@ -81,6 +81,14 @@ impl Capability {
     pub fn is_available(&self) -> bool {
         matches!(self, Self::Available)
     }
+    /// Why it is not available.
+    #[must_use]
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Available => None,
+            Self::Disabled { reason } => Some(reason),
+        }
+    }
 }
 
 contract! {

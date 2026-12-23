@@ -7,12 +7,12 @@ use super::{
     guard::{self, Guard, Mode},
     identity::{self, Fingerprint},
     scope::ActiveScope,
-    uri,
+    uri::{self, Access},
 };
 use crate::stop::Stop;
 use crate::{
-    DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
-    ServerIdentity,
+    ChangeRequest, ChangeSet, Compared, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
+    ReadQuery, ReadScope, Resolved, ServerIdentity,
 };
 use mirno_contracts::{CatalogTable, ErrorCode};
 use rusqlite::{Connection, OpenFlags};
@@ -46,6 +46,18 @@ pub(crate) enum Job {
         request: ExplainRequest,
         reply: oneshot::Sender<Result<Plan, DriverError>>,
     },
+    Resolve {
+        id: u64,
+        request: ChangeRequest,
+        reply: oneshot::Sender<Result<Resolved, DriverError>>,
+    },
+    Compare {
+        id: u64,
+        set: ChangeSet,
+        value_max_bytes: usize,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<Compared, DriverError>>,
+    },
     Verify {
         reply: oneshot::Sender<Result<(), DriverError>>,
     },
@@ -61,6 +73,8 @@ pub(crate) enum Job {
 
 pub(crate) struct Started {
     pub identity: ServerIdentity,
+    /// Whether the file may be written, as far as its permissions say.
+    pub writable: bool,
     pub jobs: UnboundedSender<Job>,
     pub control: Arc<Control>,
 }
@@ -92,6 +106,7 @@ pub(crate) async fn start(path: PathBuf, stuck: Arc<StuckGauge>) -> Result<Start
                         server_version: format!("SQLite {}", rusqlite::version()),
                         database: worker.fingerprint.database_name(),
                     },
+                    writable: worker.fingerprint.place.writable(),
                     jobs: jobs_tx,
                     control: Arc::clone(&worker.ctx.control),
                 };
@@ -118,36 +133,21 @@ pub(crate) async fn start(path: PathBuf, stuck: Arc<StuckGauge>) -> Result<Start
 }
 
 fn open(path: &Path, stuck: Arc<StuckGauge>) -> Result<Worker, DriverError> {
-    let fingerprint = identity::probe(path)?;
+    let place = identity::locate(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let mut db = Connection::open_with_flags(uri::read_only_uri(&fingerprint.canonical), flags)
+    let mut db = Connection::open_with_flags(uri::uri(&place.canonical, Access::ReadOnly), flags)
         .map_err(|_| {
-            DriverError::new(
-                ErrorCode::ConnectionFailed,
-                "The database file could not be opened.",
-            )
-        })?;
+        DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "The database file could not be opened.",
+        )
+    })?;
     let guard = Guard::new();
     guard::harden(&mut db, &guard)?;
     guard.set_mode(Mode::Internal);
-    db.query_row("SELECT count(*) FROM sqlite_schema", [], |row| {
-        row.get::<_, i64>(0)
-    })
-    .map_err(|_| {
-        DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "The file is not a readable SQLite database.",
-        )
-    })?;
-    // The file must still be the one we inspected before opening it.
-    if identity::probe(path)? != fingerprint {
-        return Err(DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "The database file changed while it was being opened.",
-        ));
-    }
+    let fingerprint = identity::of_opened(path, place, &db)?;
     let control = Arc::new(Control::new(db.get_interrupt_handle(), stuck));
     Ok(Worker {
         db,
@@ -187,8 +187,36 @@ impl Worker {
                     }
                     let _ = reply.send(self.ctx.explain(&mut self.db, id, &request));
                 }
+                Job::Resolve { id, request, reply } => {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let _ = reply.send(self.ctx.resolve_change(&mut self.db, id, &request));
+                }
+                Job::Compare {
+                    id,
+                    set,
+                    value_max_bytes,
+                    timeout,
+                    reply,
+                } => {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let _ = reply.send(self.ctx.compare_change(
+                        &mut self.db,
+                        id,
+                        &set,
+                        value_max_bytes,
+                        timeout,
+                    ));
+                }
                 Job::Verify { reply } => {
-                    let _ = reply.send(identity::verify(&self.configured, &self.fingerprint));
+                    let _ = reply.send(identity::verify(
+                        &self.configured,
+                        &self.fingerprint,
+                        &self.db,
+                    ));
                 }
                 #[cfg(test)]
                 Job::Stall {

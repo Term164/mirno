@@ -8,6 +8,7 @@ export type CommandName =
   | "runStatement"
   | "runScript"
   | "cancelQuery"
+  | "proposeChange"
   | "addConnection"
   | "newTab"
   | "newThread"
@@ -16,6 +17,7 @@ export type CommandName =
   | "toggleAgent"
   | "showExplorer"
   | "showThreads"
+  | "showChanges"
   | "openSettings"
   | "openPrograms"
   | "openProviderSetup";
@@ -53,6 +55,8 @@ export interface CommandContext {
   runBlockReason(tab: QueryTab): string | null;
   run(tab: QueryTab, scope: "statement" | "script"): void | Promise<void>;
   cancel(tab: QueryTab): void | Promise<void>;
+  /** Keeps the statement as a draft. Nothing runs. */
+  proposeChange(tab: QueryTab, sql: string): void | Promise<void>;
   newTab(): void | Promise<void>;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
@@ -99,6 +103,7 @@ function define(name: CommandName, definition: Definition): Command {
 export function buildCommands(ctx: CommandContext): Record<CommandName, Command> {
   const tab = ctx.activeQuery;
   const blocked = tab ? (ctx.runBlockReason(tab) ?? undefined) : NO_TAB;
+  const write = tab?.writeAtCaret ?? null;
   const runIn = (scope: "statement" | "script") => () => {
     if (tab) return ctx.run(tab, scope);
   };
@@ -142,6 +147,13 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
         return true;
       },
     }),
+    proposeChange: define("proposeChange", {
+      label: "Propose this change",
+      disabled: write ? undefined : tab ? "The statement at the cursor changes nothing." : NO_TAB,
+      run: () => {
+        if (tab && write) return ctx.proposeChange(tab, write);
+      },
+    }),
     addConnection: define("addConnection", {
       label: "Add a connection",
       run: () => ctx.addConnection(),
@@ -175,6 +187,10 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     showThreads: define("showThreads", {
       label: "Show Threads",
       run: () => ctx.showRailView("threads"),
+    }),
+    showChanges: define("showChanges", {
+      label: "Show Changes",
+      run: () => ctx.showRailView("changes"),
     }),
     openSettings: define("openSettings", { label: "Open Settings", run: () => ctx.openSettings() }),
     openProviderSetup: define("openProviderSetup", {

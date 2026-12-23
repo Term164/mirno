@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "review-window",
+  "description": "The review window may call the review command and close itself. Nothing else. It cannot call the ordinary service commands or setup. It can look at one change and ask for its approval. Only the native dialog that opens then approves it.",
+  "windows": ["review"],
+  "permissions": ["allow-review-request", "allow-answer-close"]
+}

@@ -8,15 +8,20 @@ mod connections;
 mod grants;
 mod projects;
 mod proposals;
+mod receipts;
 mod saved_queries;
 mod threads;
 
 pub use artifacts::scrub_params;
 pub use proposals::Moved;
+pub use receipts::Recovery;
 
 use crate::StoreError;
 use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
+
+/// How far ordinary writes go before they count as done.
+pub(crate) const ORDINARY_SYNC: &str = "NORMAL";
 
 /// Typed access to the metadata tables. Obtained through [`crate::Store::call`].
 pub struct Db<'a> {
@@ -82,6 +87,23 @@ impl<'a> Db<'a> {
         let value = f(self)?;
         transaction.commit()?;
         Ok(value)
+    }
+
+    /// Like [`Self::transaction`], and what it wrote is on the disk itself when this returns, not
+    /// only on its way there. For records that something outside this file depends on.
+    pub fn durable_transaction<T>(
+        &self,
+        f: impl FnOnce(&Db<'_>) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        // An ordinary flush on macOS stops at the drive's own memory. This one does not.
+        self.conn.pragma_update(None, "fullfsync", true)?;
+        self.conn.pragma_update(None, "synchronous", "FULL")?;
+        let outcome = self.transaction(f);
+        // Losing the last moments is acceptable for everything else. When this fails, later
+        // writes are only slower, and what was just written stays written.
+        let _ = self.conn.pragma_update(None, "synchronous", ORDINARY_SYNC);
+        let _ = self.conn.pragma_update(None, "fullfsync", false);
+        outcome
     }
 
     /// Every column of the file as `table.column`, with whether it holds text. Used by tests that

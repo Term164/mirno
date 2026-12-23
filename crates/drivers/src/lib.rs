@@ -4,6 +4,7 @@
 mod batching;
 mod binding;
 mod cells;
+mod change;
 mod endpoint;
 mod error;
 mod limits;
@@ -15,6 +16,7 @@ mod session;
 mod sqlite;
 mod stop;
 
+pub use change::*;
 pub use endpoint::*;
 pub use error::{DriverError, FailureCategory};
 pub use net::{HostKey, probe_host_key};

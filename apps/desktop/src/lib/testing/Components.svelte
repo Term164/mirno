@@ -78,8 +78,10 @@
       <ChangeReviewCard
         projectName="Lumen"
         environment="production"
-        permission="reviewChanges"
+        connectionName="Production"
+        endpoint="lumen_production.sqlite"
         database={preview.target.database}
+        server={previewState.server}
         dialect="sqlite"
         plan={previewState.plan}
         recovery={previewState.recovery}

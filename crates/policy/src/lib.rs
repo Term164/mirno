@@ -6,6 +6,7 @@
 mod analyze;
 mod ast_identity;
 mod builders;
+mod change;
 mod classify;
 mod dialect;
 mod environment;
@@ -68,6 +69,28 @@ pub struct SpelledNames {
 /// not approved, or text that could not be understood.
 pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, ServiceError> {
     read::classify_read(dialect, sql)
+}
+
+/// One UPDATE taken apart. Its texts are written out of the parsed statement and hold together
+/// only inside [`ChangeStatement::values_query`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangeStatement {
+    /// Schema is empty when the text did not name one.
+    pub table: TableRef,
+    /// The table as the statement names it, with its alias.
+    pub source: String,
+    /// Column names and the SQL of their new values, in order. No column appears twice.
+    pub assignments: Vec<(String, String)>,
+    pub condition: Option<String>,
+}
+
+/// Accepts exactly one UPDATE of one table whose conditions and new values pass
+/// [`classify_read`]. The statement itself is never run.
+///
+/// # Errors
+/// Says why the change cannot be reviewed.
+pub fn read_change(dialect: Dialect, sql: &str) -> Result<ChangeStatement, ServiceError> {
+    change::read_change(dialect, sql)
 }
 
 /// Every function name approved for the dialect, in sorted order. Each is a function the engine

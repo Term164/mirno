@@ -1,5 +1,6 @@
 use crate::{
-    Actor, Cell, ProposalId, ReceiptId, ServiceError, TableRef, Target, ThreadId, contract,
+    Actor, Cell, PreviewId, ProposalId, ReceiptId, ServiceError, TableRef, Target, ThreadId,
+    contract,
 };
 
 contract! {
@@ -20,8 +21,8 @@ contract! {
         pub key_columns: Vec<String>,
         pub changed_columns: Vec<String>,
         pub rows: Vec<RowChange>,
+        /// Runs once for each row. Its values are the new ones of that row, then its key.
         pub sql: String,
-        pub bindings: Vec<NamedCell>,
         pub warnings: Vec<String>,
     }
 }
@@ -42,7 +43,7 @@ contract! {
     pub enum ProposalState {
         /// Inert. Nothing has been resolved against the database.
         Draft,
-        Previewed { plan: ChangePlan, recovery: RecoveryCoverage, server: String, previewed_at: String, expires_at: String },
+        Previewed { preview_id: PreviewId, plan: ChangePlan, recovery: RecoveryCoverage, server: String, previewed_at: String, expires_at: String },
         Expired,
         Ineligible { reason: String },
         Discarded,
@@ -79,6 +80,21 @@ contract! {
 }
 
 contract! {
+    /// What a read found after the answer to a commit was lost. Someone else could have written the
+    /// same values, so it is evidence and not proof.
+    #[derive(Eq)]
+    pub struct OutcomeEvidence {
+        pub checked_at: String,
+        /// Rows that are as the change would have left them.
+        pub new_values: u32,
+        /// Rows that still hold the old values.
+        pub old_values: u32,
+        /// Rows that are neither, or are gone.
+        pub other: u32,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Receipt {
         pub id: ReceiptId,
@@ -92,5 +108,7 @@ contract! {
         pub recovery_expires_at: Option<String>,
         pub reverts: Option<ReceiptId>,
         pub reverted_by: Option<ReceiptId>,
+        /// Only while the outcome is unknown, once somebody checked.
+        pub evidence: Option<OutcomeEvidence>,
     }
 }

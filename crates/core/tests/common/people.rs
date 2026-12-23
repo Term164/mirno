@@ -5,12 +5,12 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use mirno_agents::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AgentProgram, FilePurpose, Provider, ProviderCapabilities, ProviderStatus, ServiceError,
-    TurnOutcome,
+    AgentProgram, FilePurpose, ProposalId, Provider, ProviderCapabilities, ProviderStatus,
+    ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, Clock, HostKeyProbe, LoweringPrompt, ObservedHostKey, PairingPrompt,
-    RemovalPrompt, SetupHost, SetupTarget, TrustedConfirmation,
+    AccessPrompt, ChangePrompt, Clock, ForgetPrompt, HostKeyProbe, LoweringPrompt, ObservedHostKey,
+    PairingPrompt, RemovalPrompt, SettlePrompt, SetupHost, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -58,7 +58,14 @@ pub struct TestConfirmation {
     pub removals: Mutex<Vec<RemovalPrompt>>,
     pub lowerings: Mutex<Vec<LoweringPrompt>>,
     pub pairings: Mutex<Vec<PairingPrompt>>,
+    pub changes: Mutex<Vec<ChangePrompt>>,
+    pub settlements: Mutex<Vec<SettlePrompt>>,
+    pub forgettings: Mutex<Vec<ForgetPrompt>>,
+    /// Happens while the dialog of a change is open.
+    pub meanwhile: Mutex<Option<Meanwhile>>,
 }
+
+pub type Meanwhile = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send>;
 
 impl TestConfirmation {
     pub fn new(answer: bool) -> Arc<Self> {
@@ -72,6 +79,10 @@ impl TestConfirmation {
             removals: Mutex::new(Vec::new()),
             lowerings: Mutex::new(Vec::new()),
             pairings: Mutex::new(Vec::new()),
+            changes: Mutex::new(Vec::new()),
+            settlements: Mutex::new(Vec::new()),
+            forgettings: Mutex::new(Vec::new()),
+            meanwhile: Mutex::new(None),
         })
     }
     pub fn prompt_count(&self) -> usize {
@@ -104,11 +115,31 @@ impl TrustedConfirmation for TestConfirmation {
         self.pairings.lock().unwrap().push(prompt);
         self.allow_changes.load(Ordering::SeqCst)
     }
+
+    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
+        self.changes.lock().unwrap().push(prompt);
+        let meanwhile = self.meanwhile.lock().unwrap().take();
+        if let Some(meanwhile) = meanwhile {
+            meanwhile().await;
+        }
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
+        self.settlements.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
+        self.forgettings.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
 }
 
 #[derive(Default)]
 pub struct TestSetupHost {
     pub opened: Mutex<Vec<SetupTarget>>,
+    pub reviews: Mutex<Vec<ProposalId>>,
     pub chosen: Mutex<VecDeque<Option<PathBuf>>>,
     /// The agents a program was asked for, with the program in use then.
     pub programs: Mutex<Vec<(String, Option<PathBuf>)>>,
@@ -135,6 +166,10 @@ impl SetupHost for TestSetupHost {
             std::future::pending::<()>().await;
         }
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
+    }
+    async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {
+        self.reviews.lock().unwrap().push(proposal);
+        Ok(())
     }
 }
 

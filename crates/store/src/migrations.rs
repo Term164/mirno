@@ -172,6 +172,16 @@ UPDATE messages SET provider_id = CASE author
     WHEN 'Simulated agent' THEN 'simulator'
 END;
 "#,
+    // The way back from a change: the rows it wrote, with their old and new values. Kept apart
+    // from the receipt, because the receipt stays when this is deleted.
+    r#"
+CREATE TABLE recoveries (
+    receipt_id TEXT PRIMARY KEY REFERENCES receipts(id) ON DELETE CASCADE,
+    expires_at TEXT NOT NULL,
+    json TEXT NOT NULL
+);
+CREATE INDEX recoveries_expiry ON recoveries(expires_at);
+"#,
 ];
 
 /// The newest schema this build understands.

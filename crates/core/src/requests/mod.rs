@@ -263,12 +263,31 @@ impl Service {
             } => Response::CopyProposal {
                 proposal: self.copy_proposal(&proposal_id, &connection_id).await?,
             },
+            Request::DraftChange {
+                connection_id,
+                title,
+                sql,
+            } => Response::DraftChange {
+                proposal: self.draft_change(&connection_id, &title, sql).await?,
+            },
             Request::OpenReview { proposal_id } => {
-                self.proposal(&proposal_id).await?;
-                return Err(crate::writes::review_refused());
+                self.open_review(&proposal_id).await?;
+                Response::OpenReview
             }
             Request::ListReceipts { project_id } => Response::ListReceipts {
                 receipts: self.db(move |db| db.list_receipts(&project_id)).await?,
+            },
+            Request::RevertReceipt { receipt_id } => Response::RevertReceipt {
+                proposal: self.revert_receipt(&receipt_id).await?,
+            },
+            Request::CheckOutcome { receipt_id } => Response::CheckOutcome {
+                receipt: self.check_outcome(&receipt_id).await?,
+            },
+            Request::SettleOutcome { receipt_id, saved } => Response::SettleOutcome {
+                receipt: self.settle_outcome(request_id, &receipt_id, saved).await?,
+            },
+            Request::ForgetRecovery { receipt_id } => Response::ForgetRecovery {
+                receipt: self.forget_recovery(request_id, &receipt_id).await?,
             },
         })
     }

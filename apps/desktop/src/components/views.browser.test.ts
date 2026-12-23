@@ -49,7 +49,6 @@ describe("ChangeReviewCard", () => {
     sql: "UPDATE accounts SET note = ? WHERE id = ?",
     keyColumns: ["id"],
     changedColumns: ["note"],
-    bindings: [{ column: "note", value: value(long("p"), true) }],
     rows: [
       {
         key: [{ column: "id", value: { t: "int", v: "6" } }],
@@ -64,7 +63,9 @@ describe("ChangeReviewCard", () => {
     const screen = await render(ChangeReviewCard, {
       projectName: "Lumen",
       environment: "production",
-      permission: "reviewChanges",
+      connectionName: "Production",
+      endpoint: "lumen.sqlite",
+      server: "SQLite 3",
       database: "lumen_production",
       dialect: "sqlite",
       plan,
@@ -73,16 +74,16 @@ describe("ChangeReviewCard", () => {
       review: { mode: "inspect" },
       onCancel: () => undefined,
     });
-    await screen.getByRole("button", { name: "View SQL and bindings" }).click();
+    await screen.getByRole("button", { name: "View SQL" }).click();
     const cells = [...screen.container.querySelectorAll<HTMLElement>("th, td")];
-    expect(cells.length).toBeGreaterThan(6);
+    expect(cells.length).toBe(6);
     const card = screen.container.querySelector<HTMLElement>("section")!.getBoundingClientRect();
     for (const cell of cells) {
       expect(cell.scrollWidth, cell.textContent).toBeLessThanOrEqual(cell.clientWidth + 1);
       expect(cell.getBoundingClientRect().right).toBeLessThanOrEqual(card.right);
       expect(["pre-wrap", "break-spaces"]).toContain(getComputedStyle(cell).whiteSpace);
     }
-    expect(screen.getByText(/^Truncated\. Showing the first part/).elements()).toHaveLength(2);
+    expect(screen.getByText(/^Truncated\. Showing the first part/).elements()).toHaveLength(1);
   });
 });
 

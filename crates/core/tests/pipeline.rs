@@ -577,13 +577,15 @@ async fn copying_a_proposal_gives_an_inert_draft() {
     assert_eq!(copy.state, ProposalState::Draft);
     assert_eq!(copy.target.connection_id, ConnectionId::from(LOCAL));
     assert_ne!(copy.id, proposal.id);
-    let error = h
-        .req(Request::OpenReview {
-            proposal_id: copy.id.clone(),
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, ErrorCode::CapabilityDisabled);
+    h.req(Request::OpenReview {
+        proposal_id: copy.id.clone(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        h.setup_host.reviews.lock().unwrap().as_slice(),
+        std::slice::from_ref(&copy.id)
+    );
     let Response::DiscardProposal { proposal } = h
         .req(Request::DiscardProposal {
             proposal_id: copy.id,

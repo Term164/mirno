@@ -3,9 +3,10 @@
 
 use mirno_contracts::{
     Actor, Artifact, ArtifactVersion, Cell, ColumnType, ContentStorage, Message, MessagePart,
-    MessageRole, Project, QueryParam, SavedQuery, SecretText, Target, ThreadSummary,
+    MessageRole, Project, QueryParam, Receipt, ReceiptState, RecoveryCoverage, SavedQuery,
+    SecretText, Target, ThreadSummary,
 };
-use mirno_store::{MemorySecrets, SecretKey, SecretStore, Store};
+use mirno_store::{MemorySecrets, Recovery, SecretKey, SecretStore, Store};
 use std::path::{Path, PathBuf};
 
 const NOW: &str = "2026-12-22T09:00:00Z";
@@ -100,9 +101,34 @@ fn write(store: &Store) {
                 sql: format!("select '{MARK}'"),
                 target: target(),
                 updated_at: NOW.into(),
-            })
+            })?;
+            db.insert_receipt(&receipt())?;
+            db.insert_recovery(
+                &"rcp".into(),
+                &Recovery {
+                    expires_at: NOW.into(),
+                    content: SecretText::new(format!("{MARK} old value")),
+                },
+            )
         })
         .unwrap();
+}
+
+fn receipt() -> Receipt {
+    Receipt {
+        id: "rcp".into(),
+        proposal_id: "prp".into(),
+        target: target(),
+        title: format!("{MARK} change"),
+        rows: 1,
+        state: ReceiptState::Committed,
+        committed_at: Some(NOW.into()),
+        recovery: RecoveryCoverage::Revert { retention_days: 7 },
+        recovery_expires_at: Some(NOW.into()),
+        reverts: None,
+        reverted_by: None,
+        evidence: None,
+    }
 }
 
 fn bytes_in(dir: &Path) -> Vec<u8> {
@@ -307,13 +333,13 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
     let target = serde_json::to_string(&target()).unwrap();
     let parts = serde_json::to_string(&message(&format!("{MARK} message")).parts).unwrap();
     raw.execute_batch(&format!(
-        "DELETE FROM messages; DELETE FROM artifacts; DELETE FROM saved_queries; DELETE FROM threads;
+        "DELETE FROM receipts; DELETE FROM messages; DELETE FROM artifacts; DELETE FROM saved_queries; DELETE FROM threads;
          INSERT INTO threads VALUES ('thr', 'prj', '{MARK} thread', 0, '{NOW}', '{NOW}');
          INSERT INTO messages (id, thread_id, role, target_json, parts_json, created_at)
              VALUES ('msg', 'thr', 'user', '{target}', '{parts}', '{NOW}');
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
-         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; ALTER TABLE messages DROP COLUMN provider_id;
+         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; ALTER TABLE messages DROP COLUMN provider_id;
          PRAGMA user_version = 3;"
     ))
     .unwrap();

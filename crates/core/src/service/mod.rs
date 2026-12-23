@@ -9,6 +9,7 @@ pub(crate) use record::{config_fingerprint, record_for, user_fingerprint};
 
 use crate::{
     Clock, TrustedConfirmation,
+    changes::ChangesState,
     config::Connector,
     events::Hub,
     results::ResultStore,
@@ -55,6 +56,7 @@ pub struct Service {
     pub(crate) results: ResultStore,
     pub(crate) connections: Connections,
     pub(crate) clients: Clients,
+    pub(crate) changes: ChangesState,
     pub(crate) providers: Providers,
     /// Held while a person picks the program of an agent.
     pub(crate) choosing_program: tokio::sync::Mutex<()>,

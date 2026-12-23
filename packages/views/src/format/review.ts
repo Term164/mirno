@@ -36,6 +36,11 @@ export function reviewHeading(plan: ChangePlan, environmentLabel: string): strin
   return `${verb} ${pluralRows(plan.rows.length)} in ${plan.table.name} on ${environmentLabel}?`;
 }
 
+/** The words of the button that asks for an approval. */
+export function approveLabel(rows: number): string {
+  return `Approve ${rows} ${rows === 1 ? "update" : "updates"} once`;
+}
+
 const WORDS = [
   "zero",
   "one",
@@ -72,21 +77,40 @@ export function findNamed(
 export interface ReviewColumn {
   id: string;
   header: string;
-  /** Key columns are identifiers: left-aligned, monospace. Changed columns show the new value in bold. */
+  /** Key columns are identifiers: left-aligned, monospace. The second value of a pair is bold. */
   role: "key" | "before" | "after";
   column: string;
 }
 
-export function reviewColumns(plan: ChangePlan): ReviewColumn[] {
-  const columns: ReviewColumn[] = plan.keyColumns.map((column) => ({
+/** What the two values of a changed column are called. */
+export interface ValueWords {
+  before: string;
+  after: string;
+}
+
+/** The columns of a table of changed rows. All rows of one change have the same columns. */
+export function reviewColumns(rows: readonly RowChange[], words: ValueWords): ReviewColumn[] {
+  const first = rows[0];
+  if (!first) return [];
+  const columns: ReviewColumn[] = first.key.map(({ column }) => ({
     id: `key:${column}`,
     header: column,
     role: "key",
     column,
   }));
-  for (const column of plan.changedColumns) {
-    columns.push({ id: `before:${column}`, header: `Current ${column}`, role: "before", column });
-    columns.push({ id: `after:${column}`, header: `Proposed ${column}`, role: "after", column });
+  for (const { column } of first.before) {
+    columns.push({
+      id: `before:${column}`,
+      header: `${words.before} ${column}`,
+      role: "before",
+      column,
+    });
+    columns.push({
+      id: `after:${column}`,
+      header: `${words.after} ${column}`,
+      role: "after",
+      column,
+    });
   }
   return columns;
 }
@@ -95,6 +119,15 @@ export function reviewCell(row: RowChange, column: ReviewColumn): NamedCell["val
   const source =
     column.role === "key" ? row.key : column.role === "before" ? row.before : row.after;
   return findNamed(source, column.column);
+}
+
+/** Two texts that look the same on the screen, because only spaces or line breaks differ. */
+export function differsOnlyInSpaces(row: RowChange, column: string): boolean {
+  const before = findNamed(row.before, column);
+  const after = findNamed(row.after, column);
+  if (before?.t !== "text" || after?.t !== "text" || before.v === after.v) return false;
+  const words = (text: string) => text.trim().replace(/\s+/g, " ");
+  return words(before.v) === words(after.v);
 }
 
 /** Which colour a review carries. Targets that hold real data, or are not classified, look serious. */

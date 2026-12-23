@@ -1,10 +1,12 @@
 //! SQLite driver. One thread owns the connection; the async session only sends it jobs.
 //!
-//! Every connection is read-only: `SQLITE_OPEN_READ_ONLY`, `mode=ro`, `query_only`, an authorizer
-//! and tightened engine limits. Nothing in this module can open a writer.
+//! Every session is read-only: `SQLITE_OPEN_READ_ONLY`, `mode=ro`, `query_only`, an authorizer
+//! and tightened engine limits. Only `change` opens a file for writing, for one change that a
+//! person approved.
 
 mod bind;
 mod catalog;
+mod change;
 mod control;
 mod ddl;
 mod errors;
@@ -20,8 +22,9 @@ mod worker;
 
 use crate::stop::{Peer, Stop, closed};
 use crate::{
-    CancelHandle, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery,
-    ServerIdentity, Session, read_only_capabilities,
+    CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Compared, DriverError, DriverEvent,
+    ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerIdentity, Session, WriteLimits,
+    session_capabilities,
 };
 use async_trait::async_trait;
 use control::{Control, StuckGauge};
@@ -42,6 +45,24 @@ pub(crate) async fn connect(path: &Path) -> Result<Box<dyn Session>, DriverError
     connect_counting(path, StuckGauge::process()).await
 }
 
+/// Opens the connection that writes one approved change.
+pub(crate) async fn open_writer(
+    path: &Path,
+    expected: &ServerIdentity,
+    set: ChangeSet,
+    limits: WriteLimits,
+) -> Result<Box<dyn ChangeWriter>, DriverError> {
+    change::open_writer(path, expected, set, limits).await
+}
+
+/// See [`crate::finish_interrupted_write`].
+pub(crate) async fn finish_interrupted_write(path: &Path) -> Result<(), DriverError> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || change::finish_interrupted_write(&path))
+        .await
+        .map_err(|_| closed())?
+}
+
 async fn connect_counting(
     path: &Path,
     stuck: Arc<StuckGauge>,
@@ -50,6 +71,7 @@ async fn connect_counting(
     let started = worker::start(path.to_path_buf(), stuck).await?;
     Ok(Box::new(SqliteSession {
         identity: started.identity,
+        writable: started.writable,
         jobs: started.jobs,
         control: started.control,
         grace: Duration::from_millis(guard::engine::STOP_GRACE_MS),
@@ -70,6 +92,7 @@ fn refuse_when_saturated(stuck: &StuckGauge) -> Result<(), DriverError> {
 
 struct SqliteSession {
     identity: ServerIdentity,
+    writable: bool,
     jobs: mpsc::UnboundedSender<Job>,
     control: Arc<Control>,
     /// How long to wait for the engine after a deadline or a cancel before giving up on it.
@@ -177,7 +200,12 @@ impl Session for SqliteSession {
     }
 
     fn capabilities(&self) -> Capabilities {
-        read_only_capabilities(Capability::Available)
+        let changes = if self.writable {
+            Capability::Available
+        } else {
+            Capability::disabled("The database file is read-only.")
+        };
+        session_capabilities(Capability::Available, changes)
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
@@ -222,6 +250,31 @@ impl Session for SqliteSession {
         })
         .await
     }
+
+    async fn resolve_change(&mut self, request: ChangeRequest) -> Result<Resolved, DriverError> {
+        self.submit(Some(request.timeout), |id, reply| Job::Resolve {
+            id,
+            request,
+            reply,
+        })
+        .await
+    }
+
+    async fn compare_change(
+        &mut self,
+        set: ChangeSet,
+        value_max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Compared, DriverError> {
+        self.submit(Some(timeout), |id, reply| Job::Compare {
+            id,
+            set,
+            value_max_bytes,
+            timeout,
+            reply,
+        })
+        .await
+    }
 }
 
 #[cfg(test)]
@@ -248,6 +301,7 @@ mod tests {
         let started = worker::start(path, Arc::clone(stuck)).await.expect("start");
         SqliteSession {
             identity: started.identity,
+            writable: started.writable,
             jobs: started.jobs,
             control: started.control,
             grace: Duration::from_millis(50),

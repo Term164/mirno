@@ -1,4 +1,7 @@
-use crate::{Credentials, DriverError, Endpoint};
+use crate::{
+    ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError, Endpoint, Resolved,
+    WriteLimits, change::not_on_this_engine,
+};
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, Capability, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
@@ -15,7 +18,7 @@ pub struct ServerIdentity {
     pub database: String,
 }
 
-/// Every role is read-only. There is no writer.
+/// Every role is read-only. A change is written by a [`ChangeWriter`], never by a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRole {
     /// Agent and MCP reads.
@@ -162,19 +165,32 @@ pub trait Session: Send {
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
     /// Plans the statement. Never executes it.
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
+    /// Finds the rows a change would touch, with their old and new values. Reads only.
+    async fn resolve_change(&mut self, _request: ChangeRequest) -> Result<Resolved, DriverError> {
+        Err(not_on_this_engine())
+    }
+    /// Says how the rows of a change are now. Reads only.
+    async fn compare_change(
+        &mut self,
+        _set: ChangeSet,
+        _value_max_bytes: usize,
+        _timeout: Duration,
+    ) -> Result<Compared, DriverError> {
+        Err(not_on_this_engine())
+    }
 }
 
-/// What every session can do: read, plan, list and cancel. Nothing here changes data. Only
-/// `safe_reads` differs, because an engine may be unable to prove the account only reads.
-pub(crate) fn read_only_capabilities(safe_reads: Capability) -> Capabilities {
-    let reviewed_changes = "Reviewed changes are not available in this build.";
+/// What every session can do itself: read, plan, list and cancel. No session changes data. The two
+/// that differ are `safe_reads`, because an engine may be unable to prove the account only reads,
+/// and `changes`, which says whether [`open_writer`] can apply a reviewed change there.
+pub(crate) fn session_capabilities(safe_reads: Capability, changes: Capability) -> Capabilities {
     Capabilities {
         introspection: Capability::Available,
         cancellation: Capability::Available,
         safe_reads,
         explain: Capability::Available,
-        transactional_writes: Capability::disabled(reviewed_changes),
-        recovery: Capability::disabled(reviewed_changes),
+        transactional_writes: changes.clone(),
+        recovery: changes,
     }
 }
 
@@ -191,5 +207,35 @@ pub async fn connect(
         Endpoint::Sqlite { path } => crate::sqlite::connect(path).await,
         Endpoint::Postgres(server) => crate::postgres::connect(server, credentials, role).await,
         Endpoint::Mysql(server) => crate::mysql::connect(server, credentials, role).await,
+    }
+}
+
+/// Opens the connection that writes one approved change. `expected` is the database the change was
+/// reviewed on. Any other one is refused.
+///
+/// # Errors
+/// Fails when the engine has no writer, or the database is another one or cannot be written.
+pub async fn open_writer(
+    endpoint: &Endpoint,
+    expected: &ServerIdentity,
+    set: ChangeSet,
+    limits: WriteLimits,
+) -> Result<Box<dyn ChangeWriter>, DriverError> {
+    match endpoint {
+        Endpoint::Sqlite { path } => crate::sqlite::open_writer(path, expected, set, limits).await,
+        Endpoint::Postgres(_) | Endpoint::Mysql(_) => Err(not_on_this_engine()),
+    }
+}
+
+/// Lets the engine undo a write that a stopped program left half done, as it would for any program
+/// that opens the database next. Changes nothing when there is none.
+///
+/// # Errors
+/// Fails when the database cannot be opened for writing.
+pub async fn finish_interrupted_write(endpoint: &Endpoint) -> Result<(), DriverError> {
+    match endpoint {
+        Endpoint::Sqlite { path } => crate::sqlite::finish_interrupted_write(path).await,
+        // A server does this on its own.
+        Endpoint::Postgres(_) | Endpoint::Mysql(_) => Ok(()),
     }
 }

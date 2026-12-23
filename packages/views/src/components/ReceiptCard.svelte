@@ -4,6 +4,7 @@
   import { recoverySentence } from "../format/review";
   import { environmentLabel } from "../format/target";
   import { formatUtc } from "../format/time";
+  import type { NoticeAction } from "./notice";
   import StateNotice from "./StateNotice.svelte";
   import TargetBadge from "./TargetBadge.svelte";
 
@@ -12,9 +13,11 @@
     environment: Environment;
     permission: Permission;
     connectionName: string;
+    /** What a person can do with this receipt. */
+    actions?: NoticeAction[];
   }
 
-  let { receipt, environment, permission, connectionName }: Props = $props();
+  let { receipt, environment, permission, connectionName, actions = [] }: Props = $props();
 
   const env = $derived(environmentLabel(environment));
 
@@ -26,11 +29,11 @@
     <h3>{receipt.title}</h3>
     <TargetBadge {environment} {permission} name={connectionName} />
   </header>
-  <StateNotice tone={copy.tone} title={copy.title} body={copy.body} live="status" />
+  <StateNotice tone={copy.tone} title={copy.title} body={copy.body} live="status" {actions} />
   {#if receipt.state === "committed"}
     <p class="recovery">
       {#if receipt.revertedBy}
-        This change was reverted by receipt {receipt.revertedBy}.
+        This change was reverted. The revert has a receipt of its own.
       {:else}
         {recoverySentence(receipt.recovery)}
       {/if}

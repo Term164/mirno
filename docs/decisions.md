@@ -8,8 +8,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
 - Development identifier `local.mirno.desktop`.
   Why: Signing identity and domain are not confirmed. (2026-12-22)
-- There is no `changes` crate. Proposals live in the service until M4 gives them something to do.
-  Why: The brief lists it, but it was empty. It comes back when recovery needs it. (2026-12-22)
+- There is no `changes` crate. Previewing, approving and undoing a change is the module `changes` in `mirno-core`.
+  Why: The brief lists a crate. Every step needs the store, the audit log and the connection of the service, so a crate of its own would only have passed them through. What can be judged without them is in `mirno-policy` and the drivers. (2026-12-23)
 - No ESLint.
   Why: typescript-eslint does not support TypeScript 7 yet. `svelte-check` and strict TypeScript cover the types. (2026-12-22)
 - CI starts by hand, for one system at a time. All checks run locally before a merge.
@@ -26,7 +26,7 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 - A new connection to an endpoint that already exists under another environment is allowed without a question.
   Why: Lowering the environment of an existing connection asks for confirmation. A second connection is a deliberate act with its own name and label, and agents need new access for it. (2026-12-22)
 - A proposal changes state in one database transaction that names the state it expects. Everything else is a refusal.
-  Why: Two callers that act at the same moment can no longer both succeed. M4 approves changes on top of this. (2026-12-22)
+  Why: Two callers that act at the same moment can no longer both succeed. Approving a change relies on it. (2026-12-22)
 - Rules that depend on the environment are one table, `EnvironmentRules` in `crates/policy`, with a test that lists every environment.
   Why: They were spread over the service. A new environment now has to answer every question once. (2026-12-22)
 - Stopping the service waits `limits.shutdown.workMs` for work in progress, on every host. It used to wait twice the metadata limit, 30 seconds.
@@ -70,7 +70,7 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 - One access question at a time in an answer. However it ends without a yes, that also answers the same question that waited behind it.
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
-  Why: The card had a mode for approving, although a renderer must never approve. M4 gives the confirmation to the host. (2026-12-23)
+  Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
 
 ## Database drivers
 
@@ -94,6 +94,31 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: One broken table must not hide the rest, and a stop must not look like a table without columns. (2026-12-23)
 - The identity of a MySQL connection is the server and the database, as on PostgreSQL.
   Why: Two databases on one server looked the same, so moving a connection from one to the other went unnoticed. (2026-12-22)
+
+## Changing data
+
+How it works is in [Changing data](changes.md).
+
+- Reviewing a change is a surface of its own, like adding a connection: `ReviewRequest`, the Tauri command `review_request`, a window labelled `review`. It can ask for approval. Only the system dialog of the host gives it.
+  Why: The main window shows text that agents wrote, so it must not be able to reach an approval. (2026-12-23)
+- What is approved is a set of keys, old values and new values that the service read, and never the proposed SQL.
+  Why: Running the SQL again could touch other rows than the ones a person saw. (2026-12-23)
+- A preview is kept in memory only, and an approval takes it out before anything else happens.
+  Why: Then it works once, whatever fails afterwards, and a restart leaves nothing that can still be approved. (2026-12-23)
+- A row is compared as a whole before it changes, not only in the columns of the change.
+  Why: A person decided on the row they saw. Another column can be the reason for the decision. (2026-12-23)
+- The way back and a pending receipt are forced to disk before the commit. A receipt that is still pending at the next start becomes unknown.
+  Why: After a crash Mirno cannot tell whether the commit arrived. Saying so is the only true answer, and trying again could change data twice. (2026-12-23)
+- Checking an unknown outcome shows counts and decides nothing.
+  Why: Another program can have written the same values. (2026-12-23)
+- A revert is a proposal with its own preview, approval and receipt.
+  Why: It changes data like any other change, so nothing about it may be easier. (2026-12-23)
+- Tables with triggers, generated columns, or references to a changed column are refused, not handled.
+  Why: Their effects reach rows that the review does not show and the way back does not hold. (2026-12-23)
+- Changes start on SQLite. PostgreSQL and MySQL give a reason until their own writer passes the same tests.
+  Why: The brief enables updates only for each verified capability. (2026-12-23)
+- The left pane lists all changes of a project.
+  Why: A change that a person wrote and a revert belong to no thread, so closing the tab would have hidden the receipt and its revert. (2026-12-23)
 
 ## Adding a connection
 

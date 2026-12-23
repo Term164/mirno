@@ -4,7 +4,8 @@ use mirno_contracts::{Environment, Permission};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EnvironmentRules {
-    /// The label people see. No writer exists yet, so it only says what a writer may offer.
+    /// The label people see. It describes the reading connection. A change is written by a
+    /// connection of its own, opened after a person approved it, in every environment.
     pub permission: Permission,
     /// Bound values may stay on disk with the queries they belong to.
     pub keeps_values: bool,

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
+use mirno_contracts::{ErrorCode, FilePurpose, ProposalId, ServiceError};
 use mirno_core::{
     ContentKey, EndpointPolicy, EndpointRefused, MemorySecrets, SecretKey, SecretStore,
     SetupConfig, SetupHost, SetupTarget,
@@ -112,7 +112,7 @@ impl EndpointPolicy for FixtureEndpoints {
     }
 }
 
-/// The browser opens the setup page itself, so there is no window to manage. The chooser returns
+/// The browser opens the setup and the review page itself, so there is no window to manage. The chooser returns
 /// a file the fixtures own, so no dialog and no path from the person.
 pub struct BridgeSetupHost {
     data_dir: PathBuf,
@@ -141,6 +141,10 @@ impl BridgeSetupHost {
 #[async_trait]
 impl SetupHost for BridgeSetupHost {
     async fn open_setup_window(&self, _target: SetupTarget) -> Result<(), ServiceError> {
+        Ok(())
+    }
+
+    async fn open_review_window(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
         Ok(())
     }
 

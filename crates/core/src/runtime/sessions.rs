@@ -116,7 +116,7 @@ impl Service {
         Err(not_found("connection"))
     }
 
-    pub(super) async fn open_db_session(
+    pub(crate) async fn open_db_session(
         &self,
         rt: &Arc<ConnRuntime>,
         role: SessionRole,
@@ -159,7 +159,7 @@ impl Service {
         }
         self.check_identity(rt, session.identity().fingerprint.clone())
             .await?;
-        rt.state.guard().capabilities = session.capabilities();
+        rt.state.guard().capabilities = self.with_changes(session.capabilities());
         Ok(session)
     }
 

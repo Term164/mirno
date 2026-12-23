@@ -11,7 +11,7 @@ mod records;
 mod secrets;
 
 pub use content::{ContentKey, is_sealed};
-pub use db::{Db, Moved, scrub_params};
+pub use db::{Db, Moved, Recovery, scrub_params};
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
 pub use records::{
@@ -49,7 +49,7 @@ impl Store {
         create_private_file(path)?;
         let conn = Connection::open(path)?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "synchronous", db::ORDINARY_SYNC)?;
         // Deleted text is overwritten, not only forgotten.
         conn.pragma_update(None, "secure_delete", true)?;
         Self::prepare(conn, |conn| content::prepare(conn, path, secrets))

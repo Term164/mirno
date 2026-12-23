@@ -32,7 +32,8 @@ use crate::net::{LocalRoute, local_address};
 use crate::stop::closed;
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
-    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole, read_only_capabilities,
+    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole, change::NOT_ON_THIS_ENGINE,
+    session_capabilities,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
@@ -203,8 +204,10 @@ async fn establish(
             format!("{reason} Agents need an account that can only read."),
         ));
     }
-    let capabilities =
-        read_only_capabilities(reason.map_or(Capability::Available, Capability::disabled));
+    let capabilities = session_capabilities(
+        reason.map_or(Capability::Available, Capability::disabled),
+        Capability::disabled(NOT_ON_THIS_ENGINE),
+    );
     Ok(Established {
         identity: ServerIdentity {
             fingerprint: format!(

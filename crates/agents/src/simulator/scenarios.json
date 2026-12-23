@@ -60,7 +60,7 @@
       "found": "I found {count} active test {noun}: IDs {ids}.",
       "expected": "You asked for three. I found {count}. Check the list before you review.",
       "drafted": "I drafted one update that sets status to inactive for these {noun} only.",
-      "unchanged": "Nothing has changed. The draft is in the proposal tab. It cannot be reviewed yet.",
+      "unchanged": "Nothing has changed. The draft is in the proposal tab. You can review it there.",
       "none": "I found no active test accounts. I drafted no change. Nothing has changed.",
       "partial": "I could read only {read} of {total} rows. I drafted no change. Nothing has changed."
     },

@@ -7,12 +7,14 @@ export { default as SqlView } from "./components/SqlView.svelte";
 export { default as ProvenanceLine } from "./components/ProvenanceLine.svelte";
 export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
+export { default as RowChanges } from "./components/RowChanges.svelte";
 export { default as ReceiptCard } from "./components/ReceiptCard.svelte";
 export type { ReviewMode } from "./components/review";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
 export * from "./plain";
 export {
+  approveLabel,
   changeVerb,
   recoverySentence,
   reviewHeading,
