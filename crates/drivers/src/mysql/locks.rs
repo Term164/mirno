@@ -223,10 +223,7 @@ impl Refusal {
                 ErrorCode::PermissionDenied,
                 "The rights of this account changed while the statement ran, so its result was dropped. Try again.",
             ),
-            Self::NotARead => DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only reads are allowed on this connection.",
-            ),
+            Self::NotARead => crate::messages::only_reads(),
             Self::Table(table) => DriverError::new(
                 ErrorCode::PermissionDenied,
                 format!("Reading table {table} is not allowed here."),

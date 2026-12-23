@@ -302,7 +302,7 @@ impl Dial {
             attempt,
         )
         .await
-        .map_err(|_| refused("The server did not answer in time."))??;
+        .map_err(|_| refused(crate::messages::SERVER_SILENT))??;
         Ok((client, drive(connection)))
     }
 

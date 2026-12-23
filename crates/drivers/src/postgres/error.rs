@@ -128,11 +128,7 @@ fn position(db: &DbError) -> Option<u32> {
 fn describe(code: &str) -> (ErrorCode, &'static str, bool) {
     use ErrorCode::{DatabaseError, Disconnected, PermissionDenied, SqlNotReadOnly};
     match code {
-        "25006" => (
-            SqlNotReadOnly,
-            "Only reads are allowed on this connection.",
-            false,
-        ),
+        "25006" => (SqlNotReadOnly, crate::messages::ONLY_READS, false),
         "42501" => (
             PermissionDenied,
             "This account is not allowed to read that.",

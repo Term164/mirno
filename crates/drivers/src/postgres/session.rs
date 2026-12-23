@@ -87,7 +87,7 @@ async fn ask<T>(
         Ok(Err(error)) => Err(error::query_error(&error, error::Cause::NONE)),
         Err(_) => Err(DriverError::new(
             ErrorCode::TimedOut,
-            "The server did not answer in time.",
+            crate::messages::SERVER_SILENT,
         )),
     }
 }

@@ -6,6 +6,7 @@ mod cells;
 mod endpoint;
 mod error;
 mod limits;
+mod messages;
 mod mysql;
 mod net;
 mod postgres;

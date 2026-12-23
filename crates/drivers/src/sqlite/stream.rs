@@ -4,7 +4,7 @@ use super::{value, worker::Ctx};
 use crate::batching::{Batcher, result_column};
 use crate::stop::Stop;
 use crate::{DriverError, DriverEvent, QueryStats, ReadQuery};
-use mirno_contracts::{Cell, ColumnType, ErrorCode, ResultColumn, TruncationReason};
+use mirno_contracts::{Cell, ColumnType, ResultColumn, TruncationReason};
 use rusqlite::Connection;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::{self, error::TrySendError};
@@ -26,10 +26,7 @@ impl Ctx {
             .map_err(|error| self.map_prepare(&error))?;
         self.verify_schema(db)?;
         if statement.column_count() == 0 || !statement.readonly() {
-            return Err(DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only statements that read and return rows are allowed on this connection.",
-            ));
+            return Err(crate::messages::only_row_reads());
         }
         crate::binding::check_arity(statement.parameter_count(), &query.params)?;
         self.bind(&mut statement, &query.params)?;

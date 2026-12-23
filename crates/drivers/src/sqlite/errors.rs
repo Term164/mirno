@@ -58,13 +58,13 @@ impl Ctx {
                     "A value is larger than this connection reads or builds.",
                 ),
                 _ if message.is_some_and(|m| m.starts_with("not authorized")) => self.denied(),
-                _ if forward => DriverError::new(ErrorCode::DatabaseError, engine_message(message)),
+                _ if forward => DriverError::new(
+                    ErrorCode::DatabaseError,
+                    crate::messages::first_line(message.unwrap_or_default()),
+                ),
                 _ => DriverError::new(ErrorCode::DatabaseError, fixed_message(message)),
             },
-            _ => DriverError::new(
-                ErrorCode::DatabaseError,
-                "The database could not run that statement.",
-            ),
+            _ => DriverError::new(ErrorCode::DatabaseError, crate::messages::STATEMENT_FAILED),
         }
     }
 
@@ -82,33 +82,8 @@ impl Ctx {
                 ErrorCode::PermissionDenied,
                 format!("Reading column {table}.{column} is not allowed here."),
             ),
-            _ => DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only reads are allowed on this connection.",
-            ),
+            _ => crate::messages::only_reads(),
         }
-    }
-}
-
-/// A prepare-time engine message: first line only, printable characters, capped.
-pub(super) fn engine_message(message: Option<&str>) -> String {
-    let first = message
-        .unwrap_or_default()
-        .lines()
-        .next()
-        .unwrap_or_default();
-    let clean: String = first
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(crate::limits::MAX_ENGINE_MESSAGE_CHARS)
-        .collect();
-    let clean = clean.trim();
-    if clean.is_empty() {
-        "The database could not run that statement.".to_owned()
-    } else if clean.ends_with('.') {
-        clean.to_owned()
-    } else {
-        format!("{clean}.")
     }
 }
 

@@ -4,7 +4,7 @@
 //! being prepared may be forwarded, and only for codes that quote nothing but the SQL text and
 //! schema names. Everything else becomes a fixed sentence chosen by the error code.
 
-use crate::{DriverError, FailureCategory, limits, stop};
+use crate::{DriverError, FailureCategory, messages, stop};
 use mirno_contracts::ErrorCode;
 use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
@@ -53,23 +53,6 @@ pub(crate) fn ends_connection(code: u16) -> bool {
     matches!(code, 1053 | 1077 | 1152 | 1927)
 }
 
-fn first_line(message: &str) -> String {
-    let first = message.lines().next().unwrap_or_default();
-    let clean: String = first
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(limits::MAX_ENGINE_MESSAGE_CHARS)
-        .collect();
-    let clean = clean.trim();
-    if clean.is_empty() {
-        "The database could not run that statement.".to_owned()
-    } else if clean.ends_with('.') {
-        clean.to_owned()
-    } else {
-        format!("{clean}.")
-    }
-}
-
 fn database(message: &str) -> DriverError {
     DriverError::new(ErrorCode::DatabaseError, message)
 }
@@ -109,10 +92,7 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
             ErrorCode::PermissionDenied,
             "This account is not allowed to read that table or column.",
         ),
-        1792 | 1290 | 1795 => DriverError::new(
-            ErrorCode::SqlNotReadOnly,
-            "Only reads are allowed on this connection.",
-        ),
+        1792 | 1290 | 1795 => messages::only_reads(),
         3024 | 1969 => stop::timed_out(),
         1317 => stop::interrupted(),
         1205 | 3572 => database("Another session holds a lock on a table this needs. Try again."),
@@ -140,15 +120,15 @@ fn server(code: u16, message: &str, phase: Phase) -> DriverError {
         1449 | 1405 | 1733 => database("A view or routine uses an account that is not available."),
         1235 | 1295 => database("The server cannot prepare that kind of statement."),
         _ if phase == Phase::Prepare && FORWARDED_AT_PREPARE.contains(&code) => {
-            database(&first_line(message))
+            database(&messages::first_line(message))
         }
         _ if phase == Phase::PrepareChecked && FORWARDED_WHEN_CHECKED.contains(&code) => {
-            database(&first_line(message))
+            database(&messages::first_line(message))
         }
         _ if phase == Phase::PrepareChecked && FORWARDED_AT_PREPARE.contains(&code) => {
             database("The statement could not be completed.")
         }
-        _ => database("The database could not run that statement."),
+        _ => database(messages::STATEMENT_FAILED),
     }
 }
 
@@ -325,7 +305,7 @@ mod tests {
     fn prepare_errors_forward_a_cleaned_first_line_for_known_codes_only() {
         let long = format!("line one {}\nline two SENTINEL", "x".repeat(500));
         let mapped = map(&failure(1064, &long), Phase::Prepare);
-        assert!(mapped.message.chars().count() <= limits::MAX_ENGINE_MESSAGE_CHARS + 1);
+        assert!(mapped.message.chars().count() <= crate::limits::MAX_ENGINE_MESSAGE_CHARS + 1);
         assert!(!mapped.message.contains("SENTINEL"));
         assert!(mapped.message.ends_with('.'));
         let other = map(

@@ -91,14 +91,14 @@ async fn open(
                 Ok(Err(error)) => Err(map(&error, Phase::Connect)),
                 Err(_) => Err(DriverError::new(
                     ErrorCode::ConnectionFailed,
-                    "The server did not answer in time.",
+                    crate::messages::SERVER_SILENT,
                 )),
             }
         }
         Ok(Err(error)) => Err(map(&error, Phase::Connect)),
         Err(_) => Err(DriverError::new(
             ErrorCode::ConnectionFailed,
-            "The server did not answer in time.",
+            crate::messages::SERVER_SILENT,
         )),
     }
 }

@@ -3,7 +3,7 @@ use crate::batching::{Batcher, result_column};
 use crate::mysql::{errors::Phase, value};
 use crate::stop::Stop;
 use crate::{DriverError, DriverEvent, ReadQuery};
-use mirno_contracts::{Cell, ErrorCode, ResultColumn, TruncationReason};
+use mirno_contracts::{Cell, ResultColumn, TruncationReason};
 use mysql_async::{BinaryProtocol, Column, QueryResult, Row};
 use tokio::{sync::mpsc, time::Instant};
 
@@ -60,10 +60,7 @@ impl Worker {
     ) -> Result<Collected, DriverError> {
         let Delivery { query, sink } = delivery;
         let Some(shape) = result.columns() else {
-            return Err(DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only statements that read and return rows are allowed on this connection.",
-            ));
+            return Err(crate::messages::only_row_reads());
         };
         let columns: Vec<ResultColumn> = shape
             .iter()

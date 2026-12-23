@@ -389,10 +389,7 @@ pub(crate) fn require_read_keyword(sql: &str) -> Result<(), DriverError> {
     {
         Ok(())
     } else {
-        Err(DriverError::new(
-            ErrorCode::SqlNotReadOnly,
-            "Only reads are allowed on this connection.",
-        ))
+        Err(crate::messages::only_reads())
     }
 }
 
