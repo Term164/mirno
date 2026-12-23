@@ -6,7 +6,9 @@ use crate::{
     query::{Launch, Terminal},
     runtime::ConnRuntime,
     turns::TurnCtx,
-    util::{cell_text, invalid, not_found, quote, stamp, store_error, untrusted},
+    util::{
+        invalid, model_value, not_found, quote, same_ignoring_case, stamp, store_error, untrusted,
+    },
 };
 use async_trait::async_trait;
 use mirno_agents::ToolHost;
@@ -201,7 +203,7 @@ impl Service {
         turn: Option<&TurnCtx>,
     ) -> Result<Done, ServiceError> {
         match call {
-            ToolCall::ListTargets {} => self.tool_list_targets(actor),
+            ToolCall::ListTargets {} => self.tool_list_targets(actor).await,
             ToolCall::SearchSchema {
                 connection_id,
                 query,
@@ -245,7 +247,7 @@ impl Service {
         }
     }
 
-    fn actor_project(
+    async fn actor_project(
         &self,
         actor: &Actor,
     ) -> Result<Option<mirno_contracts::ProjectId>, ServiceError> {
@@ -254,7 +256,8 @@ impl Service {
                 let id = thread_id.clone();
                 let thread = self
                     .store
-                    .with(|db| db.get_thread(&id))
+                    .call(move |db| db.get_thread(&id))
+                    .await
                     .map_err(store_error)?;
                 thread
                     .map(|t| Some(t.project_id))
@@ -264,13 +267,13 @@ impl Service {
         }
     }
 
-    fn scoped_runtime(
+    async fn scoped_runtime(
         &self,
         actor: &Actor,
         id: &ConnectionId,
     ) -> Result<Arc<ConnRuntime>, ServiceError> {
         let rt = self.runtime(id)?;
-        if let Some(project) = self.actor_project(actor)?
+        if let Some(project) = self.actor_project(actor).await?
             && rt.seed.project_id != project
         {
             // The same answer as for a connection that does not exist.
@@ -279,15 +282,15 @@ impl Service {
         Ok(rt)
     }
 
-    fn tool_list_targets(&self, actor: &Actor) -> Result<Done, ServiceError> {
-        let project = self.actor_project(actor)?;
+    async fn tool_list_targets(&self, actor: &Actor) -> Result<Done, ServiceError> {
+        let project = self.actor_project(actor).await?;
         let targets: Vec<ToolTarget> = self
             .all_runtimes()
             .into_iter()
             .filter(|rt| project.as_ref().is_none_or(|p| &rt.seed.project_id == p))
             .map(|rt| ToolTarget {
                 connection_id: rt.id().clone(),
-                name: rt.seed.name.clone(),
+                name: rt.name(),
                 environment: rt.seed.environment,
                 dialect: rt.seed.dialect,
                 permission: mirno_policy::permission_for(rt.seed.environment),
@@ -319,21 +322,34 @@ impl Service {
 
     /// Applies what the grants allow to one table: denied columns disappear, and so do indexes and
     /// foreign keys that would name a hidden column or a table outside the grants.
-    fn redact(table: &CatalogTable, visible: &[TableRef], auth: &Authorization) -> CatalogTable {
-        let denied: Vec<String> = auth
-            .denied_columns
-            .iter()
-            .map(|c| c.rsplit('.').next().unwrap_or(c).to_lowercase())
-            .collect();
-        let hidden = |name: &str| denied.contains(&name.to_lowercase());
+    fn redact(
+        rt: &ConnRuntime,
+        table: &CatalogTable,
+        visible: &[(TableRef, Authorization)],
+        auth: &Authorization,
+    ) -> CatalogTable {
+        let hidden = |auth: &Authorization, name: &str| {
+            auth.denied_columns
+                .iter()
+                .any(|denied| same_ignoring_case(denied, name))
+        };
         let mut out = table.clone();
-        out.columns.retain(|c| !hidden(&c.name));
-        out.indexes.retain(|i| !i.columns.iter().any(|c| hidden(c)));
+        out.columns.retain(|c| !hidden(auth, &c.name));
+        out.indexes
+            .retain(|i| !i.columns.iter().any(|c| hidden(auth, c)));
         out.foreign_keys.retain(|fk| {
-            !fk.columns.iter().any(|c| hidden(c))
-                && visible
-                    .iter()
-                    .any(|v| v.name.eq_ignore_ascii_case(&fk.referenced_table))
+            // Definitions name a table in another schema as `schema.table`.
+            let target = visible.iter().find(|(v, _)| {
+                if rt.same_name(&v.schema, &table.schema) {
+                    rt.same_name(&v.name, &fk.referenced_table)
+                } else {
+                    rt.same_name(&format!("{}.{}", v.schema, v.name), &fk.referenced_table)
+                }
+            });
+            !fk.columns.iter().any(|c| hidden(auth, c))
+                && target.is_some_and(|(_, theirs)| {
+                    !fk.referenced_columns.iter().any(|c| hidden(theirs, c))
+                })
         });
         out
     }
@@ -344,7 +360,7 @@ impl Service {
         connection: &ConnectionId,
         query: &str,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let catalog = self.visible_catalog(&rt).await?;
         let candidates: Vec<TableRef> = catalog
             .tables
@@ -376,16 +392,15 @@ impl Service {
                 ));
             }
         }
-        let visible: Vec<TableRef> = allowed.iter().map(|(t, _)| t.clone()).collect();
         let needle = query.trim().to_lowercase();
-        let matches: Vec<CatalogTable> = catalog
+        let mut matches: Vec<CatalogTable> = catalog
             .tables
             .iter()
             .filter_map(|t| {
                 let (_, auth) = allowed
                     .iter()
                     .find(|(r, _)| r.schema == t.schema && r.name == t.name)?;
-                Some(Self::redact(t, &visible, auth))
+                Some(Self::redact(&rt, t, &allowed, auth))
             })
             .filter(|t| {
                 needle.is_empty()
@@ -394,8 +409,17 @@ impl Service {
                         .iter()
                         .any(|c| c.name.to_lowercase().contains(&needle))
             })
-            .take(SEARCH_RESULT_TABLES)
             .collect();
+        let found = matches.len();
+        matches.truncate(SEARCH_RESULT_TABLES);
+        let more = if found > matches.len() {
+            format!(
+                "\nShowing {} of {found} matching tables. Search for a longer name to narrow it down.",
+                matches.len()
+            )
+        } else {
+            String::new()
+        };
         let body: String = matches
             .iter()
             .map(table_text)
@@ -405,7 +429,7 @@ impl Service {
             "No table definitions matched.".to_owned()
         } else {
             format!(
-                "Table definitions as of {}. Columns marked RESTRICTED cannot be read.\n{}",
+                "Table definitions as of {}. Columns marked RESTRICTED cannot be read.\n{}{more}",
                 catalog.indexed_at,
                 untrusted(&body)
             )
@@ -433,7 +457,7 @@ impl Service {
         schema: Option<&str>,
         table: &str,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let catalog = self.visible_catalog(&rt).await?;
         let found = catalog.tables.iter().find(|t| {
             rt.same_name(&t.name, table)
@@ -495,13 +519,10 @@ impl Service {
                 name: t.name.clone(),
             })
             .collect();
-        let visible: Vec<TableRef> = self
+        let visible = self
             .authorized_tables(actor, &rt, &[GrantAction::ReadMetadata], &all)
-            .await?
-            .into_iter()
-            .map(|(t, _)| t)
-            .collect();
-        let found = Self::redact(found, &visible, auth);
+            .await?;
+        let found = Self::redact(&rt, found, &visible, auth);
         let text = format!(
             "Table definition as of {}. Columns marked RESTRICTED cannot be read.\n{}",
             catalog.indexed_at,
@@ -531,7 +552,7 @@ impl Service {
         title: String,
         note: Option<String>,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let request_id = format!("tool_{}", uuid::Uuid::now_v7().simple());
         let prepared = self
             .prepare_read(
@@ -645,7 +666,7 @@ impl Service {
         if auth.may_share_rows {
             if let Some(page) = &page {
                 for row in Self::rows_of(page, self.limits.agent_summary_rows) {
-                    let cells: Vec<String> = row.iter().map(cell_text).collect();
+                    let cells: Vec<serde_json::Value> = row.iter().map(model_value).collect();
                     block.push_str(&format!(
                         "\nrow: {}",
                         serde_json::to_string(&cells).unwrap_or_default()
@@ -663,7 +684,7 @@ impl Service {
         let view = auth.may_show_in_host.then(|| ToolView::Result {
             artifact_id: artifact.clone(),
             title: title.to_owned(),
-            connection_name: rt.seed.name.clone(),
+            connection_name: rt.name(),
             environment: rt.seed.environment,
             permission: mirno_policy::permission_for(rt.seed.environment),
             sql: sql.to_owned(),
@@ -682,7 +703,7 @@ impl Service {
         sql: &str,
         params: Vec<QueryParam>,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         let request_id = format!("tool_{}", uuid::Uuid::now_v7().simple());
         let prepared = self
             .prepare_read(
@@ -757,7 +778,7 @@ impl Service {
         let view = auth.may_show_in_host.then(|| ToolView::Result {
             artifact_id: artifact_id.clone(),
             title: artifact.title.clone(),
-            connection_name: rt.seed.name.clone(),
+            connection_name: rt.name(),
             environment: rt.seed.environment,
             permission: mirno_policy::permission_for(rt.seed.environment),
             sql: artifact
@@ -852,7 +873,7 @@ impl Service {
         intent: String,
         sql: String,
     ) -> Result<Done, ServiceError> {
-        let rt = self.scoped_runtime(actor, connection)?;
+        let rt = self.scoped_runtime(actor, connection).await?;
         match mirno_policy::classify(rt.seed.dialect, &sql) {
             Classification::Write { .. } => {}
             Classification::Read { .. } => {

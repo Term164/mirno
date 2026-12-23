@@ -35,6 +35,10 @@ export class ResultSet {
   started = false;
   /** Terminal state recorded and waiting for the page chain to drain. */
   closing = false;
+  /** Rows were passed over because no tab showed them. The service still has them. */
+  skipped = false;
+  /** Nothing more will arrive for this run. */
+  ended = false;
 
   get running(): boolean {
     return this.status === "running";
@@ -56,16 +60,19 @@ export type RunListener = (
 /**
  * Turns the ordered query events into result sets. For every batch the consumer fetches the page and
  * then acknowledges it, one at a time, so the service never sees more than one unacknowledged batch
- * from this window. A result that expires mid-stream is marked expired, not failed.
+ * from this window. Rows of a query that no tab shows are acknowledged without being fetched, so the
+ * query is not held up. A result that expires mid-stream is marked expired, not failed.
  */
 export class QueryRuns {
   readonly #client: MirnoClient;
   readonly #runs = new Map<QueryId, ResultSet>();
   readonly #bindings = new Map<QueryId, RunBinding>();
   readonly #listener: RunListener;
+  readonly #shown: (binding: RunBinding) => boolean;
 
-  constructor(client: MirnoClient, listener: RunListener) {
+  constructor(client: MirnoClient, listener: RunListener, shown: (binding: RunBinding) => boolean) {
     this.#client = client;
+    this.#shown = shown;
     this.#listener = listener;
   }
 
@@ -90,6 +97,21 @@ export class QueryRuns {
       artifactId: binding.artifactId ?? current.artifactId,
       version: binding.version ?? current.version,
     });
+    this.#release(queryId);
+  }
+
+  /** How many runs are still being followed. */
+  get held(): number {
+    return this.#runs.size;
+  }
+
+  /** Lets go of a run that has ended and has a place. From then on its tab alone keeps the rows. */
+  #release(queryId: QueryId): void {
+    if (!this.#runs.get(queryId)?.ended) return;
+    const { artifactId, version } = this.binding(queryId);
+    if (artifactId === null || version === null) return;
+    this.#runs.delete(queryId);
+    this.#bindings.delete(queryId);
   }
 
   handle(event: QueryEvent): void {
@@ -141,16 +163,23 @@ export class QueryRuns {
       if (run.status === "expired" || run.status === "failed") return;
       const resultId = run.resultId;
       if (!resultId) return;
-      try {
-        const response = await this.#client.request({
-          kind: "getPage",
-          resultId,
-          sequence: event.sequence,
-        });
-        run.rows.addPage(response.page);
-      } catch (error) {
-        this.#expireOrFail(run, event.queryId, error);
-        return;
+      // One missing page makes the rest useless here, so a skipped run stays skipped.
+      if (!run.skipped && !this.#shown(this.binding(event.queryId))) {
+        run.skipped = true;
+        run.rows.clear();
+      }
+      if (!run.skipped) {
+        try {
+          const response = await this.#client.request({
+            kind: "getPage",
+            resultId,
+            sequence: event.sequence,
+          });
+          run.rows.addPage(response.page);
+        } catch (error) {
+          this.#expireOrFail(run, event.queryId, error);
+          return;
+        }
       }
       try {
         await this.#client.request({
@@ -192,9 +221,9 @@ export class QueryRuns {
   ): void {
     if (run.closing) return;
     run.closing = true;
-    run.chain = run.chain.then(() => {
+    const queryId = event.queryId;
+    const settle = (): void => {
       if (run.status === "expired" || (run.status === "failed" && event.kind !== "failed")) return;
-      const queryId = event.queryId;
       if (event.kind === "finished") {
         run.summary = event.summary;
         run.columns = event.summary.columns.length > 0 ? event.summary.columns : run.columns;
@@ -210,6 +239,11 @@ export class QueryRuns {
         run.error = event.error;
         this.#listener(run, queryId, this.binding(queryId), "failed");
       }
+    };
+    run.chain = run.chain.then(() => {
+      settle();
+      run.ended = true;
+      this.#release(queryId);
     });
   }
 }

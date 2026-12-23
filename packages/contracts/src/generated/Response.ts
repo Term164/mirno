@@ -2,6 +2,7 @@
 import type { Artifact } from "./Artifact";
 import type { Catalog } from "./Catalog";
 import type { Connection } from "./Connection";
+import type { ContentStorage } from "./ContentStorage";
 import type { ExplainPlan } from "./ExplainPlan";
 import type { Grant } from "./Grant";
 import type { Message } from "./Message";
@@ -23,6 +24,7 @@ export type Response =
   | {
       kind: "bootstrap";
       appVersion: string;
+      contentStorage: ContentStorage;
       projects: Array<Project>;
       connections: Array<Connection>;
       providers: Array<Provider>;
@@ -63,4 +65,5 @@ export type Response =
   | { kind: "discardProposal"; proposal: Proposal }
   | { kind: "copyProposal"; proposal: Proposal }
   | { kind: "openReview" }
-  | { kind: "listReceipts"; receipts: Array<Receipt> };
+  | { kind: "listReceipts"; receipts: Array<Receipt> }
+  | { kind: "openSetup" };

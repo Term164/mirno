@@ -30,6 +30,7 @@
   let hostHeight = $state(600);
 
   const connection = $derived(app.connection(tab.connectionId));
+  const editorDialect = $derived(connection?.dialect ?? tab.removed?.dialect ?? null);
   const catalog = $derived(app.catalogs.get(tab.connectionId)?.catalog ?? null);
   const completion = $derived(completionSchema(catalog?.tables ?? []));
   const params = $derived(app.parametersFor(tab));
@@ -81,6 +82,17 @@
     style:--editor-min="{EDITOR_MIN_PX}px"
     aria-label="SQL"
   >
+    {#if tab.removed}
+      <div class="banner">
+        <StateNotice
+          tone="review"
+          compact
+          title="{tab.removed.name} was removed."
+          body="The SQL stays here to read or copy. Nothing can run on it. Use Copy to another connection to run it elsewhere."
+          live="status"
+        />
+      </div>
+    {/if}
     {#if tab.isCopy}
       <div class="banner">
         <StateNotice
@@ -96,16 +108,18 @@
     {/if}
     <p class="dialect">
       SQL <span aria-hidden="true">/</span>
-      {connection ? dialectLabel(connection.dialect) : ""}
+      {editorDialect ? dialectLabel(editorDialect) : ""}
     </p>
     <div class="cm">
-      {#if connection}
+      {#if editorDialect}
         <SqlEditor
           value={tab.sql}
-          dialect={connection.dialect}
+          dialect={editorDialect}
           schema={completion.schema}
           defaultSchema={completion.defaultSchema}
-          label="SQL for {tab.title} on {connection.name}"
+          label="SQL for {tab.title} on {connection?.name ??
+            tab.removed?.name ??
+            'a removed connection'}"
           focusRequest={tab.focusRequest}
           running={tab.running}
           onChange={(text) => app.setSql(tab, text)}
@@ -124,7 +138,7 @@
       <ParamsPanel
         {params}
         missingPrompt={tab.missingBindings}
-        onChange={(next) => app.setParams(tab, next)}
+        onChange={(index, param) => app.setParam(tab, index, param)}
       />
     {/if}
 

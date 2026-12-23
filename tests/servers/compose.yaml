@@ -1,0 +1,56 @@
+# Disposable servers with synthetic data, for development and tests only.
+# Started and stopped by scripts/servers.mjs, which supplies the variables. Data lives in memory
+# and ports are bound to this machine only.
+name: mirno-servers
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: ${MIRNO_PG_PASSWORD:?run scripts/servers.mjs}
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - ${MIRNO_SERVER_FILES:?run scripts/servers.mjs}/postgres:/docker-entrypoint-initdb.d:ro
+      - ${MIRNO_SERVER_FILES}/tls:/fixture-tls:ro
+    ports:
+      - "127.0.0.1::5432"
+    # The server refuses a key it does not own, so it gets its own copy.
+    entrypoint:
+      - bash
+      - -c
+      - |
+        install -d -o postgres -g postgres -m 700 /tls
+        install -o postgres -g postgres -m 600 /fixture-tls/server.key /fixture-tls/server.pem /tls/
+        exec docker-entrypoint.sh postgres -c ssl=on -c ssl_cert_file=/tls/server.pem \
+          -c ssl_key_file=/tls/server.key -c fsync=off -c max_connections=200
+    healthcheck:
+      # The server only listens on TCP once initialization has finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 1s
+      retries: 90
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MIRNO_MYSQL_PASSWORD:?run scripts/servers.mjs}
+    tmpfs:
+      - /var/lib/mysql
+    volumes:
+      - ${MIRNO_SERVER_FILES}/mysql:/docker-entrypoint-initdb.d:ro
+      - ${MIRNO_SERVER_FILES}/tls:/fixture-tls:ro
+    ports:
+      - "127.0.0.1::3306"
+    entrypoint:
+      - bash
+      - -c
+      - |
+        install -d -o mysql -g mysql -m 700 /tls
+        install -o mysql -g mysql -m 600 /fixture-tls/server.key /fixture-tls/server.pem /fixture-tls/ca.pem /tls/
+        exec docker-entrypoint.sh mysqld --ssl-cert=/tls/server.pem --ssl-key=/tls/server.key \
+          --ssl-ca=/tls/ca.pem --skip-log-bin --innodb-flush-log-at-trx-commit=0 --max-connections=200
+    healthcheck:
+      # Answers over TCP only after initialization, even though the login is refused.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 1s
+      retries: 90

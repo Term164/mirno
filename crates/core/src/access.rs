@@ -9,7 +9,7 @@ use crate::{
 use chrono::Duration as ChronoDuration;
 use mirno_contracts::{
     AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
-    GrantAction, GrantId, MessagePart, NextAction, ServiceError, ServiceEvent, TableRef,
+    GrantAction, GrantId, Message, MessagePart, NextAction, ServiceError, ServiceEvent, TableRef,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
@@ -386,12 +386,17 @@ impl Service {
         Ok(())
     }
 
-    fn project_scope_allows(&self, actor: &Actor, rt: &ConnRuntime) -> Result<(), ServiceError> {
+    async fn project_scope_allows(
+        &self,
+        actor: &Actor,
+        rt: &ConnRuntime,
+    ) -> Result<(), ServiceError> {
         if let Actor::Agent { thread_id, .. } = actor {
             let id = thread_id.clone();
             let thread = self
                 .store
-                .with(|db| db.get_thread(&id))
+                .call(move |db| db.get_thread(&id))
+                .await
                 .map_err(store_error)?;
             match thread {
                 Some(t) if t.project_id == rt.seed.project_id => {}
@@ -400,7 +405,7 @@ impl Service {
                         ErrorCode::PermissionDenied,
                         format!(
                             "{} belongs to a different project than this conversation.",
-                            rt.seed.name
+                            rt.name()
                         ),
                     ));
                 }
@@ -434,10 +439,16 @@ impl Service {
             expires_at: stamp(now + ChronoDuration::seconds(ttl)),
             revoked_at: None,
         };
-        self.grant_deadlines.guard().insert(
-            grant.id.clone(),
-            tokio::time::Instant::now() + Duration::from_secs(u64::try_from(ttl).unwrap_or(0)),
-        );
+        {
+            let now = tokio::time::Instant::now();
+            let mut deadlines = self.grant_deadlines.guard();
+            // A grant without a deadline counts as ended, so past ones need not be kept.
+            deadlines.retain(|_, end| *end > now);
+            deadlines.insert(
+                grant.id.clone(),
+                now + Duration::from_secs(u64::try_from(ttl).unwrap_or(0)),
+            );
+        }
         let stored = grant.clone();
         self.store
             .call(move |db| db.insert_grant(&stored))
@@ -470,7 +481,18 @@ impl Service {
         tables: &[TableRef],
         purpose: &str,
     ) -> Result<(), ServiceError> {
-        self.project_scope_allows(actor, rt)?;
+        self.project_scope_allows(actor, rt).await?;
+        // The dialog names every table. A list too long to show cannot be agreed to.
+        if tables.len() > self.grants.tables_per_request_max {
+            return Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                format!(
+                    "This needs access to {} tables. Mirno asks for at most {} at a time. Use fewer tables.",
+                    tables.len(),
+                    self.grants.tables_per_request_max
+                ),
+            ));
+        }
         let (leaves_device, provider_name) = self.actor_provider(actor);
         let request = AccessRequest {
             id: AccessRequestId::generate(),
@@ -499,7 +521,7 @@ impl Service {
                     MessagePart::Notice {
                         text: format!(
                             "Allowed reads on {} automatically because it is a local database. The grant ends at {}.",
-                            rt.seed.name, grant.expires_at
+                            rt.name(), grant.expires_at
                         ),
                     },
                 )
@@ -589,6 +611,21 @@ impl Service {
         }
     }
 
+    /// A stored request nobody waits for any more, for example because Mirno was closed while it
+    /// was open, has expired. Showing it as open would offer buttons that do nothing.
+    pub(crate) fn settle_stored_requests(&self, mut messages: Vec<Message>) -> Vec<Message> {
+        let open = self.pending_access.guard();
+        for part in messages.iter_mut().flat_map(|m| m.parts.iter_mut()) {
+            if let MessagePart::Access { request, decision } = part
+                && *decision == AccessDecision::Pending
+                && !open.contains_key(&request.id)
+            {
+                *decision = AccessDecision::Expired;
+            }
+        }
+        messages
+    }
+
     /// Denies one request without a prompt.
     pub(crate) fn deny_pending(&self, id: &AccessRequestId, reason: &str) -> bool {
         match self.pending_access.guard().remove(id) {
@@ -608,7 +645,7 @@ impl Service {
         for column in columns {
             let ok = !column.is_empty()
                 && column.len() <= MAX_IDENTIFIER
-                && column.chars().all(|c| c.is_alphanumeric() || c == '_');
+                && !column.chars().any(crate::util::is_unsafe_char);
             if !ok {
                 return Err(invalid(
                     "A column name contained characters that are not allowed.",
@@ -636,21 +673,12 @@ impl Service {
             };
         }
         let denied = Self::validate_denied_columns(denied_columns)?;
-        let request = {
-            let mut pending = self.pending_access.guard();
-            let entry = pending
-                .get_mut(id)
-                .ok_or_else(|| not_found("access request"))?;
-            if entry.prompting {
-                return Err(ServiceError::new(
-                    ErrorCode::Busy,
-                    "This request is already waiting for confirmation.",
-                ));
-            }
-            entry.prompting = true;
-            entry.request.clone()
-        };
-        let rt = self.runtime(&request.target.connection_id);
+        let request = self
+            .pending_access
+            .guard()
+            .get(id)
+            .map(|entry| entry.request.clone())
+            .ok_or_else(|| not_found("access request"))?;
         let project_name = {
             let project = request.target.project_id.clone();
             self.store
@@ -659,8 +687,20 @@ impl Service {
                 .map_err(store_error)?
                 .map_or_else(|| request.target.project_id.to_string(), |p| p.name)
         };
+        // From here on every path takes the request off the table, so it cannot stay marked.
+        match self.pending_access.guard().get_mut(id) {
+            None => return Err(not_found("access request")),
+            Some(entry) if entry.prompting => {
+                return Err(ServiceError::new(
+                    ErrorCode::Busy,
+                    "This request is already waiting for confirmation.",
+                ));
+            }
+            Some(entry) => entry.prompting = true,
+        }
+        let rt = self.runtime(&request.target.connection_id);
         let (connection_name, environment) = match &rt {
-            Ok(rt) => (rt.seed.name.clone(), rt.seed.environment),
+            Ok(rt) => (rt.name(), rt.seed.environment),
             Err(_) => {
                 self.deny_pending(id, "The connection no longer exists.");
                 return Err(not_found("connection"));

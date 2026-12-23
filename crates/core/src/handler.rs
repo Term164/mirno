@@ -51,6 +51,7 @@ impl Service {
                 });
                 Ok(Response::Bootstrap {
                     app_version: self.app_version.clone(),
+                    content_storage: self.store.content().clone(),
                     projects,
                     connections: self.all_runtimes().iter().map(|rt| rt.view()).collect(),
                     providers: self.provider_infos(),
@@ -126,6 +127,7 @@ impl Service {
                     .await
                     .map_err(store_error)?;
                 let summary = summary.ok_or_else(|| not_found("thread"))?;
+                let messages = self.settle_stored_requests(messages);
                 Ok(Response::GetThread {
                     thread: Thread {
                         summary,
@@ -415,13 +417,15 @@ impl Service {
             Request::RevokeGrant { grant_id } => {
                 let at = stamp(self.clock.now());
                 let id = grant_id.clone();
+                // It ends here and now, whatever happens to the record of it.
+                self.grant_deadlines.guard().remove(&grant_id);
+                self.cancel_queries_under(&grant_id);
                 let grant = self
                     .store
-                    .call(move |db| db.revoke_grant(&id, &at))
+                    .call_patiently(self.record_patience(), move |db| db.revoke_grant(&id, &at))
                     .await
                     .map_err(store_error)?
                     .ok_or_else(|| not_found("grant"))?;
-                self.cancel_queries_under(&grant_id);
                 let rt = self.runtime(&grant.connection_id).ok();
                 let event = self.audit_event(
                     "grant",
@@ -516,6 +520,13 @@ impl Service {
                     ErrorCode::CapabilityDisabled,
                     "Reviewing and applying changes is not available in this version. Mirno cannot change data yet, so the draft stays as it is.",
                 ))
+            }
+            Request::OpenSetup {
+                project_id,
+                connection_id,
+            } => {
+                self.open_setup(project_id, connection_id).await?;
+                Ok(Response::OpenSetup)
             }
             Request::ListReceipts { project_id } => {
                 let receipts = self
@@ -801,7 +812,6 @@ impl Service {
         let version = self
             .store
             .call(move |db| {
-                db.update_draft(&id, None, &version_sql, &version_params, persist, &created)?;
                 db.add_version(
                     &id,
                     ArtifactVersion {
@@ -820,7 +830,6 @@ impl Service {
             })
             .await
             .map_err(store_error)?;
-        self.remember_params(artifact_id, None, &params, &rt);
         self.remember_params(artifact_id, Some(version), &params, &rt);
         if let Ok(view) = self.load_artifact(artifact_id).await {
             self.hub
@@ -864,6 +873,8 @@ impl Service {
         self.queries.guard().insert(
             key.clone(),
             crate::query::ActiveQuery {
+                connection: prepared.rt.id().clone(),
+                revision: prepared.target.revision,
                 cancel,
                 thread: match actor {
                     Actor::Agent { thread_id, .. } => Some(thread_id.clone()),
@@ -905,7 +916,12 @@ impl Service {
                 .grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
                 .await
             {
-                Ok(()) if prepared.rt.revision() == prepared.target.revision => Ok(plan),
+                Ok(())
+                    if !prepared.rt.is_retired()
+                        && prepared.rt.revision() == prepared.target.revision =>
+                {
+                    Ok(plan)
+                }
                 Ok(()) => Err(ServiceError::new(
                     ErrorCode::TargetChanged,
                     "The connection changed while the query was being planned.",
@@ -967,17 +983,16 @@ impl Service {
                 .await?;
         }
         let mut lease = self.lease(rt, role, pin).await?;
-        lease
-            .session()
-            .verify_identity()
-            .await
-            .map_err(ServiceError::from)?;
         let timeout = Duration::from_millis(budget.timeout_ms);
         let planned = tokio::time::timeout(
             timeout + Duration::from_millis(self.limits.metadata.timeout_ms),
-            lease
-                .session()
-                .explain(sql.to_owned(), params, prepared.scope.clone(), timeout),
+            lease.session().explain_with(
+                sql.to_owned(),
+                params,
+                prepared.scope.clone(),
+                Some(prepared.names.clone()),
+                timeout,
+            ),
         )
         .await
         .map_err(|_| {

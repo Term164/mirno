@@ -40,3 +40,57 @@ export function statementAt(
   }
   return previous;
 }
+
+/** Where the caret and the selection are, as UTF-16 positions. */
+export interface Caret {
+  cursor: number;
+  from: number;
+  to: number;
+}
+
+/** What a run sends, with the number of values it needs. */
+export interface ChosenStatement {
+  sql: string;
+  parameters: number;
+  /**
+   * The text is a part of a statement that has more placeholders than the part. Plain `?` marks
+   * then do not say which values belong to them.
+   */
+  unclearValues: boolean;
+}
+
+const parametersOf = (statement: LocatedStatement | null): number =>
+  statement?.classification.kind === "read" ? statement.classification.parameters : 0;
+
+const total = (statements: readonly LocatedStatement[]): number =>
+  statements.reduce((sum, statement) => sum + parametersOf(statement), 0);
+
+/** How many values the statement at the caret takes. */
+export const parametersAt = (statements: readonly LocatedStatement[], caret: Caret): number =>
+  parametersOf(statementAt(statements, caret.cursor));
+
+/** Picks what to run: the whole text, the selection, or the statement the caret is in. */
+export async function chooseStatement(
+  text: string,
+  caret: Caret,
+  scope: "statement" | "script",
+  statementsOf: (sql: string) => Promise<readonly LocatedStatement[]>,
+): Promise<ChosenStatement | null> {
+  if (text.trim() === "") return null;
+  const statements = await statementsOf(text);
+  if (scope === "script") return { sql: text, parameters: total(statements), unclearValues: false };
+  if (caret.from !== caret.to) {
+    const sql = text.slice(caret.from, caret.to);
+    if (sql.trim() === "") return null;
+    // The selection is counted as the text it is, because that text alone is sent.
+    const parameters = total(await statementsOf(sql));
+    const around = statements.find((s) => s.from <= caret.from && s.to >= caret.to) ?? null;
+    return { sql, parameters, unclearValues: parameters > 0 && parametersOf(around) > parameters };
+  }
+  const located = statementAt(statements, caret.cursor);
+  return {
+    sql: located?.sql ?? text,
+    parameters: parametersOf(located),
+    unclearValues: false,
+  };
+}

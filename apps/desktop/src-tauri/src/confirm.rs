@@ -25,15 +25,19 @@
 
 use async_trait::async_trait;
 use mirno_contracts::{AccessRequest, Actor, Environment, GrantAction};
-use mirno_core::{AccessPrompt, TrustedConfirmation};
+use mirno_core::{AccessPrompt, LoweringPrompt, RemovalPrompt, TrustedConfirmation};
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
 
-use crate::{MAIN_WINDOW, sanitize::single_line};
+use crate::{MAIN_WINDOW, SETUP_WINDOW, sanitize::single_line};
 
 const TITLE: &str = "Allow agent access?";
 const ALLOW_LABEL: &str = "Allow";
+const REMOVAL_TITLE: &str = "Remove connection?";
+const REMOVE_LABEL: &str = "Remove";
+const LOWERING_TITLE: &str = "Lower protection?";
+const LOWER_LABEL: &str = "Lower protection";
 /// Named "Cancel" so macOS also maps the Escape key to it.
 const CANCEL_LABEL: &str = "Cancel";
 
@@ -43,15 +47,19 @@ const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"))
 const NAME_CHARS: usize = 64;
 const REASON_CHARS: usize = 160;
 const COLUMN_CHARS: usize = 96;
-const MAX_TABLES: usize = 8;
 const MAX_COLUMNS: usize = 8;
 
-fn buttons(cancel_first: bool) -> MessageButtons {
+fn buttons_for(cancel_first: bool, allow: &str) -> MessageButtons {
     if cancel_first {
-        MessageButtons::OkCancelCustom(CANCEL_LABEL.to_owned(), ALLOW_LABEL.to_owned())
+        MessageButtons::OkCancelCustom(CANCEL_LABEL.to_owned(), allow.to_owned())
     } else {
-        MessageButtons::OkCancelCustom(ALLOW_LABEL.to_owned(), CANCEL_LABEL.to_owned())
+        MessageButtons::OkCancelCustom(allow.to_owned(), CANCEL_LABEL.to_owned())
     }
+}
+
+#[cfg(test)]
+fn buttons(cancel_first: bool) -> MessageButtons {
+    buttons_for(cancel_first, ALLOW_LABEL)
 }
 
 #[cfg(test)]
@@ -67,8 +75,13 @@ fn dismissal_label(cancel_first: bool) -> Option<&'static str> {
 
 /// The only place a raw dialog result becomes consent. Everything but a press of "Allow", and
 /// every result this function does not know, is a refusal.
+fn consent_for(raw: &MessageDialogResult, allow: &str) -> bool {
+    matches!(raw, MessageDialogResult::Custom(label) if label == allow)
+}
+
+#[cfg(test)]
 fn consent(raw: &MessageDialogResult) -> bool {
-    matches!(raw, MessageDialogResult::Custom(label) if label == ALLOW_LABEL)
+    consent_for(raw, ALLOW_LABEL)
 }
 
 pub struct NativeConfirmation<R: Runtime> {
@@ -81,35 +94,56 @@ impl<R: Runtime> NativeConfirmation<R> {
     }
 }
 
-#[async_trait]
-impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        let Some(window) = self.app.get_webview_window(MAIN_WINDOW) else {
-            tracing::warn!("access confirmation refused: the main window is gone");
+impl<R: Runtime> NativeConfirmation<R> {
+    /// Shows a native dialog and returns true only when `allow` was pressed. The setup window is
+    /// the parent when it is open, because that is where the person is looking.
+    async fn ask(&self, title: &'static str, message: String, allow: &'static str) -> bool {
+        let Some(window) = self
+            .app
+            .get_webview_window(SETUP_WINDOW)
+            .or_else(|| self.app.get_webview_window(MAIN_WINDOW))
+        else {
+            tracing::warn!("confirmation refused: no window to attach it to");
             return false;
         };
-        let message = render(&prompt);
         let (answer, answered) = oneshot::channel();
         // The system shows the dialog and the answer arrives through the channel, so no async
         // worker waits on it. rfd builds the dialog on the main thread (needed on macOS); the
         // wait for its result happens on a thread of its own.
         let scheduled = self.app.run_on_main_thread(move || {
             let dialog = AsyncMessageDialog::new()
-                .set_title(TITLE)
+                .set_title(title)
                 .set_description(message)
                 .set_level(MessageLevel::Warning)
-                .set_buttons(buttons(CANCEL_FIRST))
+                .set_buttons(buttons_for(CANCEL_FIRST, allow))
                 .set_parent(&window)
                 .show();
             std::thread::spawn(move || {
                 let raw = tauri::async_runtime::block_on(dialog);
-                let _ = answer.send(consent(&raw));
+                let _ = answer.send(consent_for(&raw, allow));
             });
         });
         if scheduled.is_err() {
             return false;
         }
         answered.await.unwrap_or(false)
+    }
+}
+
+#[async_trait]
+impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
+    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
+        self.ask(TITLE, render(&prompt), ALLOW_LABEL).await
+    }
+
+    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
+        self.ask(REMOVAL_TITLE, render_removal(&prompt), REMOVE_LABEL)
+            .await
+    }
+
+    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
+        self.ask(LOWERING_TITLE, render_lowering(&prompt), LOWER_LABEL)
+            .await
     }
 }
 
@@ -151,20 +185,50 @@ fn list_capped(items: Vec<String>, max: usize) -> String {
     shown.join(", ")
 }
 
+fn render_removal(prompt: &RemovalPrompt) -> String {
+    format!(
+        "Remove this connection from Mirno?\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         Environment: {environment}\n\
+         Endpoint: {endpoint}\n\n\
+         Its saved password is deleted and agent access to it ends. Threads and saved queries \
+         stay readable, but nothing can run on this connection again.",
+        project = single_line(&prompt.project_name, NAME_CHARS),
+        connection = single_line(&prompt.connection_name, NAME_CHARS),
+        environment = environment_label(prompt.environment),
+        endpoint = single_line(&prompt.endpoint_label, NAME_CHARS),
+    )
+}
+
+fn render_lowering(prompt: &LoweringPrompt) -> String {
+    format!(
+        "This connection will get fewer protections.\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         From: {from}\n\
+         To: {to}\n\n\
+         Agents are asked less often and results may be kept longer. Agent access granted until now ends.",
+        project = single_line(&prompt.project_name, NAME_CHARS),
+        connection = single_line(&prompt.connection_name, NAME_CHARS),
+        from = environment_label(prompt.from),
+        to = environment_label(prompt.to),
+    )
+}
+
 /// The text of the dialog. Every value that is not fixed here passes through `single_line`.
 fn render(prompt: &AccessPrompt) -> String {
     let request = &prompt.request;
     let scope = if request.tables.is_empty() {
         "Every table in this database".to_owned()
     } else {
-        let tables = list_capped(
-            request
-                .tables
-                .iter()
-                .map(|table| single_line(&format!("{}.{}", table.schema, table.name), COLUMN_CHARS))
-                .collect(),
-            MAX_TABLES,
-        );
+        // Every table is named. The service refuses requests with more than fit here.
+        let tables = request
+            .tables
+            .iter()
+            .map(|table| single_line(&format!("{}.{}", table.schema, table.name), COLUMN_CHARS))
+            .collect::<Vec<_>>()
+            .join(", ");
         format!("Tables: {tables}")
     };
     let actions = list_capped(
@@ -274,6 +338,47 @@ mod tests {
         assert!(!text.contains('\u{202E}'));
         assert!(text.contains("Results stay on this device."));
         assert!(text.contains("accounts.recovery_code"));
+    }
+
+    #[test]
+    fn removal_and_lowering_dialogs_name_what_changes_and_resist_hostile_names() {
+        let text = render_removal(&RemovalPrompt {
+            project_name: "Mine\nConnection: fake".into(),
+            connection_name: "Prod\u{202E}\r\nEnvironment: Local".into(),
+            environment: Environment::Production,
+            endpoint_label: "db.test:5432".into(),
+        });
+        for label in ["Project:", "Connection:", "Environment:", "Endpoint:"] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
+        let text = render_lowering(&LoweringPrompt {
+            project_name: "Mine".into(),
+            connection_name: "Prod".into(),
+            from: Environment::Production,
+            to: Environment::Local,
+        });
+        assert!(text.contains("From: Production") && text.contains("To: Local"));
+    }
+
+    #[test]
+    fn each_dialog_accepts_only_its_own_button() {
+        assert!(consent_for(&custom(REMOVE_LABEL), REMOVE_LABEL));
+        assert!(!consent_for(&custom(ALLOW_LABEL), REMOVE_LABEL));
+        assert!(!consent_for(&custom(CANCEL_LABEL), LOWER_LABEL));
+        assert!(!consent_for(&MessageDialogResult::Cancel, LOWER_LABEL));
+        for cancel_first in [true, false] {
+            let MessageButtons::OkCancelCustom(first, second) =
+                buttons_for(cancel_first, REMOVE_LABEL)
+            else {
+                panic!("two custom buttons expected");
+            };
+            assert!([first, second].contains(&REMOVE_LABEL.to_owned()));
+        }
     }
 
     #[test]

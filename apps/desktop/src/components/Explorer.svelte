@@ -187,6 +187,13 @@
 <div class="explorer">
   {#if app.projectConnections.length === 0}
     <p class="empty">This project has no connections, so there is nothing to explore yet.</p>
+    <button
+      type="button"
+      class="add-first"
+      onclick={() => void app.openSetup({ projectId: app.addTarget })}
+    >
+      Add a connection
+    </button>
   {:else}
     <div class="which">
       <DropdownMenu.Root>
@@ -218,6 +225,27 @@
                 </DropdownMenu.RadioItem>
               {/each}
             </DropdownMenu.RadioGroup>
+            <DropdownMenu.Separator class="menu-sep" />
+            <DropdownMenu.Item
+              class="mirno-menu-item"
+              onSelect={() => void app.openSetup({ projectId: app.addTarget })}
+            >
+              Add a connection…
+            </DropdownMenu.Item>
+            {#if connection?.userDefined}
+              <DropdownMenu.Item
+                class="mirno-menu-item"
+                onSelect={() =>
+                  void app.openSetup({
+                    projectId: connection.projectId,
+                    connectionId: connection.id,
+                  })}
+              >
+                Edit {connection.name}…
+              </DropdownMenu.Item>
+            {:else if connection}
+              <p class="pick-note">Sample connections come with Mirno and cannot be edited.</p>
+            {/if}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
@@ -427,5 +455,24 @@
   .query:hover {
     color: var(--mirno-ink);
     background: var(--mirno-active);
+  }
+  .pick-note {
+    padding: 4px 8px 6px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .add-first {
+    margin: 0 var(--mirno-space-3);
+    min-height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--mirno-rule);
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-accent);
+    font-weight: 600;
+  }
+  .add-first:hover {
+    background: var(--mirno-hover);
   }
 </style>

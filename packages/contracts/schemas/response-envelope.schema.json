@@ -73,6 +73,9 @@
             "appVersion": {
               "type": "string"
             },
+            "contentStorage": {
+              "$ref": "#/$defs/ContentStorage"
+            },
             "projects": {
               "type": "array",
               "items": {
@@ -96,6 +99,7 @@
           "required": [
             "kind",
             "appVersion",
+            "contentStorage",
             "projects",
             "connections",
             "providers"
@@ -737,6 +741,74 @@
             "kind",
             "receipts"
           ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openSetup"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ContentStorage": {
+      "description": "What happens to conversations and SQL when Mirno closes.",
+      "oneOf": [
+        {
+          "description": "They are kept, encrypted with a key from the system's credential store.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "kept"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "There is no key to encrypt them with, so they stay in memory only.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sessionOnly"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        },
+        {
+          "description": "The key for the earlier ones is gone. They were set aside in the named file, and new\nones are kept.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "setAside"
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "file"
+          ]
         }
       ]
     },
@@ -812,6 +884,11 @@
         },
         "permission": {
           "$ref": "#/$defs/Permission"
+        },
+        "userDefined": {
+          "description": "True for a connection the person added. Only those can be edited or removed.",
+          "type": "boolean",
+          "default": false
         },
         "status": {
           "$ref": "#/$defs/ConnectionStatus"
@@ -995,7 +1072,6 @@
             "BUSY",
             "CAPABILITY_DISABLED",
             "PREVIEW_EXPIRED",
-            "CONFLICT",
             "OUTCOME_UNKNOWN",
             "PROVIDER_UNAVAILABLE",
             "SECURE_STORAGE_UNAVAILABLE",
@@ -1011,6 +1087,26 @@
           "description": "The server or file behind the connection is not the one that was configured.",
           "type": "string",
           "const": "IDENTITY_MISMATCH"
+        },
+        {
+          "description": "What the person looked at is out of date: the connection changed after it was opened.",
+          "type": "string",
+          "const": "CONFLICT"
+        },
+        {
+          "description": "A connection or project name is already in use in its scope. Choosing another name fixes it.",
+          "type": "string",
+          "const": "NAME_TAKEN"
+        },
+        {
+          "description": "A stored password belongs to another server, user or route. Enter it again.",
+          "type": "string",
+          "const": "PASSWORD_NEEDED"
+        },
+        {
+          "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
+          "type": "string",
+          "const": "PASSPHRASE_NEEDED"
         }
       ]
     },

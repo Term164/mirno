@@ -1,17 +1,11 @@
-use crate::DriverError;
+use crate::{Credentials, DriverError, Endpoint};
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
     TruncationReason,
 };
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
-
-/// Where to connect. Secrets are resolved by the store just before use.
-#[derive(Debug, Clone)]
-pub enum Endpoint {
-    Sqlite { path: PathBuf },
-}
 
 /// Stable fingerprint of the server or file actually reached. Compared at every execution.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,8 +27,9 @@ pub enum SessionRole {
 
 /// Limits enforced by the engine itself, whatever the SQL text looks like.
 ///
-/// Table references use the schema name the engine reports, which is `main` for SQLite
-/// (the same name `Session::catalog` returns). Names compare the way SQLite compares them.
+/// Table references use the schema name the engine reports, which is the same name
+/// `Session::catalog` returns: `main` for SQLite, the schema for PostgreSQL and the database for
+/// MySQL. Names compare the way the engine compares them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ReadScope {
     /// `None` allows every ordinary table and view. When listed, a view must be listed itself;
@@ -47,7 +42,12 @@ pub struct ReadScope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeniedColumn {
-    pub table: TableRef,
+    /// `None` denies the column in every table that has one of that name.
+    ///
+    /// Neither the table nor the column has to exist or be visible to the account. An engine that
+    /// cannot tell whether a table has the column must treat it as if it does, because a view can
+    /// show what the account itself cannot see.
+    pub table: Option<TableRef>,
     pub column: String,
 }
 
@@ -70,6 +70,20 @@ pub struct ReadQuery {
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
     pub scope: ReadScope,
+    /// The names the statement spells, as the SQL check read them. `None` when they are not
+    /// known. A PostgreSQL agent session asks the server whether any of them is a function of the
+    /// connection's schema, and refuses a statement whose names are unknown. Other engines and
+    /// people's consoles do not use it.
+    pub names: Option<StatementNames>,
+}
+
+/// What the SQL check read from a PostgreSQL statement's words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StatementNames {
+    /// Every word, keywords included (see `ReadStatement::identifiers`).
+    pub all: Vec<String>,
+    /// The words directly after a dot that may be calls (see `ReadStatement::after_dot`).
+    pub after_dot: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -122,16 +136,33 @@ pub trait Session: Send {
         scope: ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError>;
+    /// As [`Session::explain`], for a statement whose names are given (see [`ReadQuery::names`]).
+    /// Engines that do not look at names plan it as it is.
+    async fn explain_with(
+        &mut self,
+        sql: String,
+        params: Vec<QueryParam>,
+        scope: ReadScope,
+        names: Option<StatementNames>,
+        timeout: Duration,
+    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        let _ = names;
+        self.explain(sql, params, scope, timeout).await
+    }
 }
 
 /// Opens a read-only session. Fails when read-only enforcement cannot be established.
+///
+/// A server session for [`SessionRole::AgentReader`] also fails when the account can do more than
+/// read, because an agent must not depend on the SQL text alone.
 pub async fn connect(
     endpoint: &Endpoint,
+    credentials: &Credentials,
     role: SessionRole,
 ) -> Result<Box<dyn Session>, DriverError> {
-    // Every role is read-only today; roles only matter once writers exist.
-    let _ = role;
     match endpoint {
         Endpoint::Sqlite { path } => crate::sqlite::connect(path).await,
+        Endpoint::Postgres(server) => crate::postgres::connect(server, credentials, role).await,
+        Endpoint::Mysql(server) => crate::mysql::connect(server, credentials, role).await,
     }
 }

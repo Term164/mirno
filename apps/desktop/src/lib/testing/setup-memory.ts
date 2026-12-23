@@ -1,0 +1,273 @@
+import {
+  defaults,
+  type CheckReport,
+  type Connection,
+  type ConnectionDraft,
+  type Project,
+  type SecretStates,
+  type SecureStorage,
+  type ServiceError,
+  type SetupOutcome,
+  type SetupRequest,
+  type SetupResponse,
+} from "@mirno/contracts";
+import type { SetupTransport } from "../setup/client";
+
+/**
+ * An in-memory setup service for tests and the fixture gallery. It answers like the real one in
+ * shape only. Every request is kept in `requests`, so a test can look at what was sent.
+ */
+export interface MemorySetupOptions {
+  draft?: ConnectionDraft;
+  secrets?: SecretStates;
+  projects?: Project[];
+  secureStorage?: SecureStorage;
+  /** Answers for `checkDraft`, one per call. The last one answers every later call. */
+  reports?: CheckReport[];
+  /** Errors for `saveDraft`, one per call, then it succeeds. */
+  saveErrors?: ServiceError[];
+  removeError?: ServiceError;
+  loadError?: ServiceError;
+  /**
+   * Secrets the service would refuse to keep for the values in the form, as it does when the host
+   * or user changed. A check or save that keeps one is answered with the refusal.
+   */
+  refuseKeep?: { password?: boolean; sshPassphrase?: boolean };
+  /** Time every request takes, so a waiting state can be seen. */
+  delayMs?: number;
+  /** Time a removal or a save that lowers protection waits for the native dialog. */
+  confirmMs?: number;
+}
+
+export interface MemorySetup extends SetupTransport {
+  readonly requests: SetupRequest[];
+  linkListeners: Set<(connected: boolean) => void>;
+  /** Simulates the link dropping and coming back. */
+  setLink(connected: boolean): void;
+}
+
+export function newDraft(projectId: string | null = null): ConnectionDraft {
+  return {
+    connectionId: null,
+    projectId,
+    baseRevision: null,
+    name: "",
+    environment: "unclassified",
+    endpoint: {
+      kind: "postgres",
+      server: {
+        host: "",
+        port: defaults.setup.defaultPorts.postgres,
+        database: "",
+        schema: null,
+        user: "",
+        tls: { kind: "verify", caFile: null },
+        ssh: null,
+      },
+    },
+    restrictedColumns: [],
+  };
+}
+
+export const SAMPLE_PROJECTS: Project[] = [
+  { id: "prj_mine", name: "Billing", defaultConnectionId: null, sampleData: false },
+  { id: "prj_lumen", name: "Lumen", defaultConnectionId: "con_lumen_local", sampleData: true },
+];
+
+/** What the memory service names the database that answered. The window treats it as opaque. */
+export const TOKEN = "token-of-the-database-that-answered";
+
+export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport {
+  return {
+    outcome: "connected",
+    steps: [
+      { step: "connect", status: "passed", message: "Connected." },
+      { step: "catalog", status: "passed", message: "Read 12 tables and views." },
+      {
+        step: "identity",
+        status: "passed",
+        message: "New database. It will be learned on first use.",
+      },
+      { step: "agentAccess", status: "passed", message: "The account is a verified reader." },
+    ],
+    hostKey: null,
+    server: { serverVersion: "PostgreSQL 16.4", database: "billing" },
+    identity: "willBeLearned",
+    identityToken: TOKEN,
+    agentAccess: { kind: "allowed" },
+    accessScript: { kind: "notNeeded" },
+    ...overrides,
+  };
+}
+
+export const FINGERPRINT = "SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNO0";
+export const OTHER_FINGERPRINT = "SHA256:ZYXWVUTSRQPONMLKJIHGFEDCBAzyxwvutsrqponml1";
+
+function connectionFor(draft: ConnectionDraft, id: string): Connection {
+  const server = draft.endpoint.kind === "sqlite" ? null : draft.endpoint.server;
+  return {
+    id,
+    projectId: draft.projectId ?? "prj_mine",
+    name: draft.name,
+    environment: draft.environment,
+    dialect: draft.endpoint.kind,
+    revision: (draft.baseRevision ?? 0) + 1,
+    endpoint: server
+      ? `${server.host}:${server.port}`
+      : draft.endpoint.kind === "sqlite"
+        ? draft.endpoint.path
+        : "",
+    database: server?.database ?? "file",
+    permission: "readOnly",
+    userDefined: true,
+    status: { kind: "disconnected" },
+    capabilities: {
+      introspection: { kind: "available" },
+      cancellation: { kind: "available" },
+      safeReads: { kind: "available" },
+      explain: { kind: "available" },
+      transactionalWrites: { kind: "available" },
+      recovery: { kind: "available" },
+    },
+  } as Connection;
+}
+
+export function createMemorySetupTransport(options: MemorySetupOptions = {}): MemorySetup {
+  const requests: SetupRequest[] = [];
+  const reports = options.reports ?? [passedReport()];
+  const saveErrors = [...(options.saveErrors ?? [])];
+  const projects = [...(options.projects ?? SAMPLE_PROJECTS)];
+  const linkListeners = new Set<(connected: boolean) => void>();
+  let checks = 0;
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+  const ok = (response: SetupResponse): SetupOutcome => ({ kind: "ok", response });
+  const fail = (error: ServiceError): SetupOutcome => ({ kind: "error", error });
+
+  function refusal(secrets: { password: { kind: string }; sshPassphrase: { kind: string } }) {
+    if (options.refuseKeep?.password && secrets.password.kind === "keep") {
+      return fail({
+        code: "PASSWORD_NEEDED",
+        message: "Enter the password again. The stored one belongs to another server.",
+      });
+    }
+    if (options.refuseKeep?.sshPassphrase && secrets.sshPassphrase.kind === "keep") {
+      return fail({
+        code: "PASSPHRASE_NEEDED",
+        message: "Enter the SSH key passphrase again. The stored one belongs to another key.",
+      });
+    }
+    return null;
+  }
+
+  async function answer(request: SetupRequest): Promise<SetupOutcome> {
+    switch (request.kind) {
+      case "loadDraft": {
+        if (options.loadError) return fail(options.loadError);
+        const draft = options.draft ?? newDraft(request.projectId);
+        return ok({
+          kind: "loadDraft",
+          draft,
+          secrets: options.secrets ?? { password: "notSet", sshPassphrase: "notSet" },
+          projects,
+          limits: {
+            nameMaxChars: defaults.setup.nameMaxChars,
+            projectNameMaxChars: defaults.setup.projectNameMaxChars,
+            hostMaxChars: defaults.setup.hostMaxChars,
+            identifierMaxChars: defaults.setup.identifierMaxChars,
+            userMaxChars: defaults.setup.userMaxChars,
+            pathMaxChars: defaults.setup.pathMaxChars,
+            entryMaxChars: defaults.setup.entryMaxChars,
+            restrictedColumnsMax: defaults.setup.restrictedColumnsMax,
+          },
+          secureStorage: options.secureStorage ?? { available: true, reason: null },
+        });
+      }
+      case "checkDraft": {
+        const refused = refusal(request.secrets);
+        if (refused) return refused;
+        const report = reports[Math.min(checks, reports.length - 1)] as CheckReport;
+        checks += 1;
+        return ok({ kind: "checkDraft", report });
+      }
+      case "saveDraft": {
+        const refused = refusal(request.secrets);
+        if (refused) return refused;
+        const error = saveErrors.shift();
+        if (error) return fail(error);
+        if (options.confirmMs) await sleep(options.confirmMs);
+        const set = (change: { kind: string }) => change.kind === "set";
+        return ok({
+          kind: "saveDraft",
+          connection: connectionFor(request.draft, request.draft.connectionId ?? "con_new"),
+          secrets: {
+            password: set(request.secrets.password)
+              ? request.keepSecretsForSessionOnly
+                ? "sessionOnly"
+                : "stored"
+              : (options.secrets?.password ?? "notSet"),
+            sshPassphrase: set(request.secrets.sshPassphrase)
+              ? request.keepSecretsForSessionOnly
+                ? "sessionOnly"
+                : "stored"
+              : (options.secrets?.sshPassphrase ?? "notSet"),
+          },
+          revisionChanged: request.draft.connectionId !== null,
+          identity:
+            request.acceptDatabase !== null || request.draft.connectionId !== null
+              ? "same"
+              : "willBeLearned",
+        });
+      }
+      case "removeConnection":
+        if (options.confirmMs) await sleep(options.confirmMs);
+        if (options.removeError) return fail(options.removeError);
+        return ok({ kind: "removeConnection", connectionId: request.connectionId });
+      case "createProject": {
+        if (projects.some((p) => p.name === request.name)) {
+          return fail({ code: "NAME_TAKEN", message: "A project with this name exists." });
+        }
+        const project: Project = {
+          id: `prj_${projects.length + 1}`,
+          name: request.name,
+          defaultConnectionId: null,
+          sampleData: false,
+        };
+        projects.push(project);
+        return ok({ kind: "createProject", project });
+      }
+      case "renameProject": {
+        const at = projects.findIndex((p) => p.id === request.projectId);
+        const current = projects[at];
+        if (!current) return fail({ code: "NOT_FOUND", message: "That project does not exist." });
+        const project = { ...current, name: request.name };
+        projects[at] = project;
+        return ok({ kind: "renameProject", project });
+      }
+      case "chooseFile":
+        return ok({
+          kind: "chooseFile",
+          path: request.purpose === "sqliteFile" ? "/data/sample/billing.sqlite" : "/data/ca.pem",
+        });
+    }
+  }
+
+  return {
+    requests,
+    linkListeners,
+    setLink(connected) {
+      for (const listener of [...linkListeners]) listener(connected);
+    },
+    async send(request) {
+      requests.push(structuredClone(request));
+      if (options.delayMs) await sleep(options.delayMs);
+      return answer(request);
+    },
+    onLink(listener) {
+      linkListeners.add(listener);
+      return () => {
+        linkListeners.delete(listener);
+      };
+    },
+  };
+}

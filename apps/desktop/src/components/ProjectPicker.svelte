@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Check, ChevronDown } from "@lucide/svelte";
+  import { Check, ChevronDown, ChevronRight, Pencil, Plus } from "@lucide/svelte";
   import { DropdownMenu } from "bits-ui";
   import { presentTarget, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
@@ -35,6 +35,42 @@
             </DropdownMenu.Item>
           {/each}
         </DropdownMenu.Group>
+        <DropdownMenu.Separator class="menu-sep" />
+        <DropdownMenu.Item
+          class="mirno-menu-item"
+          onSelect={() => void app.openSetup({ projectId: app.addTarget })}
+        >
+          <span class="check"><Plus size={14} aria-hidden="true" /></span>
+          Add a connection…
+        </DropdownMenu.Item>
+        <DropdownMenu.Sub>
+          <DropdownMenu.SubTrigger class="mirno-menu-item">
+            <span class="check"><Pencil size={14} aria-hidden="true" /></span>
+            Edit a connection
+            <ChevronRight size={14} aria-hidden="true" class="more" />
+          </DropdownMenu.SubTrigger>
+          <DropdownMenu.SubContent class="mirno-menu" sideOffset={4}>
+            {#each app.projectConnections as connection (connection.id)}
+              <DropdownMenu.Item
+                class="mirno-menu-item"
+                disabled={!connection.userDefined}
+                onSelect={() =>
+                  void app.openSetup({
+                    projectId: connection.projectId,
+                    connectionId: connection.id,
+                  })}
+              >
+                {connection.name}
+                {#if !connection.userDefined}<span class="meta">Sample</span>{/if}
+              </DropdownMenu.Item>
+            {:else}
+              <p class="menu-note">This project has no connections.</p>
+            {/each}
+            {#if app.projectConnections.some((c) => !c.userDefined)}
+              <p class="menu-note">Sample connections come with Mirno and cannot be edited.</p>
+            {/if}
+          </DropdownMenu.SubContent>
+        </DropdownMenu.Sub>
       </DropdownMenu.Content>
     </DropdownMenu.Portal>
   </DropdownMenu.Root>
@@ -134,6 +170,11 @@
   :global(.newtabs-btn:disabled) {
     color: var(--mirno-muted);
     cursor: not-allowed;
+  }
+  :global(.menu-sep) {
+    height: 1px;
+    margin: 4px 0;
+    background: var(--mirno-rule);
   }
   :global(.menu-heading) {
     padding: 4px 8px;

@@ -1,25 +1,37 @@
 //! The native shell. It owns the window and the service and exposes two commands to the webview.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 
+mod closing;
 mod confirm;
 mod host;
 mod logging;
+#[cfg(target_os = "macos")]
+mod menu;
 mod sanitize;
+mod setup;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use mirno_bridge::sample_config;
 use mirno_contracts::{ErrorCode, ServiceError};
-use mirno_core::Service;
+use mirno_core::{Service, SetupConfig};
+use mirno_store::KeyringStore;
 use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder};
+use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, Window, WindowEvent};
 
+use crate::closing::{CloseDesk, Step};
 use crate::confirm::NativeConfirmation;
 use crate::host::{Host, HostControl, SHUTDOWN_GRACE};
+use crate::setup::NativeSetupHost;
 
 /// Label of the window defined in `tauri.conf.json`. Commands check it on every call.
 pub const MAIN_WINDOW: &str = "main";
+
+/// Label of the setup window, created by the host when the service asks for it. It has its own
+/// capability and its own command.
+pub const SETUP_WINDOW: &str = "setup";
 
 /// Starts the app. Returns when the app has exited.
 pub fn run() {
@@ -28,13 +40,24 @@ pub fn run() {
     let control = Arc::new(control);
     let exiting = Arc::new(AtomicBool::new(false));
 
-    let built = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    let built = builder
         // Must be first so a second launch is detected before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             focus_main(app)
         }))
         .manage(host)
-        .invoke_handler(tauri::generate_handler![host::request, host::subscribe])
+        .manage(CloseDesk::default())
+        .on_window_event(on_window_event)
+        .invoke_handler(tauri::generate_handler![
+            host::request,
+            host::subscribe,
+            host::setup_request,
+            host::watch_close,
+            host::answer_close
+        ])
         .setup({
             let control = control.clone();
             move |app| {
@@ -54,7 +77,17 @@ pub fn run() {
     };
 
     app.run(move |handle, event| match event {
-        RunEvent::ExitRequested { api, .. } => {
+        RunEvent::ExitRequested { api, code, .. } => {
+            // Quitting asks the windows first, by the same path as their close buttons. When the
+            // last window has gone the request comes again, with nothing left to ask.
+            if code.is_none()
+                && !exiting.load(Ordering::SeqCst)
+                && handle.get_webview_window(MAIN_WINDOW).is_some()
+            {
+                api.prevent_exit();
+                request_close(handle, MAIN_WINDOW);
+                return;
+            }
             // The first request pauses the exit while the service stops; the second is ours.
             if exiting.swap(true, Ordering::SeqCst) {
                 return;
@@ -67,13 +100,80 @@ pub fn run() {
                 handle.exit(0);
             });
         }
-        // The system can quit the app (for example Cmd+Q on macOS) without an exit request.
+        // The system can quit the app (Quit in the Dock on macOS, or logging out) without an exit request.
         // Stop the service here, still bounded by the same grace period.
         RunEvent::Exit if !exiting.swap(true, Ordering::SeqCst) => {
             tauri::async_runtime::block_on(stop_service(handle, &control));
         }
         _ => {}
     });
+}
+
+fn is_ours(label: &str) -> bool {
+    label == MAIN_WINDOW || label == SETUP_WINDOW
+}
+
+/// The host holds every close, asks the page, and closes the window only when the page says so,
+/// has not answered in time, or cannot be asked.
+fn on_window_event(window: &Window, event: &WindowEvent) {
+    let label = window.label();
+    if !is_ours(label) {
+        return;
+    }
+    match event {
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            request_close(window.app_handle(), label);
+        }
+        WindowEvent::Destroyed => {
+            // Closing the main window waited for the setup window. Now it can go on.
+            if let Some(next) = window.state::<CloseDesk>().gone(label) {
+                request_close(window.app_handle(), &next);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Starts the close of one window. The setup window belongs to the main window, so closing the
+/// main window asks the setup window first, which may hold input nobody saved.
+pub(crate) fn request_close(app: &AppHandle, label: &str) {
+    let Some(window) = app.get_webview_window(label) else {
+        return;
+    };
+    let desk = app.state::<CloseDesk>();
+    if label == MAIN_WINDOW && app.get_webview_window(SETUP_WINDOW).is_some() {
+        desk.close_after(SETUP_WINDOW, MAIN_WINDOW);
+        request_close(app, SETUP_WINDOW);
+        return;
+    }
+    match desk.requested(label) {
+        Step::CloseNow => {
+            let _ = window.destroy();
+        }
+        Step::Asking => bring_forward(&window),
+        Step::Wait(id) => {
+            // The person is asked something, so they have to see the window.
+            bring_forward(&window);
+            let limit = Duration::from_millis(mirno_contracts::defaults().windows.close_answer_ms);
+            let (app, label) = (app.clone(), label.to_owned());
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(limit).await;
+                if app.state::<CloseDesk>().expired(&label, id) {
+                    tracing::warn!(label, "the page did not answer in time; closing the window");
+                    if let Some(window) = app.get_webview_window(&label) {
+                        let _ = window.destroy();
+                    }
+                }
+            });
+        }
+    }
+}
+
+fn bring_forward(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
 }
 
 fn focus_main(app: &AppHandle) {
@@ -86,7 +186,7 @@ fn focus_main(app: &AppHandle) {
 
 /// Origins the webview may show. In development that is the dev server; otherwise only the
 /// bundled app.
-fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
+pub(crate) fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
     if let Some(dev) = dev_url {
         return url.origin() == dev.origin();
     }
@@ -149,15 +249,30 @@ async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceError>
     let confirmation = Arc::new(NativeConfirmation::new(handle.clone()));
     // Building the sample databases touches the disk, so keep it off the async threads.
     let version = handle.package_info().version.to_string();
+    // Secrets go to the operating system credential store and nowhere else.
+    let setup = SetupConfig::new(
+        Arc::new(KeyringStore::new(
+            mirno_contracts::defaults().product.slug.clone(),
+        )),
+        Arc::new(NativeSetupHost::new(handle.clone())),
+    );
     let config = tauri::async_runtime::spawn_blocking(move || {
-        sample_config(&data_dir, &version, confirmation)
+        sample_config(&data_dir, &version, confirmation, setup)
     })
     .await
     .map_err(|_| ServiceError::new(ErrorCode::Internal, "Preparing the sample data failed."))?
-    .map_err(|error| ServiceError::new(ErrorCode::Internal, error.to_string()))?;
-    Service::start(config)
-        .await
-        .map_err(|error| ServiceError::new(ErrorCode::Internal, error.to_string()))
+    .map_err(|error| start_failure("Preparing the sample data failed.", &error))?;
+    Service::start(config).await
+}
+
+/// The window gets a fixed sentence. The cause can hold paths of the home folder, so it is only
+/// written to the terminal Mirno was started from.
+fn start_failure(message: &str, error: &dyn std::fmt::Display) -> ServiceError {
+    tracing::error!(%error, "{message}");
+    ServiceError::new(
+        ErrorCode::Internal,
+        format!("{message} Start Mirno from a terminal to read the cause."),
+    )
 }
 
 async fn stop_service(handle: &AppHandle, control: &HostControl) {

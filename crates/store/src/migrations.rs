@@ -121,6 +121,29 @@ CREATE TABLE receipts (
     r#"
 ALTER TABLE artifacts ADD COLUMN created_by_json TEXT;
 "#,
+    // Connections people add themselves. The endpoint is stored without secrets: a secret is
+    // only ever recorded as where it lives (`none`, `keychain` or `session`). `epoch` moves when
+    // credentials change, so that the connection's configuration fingerprint changes with them.
+    // A removed connection keeps its row in `connections` as history for threads and artifacts.
+    r#"
+ALTER TABLE connections ADD COLUMN removed_at TEXT;
+CREATE TABLE user_connections (
+    id TEXT PRIMARY KEY REFERENCES connections(id),
+    endpoint_json TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    password_home TEXT NOT NULL,
+    passphrase_home TEXT NOT NULL
+);
+"#,
+    // Says which key sealed the messages, SQL and titles in this file. Never the key itself.
+    // `cleaned` is set once no page can hold readable text from before.
+    r#"
+CREATE TABLE content_key (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    sealed BLOB NOT NULL,
+    cleaned INTEGER NOT NULL DEFAULT 0
+);
+"#,
 ];
 
 /// The newest schema this build understands.

@@ -11,6 +11,7 @@
   import { Compartment, EditorState, Prec } from "@codemirror/state";
   import {
     EditorView,
+    drawSelection,
     highlightActiveLine,
     keymap,
     lineNumbers,
@@ -95,6 +96,8 @@
           bracketMatching(),
           closeBrackets(),
           highlightActiveLine(),
+          // Run uses the selection, so it stays visible when the focus is elsewhere.
+          drawSelection(),
           suggestions.of(suggestionExtension()),
           language.of(languageExtension()),
           describe.of(

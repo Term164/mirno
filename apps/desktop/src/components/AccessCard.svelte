@@ -20,34 +20,30 @@
     showInHost: "Show results in this window",
   };
 
+  /** Column names with the tables that have them. A grant hides a name in every table. */
   const columns = $derived.by(() => {
-    if (!catalog) return [] as { key: string; label: string }[];
+    const byName = new Map<string, string[]>();
     const wanted = request.tables.length > 0 ? request.tables : null;
-    return catalog.tables
-      .filter((t) =>
-        wanted ? wanted.some((w) => w.schema === t.schema && w.name === t.name) : true,
-      )
-      .flatMap((t) =>
-        t.columns.map((c) => ({
-          key: `${t.schema}.${t.name}.${c.name}`,
-          label: `${t.name}.${c.name}`,
-        })),
-      );
+    for (const table of catalog?.tables ?? []) {
+      if (wanted && !wanted.some((w) => w.schema === table.schema && w.name === table.name))
+        continue;
+      for (const column of table.columns)
+        byName.set(column.name, [...(byName.get(column.name) ?? []), table.name]);
+    }
+    return [...byName].map(([name, tables]) => ({ name, tables }));
   });
 
   let denied = $state(new Set<string>());
   const pending = $derived(card.decision === "pending");
 
-  function toggleColumn(key: string): void {
+  function toggleColumn(name: string): void {
     const next = new Set(denied);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    if (next.has(name)) next.delete(name);
+    else next.add(name);
     denied = next;
   }
 
-  const deniedList = $derived(
-    columns.filter((c) => denied.has(c.key)).map((c) => c.label.split(".").slice(-1)[0] ?? c.label),
-  );
+  const deniedList = $derived(columns.map((c) => c.name).filter((name) => denied.has(name)));
 </script>
 
 <section class="card" aria-label="Access request" data-decision={card.decision}>
@@ -101,14 +97,14 @@
     <fieldset class="deny" disabled={card.confirming}>
       <legend>Keep these columns hidden</legend>
       <div class="cols">
-        {#each columns as column (column.key)}
+        {#each columns as column (column.name)}
           <label>
             <input
               type="checkbox"
-              checked={denied.has(column.key)}
-              onchange={() => toggleColumn(column.key)}
+              checked={denied.has(column.name)}
+              onchange={() => toggleColumn(column.name)}
             />
-            {column.label}
+            <span>{column.name} <span class="in">in {column.tables.join(", ")}</span></span>
           </label>
         {/each}
       </div>
@@ -142,6 +138,10 @@
     <p class="done ok" role="status">
       <strong>Allowed.</strong> This grant ends automatically and can be revoked in Settings.
     </p>
+  {:else if card.decision === "expired"}
+    <p class="done" role="status">
+      <strong>Expired.</strong> Nobody answered in time. Nothing was shared.
+    </p>
   {:else}
     <p class="done" role="status"><strong>Denied.</strong> Nothing was shared.</p>
   {/if}
@@ -160,7 +160,8 @@
   .card[data-decision="allowed"] {
     border-left-color: var(--mirno-success, var(--mirno-accent));
   }
-  .card[data-decision="denied"] {
+  .card[data-decision="denied"],
+  .card[data-decision="expired"] {
     border-left-color: var(--mirno-muted);
   }
   header {
@@ -229,6 +230,9 @@
     min-height: 24px;
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
+  }
+  .in {
+    color: var(--mirno-muted);
   }
   .buttons {
     display: flex;

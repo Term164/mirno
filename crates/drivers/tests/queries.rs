@@ -196,7 +196,8 @@ async fn values_keep_their_meaning() {
     assert_eq!(cell(&all, 0, "b"), Cell::Bool { v: true });
     assert_eq!(cell(&all, 1, "b"), Cell::Bool { v: true });
     assert_eq!(cell(&all, 3, "b"), Cell::Bool { v: false });
-    assert_eq!(cell(&all, 4, "b"), Cell::Bool { v: true });
+    // An integer other than 0 or 1 is shown as stored, not guessed to mean true.
+    assert_eq!(cell(&all, 4, "b"), Cell::int(2));
     assert_eq!(cell(&all, 5, "b"), Cell::text("maybe"));
     assert_eq!(
         cell(&all, 0, "u"),
@@ -228,15 +229,8 @@ async fn values_keep_their_meaning() {
         }
     );
     assert_eq!(cell(&all, 4, "loose"), Cell::Bytes { size: 1 });
-    // Invalid UTF-8 is replaced, never a panic.
-    assert_eq!(
-        cell(&all, 4, "txt"),
-        Cell::Text {
-            v: "a\u{fffd}b".to_owned(),
-            truncated: false,
-            bytes: 3
-        }
-    );
+    // Invalid UTF-8 is shown as bytes with their size, never as damaged text.
+    assert_eq!(cell(&all, 4, "txt"), Cell::Bytes { size: 3 });
     // Long text is cut on a character boundary and reports its full size.
     match cell(&all, 5, "txt") {
         Cell::Text {

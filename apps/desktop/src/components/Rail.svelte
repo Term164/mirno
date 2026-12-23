@@ -8,6 +8,7 @@
   import IconButton from "./IconButton.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
   import SavedList from "./SavedList.svelte";
+  import StorageNotice from "./StorageNotice.svelte";
   import ThreadList from "./ThreadList.svelte";
 
   interface Props {
@@ -100,6 +101,10 @@
         />
       </div>
     {/if}
+    <StorageNotice
+      storage={app.contentStorage}
+      onDismiss={() => (app.contentStorage = { kind: "kept" })}
+    />
     {#if ui.railView === "threads"}
       <ThreadList />
     {:else if ui.railView === "explorer"}

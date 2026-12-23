@@ -1,7 +1,7 @@
 import type { Cell, ChartSpec, ColumnType, ResultColumn } from "@mirno/contracts";
 import { displayCell, formatCount, isNumericType, signedNumber } from "../format/cell";
 import { ColumnTypeScanner } from "../format/infer";
-import { compareDecimalStrings } from "../grid/model";
+import { compareCells } from "../grid/model";
 
 /** Bars are told apart by colour and pattern, so three. Lines add markers, dashes and end labels. */
 export const MAX_SERIES = 3;
@@ -60,17 +60,14 @@ function significantDigits(value: string): number {
 }
 
 function compareX(a: Cell | undefined, b: Cell | undefined): number {
-  if (a && b && (a.t === "int" || a.t === "decimal") && (b.t === "int" || b.t === "decimal")) {
-    return compareDecimalStrings(a.v, b.v);
-  }
-  return cellKey(a).localeCompare(cellKey(b));
+  return a && b ? compareCells(a, b) : cellKey(a).localeCompare(cellKey(b));
 }
 
 export function buildChartModel(
   spec: ChartSpec,
   columns: readonly ResultColumn[],
   rows: readonly (readonly Cell[])[],
-  options: { maxCategories?: number } = {},
+  options: { maxCategories?: number; totalRows?: number | undefined; truncated?: boolean } = {},
 ): ChartBuild {
   const maxCategories = options.maxCategories ?? DEFAULT_MAX_CATEGORIES;
   const xIndex = columns.findIndex((c) => c.id === spec.xColumnId);
@@ -160,6 +157,12 @@ export function buildChartModel(
       `A bar chart shows up to ${maxCategories} categories. This result has ${formatCount(byKey.size)}. Add a LIMIT or group the rows, then chart it.`,
     );
   }
+  if (options.totalRows !== undefined && options.totalRows > rows.length)
+    notes.push(
+      `Only the first ${formatCount(rows.length)} of ${formatCount(options.totalRows)} rows are drawn.`,
+    );
+  if (options.truncated)
+    notes.push("The result was cut off at a limit, so the chart does not cover every row.");
   if (skipped > 0)
     notes.push(
       `${skipped} ${skipped === 1 ? "row has" : "rows have"} no number and ${skipped === 1 ? "is" : "are"} not drawn.`,

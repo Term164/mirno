@@ -1,14 +1,17 @@
-use crate::Clock;
+use crate::{
+    Clock,
+    setup::{DriverHostKeyProbe, HostKeyProbe, SetupConfig},
+};
 use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
     AccessRequest, ConnectionId, Dialect, Environment, Project, ProjectId,
-    defaults::{Grants, Limits, defaults},
+    defaults::{Grants, Limits, Setup, defaults},
 };
-use mirno_drivers::{Endpoint, Session, SessionRole};
+use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use std::{path::PathBuf, sync::Arc};
 
-/// Configuration of one connection. Secrets never appear here.
+/// Configuration of one connection. Secrets print as a placeholder and are never stored.
 #[derive(Debug, Clone)]
 pub struct ConnectionSeed {
     pub connection_id: ConnectionId,
@@ -17,6 +20,7 @@ pub struct ConnectionSeed {
     pub environment: Environment,
     pub dialect: Dialect,
     pub endpoint: Endpoint,
+    pub credentials: Credentials,
     /// File name or host and port, safe to show.
     pub endpoint_label: String,
     pub database: String,
@@ -38,6 +42,8 @@ pub struct ServiceConfig {
     pub providers: Vec<Arc<dyn AgentProvider>>,
     /// The only path to a grant. See [`TrustedConfirmation`].
     pub confirmation: Arc<dyn TrustedConfirmation>,
+    /// Credential store, windows, file dialogs and the endpoints this host will talk to.
+    pub setup: SetupConfig,
 }
 
 /// Everything the person is shown in the native confirmation. Built by the service, never by
@@ -51,10 +57,40 @@ pub struct AccessPrompt {
     pub denied_columns: Vec<String>,
 }
 
-/// A surface the renderer cannot reach, such as a native dialog. Only `true` creates a grant.
+/// What the person is asked before a connection is removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovalPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    /// File name or host and port. Never a user name.
+    pub endpoint_label: String,
+}
+
+/// What the person is asked before a connection gets less protection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoweringPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub from: Environment,
+    pub to: Environment,
+}
+
+/// A surface the renderer cannot reach, such as a native dialog. Only `true` allows the change.
+///
+/// The questions added after access have a default of "no", so a host that does not implement
+/// one refuses the change instead of allowing it.
 #[async_trait]
 pub trait TrustedConfirmation: Send + Sync {
     async fn confirm_access(&self, prompt: AccessPrompt) -> bool;
+
+    async fn confirm_removal(&self, _prompt: RemovalPrompt) -> bool {
+        false
+    }
+
+    async fn confirm_lowering(&self, _prompt: LoweringPrompt) -> bool {
+        false
+    }
 }
 
 /// Opens read-only sessions. The default is `mirno_drivers::connect`; tests substitute their own.
@@ -63,6 +99,7 @@ pub trait Connector: Send + Sync {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError>;
 }
@@ -74,9 +111,10 @@ impl Connector for DriverConnector {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError> {
-        mirno_drivers::connect(endpoint, role).await
+        mirno_drivers::connect(endpoint, credentials, role).await
     }
 }
 
@@ -85,18 +123,23 @@ impl Connector for DriverConnector {
 pub struct ServiceOptions {
     pub limits: Limits,
     pub grants: Grants,
+    pub setup: Setup,
     pub connector: Arc<dyn Connector>,
+    /// Reads an SSH host's key for a check. See [`DriverHostKeyProbe`].
+    pub host_keys: Arc<dyn HostKeyProbe>,
 }
 
 impl ServiceOptions {
     #[must_use]
     pub fn standard() -> Self {
         let defaults = defaults().clone();
-        let (limits, grants) = (defaults.limits, defaults.grants);
+        let (limits, grants, setup) = (defaults.limits, defaults.grants, defaults.setup);
         Self {
             limits,
             grants,
+            setup,
             connector: Arc::new(DriverConnector),
+            host_keys: Arc::new(DriverHostKeyProbe),
         }
     }
 }

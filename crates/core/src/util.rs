@@ -77,11 +77,14 @@ pub(crate) fn title_from_prompt(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Readable form of a value for model-visible text.
-pub(crate) fn cell_text(cell: &Cell) -> String {
+/// A value as a model sees it. Text from the database is a plain string, so whatever is not text,
+/// or not all of it, has another JSON type and cannot be mistaken for it. Numbers stay strings,
+/// because JSON readers round large ones.
+pub(crate) fn model_value(cell: &Cell) -> serde_json::Value {
+    use serde_json::json;
     match cell {
-        Cell::Null => "NULL".to_owned(),
-        Cell::Bool { v } => v.to_string(),
+        Cell::Null => serde_json::Value::Null,
+        Cell::Bool { v } => json!(v),
         Cell::Int { v }
         | Cell::Decimal { v }
         | Cell::Float { v }
@@ -89,15 +92,80 @@ pub(crate) fn cell_text(cell: &Cell) -> String {
         | Cell::Date { v }
         | Cell::Time { v }
         | Cell::Timestamp { v, .. }
-        | Cell::Uuid { v } => v.clone(),
-        Cell::Text { v, truncated, .. } => {
-            if *truncated {
-                format!("{v}…")
-            } else {
-                v.clone()
-            }
-        }
-        Cell::Bytes { size } => format!("<binary, {size} bytes>"),
-        Cell::Unsupported { type_name } => format!("<unsupported type {type_name}>"),
+        | Cell::Uuid { v } => json!(v),
+        Cell::Text {
+            v,
+            truncated: false,
+            ..
+        } => json!(v),
+        Cell::Text { v, bytes, .. } => json!({ "text": v, "truncated": true, "bytes": bytes }),
+        Cell::Bytes { size } => json!({ "binary": true, "bytes": size }),
+        Cell::Unsupported { type_name } => json!({ "unsupportedType": type_name }),
+    }
+}
+
+/// Whether two names are the same without regard to case, in any alphabet. For rules that refuse:
+/// matching a little too much only refuses more.
+pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
+}
+
+/// Characters that can reorder text, hide it or break a line. Names with them are refused where a
+/// person types them, and dropped where they reach a native dialog.
+#[must_use]
+pub fn is_unsafe_char(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{00AD}'                  // soft hyphen
+            | '\u{034F}'                // combining grapheme joiner
+            | '\u{061C}'                // Arabic letter mark
+            | '\u{115F}'..='\u{1160}'   // Hangul fillers
+            | '\u{17B4}'..='\u{17B5}'   // Khmer inherent vowels
+            | '\u{180B}'..='\u{180F}'   // Mongolian separators
+            | '\u{200B}'..='\u{200F}'   // zero width and direction marks
+            | '\u{2028}'..='\u{202E}'   // line and paragraph separators, embeddings, overrides
+            | '\u{2060}'..='\u{206F}'   // word joiner, invisibles, isolates
+            | '\u{2800}'                // blank braille pattern
+            | '\u{3164}'                // Hangul filler
+            | '\u{FE00}'..='\u{FE0F}'   // variation selectors
+            | '\u{FEFF}'                // byte order mark
+            | '\u{FFA0}'                // half width Hangul filler
+            | '\u{FFF9}'..='\u{FFFB}'   // interlinear annotation
+            | '\u{E0000}'..='\u{E0FFF}' // tag characters and more variation selectors
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_missing_value_and_the_word_null_look_different_to_a_model() {
+        use mirno_contracts::Cell;
+        let row = [
+            Cell::Null,
+            Cell::text("NULL"),
+            Cell::Int {
+                v: "9007199254740993".into(),
+            },
+            Cell::Text {
+                v: "ab".into(),
+                truncated: true,
+                bytes: 9,
+            },
+            Cell::Bytes { size: 3 },
+            Cell::text("<binary, 3 bytes>"),
+        ];
+        let shown: Vec<_> = row.iter().map(super::model_value).collect();
+        assert_eq!(
+            serde_json::Value::from(shown).to_string(),
+            r#"[null,"NULL","9007199254740993",{"text":"ab","truncated":true,"bytes":9},{"binary":true,"bytes":3},"<binary, 3 bytes>"]"#
+        );
+    }
+
+    #[test]
+    fn names_match_without_regard_to_case_in_any_alphabet() {
+        assert!(super::same_ignoring_case("Recovery_Code", "recovery_code"));
+        assert!(super::same_ignoring_case("Pr\u{c9}nom", "pr\u{e9}nom"));
+        assert!(!super::same_ignoring_case("pr\u{e9}nom", "prenom"));
     }
 }

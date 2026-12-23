@@ -1,0 +1,197 @@
+<script lang="ts">
+  import { CircleAlert } from "@lucide/svelte";
+  import { useSetup } from "../../lib/setup/context";
+  import Field from "./Field.svelte";
+
+  const setup = useSetup();
+  const editor = $derived(setup.projectEditor);
+  const projectError = $derived(setup.problem("project"));
+  const nameError = $derived(setup.problem("projectName"));
+
+  let nameInput = $state<HTMLInputElement | undefined>();
+
+  $effect(() => {
+    if (editor && !editor.busy) nameInput?.focus();
+  });
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void setup.submitProject();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      setup.cancelProject();
+    }
+  }
+</script>
+
+<div class="project">
+  {#if setup.editing}
+    <div class="held">
+      <span class="label" id="project-label">Project</span>
+      <div class="row">
+        <span class="static" aria-labelledby="project-label">{setup.project?.name ?? ""}</span>
+        <button
+          type="button"
+          class="s-btn small"
+          disabled={editor !== null || setup.project === null}
+          onclick={() => setup.beginProject("rename")}
+        >
+          Rename project
+        </button>
+      </div>
+      <p class="hint">A connection stays in its project. Add a new connection to use another.</p>
+    </div>
+  {:else}
+    <Field id="setup-project" label="Project" error={projectError}>
+      {#snippet children({ id, describedby, invalid })}
+        <select
+          {id}
+          class="s-select"
+          aria-describedby={describedby}
+          aria-invalid={invalid}
+          value={setup.values.projectId ?? ""}
+          onchange={(event) => {
+            setup.values.projectId = event.currentTarget.value || null;
+            setup.touch("project");
+          }}
+          onblur={() => setup.touch("project")}
+        >
+          <option value="">Choose a project</option>
+          {#each setup.projects as project (project.id)}
+            <option value={project.id} disabled={project.sampleData}>
+              {project.name}{project.sampleData ? " (sample, takes no connections)" : ""}
+            </option>
+          {/each}
+        </select>
+      {/snippet}
+      {#snippet beside()}
+        <button
+          type="button"
+          class="s-btn"
+          disabled={editor !== null}
+          onclick={() => setup.beginProject("create")}
+        >
+          New project
+        </button>
+        <button
+          type="button"
+          class="s-btn"
+          disabled={editor !== null || setup.project === null}
+          onclick={() => setup.beginProject("rename")}
+        >
+          Rename
+        </button>
+      {/snippet}
+    </Field>
+  {/if}
+
+  {#if editor}
+    <div
+      class="editor"
+      role="group"
+      aria-label={editor.mode === "create" ? "New project" : "Rename project"}
+    >
+      <div class="field">
+        <label for="setup-project-name">
+          {editor.mode === "create" ? "Name of the new project" : "New name for the project"}
+        </label>
+        <div class="row">
+          <input
+            id="setup-project-name"
+            class="s-input"
+            type="text"
+            autocomplete="off"
+            bind:this={nameInput}
+            bind:value={editor.name}
+            disabled={editor.busy}
+            aria-invalid={nameError ? true : undefined}
+            aria-describedby="setup-project-name-note{nameError ? ' setup-project-name-error' : ''}"
+            onkeydown={onKey}
+          />
+          <button
+            type="button"
+            class="s-btn primary"
+            disabled={editor.busy}
+            onclick={() => void setup.submitProject()}
+          >
+            {editor.busy ? "Saving" : editor.mode === "create" ? "Create project" : "Save name"}
+          </button>
+          <button
+            type="button"
+            class="s-btn"
+            disabled={editor.busy}
+            onclick={() => setup.cancelProject()}
+          >
+            Cancel
+          </button>
+        </div>
+        <p id="setup-project-name-note" class="hint">
+          {editor.mode === "create"
+            ? "A new project is saved at once, even if you close this window without saving the connection."
+            : "The new name is saved at once and shows in the main window."}
+        </p>
+        {#if nameError}
+          <p id="setup-project-name-error" class="error">
+            <CircleAlert size={14} aria-hidden="true" />
+            <span>{nameError}</span>
+          </p>
+        {/if}
+      </div>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .project {
+    display: grid;
+    gap: var(--mirno-space-2);
+  }
+  .held {
+    display: grid;
+    gap: 4px;
+  }
+  .label {
+    font-weight: 600;
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mirno-space-2);
+  }
+  .row .s-input {
+    flex: 1 1 160px;
+  }
+  .static {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .editor {
+    padding: var(--mirno-space-3);
+    border: 1px solid var(--mirno-rule);
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-header-fill);
+  }
+  .field {
+    display: grid;
+    gap: 4px;
+  }
+  label {
+    font-weight: 600;
+  }
+  .hint {
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .error {
+    display: flex;
+    gap: 6px;
+    color: var(--mirno-production);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+</style>

@@ -13,6 +13,7 @@ use sqlparser::ast::{
     Value, ValueWithSpan, Visit, Visitor,
 };
 
+use crate::builders;
 use crate::functions::{self, Position};
 use crate::names::{echo, ident_name, plain_parts};
 use crate::prepare::{not_read_only, not_understood};
@@ -127,6 +128,10 @@ fn stop(error: ServiceError) -> Flow {
     ControlFlow::Break(error)
 }
 
+pub(crate) fn catalog_cast() -> ServiceError {
+    not_understood("Casting to a catalog object type such as regclass is not allowed.")
+}
+
 /// Types that turn a string into a catalog object, which would hide a table name from the check.
 const CATALOG_TYPES: &[&str] = &[
     "regclass",
@@ -140,7 +145,14 @@ const CATALOG_TYPES: &[&str] = &[
     "regnamespace",
     "regrole",
     "regcollation",
+    "aclitem",
 ];
+
+/// Whether a type, by its last name in lower case, looks something up in the catalog. PostgreSQL
+/// names the array of a type with underscores in front.
+pub(crate) fn is_catalog_type(name: &str) -> bool {
+    CATALOG_TYPES.contains(&name.trim_start_matches('_'))
+}
 
 /// Catalog, statistics and settings relations. They hold sampled values and statement text of
 /// restricted columns, and the metadata tools already provide schema information.
@@ -264,18 +276,14 @@ impl Walker {
     }
 
     fn data_type(&self, data_type: &DataType) -> Flow {
-        let refused = || {
-            stop(not_understood(
-                "Casting text to a catalog object type such as regclass is not allowed.",
-            ))
-        };
+        let refused = || stop(catalog_cast());
         match data_type {
             DataType::Regclass => refused(),
             DataType::Custom(name, _) => {
                 let last = plain_parts(name)
                     .and_then(|parts| parts.last().map(|i| i.value.to_ascii_lowercase()));
                 match last {
-                    Some(last) if CATALOG_TYPES.contains(&last.as_str()) => refused(),
+                    Some(last) if is_catalog_type(&last) => refused(),
                     _ => ControlFlow::Continue(()),
                 }
             }
@@ -300,6 +308,9 @@ impl Walker {
         }
         match functions::check(self.dialect, &function.name, Position::Scalar) {
             Ok(name) => {
+                if let Err(error) = builders::check_size(self.dialect, &name, &function.args) {
+                    return stop(error);
+                }
                 if let FunctionArguments::List(list) = &function.args {
                     for arg in &list.args {
                         let (FunctionArg::Unnamed(arg)

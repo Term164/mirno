@@ -7,7 +7,8 @@
 
 use mirno_contracts::{Cell, ResultColumn, defaults};
 use mirno_drivers::{
-    DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, Session, SessionRole, connect,
+    Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, Session, SessionRole,
+    connect,
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -55,6 +56,7 @@ pub async fn open(path: &Path) -> Box<dyn Session> {
         &Endpoint::Sqlite {
             path: path.to_path_buf(),
         },
+        &Credentials::default(),
         SessionRole::AgentReader,
     )
     .await
@@ -66,6 +68,7 @@ pub async fn try_open(path: &Path) -> Result<Box<dyn Session>, DriverError> {
         &Endpoint::Sqlite {
             path: path.to_path_buf(),
         },
+        &Credentials::default(),
         SessionRole::AgentReader,
     )
     .await
@@ -83,6 +86,7 @@ pub fn read_query(sql: &str) -> ReadQuery {
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
         scope: mirno_drivers::ReadScope::default(),
+        names: None,
     }
 }
 

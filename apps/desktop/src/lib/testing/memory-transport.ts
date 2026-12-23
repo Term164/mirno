@@ -7,6 +7,7 @@ import type {
   ChartSpec,
   Classification,
   Connection,
+  ContentStorage,
   Grant,
   Message,
   MessagePart,
@@ -173,6 +174,7 @@ export function analyze(sql: string): StatementSpan[] {
 export class MemoryService {
   readonly options: MemoryOptions;
   readonly listeners = new Set<(event: ServiceEvent) => void>();
+  contentStorage: ContentStorage = { kind: "kept" };
   projects: Project[];
   connections: Connection[];
   providers: Provider[];
@@ -744,6 +746,7 @@ export class MemoryService {
         return {
           kind: "bootstrap",
           appVersion: "0.1.0-fixture",
+          contentStorage: this.contentStorage,
           projects: this.projects,
           connections: this.connections,
           providers: this.providers,
@@ -1053,6 +1056,8 @@ export class MemoryService {
         return { kind: "openReview" };
       case "listReceipts":
         return { kind: "listReceipts", receipts: this.receipts };
+      case "openSetup":
+        return { kind: "openSetup" };
     }
   }
 }

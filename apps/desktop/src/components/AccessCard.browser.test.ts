@@ -68,4 +68,28 @@ describe("AccessCard", () => {
     await screen.getByRole("button", { name: "Deny" }).click();
     await expect.element(page.getByText("Denied.")).toBeVisible();
   });
+
+  it("hides exactly the column that was ticked, whatever its name contains", async () => {
+    const { app, request } = await setup();
+    const state = app.catalogs.get(request.target.connectionId)!;
+    const [table] = state.catalog!.tables.filter((t) => t.name === request.tables[0]!.name);
+    const odd = { ...table!.columns[0]!, name: "a.first name" };
+    app.catalogs.set(request.target.connectionId, {
+      ...state,
+      catalog: { ...state.catalog!, tables: [{ ...table!, columns: [odd] }] },
+    });
+    const resolve = vi.spyOn(app, "resolveAccess").mockResolvedValue();
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByRole("checkbox", { name: /a\.first name/ }).click();
+    await screen.getByRole("button", { name: "Allow…" }).click();
+    expect(resolve).toHaveBeenCalledWith(request.id, true, ["a.first name"]);
+  });
+
+  it("says when nobody answered in time", async () => {
+    const { app, request } = await setup();
+    await render(AccessCardHarness, { app, requestId: request.id });
+    app.access.resolved(request.id, "expired");
+    await expect.element(page.getByText("Expired.")).toBeVisible();
+    await expect.element(page.getByText("Denied.")).not.toBeInTheDocument();
+  });
 });

@@ -1,8 +1,17 @@
 use tauri_build::{AppManifest, Attributes};
 
-/// The only commands the webview can call. Each one gets an `allow-<name>` permission that the
-/// capability in `capabilities/main.json` grants to the main window and to nothing else.
-const COMMANDS: &[&str] = &["request", "subscribe"];
+/// The only commands a webview can call. Each one gets an `allow-<name>` permission. The
+/// capability in `capabilities/main.json` grants `request` and `subscribe` to the main window,
+/// and `capabilities/setup.json` grants `setup_request` to the setup window. No window gets both
+/// of those. Both get `watch_close` and `answer_close`, which only ever concern the window that
+/// calls them.
+const COMMANDS: &[&str] = &[
+    "request",
+    "subscribe",
+    "setup_request",
+    "watch_close",
+    "answer_close",
+];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `generate_context!` embeds the frontend build. A fresh checkout has none until the web app

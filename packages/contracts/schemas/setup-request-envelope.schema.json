@@ -1,0 +1,556 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "SetupRequestEnvelope",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "request": {
+      "$ref": "#/$defs/SetupRequest"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "requestId",
+    "request"
+  ],
+  "$defs": {
+    "SetupRequest": {
+      "description": "Everything the setup window may ask for.",
+      "oneOf": [
+        {
+          "description": "A new draft (no `connectionId`) or an existing connection's draft, without secrets.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loadDraft"
+            },
+            "projectId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "connectionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Connects for real as the metadata role, within a deadline. Saves nothing.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkDraft"
+            },
+            "draft": {
+              "$ref": "#/$defs/ConnectionDraft"
+            },
+            "secrets": {
+              "$ref": "#/$defs/DraftSecrets"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "draft",
+            "secrets"
+          ]
+        },
+        {
+          "description": "Validates, then saves. Changing the endpoint, user, TLS, SSH, secrets, environment or\nrestricted columns moves the connection to a new revision: its grants end, its\nsessions close and its running queries stop. A new name alone does none of that.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveDraft"
+            },
+            "draft": {
+              "$ref": "#/$defs/ConnectionDraft"
+            },
+            "secrets": {
+              "$ref": "#/$defs/DraftSecrets"
+            },
+            "acceptDatabase": {
+              "description": "The `identityToken` of a report that showed another database, after the person\nchose to use it. The service stores it as the database this connection expects, so\nwhichever database answers later is compared with the one that was shown.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "keepSecretsForSessionOnly": {
+              "description": "Keep new secrets in memory only. Needed when the credential store is unavailable.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "draft",
+            "secrets",
+            "keepSecretsForSessionOnly"
+          ]
+        },
+        {
+          "description": "Asks for a native confirmation, then removes the connection. Threads and artifacts\nstay readable as history, but nothing can run on them.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "removeConnection"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "createProject"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "renameProject"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "projectId",
+            "name"
+          ]
+        },
+        {
+          "description": "Opens a native file dialog. The window gets the chosen path and nothing else.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chooseFile"
+            },
+            "purpose": {
+              "$ref": "#/$defs/FilePurpose"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "purpose"
+          ]
+        }
+      ]
+    },
+    "ConnectionDraft": {
+      "description": "Everything about a connection except its secrets. The same shape is loaded, checked and saved.",
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "description": "`None` for a new connection.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "A new connection needs a project. An existing connection keeps its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseRevision": {
+          "description": "The revision this draft was loaded from. A save refuses when the connection moved on.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "environment": {
+          "description": "New drafts start as `unclassified`, which is treated like production. Only the\nperson's own choice changes it.",
+          "$ref": "#/$defs/Environment"
+        },
+        "endpoint": {
+          "$ref": "#/$defs/DraftEndpoint"
+        },
+        "restrictedColumns": {
+          "description": "Values of these columns never reach agents or MCP clients.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RestrictedColumn"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "environment",
+        "endpoint",
+        "restrictedColumns"
+      ]
+    },
+    "Environment": {
+      "description": "Unclassified connections are treated like production.",
+      "type": "string",
+      "enum": [
+        "local",
+        "sandbox",
+        "productionDump",
+        "production",
+        "unclassified"
+      ]
+    },
+    "DraftEndpoint": {
+      "oneOf": [
+        {
+          "description": "An absolute path to a SQLite file. The database name is the file name.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "sqlite"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "postgres"
+            },
+            "server": {
+              "$ref": "#/$defs/DraftServer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "server"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "mysql"
+            },
+            "server": {
+              "$ref": "#/$defs/DraftServer"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "server"
+          ]
+        }
+      ]
+    },
+    "DraftServer": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "database": {
+          "type": "string"
+        },
+        "schema": {
+          "description": "PostgreSQL only. Empty means `public`. MySQL uses the database.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "type": "string"
+        },
+        "tls": {
+          "$ref": "#/$defs/DraftTls"
+        },
+        "ssh": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DraftSsh"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "database",
+        "user",
+        "tls"
+      ]
+    },
+    "DraftTls": {
+      "oneOf": [
+        {
+          "description": "Verifies the certificate chain and host name. There is no \"encrypt without checking\".",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "verify"
+            },
+            "caFile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "No encryption. Allowed only when the server is on a loopback address.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loopbackOnly"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "DraftSsh": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "user": {
+          "type": "string"
+        },
+        "hostKey": {
+          "description": "The pinned host key as `SHA256:` and 43 base64 characters. Empty until the person has\naccepted the key a check returned. A connection cannot be saved without it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auth": {
+          "$ref": "#/$defs/DraftSshAuth"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "host",
+        "port",
+        "user",
+        "auth"
+      ]
+    },
+    "DraftSshAuth": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keyFile"
+            },
+            "path": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "path"
+          ]
+        }
+      ]
+    },
+    "RestrictedColumn": {
+      "type": "object",
+      "properties": {
+        "table": {
+          "type": "string"
+        },
+        "column": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "column"
+      ]
+    },
+    "DraftSecrets": {
+      "description": "The only place a secret enters the service. Never returned.",
+      "type": "object",
+      "properties": {
+        "password": {
+          "$ref": "#/$defs/SecretChange"
+        },
+        "sshPassphrase": {
+          "$ref": "#/$defs/SecretChange"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "password",
+        "sshPassphrase"
+      ]
+    },
+    "SecretChange": {
+      "description": "What to do with one secret when saving or checking.",
+      "oneOf": [
+        {
+          "description": "Leave what is stored as it is. For a new connection this means no secret. Refused when\nthe host, port or user changed, because a stored secret belongs to the account it was\ntyped for.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "keep"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Forget the stored secret.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "clear"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "set"
+            },
+            "value": {
+              "$ref": "#/$defs/SecretText"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        }
+      ]
+    },
+    "SecretText": {
+      "description": "Text that is never printed. `Debug` shows a placeholder and there is no `Display`.\n\nIt exists in this contract only to carry a typed password or passphrase into the service. It\nappears in no response and no event.",
+      "type": "string"
+    },
+    "FilePurpose": {
+      "type": "string",
+      "enum": [
+        "sqliteFile",
+        "caFile",
+        "sshKeyFile"
+      ]
+    }
+  }
+}

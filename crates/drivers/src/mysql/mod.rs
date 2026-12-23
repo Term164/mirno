@@ -1,0 +1,361 @@
+//! MySQL driver.
+//!
+//! One task owns the connection and runs one job at a time; the session only sends it jobs. A
+//! second connection exists to cancel: `KILL QUERY` cannot be sent on the connection that is busy.
+//!
+//! Reads are kept inside their limits by the server, not by looking at SQL text. Every statement
+//! runs in a read-only transaction on a prepared statement. The driver first explains the
+//! statement (which takes the locks of every table it names and shows the tables that take none),
+//! and after it ran it reads the metadata locks the statement took and the session's statement
+//! counters, compares them with the scope and hands rows over only when both agree. Both
+//! connections start with the same fixed session settings, and every list a decision depends on
+//! has an explicit bound, so no default of the server changes what the driver reads. See
+//! `docs/server-engines.md`.
+
+mod account;
+mod catalog;
+mod errors;
+mod grants;
+mod guard;
+#[cfg(test)]
+mod live_tests;
+mod locks;
+mod names;
+mod plan;
+mod rows;
+mod transport;
+mod value;
+mod worker;
+
+use crate::net::{LocalRoute, local_address};
+use crate::{
+    CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
+    ServerEndpoint, ServerIdentity, Session, SessionRole,
+};
+use async_trait::async_trait;
+use errors::{Phase, map};
+use guard::engine;
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mysql_async::{Conn, prelude::Queryable};
+use std::{
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+use tokio::sync::{mpsc, oneshot};
+use transport::build_opts;
+use worker::{Job, JobFlags, Shared, Worker};
+
+/// A system schema is never a connection's database, and a connection needs one.
+fn check_database(database: &str) -> Result<(), DriverError> {
+    let named = !database.trim().is_empty();
+    let system = engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|schema| names::maybe_same(schema, database));
+    if named && !system {
+        return Ok(());
+    }
+    Err(DriverError::new(
+        ErrorCode::ConnectionFailed,
+        if named {
+            "A server's own schemas cannot be the database of a connection. Choose another database."
+        } else {
+            "A connection needs a database name."
+        },
+    ))
+}
+
+async fn open(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+) -> Result<(Conn, LocalRoute), DriverError> {
+    let route = local_address(server, credentials).await?;
+    let opts = build_opts(server, credentials, &route);
+    let attempt = tokio::time::timeout(
+        Duration::from_millis(engine::CONNECT_TIMEOUT_MS),
+        Conn::new(opts),
+    )
+    .await;
+    match attempt {
+        Ok(Ok(mut conn)) => {
+            // The same fixed settings on every connection, so no list is cut by a default that
+            // an administrator chose for the server.
+            let settled = tokio::time::timeout(
+                Duration::from_millis(engine::CONNECT_TIMEOUT_MS),
+                conn.query_drop(engine::fixed_session_settings()),
+            )
+            .await;
+            match settled {
+                Ok(Ok(())) => Ok((conn, route)),
+                Ok(Err(error)) => Err(map(&error, Phase::Connect)),
+                Err(_) => Err(DriverError::new(
+                    ErrorCode::ConnectionFailed,
+                    "The server did not answer in time.",
+                )),
+            }
+        }
+        Ok(Err(error)) => Err(map(&error, Phase::Connect)),
+        Err(_) => Err(DriverError::new(
+            ErrorCode::ConnectionFailed,
+            "The server did not answer in time.",
+        )),
+    }
+}
+
+/// Opens a read-only session on a MySQL server. An agent session also needs a verified reader.
+pub(crate) async fn connect(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    role: SessionRole,
+) -> Result<Box<dyn Session>, DriverError> {
+    crate::net::check(server)?;
+    check_database(&server.database)?;
+    let (mut conn, route) = open(server, credentials).await?;
+    // The second connection cancels statements and reads the lock list of the first. It is opened
+    // now, so a server that allows only one connection for the account fails here and not at the
+    // first cancel.
+    let (mut control, control_route) = match open(server, credentials).await {
+        Ok(control) => control,
+        Err(error) => {
+            let _ = conn.disconnect().await;
+            return Err(DriverError::new(
+                ErrorCode::ConnectionFailed,
+                format!(
+                    "A second connection is needed to cancel queries. {}",
+                    error.message
+                ),
+            ));
+        }
+    };
+    let established = match establish(&mut conn, &mut control, server, role).await {
+        Ok(established) => established,
+        Err(error) => {
+            let _ = conn.disconnect().await;
+            let _ = control.disconnect().await;
+            return Err(error);
+        }
+    };
+    let shared = Shared::new(
+        server.clone(),
+        credentials.clone(),
+        (control, control_route),
+        established.server_uuid.clone(),
+    );
+    let (jobs, inbox) = mpsc::unbounded_channel();
+    let capabilities = established.capabilities.clone();
+    let identity = established.identity.clone();
+    let worker = Worker::new(conn, route, Arc::clone(&shared), role, established);
+    tokio::spawn(worker.run(inbox));
+    Ok(Box::new(MysqlSession {
+        identity,
+        capabilities,
+        jobs,
+        shared,
+        next_job: 0,
+    }))
+}
+
+pub(crate) struct Established {
+    /// The server itself. The identity a person sees also names the database.
+    server_uuid: String,
+    pub identity: ServerIdentity,
+    pub names: names::Names,
+    pub capabilities: Capabilities,
+    /// False when the lock list cannot be used, so checked statements are refused.
+    pub lock_list_ok: bool,
+    /// Name of the user lock taken before each checked statement.
+    pub probe: String,
+}
+
+async fn establish(
+    conn: &mut Conn,
+    control: &mut Conn,
+    server: &ServerEndpoint,
+    role: SessionRole,
+) -> Result<Established, DriverError> {
+    let facts = account::inspect(conn, &server.database).await?;
+    // Both connections must reach the same server, or the second one would answer for another.
+    match account::server_uuid(control).await {
+        Ok(uuid) if uuid == facts.uuid => {}
+        Ok(_) => {
+            return Err(DriverError::new(
+                ErrorCode::ConnectionFailed,
+                "The second connection reached another server than the first. Mirno did not connect.",
+            ));
+        }
+        Err(error) => return Err(map(&error, Phase::Connect)),
+    }
+    let (_, violation) = account::load_rights(conn, None)
+        .await
+        .map_err(|e| map(&e, Phase::Connect))?;
+    let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
+    let lock_list_ok = account::lock_list_works(conn, control, &probe).await;
+    let reason = match (violation, lock_list_ok) {
+        (Some(violation), _) => Some(violation.reason().to_owned()),
+        (None, false) => Some(
+            "The server did not report the locks of this connection, so statements cannot be checked."
+                .to_owned(),
+        ),
+        (None, true) => None,
+    };
+    if role == SessionRole::AgentReader
+        && let Some(reason) = &reason
+    {
+        return Err(DriverError::new(
+            ErrorCode::CapabilityDisabled,
+            format!("{reason} Agents need an account that can only read."),
+        ));
+    }
+    let reviewed_changes = "Reviewed changes are not available in this build.";
+    let capabilities = Capabilities {
+        introspection: Capability::Available,
+        cancellation: Capability::Available,
+        safe_reads: reason.map_or(Capability::Available, Capability::disabled),
+        explain: Capability::Available,
+        transactional_writes: Capability::disabled(reviewed_changes),
+        recovery: Capability::disabled(reviewed_changes),
+    };
+    Ok(Established {
+        identity: ServerIdentity {
+            fingerprint: format!(
+                "mysql:{}:{}",
+                facts.uuid,
+                facts.names.canonical(&facts.database)
+            ),
+            server_version: format!("MySQL {}", facts.version),
+            database: facts.database,
+        },
+        server_uuid: facts.uuid,
+        names: facts.names,
+        capabilities,
+        lock_list_ok,
+        probe,
+    })
+}
+
+struct MysqlSession {
+    identity: ServerIdentity,
+    capabilities: Capabilities,
+    jobs: mpsc::UnboundedSender<Job>,
+    shared: Arc<Shared>,
+    next_job: u64,
+}
+
+/// Stops a job if the caller stops waiting for it.
+struct JobGuard {
+    flags: Arc<JobFlags>,
+    armed: bool,
+}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.flags.abandoned.store(true, Ordering::SeqCst);
+            self.flags.wake.notify_one();
+        }
+    }
+}
+
+fn closed() -> DriverError {
+    DriverError::new(
+        ErrorCode::Disconnected,
+        "The database connection is closed.",
+    )
+    .session_lost()
+}
+
+struct MysqlCancel {
+    shared: Arc<Shared>,
+}
+
+#[async_trait]
+impl CancelHandle for MysqlCancel {
+    async fn cancel(&self) -> bool {
+        self.shared.cancel().await
+    }
+}
+
+impl MysqlSession {
+    /// Sends a job and waits for its answer. The worker does its own timing, so this only has to
+    /// notice a dropped future.
+    async fn submit<T>(
+        &mut self,
+        build: impl FnOnce(u64, Arc<JobFlags>, oneshot::Sender<Result<T, DriverError>>) -> Job,
+    ) -> Result<T, DriverError> {
+        self.next_job += 1;
+        let flags = JobFlags::new();
+        let (reply, answer) = oneshot::channel();
+        self.jobs
+            .send(build(self.next_job, Arc::clone(&flags), reply))
+            .map_err(|_| closed())?;
+        let mut guard = JobGuard { flags, armed: true };
+        let result = answer.await.map_err(|_| closed())?;
+        guard.armed = false;
+        result
+    }
+}
+
+#[async_trait]
+impl Session for MysqlSession {
+    fn identity(&self) -> &ServerIdentity {
+        &self.identity
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.capabilities.clone()
+    }
+
+    fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
+        Arc::new(MysqlCancel {
+            shared: Arc::clone(&self.shared),
+        })
+    }
+
+    async fn verify_identity(&mut self) -> Result<(), DriverError> {
+        self.submit(|id, flags, reply| Job::Verify { id, flags, reply })
+            .await
+    }
+
+    async fn query(
+        &mut self,
+        query: ReadQuery,
+        sink: mpsc::Sender<DriverEvent>,
+    ) -> Result<QueryStats, DriverError> {
+        self.submit(|id, flags, reply| Job::Query {
+            id,
+            flags,
+            query,
+            sink,
+            reply,
+        })
+        .await
+    }
+
+    async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError> {
+        self.submit(|id, flags, reply| Job::Catalog {
+            id,
+            flags,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    async fn explain(
+        &mut self,
+        sql: String,
+        params: Vec<QueryParam>,
+        scope: ReadScope,
+        timeout: Duration,
+    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        self.submit(|id, flags, reply| Job::Explain {
+            id,
+            flags,
+            sql,
+            params,
+            scope,
+            timeout,
+            reply,
+        })
+        .await
+    }
+}

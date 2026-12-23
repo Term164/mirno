@@ -11,16 +11,24 @@
 //! the accessor only exempts a read from the table list when it names a real view that is listed.
 
 use super::guard::Denial;
-use crate::{DriverError, ReadScope};
+use crate::{DeniedColumn, DriverError, ReadScope};
 use mirno_contracts::ErrorCode;
 use rusqlite::{Connection, params};
 use std::collections::HashSet;
 
 const MAIN: &str = "main";
 
+/// Table-valued functions the policy approves in `FROM`. The authorizer reports a read of each as
+/// if it were a table, but they hold no stored data: what they return comes from their arguments,
+/// and a column an argument reads is reported on its own.
+const TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
+
 pub(crate) struct ActiveScope {
+    /// Lowercase names of the approved table functions that no real table, view or virtual table
+    /// in `main` replaces. A real object of the same name is read as the table it is.
+    functions: HashSet<String>,
     tables: Option<Vec<(String, String)>>,
-    denied: Vec<(String, String, String)>,
+    denied: Vec<DeniedColumn>,
     /// Lowercase names of virtual and shadow tables. Only filled when a column is denied.
     blocked: HashSet<String>,
     /// `(table, column)` generated columns that may depend on a denied column.
@@ -63,6 +71,21 @@ impl ActiveScope {
                 "The scope for this read could not be established.",
             )
         };
+        let mut functions: HashSet<String> = TABLE_FUNCTIONS
+            .iter()
+            .map(|name| (*name).to_owned())
+            .collect();
+        {
+            let mut statement = db
+                .prepare("SELECT name FROM pragma_table_list WHERE schema = 'main'")
+                .map_err(failed)?;
+            let names = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(failed)?;
+            for name in names {
+                functions.remove(&name.map_err(failed)?.to_ascii_lowercase());
+            }
+        }
         let mut blocked = HashSet::new();
         let mut generated = Vec::new();
         let mut views = HashSet::new();
@@ -115,17 +138,19 @@ impl ActiveScope {
             for name in names {
                 blocked.insert(name.map_err(failed)?.to_ascii_lowercase());
             }
+            let mut tables = HashSet::new();
+            for denied in &scope.denied_columns {
+                if let Some(table) = &denied.table {
+                    tables.insert(table.name.to_ascii_lowercase());
+                }
+            }
+            tables.extend(tables_with_any(db, &scope.denied_columns).map_err(failed)?);
             let mut columns = db
                 .prepare("SELECT name FROM pragma_table_xinfo(?1) WHERE hidden IN (2, 3)")
                 .map_err(failed)?;
-            let mut seen = HashSet::new();
-            for denied in &scope.denied_columns {
-                let table = denied.table.name.to_ascii_lowercase();
-                if !seen.insert(table.clone()) {
-                    continue;
-                }
+            for table in tables {
                 let names = columns
-                    .query_map(params![denied.table.name], |row| row.get::<_, String>(0))
+                    .query_map(params![table], |row| row.get::<_, String>(0))
                     .map_err(failed)?;
                 for name in names {
                     generated.push((table.clone(), name.map_err(failed)?.to_ascii_lowercase()));
@@ -139,17 +164,8 @@ impl ActiveScope {
                     .map(|t| (t.schema.clone(), t.name.clone()))
                     .collect()
             }),
-            denied: scope
-                .denied_columns
-                .iter()
-                .map(|d| {
-                    (
-                        d.table.schema.clone(),
-                        d.table.name.clone(),
-                        d.column.clone(),
-                    )
-                })
-                .collect(),
+            denied: scope.denied_columns.clone(),
+            functions,
             blocked,
             generated,
             views,
@@ -173,6 +189,9 @@ impl ActiveScope {
         let table_denied = || Denial::Table(label(table));
         if !same(schema, MAIN) {
             return Err(table_denied());
+        }
+        if self.functions.contains(&table.to_ascii_lowercase()) {
+            return Ok(());
         }
         // Statistics tables hold sampled values, the schema table holds SQL text with literals,
         // and the eponymous modules expose engine internals.
@@ -206,19 +225,52 @@ impl ActiveScope {
         if column.is_empty() {
             return Ok(());
         }
-        let hit = self
-            .denied
+        let hit = self.denied.iter().any(|d| {
+            let here = d
+                .table
+                .as_ref()
+                .is_none_or(|t| same(&t.schema, schema) && same(&t.name, table));
+            here && same(&d.column, column)
+        }) || self
+            .generated
             .iter()
-            .any(|(s, t, c)| same(s, schema) && same(t, table) && same(c, column))
-            || self
-                .generated
-                .iter()
-                .any(|(t, c)| same(t, table) && same(c, column));
+            .any(|(t, c)| same(t, table) && same(c, column));
         if hit {
             return Err(Denial::Column(label(table), label(column)));
         }
         Ok(())
     }
+}
+
+/// Lowercase names of the ordinary tables that have a column denied in every table.
+fn tables_with_any(
+    db: &Connection,
+    denied: &[DeniedColumn],
+) -> Result<Vec<String>, rusqlite::Error> {
+    let anywhere: Vec<&str> = denied
+        .iter()
+        .filter(|d| d.table.is_none())
+        .map(|d| d.column.as_str())
+        .collect();
+    if anywhere.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut listing =
+        db.prepare("SELECT name FROM pragma_table_list WHERE schema = 'main' AND type = 'table'")?;
+    let tables = listing
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut columns = db.prepare("SELECT name FROM pragma_table_xinfo(?1)")?;
+    let mut found = Vec::new();
+    for table in tables {
+        let names = columns
+            .query_map(params![table], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if names.iter().any(|n| anywhere.iter().any(|a| same(n, a))) {
+            found.push(table.to_ascii_lowercase());
+        }
+    }
+    Ok(found)
 }
 
 /// `USING` and `NATURAL` compare columns without the engine reporting them. This fails closed: it

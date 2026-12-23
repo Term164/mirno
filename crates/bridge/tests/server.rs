@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use mirno_bridge::sample_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerError, ServerOptions};
+use mirno_bridge::{bridge_setup, sample_config};
 use mirno_contracts::{Outcome, PROTOCOL_VERSION, Response, ResponseEnvelope};
 use mirno_core::Service;
 use serde_json::{Value, json};
@@ -33,8 +33,13 @@ struct Bridge {
 impl Bridge {
     async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let config =
-            sample_config(dir.path(), "test", Arc::new(FixtureConfirmation::new(true))).unwrap();
+        let config = sample_config(
+            dir.path(),
+            "test",
+            Arc::new(FixtureConfirmation::new(true)),
+            bridge_setup(dir.path(), mirno_fixtures::Servers::from_env().ok()),
+        )
+        .unwrap();
         let service = Service::start(config).await.unwrap();
         let listener = server::bind(0).await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -259,6 +264,7 @@ async fn refuses_a_weak_token() {
         dir.path(),
         "test",
         Arc::new(FixtureConfirmation::new(false)),
+        bridge_setup(dir.path(), None),
     )
     .unwrap();
     let service = Service::start(config).await.unwrap();

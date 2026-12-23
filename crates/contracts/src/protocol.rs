@@ -75,6 +75,25 @@ contract! {
         /// Opens the trusted review window. Does not approve anything.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
+
+        /// Asks the host to open the trusted setup window, for a new connection or for an
+        /// existing one. It does nothing else: the window carries its own requests.
+        OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
+    }
+}
+
+contract! {
+    /// What happens to conversations and SQL when Mirno closes.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum ContentStorage {
+        /// They are kept, encrypted with a key from the system's credential store.
+        Kept,
+        /// There is no key to encrypt them with, so they stay in memory only.
+        SessionOnly { reason: String },
+        /// The key for the earlier ones is gone. They were set aside in the named file, and new
+        /// ones are kept.
+        SetAside { file: String },
     }
 }
 
@@ -82,7 +101,7 @@ contract! {
     /// Each variant answers the request with the same `kind`.
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum Response {
-        Bootstrap { app_version: String, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
+        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
         Connect { connection: Connection },
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },
@@ -126,6 +145,7 @@ contract! {
         CopyProposal { proposal: Proposal },
         OpenReview,
         ListReceipts { receipts: Vec<Receipt> },
+        OpenSetup,
     }
 }
 
@@ -141,6 +161,10 @@ contract! {
         Grant { grant: Grant },
         Proposal { proposal: Box<Proposal> },
         Receipt { receipt: Receipt },
+        /// A project was created, renamed or got another default connection.
+        Project { project: Project },
+        /// A connection was removed. Its threads and artifacts stay as history.
+        ConnectionRemoved { connection_id: ConnectionId },
     }
 }
 

@@ -13,7 +13,7 @@ Mirno will be an open-source desktop database client for developers and their ag
 
 ## Status
 
-Early development. There are no downloads. The app opens synthetic sample data only, and nothing in it can change a database. [`PROGRESS.md`](PROGRESS.md) lists what works, what was tested and what is still missing.
+Early development. There are no downloads. It starts with synthetic sample data. You can add SQLite, PostgreSQL and MySQL connections, and nothing in it can change a database. Real agents are not connected yet: a simulated one stands in. [`PROGRESS.md`](PROGRESS.md) lists what works, what was tested and what is still missing.
 
 |           | Planned for v0.1                                                          |
 | --------- | ------------------------------------------------------------------------- |

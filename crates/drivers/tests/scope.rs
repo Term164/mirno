@@ -80,7 +80,7 @@ fn denied() -> ReadScope {
         denied_columns: ["t", "u", "pk"]
             .iter()
             .map(|t| DeniedColumn {
-                table: table(t),
+                table: Some(table(t)),
                 column: "SeCrEt".to_owned(),
             })
             .collect(),
@@ -160,6 +160,28 @@ const ALLOWED: &[&str] = &[
     "WITH c AS (SELECT id, name FROM t) SELECT * FROM c ORDER BY id",
     "SELECT name, (SELECT count(*) FROM u WHERE u.tid = t.id) FROM t ORDER BY id",
 ];
+
+#[tokio::test]
+async fn a_column_denied_in_any_table_is_refused_like_one_denied_by_table() {
+    let mut p = pair().await;
+    let anywhere = ReadScope {
+        tables: None,
+        denied_columns: vec![DeniedColumn {
+            table: None,
+            column: "SeCrEt".to_owned(),
+        }],
+    };
+    for sql in REFUSED {
+        let error = with_scope(p.a.as_mut(), sql, &anywhere)
+            .await
+            .expect_err(sql);
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}");
+        assert!(!error.message.contains("alpha"), "{sql}");
+    }
+    for sql in ALLOWED {
+        with_scope(p.a.as_mut(), sql, &anywhere).await.expect(sql);
+    }
+}
 
 #[tokio::test]
 async fn denied_columns_are_refused_by_the_engine_in_every_shape() {
@@ -387,4 +409,47 @@ async fn catalog_marks_virtual_and_shadow_tables() {
     ] {
         assert_eq!(kind(name), Some(RelationKind::Virtual), "{name}");
     }
+}
+
+/// Table-valued functions read no table. A grant limited to some tables must not make them fail,
+/// and a real table that carries the same name must still need a grant of its own.
+#[tokio::test]
+async fn table_functions_work_under_a_grant_and_a_table_of_the_same_name_does_not() {
+    let dir = tempfile::tempdir().expect("dir");
+    let path = make_db(
+        dir.path(),
+        "tf.sqlite",
+        "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);
+         INSERT INTO t VALUES (1, 'ann');
+         CREATE TABLE json_tree (value TEXT);
+         INSERT INTO json_tree VALUES ('shadow');",
+    );
+    let mut session = open(&path).await;
+    let scope = ReadScope {
+        tables: Some(vec![table("t")]),
+        denied_columns: vec![],
+    };
+    for sql in [
+        "SELECT value FROM json_each('[1,2]')",
+        "SELECT t.name, e.value FROM t, json_each('[1,2]') AS e",
+        "SELECT value FROM jsonb_each('{\"a\":1}')",
+        "SELECT v FROM (SELECT value AS v FROM json_each('[1,2]'))",
+        "WITH c AS (SELECT value FROM json_each('[1]')) SELECT * FROM c",
+    ] {
+        let rows = with_scope(session.as_mut(), sql, &scope).await;
+        assert!(rows.is_ok(), "{sql}: {:?}", rows.err());
+    }
+    // The table of that name is a real table here, so it needs its own grant.
+    let error = with_scope(session.as_mut(), "SELECT value FROM json_tree", &scope)
+        .await
+        .expect_err("not granted");
+    assert_eq!(error.code, ErrorCode::PermissionDenied, "{error:?}");
+    let listed = ReadScope {
+        tables: Some(vec![table("t"), table("json_tree")]),
+        denied_columns: vec![],
+    };
+    let rows = with_scope(session.as_mut(), "SELECT value FROM json_tree", &listed)
+        .await
+        .expect("granted");
+    assert_eq!(rows, vec![vec![Cell::text("shadow")]]);
 }

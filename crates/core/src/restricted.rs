@@ -1,11 +1,18 @@
 //! Restricted columns. Agents and MCP clients never read them, and a doubt means a refusal.
 
-use crate::{Service, access::Authorization, runtime::ConnRuntime};
+use crate::{
+    Service,
+    access::Authorization,
+    runtime::ConnRuntime,
+    util::{is_unsafe_char, same_ignoring_case},
+};
 use mirno_contracts::{Actor, ErrorCode, GrantAction, NextAction, ServiceError, TableRef};
 use mirno_policy::ReadStatement;
 use std::sync::Arc;
 
+/// The names in a refusal come from the statement, so they must not be able to change how it reads.
 fn refusal(message: String) -> ServiceError {
+    let message: String = message.chars().filter(|c| !is_unsafe_char(*c)).collect();
     ServiceError::new(ErrorCode::PermissionDenied, message).with_action(NextAction::EditSql)
 }
 
@@ -105,13 +112,15 @@ impl Service {
                 Lookup::Missing(table) => {
                     return Err(refusal(format!(
                         "This query reads {}, which is not in the table definitions Mirno has for {}. It was not run.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
                 Lookup::Ambiguous(table) => {
                     return Err(refusal(format!(
                         "The name {} matches more than one table in {}, so Mirno cannot tell which one the query reads. Qualify it with its schema.",
-                        table.name, rt.seed.name
+                        table.name,
+                        rt.name()
                     )));
                 }
             }
@@ -137,7 +146,7 @@ impl Service {
                     .to_owned(),
             )
         })?;
-        let mentions = |name: &str| columns.iter().any(|c| c.eq_ignore_ascii_case(name));
+        let mentions = |name: &str| columns.iter().any(|c| same_ignoring_case(c, name));
         let wildcard = mentions("*");
         for table in tables {
             let name = table.name.to_lowercase();
@@ -149,14 +158,8 @@ impl Service {
                 .collect();
             restricted_here.sort();
             if Service::is_view(&catalog, &table.name) {
-                let named = rt
-                    .restricted
-                    .iter()
-                    .map(|(t, c)| format!("{t}.{c}"))
-                    .min()
-                    .unwrap_or_default();
                 return Err(refusal(format!(
-                    "This query reads {}, a view or virtual table. Mirno cannot tell whether it exposes a restricted column such as {named}, so it was not run. Query the underlying tables without the restricted columns instead.",
+                    "This query reads {}, a view or virtual table. Mirno cannot tell whether it exposes a restricted column, so it was not run. Query the underlying tables instead.",
                     table.name
                 )));
             }

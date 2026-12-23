@@ -48,6 +48,30 @@ async fn allow(h: &mut Harness, denied: &[&str]) -> Grant {
     grant
 }
 
+#[tokio::test]
+async fn a_schema_search_says_when_it_does_not_show_everything() {
+    let h = Harness::new().await;
+    let table = h.db(LOCAL).catalog.lock().unwrap()[0].clone();
+    *h.db(LOCAL).catalog.lock().unwrap() = (0..40)
+        .map(|i| CatalogTable {
+            name: format!("order_{i:02}"),
+            ..table.clone()
+        })
+        .collect();
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let search = |query: &str| {
+        host.call(ToolCall::SearchSchema {
+            connection_id: LOCAL.into(),
+            query: query.into(),
+        })
+    };
+    let all = search("order").await.unwrap().text;
+    assert!(all.contains("Showing 25 of 40 matching tables."), "{all}");
+    let few = search("order_1").await.unwrap().text;
+    assert!(!few.contains("Showing"), "{few}");
+}
+
 async fn deny(h: &mut Harness) {
     let request = next_access_request(&mut h.rx).await;
     h.req(Request::ResolveAccess {
@@ -129,24 +153,47 @@ async fn the_engine_receives_the_grants_tables_and_the_resolved_denied_columns()
     assert_eq!(tables.len(), 1);
     assert_eq!(tables[0].name, "events");
     assert_eq!(tables[0].schema, "main");
-    let denied: Vec<String> = scope
-        .denied_columns
-        .iter()
-        .map(|d| format!("{}.{}", d.table.name, d.column))
-        .collect();
+    let denied = denied_names(&scope.denied_columns);
     assert!(
-        denied.contains(&"accounts.recovery_code".to_owned()),
+        denied.contains(&"main.accounts.recovery_code".to_owned()),
         "{denied:?}"
     );
-    assert!(
-        denied.contains(&"accounts.country".to_owned()),
-        "{denied:?}"
-    );
+    assert!(denied.contains(&"*.country".to_owned()), "{denied:?}");
 
     let person = h.artifact(PROD).await;
     h.run(&person.id, "select id from events").await.unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.db(PROD).scopes.lock().unwrap().last().unwrap().is_open());
+}
+
+fn denied_names(columns: &[mirno_drivers::DeniedColumn]) -> Vec<String> {
+    columns
+        .iter()
+        .map(|d| match &d.table {
+            Some(t) => format!("{}.{}.{}", t.schema, t.name, d.column),
+            None => format!("*.{}", d.column),
+        })
+        .collect()
+}
+
+/// An account that may not read a table or column often does not see it in the definitions
+/// either. A view can still show it, so the engine must hear about it.
+#[tokio::test]
+async fn a_denied_column_the_account_cannot_see_still_reaches_the_engine() {
+    let mut h = Harness::new().await;
+    h.db(PROD).hide_table("accounts");
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &["salary"]).await;
+    call.await.unwrap().unwrap();
+    let scope = h.db(PROD).scopes.lock().unwrap().last().cloned().unwrap();
+    let denied = denied_names(&scope.denied_columns);
+    assert!(
+        denied.contains(&"main.accounts.recovery_code".to_owned()),
+        "{denied:?}"
+    );
+    assert!(denied.contains(&"*.salary".to_owned()), "{denied:?}");
 }
 
 #[tokio::test]
@@ -411,4 +458,56 @@ async fn one_question_covers_the_definition_and_the_first_read_of_a_table() {
         .await
         .unwrap();
     assert_eq!(h.confirm.prompt_count(), 1);
+}
+
+#[tokio::test]
+async fn a_foreign_key_never_names_a_hidden_column_or_a_table_that_only_looks_visible() {
+    let mut h = Harness::new().await;
+    let key = |table: &str, column: &str| CatalogForeignKey {
+        columns: vec!["account_id".into()],
+        referenced_table: table.into(),
+        referenced_columns: vec![column.into()],
+    };
+    for table in h.db(SANDBOX).catalog.lock().unwrap().iter_mut() {
+        if table.name == "events" {
+            table.foreign_keys = vec![
+                key("accounts", "id"),
+                key("accounts", "country"),
+                key("finance.accounts", "ledger_id"),
+            ];
+        }
+    }
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    // The person lets the agent see both tables, and denies one column of accounts.
+    let call = spawn_call(&host, describe(SANDBOX, "accounts"));
+    allow(&mut h, &["country"]).await;
+    call.await.unwrap().unwrap();
+    let call = spawn_call(&host, describe(SANDBOX, "events"));
+    allow(&mut h, &[]).await;
+    let out = call.await.unwrap().unwrap();
+    assert!(
+        out.text.contains("references \"accounts\" (\"id\")"),
+        "{}",
+        out.text
+    );
+    assert!(!out.text.contains("country"), "{}", out.text);
+    assert!(!out.text.contains("ledger_id"), "{}", out.text);
+}
+
+#[tokio::test]
+async fn refusing_a_view_names_no_restricted_column_from_elsewhere() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let error = host
+        .call(run_call(LOCAL, "select id from v_accounts"))
+        .await
+        .unwrap_err();
+    assert!(error.message.contains("v_accounts"), "{}", error.message);
+    assert!(
+        !error.message.contains("recovery_code"),
+        "{}",
+        error.message
+    );
 }

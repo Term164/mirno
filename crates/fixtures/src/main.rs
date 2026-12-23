@@ -1,9 +1,11 @@
 //! `cargo run -p mirno-fixtures -- seed <dir>` creates the synthetic SQLite files.
 //! `-- samples <dir>` adds the million-row table to Production. `-- reset <dir>` removes only
-//! files this tool created.
+//! files this tool created. `-- servers <dir>` writes the scripts, certificates and random
+//! passwords for the disposable PostgreSQL and MySQL containers.
 
 use mirno_fixtures::{
     ACTIVITY_SAMPLE_ROWS, add_activity_samples, build_sqlite, connections, path_for, reset_sqlite,
+    write_server_files,
 };
 use std::{
     io::{self, Write},
@@ -14,7 +16,11 @@ use std::{
 fn run(args: &[String]) -> Result<String, String> {
     let (command, dir) = match args {
         [command, dir] => (command.as_str(), PathBuf::from(dir)),
-        _ => return Err("Usage: mirno-fixtures <seed|samples|reset> <directory>".to_owned()),
+        _ => {
+            return Err(
+                "Usage: mirno-fixtures <seed|samples|reset|servers> <directory>".to_owned(),
+            );
+        }
     };
     match command {
         "seed" => {
@@ -35,7 +41,12 @@ fn run(args: &[String]) -> Result<String, String> {
             let removed = reset_sqlite(&dir).map_err(|e| format!("Could not reset: {e}"))?;
             Ok(format!("Removed {} fixture files.", removed.len()))
         }
-        _ => Err("Usage: mirno-fixtures <seed|samples|reset> <directory>".to_owned()),
+        "servers" => {
+            write_server_files(&dir)
+                .map_err(|e| format!("Could not write the server files: {e}"))?;
+            Ok(format!("Server files are ready in {}.", dir.display()))
+        }
+        _ => Err("Usage: mirno-fixtures <seed|samples|reset|servers> <directory>".to_owned()),
     }
 }
 

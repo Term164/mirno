@@ -80,6 +80,7 @@ fn connection(dialect: Dialect) -> Connection {
         schema: None,
         snapshot_at: None,
         permission: Permission::ReadOnly,
+        user_defined: false,
         status: ConnectionStatus::Connected {
             server_version: "test".to_owned(),
         },

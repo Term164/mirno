@@ -5,7 +5,14 @@
 //! features off, so none of the server code is linked into it.
 
 mod sample;
+#[cfg(feature = "server")]
+pub use sample::server_config;
 pub use sample::{SampleError, sample_config};
 
 #[cfg(feature = "server")]
 pub mod server;
+
+#[cfg(feature = "server")]
+mod setup;
+#[cfg(feature = "server")]
+pub use setup::{BridgeSetupHost, FixtureEndpoints, bridge_setup};

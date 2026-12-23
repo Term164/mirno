@@ -4,7 +4,7 @@ use common::TestConfirmation;
 use mirno_agents::simulator::{SIMULATOR_ID, Simulator};
 use mirno_contracts::*;
 use mirno_core::{ConnectionSeed, FixedClock, Service, ServiceConfig, ServiceOptions};
-use mirno_drivers::Endpoint;
+use mirno_drivers::{Credentials, Endpoint};
 use mirno_fixtures as fixtures;
 use std::sync::Arc;
 
@@ -32,6 +32,7 @@ async fn start_with(
             endpoint: Endpoint::Sqlite {
                 path: fixtures::path_for(dir, &c),
             },
+            credentials: Credentials::default(),
             endpoint_label: c.file_name.clone(),
             database: c.database.clone(),
             schema: c.schema.clone(),
@@ -49,6 +50,7 @@ async fn start_with(
         connections: seeds,
         providers: vec![Arc::new(Simulator::default())],
         confirmation: confirm.clone(),
+        setup: mirno_core::SetupConfig::isolated(),
     };
     (Service::start_with(config, options).await.unwrap(), confirm)
 }
@@ -306,10 +308,11 @@ impl mirno_core::Connector for Spy {
     async fn connect(
         &self,
         endpoint: &Endpoint,
+        credentials: &Credentials,
         role: mirno_drivers::SessionRole,
     ) -> Result<Box<dyn mirno_drivers::Session>, mirno_drivers::DriverError> {
         Ok(Box::new(SpySession {
-            inner: mirno_drivers::connect(endpoint, role).await?,
+            inner: mirno_drivers::connect(endpoint, credentials, role).await?,
             scopes: Arc::clone(&self.scopes),
         }))
     }
@@ -394,7 +397,8 @@ async fn the_engine_alone_refuses_a_restricted_column_with_the_scope_core_builds
         scope
             .denied_columns
             .iter()
-            .any(|d| d.table.name == "accounts" && d.column == "recovery_code"),
+            .any(|d| d.column == "recovery_code"
+                && d.table.as_ref().is_some_and(|t| t.name == "accounts")),
         "{scope:?}"
     );
 
@@ -407,6 +411,7 @@ async fn the_engine_alone_refuses_a_restricted_column_with_the_scope_core_builds
         &Endpoint::Sqlite {
             path: fixtures::path_for(fixtures_dir.path(), &connection),
         },
+        &Credentials::default(),
         mirno_drivers::SessionRole::AgentReader,
     )
     .await
@@ -430,6 +435,7 @@ async fn the_engine_alone_refuses_a_restricted_column_with_the_scope_core_builds
                     batch_bytes: 100_000,
                     cell_preview_bytes: 100,
                     scope: scope.clone(),
+                    names: Some(mirno_drivers::StatementNames::default()),
                 },
                 sink,
             )
