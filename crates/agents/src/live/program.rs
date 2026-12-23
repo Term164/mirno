@@ -77,7 +77,7 @@ mod tests {
     #[test]
     fn versions_are_read_and_compared_as_numbers() {
         assert_eq!(version_in("2.1.356 (Claude Code)\n"), Some("2.1.356"));
-        assert_eq!(version_in("codex-cli 0.179.0"), Some("0.179.0"));
+        assert_eq!(version_in("codex-cli 0.180.0"), Some("0.180.0"));
         assert_eq!(version_in("no version here 1.2"), None);
         assert!(at_least("2.1.356", "2.1.248"));
         assert!(at_least("2.10.0", "2.9.9"));

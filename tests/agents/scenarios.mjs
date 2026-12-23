@@ -12,7 +12,7 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { App, build } from "./harness.mjs";
+import { App, build, defaults } from "./harness.mjs";
 
 const PROJECT = "prj_lumen";
 const OPEN = "con_lumen_local";
@@ -78,6 +78,11 @@ export function describeAgent(agent, { version, install, finally: check }) {
       assert.ok(found.models.length > 0);
       assert.equal(found.leavesDevice, true);
       assert.equal(found.capabilities.isolated, true);
+      // A test must not start another agent of the person, not even to look at it.
+      for (const { id } of Object.values(defaults.agents).filter((other) => other?.program)) {
+        const { status } = await app.provider(id);
+        assert.equal(status.kind === "ready", id === agent.id, id);
+      }
     });
 
     it("reads only after a person allowed it, and not after that was taken back", async () => {

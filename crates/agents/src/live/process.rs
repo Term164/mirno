@@ -228,3 +228,43 @@ impl Drop for Running {
         self.signal(true);
     }
 }
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str) -> Running {
+        let folder = std::env::temp_dir();
+        Launch {
+            program: Path::new("/bin/sh"),
+            arguments: vec!["-c".into(), script.into()],
+            folder: &folder,
+            search: &["/usr/bin".into(), "/bin".into()],
+            variables: Vec::new(),
+        }
+        .start()
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_given_up_half_way_is_read_to_its_end() {
+        let mut running = shell("printf 'first '; IFS= read -r go; echo 'half'; echo 'next'");
+        while running.line.is_empty() {
+            let short = Duration::from_millis(20);
+            assert!(tokio::time::timeout(short, running.hear()).await.is_err());
+        }
+        running.say("go").await.unwrap();
+        assert_eq!(running.hear().await.unwrap().unwrap(), "first half\n");
+        assert_eq!(running.hear().await.unwrap().unwrap(), "next\n");
+        assert_eq!(running.hear().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_line_without_an_end_is_refused() {
+        let most = defaults().agents.message_max_bytes;
+        let mut running = shell(&format!("head -c {} /dev/zero | tr '\\0' a", most + 1));
+        let error = running.hear().await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}

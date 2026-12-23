@@ -4,6 +4,6 @@ import { defaults, script } from "./harness.mjs";
 import { describeAgent } from "./scenarios.mjs";
 
 describeAgent(defaults.agents.codex, {
-  version: "0.179.0",
+  version: "0.180.0",
   install: script("fake-codex.mjs", "codex"),
 });

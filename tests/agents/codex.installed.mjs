@@ -189,7 +189,7 @@ describe("Codex as it is installed", { skip: found ? false : "Codex is not insta
       const files = readdirSync(profile, { recursive: true, withFileTypes: true });
       for (const file of files.filter((entry) => entry.isFile())) {
         const text = readFileSync(join(file.parentPath, file.name), "latin1");
-        assert.doesNotMatch(text, /UNTRUSTED DATA|select count|One moment\./, file.name);
+        assert.doesNotMatch(text, /UNTRUSTED DATA|select count|One moment\.|Counted\./, file.name);
       }
     },
   });

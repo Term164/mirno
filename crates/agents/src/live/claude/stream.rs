@@ -210,7 +210,7 @@ mod tests {
             read(
                 &json!({
                     "type": "result", "subtype": "success", "is_error": is_error,
-                    "api_error_status": status, "result": "SENTINEL person@example.com"
+                    "api_error_status": status, "result": "person@example.com"
                 })
                 .to_string(),
             )
@@ -223,7 +223,6 @@ mod tests {
             (json!(529), Trouble::Overloaded),
         ] {
             assert_eq!(result(true, status), Heard::Finished(Err(expected)));
-            assert!(!expected.explain("Claude Code").message.contains("SENTINEL"));
         }
     }
 

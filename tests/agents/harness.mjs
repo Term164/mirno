@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -40,6 +41,9 @@ export function script(file, program) {
   };
 }
 
+/** Lets the program that is installed here be found. */
+export const real = (program) => (bin) => rmSync(join(bin, program));
+
 export class App {
   #bridge;
   #socket;
@@ -55,10 +59,16 @@ export class App {
     this.bin = join(home, "bin");
   }
 
-  /** `install` gets the folder the service looks in first. Without it only real agents are found. */
+  /**
+   * `install` gets the folder the service looks in first. It holds a program that does nothing for
+   * every agent, so a test never starts one of the person unless `install` lets it.
+   */
   static async start(binary, install) {
     const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
+    for (const { program } of Object.values(defaults.agents).filter((agent) => agent?.program)) {
+      writeFileSync(join(app.bin, program), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    }
     await install?.(app.bin);
     // A file without an extension is read as CommonJS unless the folder says otherwise.
     execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);

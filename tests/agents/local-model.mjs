@@ -81,6 +81,7 @@ export async function startModel(folder) {
     const last = asked.input.at(-1);
     note("requests.ndjson", asked);
     if (last.type === "function_call_output") {
+      // The model is not told that a call was refused. It can only see that there is no data.
       note("heard.ndjson", { text: last.output, refused: !last.output.includes("UNTRUSTED DATA") });
     } else {
       note("questions.ndjson", textOf(last));

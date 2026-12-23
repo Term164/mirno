@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Stands in for `codex app-server`, with the messages version 0.179.0 sends. The steps it takes are
+// Stands in for `codex app-server`, with the messages version 0.180.0 sends. The steps it takes are
 // described in `scenarios.mjs`.
 
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 if (process.argv[2] === "--version") {
-  console.log("codex-cli 0.179.0");
+  console.log("codex-cli 0.180.0");
   process.exit(0);
 }
 

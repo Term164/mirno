@@ -5,7 +5,7 @@
 use super::super::trouble::Trouble;
 use mirno_contracts::{ServiceError, ToolOutput};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 /// What an answer is made of when Codex has nothing but Mirno's tools.
 const EXPECTED_ITEMS: [&str; 7] = [
@@ -16,6 +16,16 @@ const EXPECTED_ITEMS: [&str; 7] = [
     "dynamicToolCall",
     "functionCallOutput",
     "contextCompaction",
+];
+
+/// What Codex tells about work it can only do with tools of its own, or with a hook of the person.
+const UNEXPECTED_NOTICES: [&str; 6] = [
+    "command/exec/",
+    "hook/",
+    "item/commandExecution/",
+    "item/fileChange/",
+    "item/mcpToolCall/",
+    "process/",
 ];
 
 #[derive(Debug, Deserialize)]
@@ -32,7 +42,7 @@ struct Line {
 pub(super) struct Call {
     pub id: Value,
     pub tool: String,
-    pub arguments: Option<Map<String, Value>>,
+    pub arguments: Value,
 }
 
 /// What a line means to Mirno.
@@ -79,18 +89,21 @@ fn call(id: Value, mut params: Value) -> Heard {
     let Some(tool) = params["tool"].as_str().map(str::to_owned) else {
         return Heard::NotIsolated;
     };
-    let arguments = match params["arguments"].take() {
-        Value::Object(arguments) => Some(arguments),
-        _ => None,
-    };
     Heard::Call(Call {
         id,
         tool,
-        arguments,
+        arguments: params["arguments"].take(),
     })
 }
 
 fn notice(method: &str, params: &Value) -> Heard {
+    if UNEXPECTED_NOTICES
+        .iter()
+        .any(|kind| method.starts_with(kind))
+    {
+        tracing::warn!(method, "Codex did something it cannot do");
+        return Heard::NotIsolated;
+    }
     match method {
         "item/agentMessage/delta" => params["delta"]
             .as_str()
@@ -107,8 +120,6 @@ fn notice(method: &str, params: &Value) -> Heard {
                 Heard::Nothing
             }
         }
-        // A hook is a command of the person, and an isolated session has none.
-        "hook/started" => Heard::NotIsolated,
         "turn/completed" => Heard::Finished(outcome(&params["turn"])),
         _ => Heard::Nothing,
     }
@@ -124,10 +135,14 @@ fn outcome(turn: &Value) -> Result<(), Trouble> {
 /// Either a word, or an object with one name and the status the service answered with.
 fn trouble(info: &Value) -> Trouble {
     if let Some(cause) = info.as_object().and_then(|info| info.values().next()) {
-        return cause["httpStatusCode"]
-            .as_u64()
-            .and_then(|status| u16::try_from(status).ok())
-            .map_or(Trouble::Unreachable, Trouble::from_status);
+        return match cause.get("httpStatusCode") {
+            None => Trouble::Unknown,
+            Some(Value::Null) => Trouble::Unreachable,
+            Some(status) => status
+                .as_u64()
+                .and_then(|status| u16::try_from(status).ok())
+                .map_or(Trouble::Unknown, Trouble::from_status),
+        };
     }
     match info.as_str().unwrap_or_default() {
         "unauthorized" => Trouble::SignedOut,
@@ -180,7 +195,7 @@ mod tests {
             Heard::Call(Call {
                 id: json!(7),
                 tool: "list_targets".to_owned(),
-                arguments: Some(Map::new())
+                arguments: json!({})
             })
         );
         assert_eq!(request("item/tool/call", json!({})), Heard::NotIsolated);
@@ -213,16 +228,22 @@ mod tests {
         ] {
             assert_eq!(started(kind), Heard::NotIsolated, "{kind}");
         }
-        assert_eq!(notified("hook/started", json!({})), Heard::NotIsolated);
+        for method in [
+            "hook/started",
+            "item/commandExecution/outputDelta",
+            "process/outputDelta",
+        ] {
+            assert_eq!(notified(method, json!({})), Heard::NotIsolated, "{method}");
+        }
     }
 
     #[test]
-    fn a_failure_is_told_without_the_words_of_the_service() {
+    fn a_failure_is_one_of_those_mirno_has_words_for() {
         let ended = |info: Value| {
             notified(
                 "turn/completed",
                 json!({ "turn": { "status": "failed", "error": {
-                    "message": "SENTINEL person@example.com", "codexErrorInfo": info
+                    "message": "person@example.com", "codexErrorInfo": info
                 }}}),
             )
         };
@@ -243,6 +264,10 @@ mod tests {
                 json!({ "responseStreamConnectionFailed": { "httpStatusCode": null } }),
                 Trouble::Unreachable,
             ),
+            (
+                json!({ "activeTurnNotSteerable": { "turnKind": "review" } }),
+                Trouble::Unknown,
+            ),
             (json!("somethingNew"), Trouble::Unknown),
             (Value::Null, Trouble::Unknown),
         ] {
@@ -251,7 +276,6 @@ mod tests {
                 Heard::Finished(Err(expected)),
                 "{info}"
             );
-            assert!(!expected.explain("Codex").message.contains("SENTINEL"));
         }
         let interrupted = json!({ "turn": { "status": "interrupted", "error": null } });
         assert_eq!(

@@ -91,7 +91,7 @@
       "id": "codex",
       "name": "Codex",
       "program": "codex",
-      "minimumVersion": "0.179.0",
+      "minimumVersion": "0.180.0",
       "models": []
     }
   },

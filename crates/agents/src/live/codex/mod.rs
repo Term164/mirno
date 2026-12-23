@@ -85,21 +85,29 @@ struct Session {
     requests: u64,
 }
 
+/// What people call it.
+fn name() -> &'static str {
+    &defaults().agents.codex.name
+}
+
 fn broken(error: std::io::Error) -> ServiceError {
     tracing::warn!(%error, "the pipe to Codex broke");
-    failed("Codex stopped unexpectedly.")
+    failed(format!("{} stopped unexpectedly.", name()))
 }
 
 fn not_isolated() -> ServiceError {
     ServiceError::new(
         ErrorCode::ProviderUnavailable,
-        "Codex used something that is not one of Mirno's tools, so Mirno stopped it.",
+        format!(
+            "{} used something that is not one of Mirno's tools, so Mirno stopped it.",
+            name()
+        ),
     )
 }
 
 /// The sentence for a request that Codex did not accept or answered in a way Mirno does not know.
 fn refused(what: &str) -> ServiceError {
-    failed(format!("Codex did not {what}."))
+    failed(format!("{} did not {what}.", name()))
 }
 
 impl Session {
@@ -117,7 +125,7 @@ impl Session {
     async fn hear(&mut self) -> Result<Heard, ServiceError> {
         let line = self.running.hear().await.map_err(broken)?;
         line.map(|line| wire::read(&line))
-            .ok_or_else(|| failed("Codex stopped before it was done."))
+            .ok_or_else(|| failed(format!("{} stopped before it was done.", name())))
     }
 
     /// Asks for something before there is a question, when nothing else can be going on.
@@ -161,7 +169,6 @@ impl Session {
         &mut self,
         prompt: &Prompt,
         model: Option<String>,
-        folder: &Path,
     ) -> Result<String, ServiceError> {
         self.greet().await?;
         let tools: Vec<Value> = tool_definitions()
@@ -182,7 +189,6 @@ impl Session {
             "ephemeral": true,
             "approvalPolicy": "never",
             "sandbox": "read-only",
-            "cwd": folder,
             "model": model,
             "baseInstructions": briefing::instructions(prompt),
             // Has to be there, or Codex would add those of the person.
@@ -193,7 +199,10 @@ impl Session {
         if !started.is_isolated() {
             return Err(ServiceError::new(
                 ErrorCode::ProviderUnavailable,
-                "Codex started with more than Mirno's tools, so Mirno stopped it.",
+                format!(
+                    "{} started with more than Mirno's tools, so Mirno stopped it.",
+                    name()
+                ),
             ));
         }
         Ok(started.thread.id)
@@ -228,8 +237,7 @@ impl Session {
                     continue;
                 }
                 Heard::Finished(outcome) => {
-                    return outcome
-                        .map_err(|trouble| trouble.explain(&defaults().agents.codex.name));
+                    return outcome.map_err(|trouble| trouble.explain(name()));
                 }
                 Heard::Answer { id, result: None } if id == asked => {
                     return Err(refused("take the question"));
@@ -272,7 +280,7 @@ impl Codex {
         let launch = self.installation.launch(program, folder, arguments);
         let running = launch.start().map_err(|error| {
             tracing::warn!(%error, "Codex did not start");
-            failed("Codex could not be started.")
+            failed(format!("{} could not be started.", name()))
         })?;
         Ok(Session {
             running,
@@ -376,9 +384,9 @@ impl AgentProvider for Codex {
             // A service that has gone away counts as a stop.
             _ = stop.wait_for(|stopped| *stopped) => Ok(TurnOutcome::Stopped),
             result = async {
-                let thread = tokio::time::timeout(limit, session.begin(&prompt, model, folder))
+                let thread = tokio::time::timeout(limit, session.begin(&prompt, model))
                     .await
-                    .map_err(|_| failed("Codex did not start in time."))??;
+                    .map_err(|_| failed(format!("{} did not start in time.", name())))??;
                 session.converse(&prompt, &thread, &mut calls, &events).await
             } => result.map(|()| TurnOutcome::Completed),
         };

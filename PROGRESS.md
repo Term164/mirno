@@ -50,13 +50,13 @@ Updated 2026-12-23.
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------- |
 | Claude Code                                | Works on macOS. Unavailable on Windows, with a reason. Not run on Linux.                          |
 | Conversation history                       | Done. A provider is only reminded of its own answers.                                             |
-| Codex                                      | Built. The real 0.179.0 was tested with a script as its model. No real answer yet: no usage left. |
+| Codex                                      | Built. The real 0.180.0 was tested with a script as its model. No real answer yet: no usage left. |
 | Pairing with programs Mirno did not start  | Done on macOS and Linux. Unavailable on Windows, with a reason. Not tried from T3 Code itself.    |
 | Views in T3 Code                           | Not built beyond the sample data.                                                                 |
 | Choosing the agent's program by hand       | Not built. Mirno looks in the search path and the usual folders.                                  |
 | Reviewed summary when the provider changes | Not built. The new provider starts without the conversation.                                      |
 
-**Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. For M3 a separate review of the link to agents found four important defects, among them a key that another program could have used first. All are fixed, each with a test. A separate review of pairing found no way to data that was not allowed, and a program that could ask again without end after a no. That and most smaller findings are fixed. The rest are listed as limits in [`docs/programs.md`](docs/programs.md). What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
+**Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. For M3 a separate review of the link to agents found four important defects, among them a key that another program could have used first. All are fixed, each with a test. A separate review of pairing found no way to data that was not allowed, and a program that could ask again without end after a no. That and most smaller findings are fixed. The rest are listed as limits in [`docs/programs.md`](docs/programs.md). A separate review of Codex found no way around its isolation, and that the tests with stand-ins also looked at the person's own agents. That and the smaller findings are fixed. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
 
 **Upkeep.** After M2 the whole code was audited for complexity, mixed concerns and repeated knowledge, and every item was fixed: the drivers, the service, the contracts, the MCP server and the window are split by what they own. Two fresh reviews, one of the Rust side and one of the window, compared old and new behaviour. No Rust test was dropped. The window review also found defects that were older than the split. They are fixed and have tests.
 
@@ -70,7 +70,7 @@ Run on macOS on 2026-12-23. All passed.
 | `pnpm check`                                | Types                                                                                      |
 | `pnpm test`                                 | 532 tests of views, MCP view and desktop                                                   |
 | `pnpm lint:rust`                            | Clippy, no warnings                                                                        |
-| `pnpm test:rust`                            | 889 Rust tests                                                                             |
+| `pnpm test:rust`                            | 908 Rust tests                                                                             |
 | `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                                                   |
 | `pnpm test:parity`                          | 77 comparisons of the real service with the in-memory one                                  |
 | `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                                                      |

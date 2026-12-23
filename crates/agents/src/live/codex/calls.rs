@@ -1,6 +1,7 @@
 use super::wire::{self, Call};
 use crate::ToolHost;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, defaults};
+use serde_json::Value;
 use std::sync::Arc;
 use tokio::{sync::Semaphore, task::JoinSet};
 
@@ -17,7 +18,17 @@ async fn run(
     places: Arc<Semaphore>,
     call: &Call,
 ) -> Result<ToolOutput, ServiceError> {
-    let wanted = ToolCall::from_parts(&call.tool, call.arguments.as_ref())?;
+    let arguments = match &call.arguments {
+        Value::Null => None,
+        Value::Object(arguments) => Some(arguments),
+        _ => {
+            return Err(ServiceError::new(
+                ErrorCode::InvalidRequest,
+                format!("The arguments of {} have to be an object.", call.tool),
+            ));
+        }
+    };
+    let wanted = ToolCall::from_parts(&call.tool, arguments)?;
     let _place = places.acquire_owned().await;
     tools.call(wanted).await
 }

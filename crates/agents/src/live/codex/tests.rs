@@ -1,5 +1,5 @@
 //! A shell script stands in for `codex app-server`. It answers with lines like the ones recorded
-//! from version 0.179.0, and writes down how it was started and what it was told.
+//! from version 0.180.0, and writes down how it was started and what it was told.
 
 use super::super::testing::{Notes, is_running, prompt};
 use super::*;
@@ -10,7 +10,7 @@ use tempfile::TempDir;
 
 const ACCOUNT: &str = r#"{"account":{"type":"chatgpt","email":"person@example.com","planType":"plus"},"requiresOpenaiAuth":true}"#;
 const STARTED: &str = r#"{"isolatedDynamicTools":true,"instructionSources":[],"thread":{"id":"t1","ephemeral":true}}"#;
-const VERSION: &str = "codex-cli 0.179.0";
+const VERSION: &str = "codex-cli 0.180.0";
 const DONE: &str =
     r#"{"method":"turn/completed","params":{"turn":{"status":"completed","error":null}}}"#;
 const CALL: &str = r#"{"id":0,"method":"item/tool/call","params":{"tool":"list_targets","namespace":null,"arguments":{},"callId":"c1","threadId":"t1","turnId":"u1"}}"#;
@@ -32,6 +32,8 @@ struct Script<'a> {
     version: &'a str,
     account: &'a str,
     started: &'a str,
+    /// What the script does right after the session has begun.
+    begun: &'a str,
     /// What the script does once it has the question.
     session: &'a str,
 }
@@ -42,6 +44,7 @@ impl Default for Script<'_> {
             version: VERSION,
             account: ACCOUNT,
             started: STARTED,
+            begun: "",
             session: "",
         }
     }
@@ -68,12 +71,13 @@ impl Script<'_> {
              *'\"method\":\"initialize\"'*) echo '{{\"id\":1,\"result\":{{}}}}';;\n\
              *'\"method\":\"account/read\"'*) echo '{{\"id\":2,\"result\":{account}}}';;\n\
              *'\"method\":\"model/list\"'*) echo '{{\"id\":3,\"result\":{models}}}';;\n\
-             *'\"method\":\"thread/start\"'*) echo '{{\"id\":2,\"result\":{started}}}';;\n\
+             *'\"method\":\"thread/start\"'*) echo '{{\"id\":2,\"result\":{started}}}'\n{begun}\n;;\n\
              *'\"method\":\"turn/start\"'*) echo '{{\"id\":3,\"result\":{{}}}}'\n{session}\n;;\nesac\ndone\n",
             here = dir.path().display(),
             version = self.version,
             account = self.account,
             started = self.started,
+            begun = self.begun,
             session = self.session,
         );
         fs::write(&program, script).unwrap();
@@ -145,7 +149,7 @@ async fn status_says_what_is_missing_and_which_models_there_are() {
     assert_eq!(
         found.status,
         ProviderStatus::Ready {
-            version: "0.179.0".to_owned()
+            version: "0.180.0".to_owned()
         }
     );
     assert_eq!(found.models, ["large", "small"], "its own choice is first");
@@ -154,7 +158,7 @@ async fn status_says_what_is_missing_and_which_models_there_are() {
 
     let status = async |script: Script<'_>| script.install().await.agent.discover().await.status;
     let old = Script {
-        version: "codex-cli 0.178.9",
+        version: "codex-cli 0.179.9",
         ..Script::default()
     };
     assert!(matches!(
@@ -319,6 +323,7 @@ async fn a_session_that_is_not_isolated_gets_no_question() {
     ] {
         let script = Script {
             started: &started,
+            begun: &prints(CALL),
             session: &prints(DONE),
             ..Script::default()
         };
@@ -330,6 +335,7 @@ async fn a_session_that_is_not_isolated_gets_no_question() {
             "{started}"
         );
         assert!(!fake.wrote("told").contains("turn/start"), "{started}");
+        assert!(ran.notes.is_empty(), "{started}");
         assert!(!is_running(&fake.wrote("pid")));
     }
 }
@@ -440,4 +446,55 @@ async fn calls_that_come_together_are_all_answered() {
         let id = format!("\"id\":\"call-{id}\"");
         assert_eq!(answers.matches(&id).count(), 1, "{id}");
     }
+}
+
+#[tokio::test]
+async fn arguments_that_are_not_an_object_are_refused() {
+    let odd = CALL.replace("\"arguments\":{}", "\"arguments\":\"all of them\"");
+    let session = format!(
+        "{}\nIFS= read -r answer; printf '%s\\n' \"$answer\" > \"$here/answer\"\n{}",
+        prints(&odd),
+        prints(DONE)
+    );
+    let fake = fake(&session).await;
+    let ran = run(&fake, prompt()).await;
+    assert_eq!(ran.outcome, Ok(TurnOutcome::Completed));
+    assert!(ran.notes.is_empty());
+    let answer: Value = serde_json::from_str(&fake.wrote("answer")).unwrap();
+    assert_eq!(answer["result"]["success"], false);
+}
+
+/// Time jumps ahead whenever nothing else is left to do.
+#[tokio::test(start_paused = true)]
+async fn a_session_that_does_not_begin_is_given_up() {
+    let fake = fake("").await;
+    let program = fake.dir.path().join("Some Programs/codex");
+    fs::write(&program, "#!/bin/sh\nsleep 60\n").unwrap();
+    let error = run(&fake, prompt()).await.outcome.unwrap_err();
+    assert!(error.message.contains("in time"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn only_so_many_calls_run_and_wait_at_once() {
+    let limits = &defaults().link;
+    let notes = Arc::new(Notes::default());
+    let (began, mut begun) = mpsc::channel(limits.calls_waiting_max);
+    let mut calls = Calls::new(Arc::new(Waiting(notes.clone(), began)));
+    for id in 0..=limits.calls_waiting_max {
+        calls.start(wire::Call {
+            id: json!(id),
+            tool: "list_targets".to_owned(),
+            arguments: json!({}),
+        });
+    }
+    let refused: Value = serde_json::from_str(&calls.answered().await.unwrap()).unwrap();
+    assert_eq!(refused["id"], limits.calls_waiting_max);
+    assert_eq!(refused["result"]["success"], false);
+    for _ in 0..limits.calls_per_connection_max {
+        begun.recv().await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(begun.try_recv().is_err(), "the others wait");
+    calls.end().await;
+    assert_eq!(notes.all().len(), limits.calls_per_connection_max);
 }

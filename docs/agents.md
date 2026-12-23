@@ -26,7 +26,7 @@ What was said before comes from Mirno's encrypted store, up to `limits.agentHist
 1. Mirno starts `codex app-server` and asks for a session with `isolatedDynamicTools`. Codex then has only the tools Mirno names, and none of its own.
 2. Codex has to confirm that the session is isolated, is not saved and has no instructions from elsewhere. Only then does it get the question.
 3. Codex calls the tools over the pipe it speaks through. There is no socket and no key.
-4. If Codex asks for anything else, such as leave to run a command, or reports work that is not done with Mirno's tools, Mirno stops it.
+4. If Codex asks for anything else, such as leave to run a command, or reports a step that is not speech, thought or a call of a tool Mirno gave it, Mirno stops it.
 
 The models are the ones Codex lists. The first one is its own choice.
 
@@ -52,7 +52,7 @@ pnpm test:agents:live        # the real Claude Code; uses your sign-in and count
 ## Limits
 
 - Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
-- Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.179.0.
+- Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.
 - A service that Codex reaches with a key from the environment does not work, because Mirno passes on only the listed variables.
 - Another program of the same user can read the environment of a running program, and the key of Claude Code with it. Mirno asks the system who is calling, so the key is of no use to that program. A program that can take over a process of the same user is outside what Mirno can defend against.

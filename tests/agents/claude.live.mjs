@@ -5,13 +5,13 @@
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
-import { App, build, defaults } from "./harness.mjs";
+import { App, build, defaults, real } from "./harness.mjs";
 
 const CONNECTION = "con_lumen_production";
 const MODEL = "haiku";
 let app;
 before(async () => {
-  app = await App.start(build());
+  app = await App.start(build(), real(defaults.agents.claudeCode.program));
 });
 after(() => app?.stop());
 
