@@ -80,4 +80,67 @@ impl DialectRules {
             },
         }
     }
+
+    /// Bare words the server reads as a call that names the session.
+    pub(crate) fn reveals_session(self, name: &str) -> bool {
+        match self.dialect {
+            Dialect::Postgres => matches!(
+                name,
+                "user"
+                    | "current_user"
+                    | "session_user"
+                    | "current_role"
+                    | "current_schema"
+                    | "current_catalog"
+            ),
+            Dialect::Mysql => matches!(name, "current_user" | "session_user" | "system_user"),
+            Dialect::Sqlite => false,
+        }
+    }
+
+    /// Catalog, statistics and settings relations. They hold sampled values and statement text of
+    /// restricted columns, and the metadata tools already provide schema information.
+    pub(crate) fn is_system_relation(self, schema: &str, name: &str) -> bool {
+        let schema = schema.to_lowercase();
+        let name = name.to_lowercase();
+        match self.dialect {
+            Dialect::Postgres => {
+                matches!(schema.as_str(), "information_schema" | "pg_catalog")
+                    || schema.starts_with("pg_")
+                    // Extensions put pg_stat_statements and similar views in any schema.
+                    || name.starts_with("pg_")
+            }
+            Dialect::Mysql => matches!(
+                schema.as_str(),
+                "information_schema" | "mysql" | "performance_schema" | "sys"
+            ),
+            Dialect::Sqlite => {
+                name.starts_with("sqlite_")
+                    || name.starts_with("pragma_")
+                    || matches!(name.as_str(), "dbstat")
+            }
+        }
+    }
+}
+
+/// Types that turn a string into a catalog object, which would hide a table name from the check.
+const CATALOG_TYPES: &[&str] = &[
+    "regclass",
+    "regproc",
+    "regprocedure",
+    "regoper",
+    "regoperator",
+    "regtype",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regrole",
+    "regcollation",
+    "aclitem",
+];
+
+/// Whether a type, by its last name in lower case, looks something up in the catalog. PostgreSQL
+/// names the array of a type with underscores in front.
+pub(crate) fn is_catalog_type(name: &str) -> bool {
+    CATALOG_TYPES.contains(&name.trim_start_matches('_'))
 }

@@ -9,12 +9,13 @@ use std::collections::HashSet;
 
 use crate::SpelledNames;
 use crate::dialect::DialectRules;
+use crate::dialect::is_catalog_type;
 use crate::functions;
 use crate::limits::{
     MAX_NESTING, MAX_PARAMETERS, MAX_STATEMENT_BYTES, MAX_TOKENS, WORKER_STACK_BYTES,
 };
 use crate::scan::scan;
-use crate::walk::{catalog_cast, is_catalog_type};
+use crate::walk::catalog_cast;
 
 /// What the lexical review found.
 pub(crate) struct Review {
