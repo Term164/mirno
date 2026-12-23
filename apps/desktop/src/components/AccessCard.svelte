@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
   import type { GrantAction } from "@mirno/contracts";
-  import { TargetBadge } from "@mirno/views";
+  import { TargetBadge, inert } from "@mirno/views";
   import { useApp } from "../context";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
@@ -76,7 +76,7 @@
       {:else}
         <ul class="inline">
           {#each request.tables as t (`${t.schema}.${t.name}`)}<li>
-              <code>{t.schema}.{t.name}</code>
+              <code>{inert(`${t.schema}.${t.name}`)}</code>
             </li>{/each}
         </ul>
       {/if}
@@ -114,7 +114,9 @@
               checked={denied.has(column.name)}
               onchange={() => toggleColumn(column.name)}
             />
-            <span>{column.name} <span class="in">in {column.tables.join(", ")}</span></span>
+            <span>
+              {inert(column.name)} <span class="in">in {inert(column.tables.join(", "))}</span>
+            </span>
           </label>
         {/each}
       </div>

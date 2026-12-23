@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { axisFor } from "../src/axis";
-import { axisNumber, describeCell, inert, shortDate } from "../src/format";
+import { axisNumber, describeCell, shortDate } from "../src/format";
 import { failureOf, parseAnswer, parsePage } from "../src/model";
 import { answer, columns, envelope, failed, rows, text } from "./fixtures";
 
@@ -84,14 +84,6 @@ describe("the value axis", () => {
 });
 
 describe("display text", () => {
-  it("shows control and bidirectional characters as escapes", () => {
-    expect(inert("a\u202eb")).toBe("a\\u{202e}b");
-    expect(inert("tab\there")).toBe("tab\there");
-    expect(inert("bell\u0007")).toBe("bell\\u{7}");
-    expect(inert("<script>x</script>")).toBe("<script>x</script>");
-    expect(inert("\u{1f30a} Žiga 日本語")).toBe("\u{1f30a} Žiga 日本語");
-  });
-
   it("tells NULL from an empty string", () => {
     const column = { id: "a", name: "name", type: "text" as const, databaseType: "" };
     expect(describeCell({ t: "null" }, column).kind).toBe("null");

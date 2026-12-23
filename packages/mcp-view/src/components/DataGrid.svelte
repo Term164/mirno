@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Cell } from "@mirno/contracts";
-  import { inert } from "../format";
+  import { inert } from "@mirno/views/plain";
   import type { ViewResult } from "../load";
   import DataCell from "./DataCell.svelte";
 

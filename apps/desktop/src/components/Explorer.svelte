@@ -11,7 +11,7 @@
     TableProperties,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
-  import { StateNotice, TargetBadge } from "@mirno/views";
+  import { StateNotice, TargetBadge, inert } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { buildTree, firstSchemaId, treeKey, type TreeNode } from "../lib/explorer/tree";
@@ -207,7 +207,7 @@
             aria-expanded={node.expandable ? open.has(node.id) : undefined}
             tabindex={focused === node.id || (focused === null && index === 0) ? 0 : -1}
             style:padding-left="{(node.level - 1) * 14 + 4}px"
-            title={node.table?.comment ?? undefined}
+            title={node.table?.comment ? inert(node.table.comment) : undefined}
             onfocus={() => (focused = node.id)}
             onkeydown={(e) => onKey(e, index)}
             onclick={() => {
@@ -231,16 +231,16 @@
                 size={14}
                 aria-hidden="true"
               />{:else if node.kind === "fk"}<Link2 size={14} aria-hidden="true" />{/if}
-            <span class="label">{node.label}</span>
+            <span class="label">{inert(node.label)}</span>
             {#each node.badges as badge (badge)}<span class="badge">{badge}</span>{/each}
-            <span class="detail">{node.detail}</span>
+            <span class="detail">{inert(node.detail)}</span>
             {#if node.table}
               <button
                 type="button"
                 class="query"
                 tabindex="-1"
-                aria-label="New query on {node.table.name}"
-                title="New query on {node.table.name}"
+                aria-label="New query on {inert(node.table.name)}"
+                title="New query on {inert(node.table.name)}"
                 onclick={(e) => {
                   e.stopPropagation();
                   void query(node.table as CatalogTable);

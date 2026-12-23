@@ -10,6 +10,7 @@ export {
   alignmentFor,
   type CellDisplay,
 } from "./format/cell";
+export { inert } from "./format/inert";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,

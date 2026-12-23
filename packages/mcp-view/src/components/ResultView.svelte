@@ -3,7 +3,8 @@
   import ChartLine from "@lucide/svelte/icons/chart-line";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import Table from "@lucide/svelte/icons/table";
-  import { cellText, executedText, inert } from "../format";
+  import { inert } from "@mirno/views/plain";
+  import { cellText, executedText } from "../format";
   import type { ViewResult } from "../load";
   import BarChart from "./BarChart.svelte";
   import DataGrid from "./DataGrid.svelte";

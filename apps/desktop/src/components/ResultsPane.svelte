@@ -12,6 +12,7 @@
   } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { noticeActionsFor } from "../lib/result-actions";
+  import { staleTitle } from "../lib/rules/stale";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";

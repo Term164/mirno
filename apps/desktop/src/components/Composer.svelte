@@ -4,7 +4,6 @@
   import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { prefs } from "../lib/prefs.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
@@ -137,9 +136,7 @@
       {reason}
     </p>{/if}
   <p class="hint">
-    Reads run on {target?.name ?? "no connection"}. {prefs.provider === null && provider
-      ? ""
-      : ""}Enter sends, Shift+Enter adds a line.
+    Reads run on {target?.name ?? "no connection"}. Enter sends, Shift+Enter adds a line.
   </p>
 </div>
 

@@ -1,4 +1,5 @@
 import { unknownKind, type Cell, type ColumnType, type ResultColumn } from "@mirno/contracts";
+import { inert } from "./inert";
 
 export type CellKind =
   | "null"
@@ -65,7 +66,7 @@ export function displayCell(cell: Cell): CellDisplay {
         return { text: '""', kind: "empty", truncated: false, description: "Empty string" };
       }
       return {
-        text: cell.v.replace(NEWLINES, " ↵ "),
+        text: inert(cell.v.replace(NEWLINES, " ↵ ")),
         kind: "text",
         truncated: cell.truncated,
         description: cell.truncated
@@ -74,7 +75,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "json":
       return {
-        text: cell.v.replace(NEWLINES, " "),
+        text: inert(cell.v.replace(NEWLINES, " ")),
         kind: "json",
         truncated: false,
         description: "JSON",
@@ -100,7 +101,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "unsupported":
       return {
-        text: `unsupported ${cell.type}`,
+        text: inert(`unsupported ${cell.type}`),
         kind: "unsupported",
         truncated: false,
         description: "The driver cannot show this type",

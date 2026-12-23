@@ -6,7 +6,7 @@
   import ShieldQuestionMark from "@lucide/svelte/icons/shield-question-mark";
   import type { ViewTarget } from "@mirno/contracts";
   import { presentTarget } from "@mirno/views/plain";
-  import { inert } from "../format";
+  import { inert } from "@mirno/views/plain";
 
   let { target, sample }: { target: ViewTarget; sample: boolean } = $props();
 

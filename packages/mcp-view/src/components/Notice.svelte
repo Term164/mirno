@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { inert } from "../format";
+  import { inert } from "@mirno/views/plain";
 
   let {
     tone,

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { RefreshCw } from "@lucide/svelte";
-  import { StateNotice, formatCount } from "@mirno/views";
+  import { StateNotice, formatCount, inert } from "@mirno/views";
   import { useApp } from "../context";
   import { relativeTime } from "../lib/dates";
   import { previewQuery } from "../lib/sql";
@@ -40,7 +40,7 @@
               class={selected === table ? "active" : undefined}
               onclick={() => (tab.selectedTable = `${table.schema}.${table.name}`)}
             >
-              {table.schema}.{table.name}
+              {inert(`${table.schema}.${table.name}`)}
               <span class="kind">{table.kind}</span>
             </button>
           </li>
@@ -73,7 +73,7 @@
       />
     {:else}
       <header>
-        <h2>{selected.schema}.{selected.name}</h2>
+        <h2>{inert(`${selected.schema}.${selected.name}`)}</h2>
         <p class="meta">
           {selected.kind}{selected.approximateRows !== null
             ? ` · about ${formatCount(selected.approximateRows)} rows`
@@ -90,7 +90,7 @@
             class="comment"
             title="Comment stored in the database. Shown as text only."
           >
-            {selected.comment}
+            {inert(selected.comment)}
           </p>{/if}
         {#if connection}
           <button
@@ -103,7 +103,7 @@
                 title: selected.name,
               })}
           >
-            New query on {selected.name}
+            New query on {inert(selected.name)}
           </button>
         {/if}
       </header>
@@ -122,8 +122,8 @@
         <tbody>
           {#each selected.columns as column (column.name)}
             <tr>
-              <th scope="row">{column.name}</th>
-              <td class="mono">{column.databaseType}</td>
+              <th scope="row">{inert(column.name)}</th>
+              <td class="mono">{inert(column.databaseType)}</td>
               <td>{column.nullable ? "yes" : "no"}</td>
               <td>
                 {column.primaryKeyPosition !== null ? `primary ${column.primaryKeyPosition}` : ""}
@@ -133,7 +133,7 @@
                 {/if}
                 {#if column.generated}Generated.
                 {/if}
-                {column.comment ?? ""}
+                {inert(column.comment ?? "")}
               </td>
             </tr>
           {/each}
@@ -145,9 +145,9 @@
         <ul class="plain">
           {#each selected.indexes as index (index.name)}
             <li>
-              <span class="mono">{index.name}</span> ({index.columns.join(", ")}){index.unique
-                ? " · unique"
-                : ""}
+              <span class="mono">{inert(index.name)}</span> ({inert(
+                index.columns.join(", "),
+              )}){index.unique ? " · unique" : ""}
             </li>
           {/each}
         </ul>

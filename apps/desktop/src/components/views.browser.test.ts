@@ -162,6 +162,25 @@ describe("ResultGrid clipboard", () => {
 });
 
 describe("ResultGrid", () => {
+  it("shows spoofing characters in names and values as escapes", async () => {
+    const spoofed: ResultColumn[] = [
+      { id: "a", name: "na\u202eme", type: "text", databaseType: "TEXT" },
+    ];
+    const screen = await render(ResultGrid, {
+      columns: spoofed,
+      source: new GeneratedRows(1, () => [
+        { t: "text", v: "gpj\u202e.exe", truncated: false, bytes: 8 },
+      ]),
+      label: "Spoofed rows",
+    });
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    const grid = screen.getByRole("grid").element();
+    await expect.poll(() => grid.querySelector(".hname")?.textContent).toBe("na\\u{202e}me");
+    await expect
+      .poll(() => grid.querySelector("[role=gridcell]")?.textContent?.trim())
+      .toBe("gpj\\u{202e}.exe");
+  });
+
   it("exposes the full row and column counts to assistive technology and renders only a window", async () => {
     const screen = await render(ResultGrid, {
       columns,

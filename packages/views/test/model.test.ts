@@ -1,5 +1,6 @@
 import type { Cell, ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { inert } from "../src/format/inert";
 import {
   alignmentFor,
   copyText,
@@ -243,5 +244,25 @@ describe("copy and spreadsheet formulas", () => {
       },
     );
     expect(result.text).toBe('\t""');
+  });
+});
+
+describe("text from a database", () => {
+  it("shows control and bidirectional characters as escapes", () => {
+    expect(inert("a\u202eb")).toBe("a\\u{202e}b");
+    expect(inert("tab\there")).toBe("tab\there");
+    expect(inert("bell\u0007")).toBe("bell\\u{7}");
+    expect(inert("<script>x</script>")).toBe("<script>x</script>");
+    expect(inert("\u{1f30a} Žiga 日本語")).toBe("\u{1f30a} Žiga 日本語");
+  });
+
+  it("is escaped in the displayed text of a cell and left exact for copying", () => {
+    const spoof: Cell = { t: "text", v: "ok\u202egpj.exe", truncated: false, bytes: 12 };
+    expect(displayCell(spoof).text).toBe("ok\\u{202e}gpj.exe");
+    expect(copyText(spoof).text).toBe("ok\u202egpj.exe");
+    expect(displayCell({ t: "json", v: '["\u202e"]' }).text).toBe('["\\u{202e}"]');
+    expect(displayCell({ t: "unsupported", type: "x\u202ey" }).text).toBe(
+      "unsupported x\\u{202e}y",
+    );
   });
 });

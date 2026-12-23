@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ChartModel } from "@mirno/views/plain";
-  import { inert } from "../format";
+  import { inert } from "@mirno/views/plain";
 
   let { model }: { model: ChartModel } = $props();
 

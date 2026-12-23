@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { ChartModel } from "@mirno/views/plain";
   import { axisFor } from "../axis";
-  import { axisNumber, inert, shortDate } from "../format";
+  import { inert } from "@mirno/views/plain";
+  import { axisNumber, shortDate } from "../format";
 
   let { model, locale }: { model: ChartModel; locale: string | undefined } = $props();
 

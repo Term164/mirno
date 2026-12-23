@@ -43,7 +43,7 @@
     if (event.key === "Delete") {
       void close(current.id);
     } else if (event.key === "F2" && current.renamable) {
-      (renaming = current.id);
+      renaming = current.id;
     }
   }
 
