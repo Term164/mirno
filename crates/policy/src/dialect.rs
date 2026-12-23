@@ -121,6 +121,19 @@ impl DialectRules {
             }
         }
     }
+
+    /// Whether a placeholder is positional, as opposed to named.
+    pub(crate) fn is_positional_placeholder(self, text: &str) -> bool {
+        match self.dialect {
+            Dialect::Postgres => text
+                .strip_prefix('$')
+                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())),
+            Dialect::Sqlite => text
+                .strip_prefix('?')
+                .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit())),
+            Dialect::Mysql => text == "?",
+        }
+    }
 }
 
 /// Types that turn a string into a catalog object, which would hide a table name from the check.

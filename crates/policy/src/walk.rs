@@ -759,16 +759,7 @@ impl Visitor for Walker {
         let Value::Placeholder(text) = &value.value else {
             return ControlFlow::Continue(());
         };
-        let positional = match self.dialect {
-            Dialect::Postgres => text
-                .strip_prefix('$')
-                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())),
-            Dialect::Sqlite => text
-                .strip_prefix('?')
-                .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit())),
-            Dialect::Mysql => text == "?",
-        };
-        if positional {
+        if DialectRules::of(self.dialect).is_positional_placeholder(text) {
             ControlFlow::Continue(())
         } else {
             stop(not_understood(
