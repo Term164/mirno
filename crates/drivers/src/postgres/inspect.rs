@@ -457,8 +457,8 @@ struct Present {
     column: String,
     /// The account may read it.
     readable: bool,
-    /// A generated column the account may read that is computed from it.
-    generated: Option<String>,
+    /// The generated columns the account may read that are computed from it.
+    generated: Vec<String>,
 }
 
 fn refusal(message: String) -> Failure {
@@ -512,10 +512,10 @@ fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
                 label(&found.column)
             )));
         }
-        if let Some(generated) = &found.generated {
+        if let Some(generated) = found.generated.first() {
             return Err(refusal(format!(
                 "This account can read the generated column {schema}.{name}.{} that is computed from the restricted column {}. Revoke SELECT on it from the account.",
-                label(generated.split(',').next().unwrap_or_default()),
+                label(generated),
                 label(&found.column)
             )));
         }
@@ -589,7 +589,7 @@ fn match_denied(wanted: &[Candidate], attributes: &[Attribute]) -> Vec<Present> 
             .iter()
             .filter(|a| a.relation == candidate.relation && same_name(&a.name, &candidate.column))
         {
-            let generated = attributes
+            let generated: Vec<String> = attributes
                 .iter()
                 .filter(|g| {
                     g.relation == attribute.relation
@@ -598,12 +598,12 @@ fn match_denied(wanted: &[Candidate], attributes: &[Attribute]) -> Vec<Present> 
                         && g.computed_from(attribute.number)
                 })
                 .map(|g| g.name.clone())
-                .collect::<Vec<_>>();
+                .collect();
             let found = Present {
                 relation: attribute.relation,
                 column: attribute.name.clone(),
                 readable: attribute.readable,
-                generated: (!generated.is_empty()).then(|| generated.join(",")),
+                generated,
             };
             if !present
                 .iter()
