@@ -24,13 +24,22 @@ use tokio_postgres::Client;
 use super::code_paths;
 use std::time::Duration;
 
+/// What the check found. A reason is a sentence for people.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Verdict {
-    /// `None` for a verified reader. Otherwise the reason, as a sentence for people.
-    pub reason: Option<&'static str>,
-    /// True when the reason is about the account, so another account could be used. False when it
-    /// is about the database itself.
-    pub account: bool,
+pub(super) enum Verdict {
+    /// An account that can do nothing but read.
+    Verified,
+    /// The reason is about the account, so another account could be used. A check that could not
+    /// be answered is this too.
+    AccountRefused(&'static str),
+    /// The reason is about the database itself.
+    DatabaseRefused(&'static str),
+}
+
+/// What the roles of the account allow.
+enum Roles {
+    ReadOnly,
+    Refused(&'static str),
 }
 
 const UNCHECKED: &str = "Mirno could not check what this account can do.";
@@ -172,28 +181,13 @@ fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
 /// answered is a verdict with a reason.
 pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdict {
     match run(client, version).await {
-        Some(None) => match code_paths(client, schema).await {
-            Some(true) => Verdict {
-                reason: Some(code_paths::REASON),
-                account: false,
-            },
-            Some(false) => Verdict {
-                reason: None,
-                account: true,
-            },
-            None => Verdict {
-                reason: Some(UNCHECKED),
-                account: true,
-            },
+        Some(Roles::ReadOnly) => match code_paths(client, schema).await {
+            Some(true) => Verdict::DatabaseRefused(code_paths::REASON),
+            Some(false) => Verdict::Verified,
+            None => Verdict::AccountRefused(UNCHECKED),
         },
-        Some(reason) => Verdict {
-            reason,
-            account: true,
-        },
-        None => Verdict {
-            reason: Some(UNCHECKED),
-            account: true,
-        },
+        Some(Roles::Refused(reason)) => Verdict::AccountRefused(reason),
+        None => Verdict::AccountRefused(UNCHECKED),
     }
 }
 
@@ -204,7 +198,7 @@ async fn code_paths(client: &Client, schema: &str) -> Option<bool> {
     Some(row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true))
 }
 
-async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {
+async fn run(client: &Client, version: i32) -> Option<Roles> {
     let rows = ask(client.query(ROLES, &[])).await?;
     let mut roles = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -226,19 +220,19 @@ async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {
     }
     for role in &roles {
         if role.administrative {
-            return Some(Some(if role.is_self {
+            return Some(Roles::Refused(if role.is_self {
                 "This account has administrative rights."
             } else {
                 "A role this account belongs to has administrative rights."
             }));
         }
         if role.predefined && !role.harmless {
-            return Some(Some(
+            return Some(Roles::Refused(
                 "This account belongs to a built-in role that reaches beyond reading tables.",
             ));
         }
         if role.admin_option && !role.is_self {
-            return Some(Some(
+            return Some(Roles::Refused(
                 "This account can hand a role it belongs to on to other accounts.",
             ));
         }
@@ -246,14 +240,14 @@ async fn run(client: &Client, version: i32) -> Option<Option<&'static str>> {
     let own: Vec<u32> = roles.iter().filter(|r| r.is_self).map(|r| r.oid).collect();
     let others: Vec<u32> = roles.iter().filter(|r| !r.is_self).map(|r| r.oid).collect();
     if let Some(reason) = reason(&scan(client, version, &own).await?, false) {
-        return Some(Some(reason));
+        return Some(Roles::Refused(reason));
     }
     if !others.is_empty()
         && let Some(reason) = reason(&scan(client, version, &others).await?, true)
     {
-        return Some(Some(reason));
+        return Some(Roles::Refused(reason));
     }
-    Some(None)
+    Some(Roles::ReadOnly)
 }
 
 #[cfg(test)]

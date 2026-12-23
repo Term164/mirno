@@ -195,14 +195,16 @@ pub(crate) async fn connect(
     let identity = read_identity(&main.client).await?;
 
     let verdict = reader::verify(&main.client, version, &schema).await;
-    let safe_reads = match verdict.reason {
-        None => Capability::Available,
-        Some(reason) if role == SessionRole::AgentReader => {
+    let safe_reads = match verdict {
+        reader::Verdict::Verified => Capability::Available,
+        reader::Verdict::AccountRefused(reason) | reader::Verdict::DatabaseRefused(reason)
+            if role == SessionRole::AgentReader =>
+        {
             return Err(DriverError::new(
                 ErrorCode::CapabilityDisabled,
                 format!(
                     "{reason} {}",
-                    if verdict.account {
+                    if matches!(verdict, reader::Verdict::AccountRefused(_)) {
                         "Agents need an account that can only read."
                     } else {
                         "Agents cannot use this database."
@@ -210,7 +212,9 @@ pub(crate) async fn connect(
                 ),
             ));
         }
-        Some(reason) => Capability::disabled(reason),
+        reader::Verdict::AccountRefused(reason) | reader::Verdict::DatabaseRefused(reason) => {
+            Capability::disabled(reason)
+        }
     };
     let shared = Shared::new(
         main.client.cancel_token(),
