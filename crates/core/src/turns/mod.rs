@@ -8,7 +8,7 @@ mod summary;
 
 use crate::{
     Service,
-    state::{Asking, Draft, TurnCtx},
+    state::TurnCtx,
     util::{invalid, not_found},
 };
 use mirno_agents::Prompt;
@@ -101,15 +101,12 @@ impl Service {
 
         let turn_id = TurnId::generate();
         let message_id = MessageId::generate();
-        let turn = Arc::new(TurnCtx {
-            turn_id: turn_id.clone(),
-            thread_id: thread_id.clone(),
-            message_id: message_id.clone(),
-            provider_id: provider_id.to_owned(),
-            asking: Asking::default(),
-            draft: Draft::default(),
-            storing: tokio::sync::Mutex::default(),
-        });
+        let turn = Arc::new(TurnCtx::new(
+            turn_id.clone(),
+            thread_id.clone(),
+            message_id.clone(),
+            provider_id.to_owned(),
+        ));
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {
             // The turn can be stopped from here on. Closing may have begun before that.

@@ -42,7 +42,7 @@ impl Service {
         self: &Arc<Self>,
         name: String,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let name = self.project_name(&name).await?;
         let projects = self.db(|db| db.list_projects()).await?;
         if projects.len() >= self.setup.limits.projects_max {
@@ -69,7 +69,7 @@ impl Service {
         id: ProjectId,
         name: String,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let name = self.project_name(&name).await?;
         let current = self.project(&id).await?;
         if !self.is_user_project(&current) {

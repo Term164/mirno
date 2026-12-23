@@ -236,7 +236,7 @@ impl Service {
         request_id: &str,
         save: SaveDraft,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let limits = &self.setup.limits;
         let valid = validate_draft(&save.draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;

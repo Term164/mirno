@@ -17,7 +17,7 @@ impl Service {
         request_id: &str,
         id: ConnectionId,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let rt = self.runtime(&id)?;
         let Some(user) = &rt.user else {
             return Err(denied(

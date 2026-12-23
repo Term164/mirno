@@ -22,10 +22,10 @@ use mirno_store::{
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 
 async fn open_store(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Store, ServiceError> {
     std::fs::create_dir_all(data_dir).map_err(|e| internal("data directory", &e))?;
@@ -97,16 +97,14 @@ impl Service {
             .map_err(store_error)?
             .into_iter()
             .collect();
-        let setup_state = SetupState {
-            config: setup,
-            host_keys: options.host_keys,
-            lock: tokio::sync::Mutex::new(()),
-            checks: Arc::new(Semaphore::new(options.setup.max_concurrent_checks.max(1))),
-            limits: options.setup,
-            removed: Mutex::new(removed),
-            data_dir: std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
+        let setup_state = SetupState::new(
+            setup,
+            options.host_keys,
+            options.setup,
+            removed,
+            std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
             sample_ids,
-        };
+        );
         let (busy, _) = watch::channel(0usize);
         let service = Arc::new(Self {
             store,

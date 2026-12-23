@@ -22,7 +22,7 @@ pub use host::{
 
 pub(crate) use validate::{Rules, to_endpoint};
 
-use crate::{Service, util::invalid};
+use crate::{Service, state::Serial, util::invalid};
 use mirno_contracts::{
     ConnectionId, ErrorCode, ProjectId, ServiceError, SetupRequest, SetupRequestEnvelope,
     SetupResponse, SetupResponseEnvelope, defaults::Setup,
@@ -45,7 +45,7 @@ pub(crate) struct SetupState {
     pub limits: Setup,
     /// Saves, removals and project changes run one at a time, so a change never reads what
     /// another one is about to replace.
-    pub lock: tokio::sync::Mutex<()>,
+    lock: tokio::sync::Mutex<()>,
     pub checks: Arc<Semaphore>,
     /// Connections the person removed. Their history stays readable; nothing runs on them.
     pub removed: Mutex<HashSet<ConnectionId>>,
@@ -56,6 +56,31 @@ pub(crate) struct SetupState {
 }
 
 impl SetupState {
+    pub(crate) fn new(
+        config: SetupConfig,
+        host_keys: Arc<dyn HostKeyProbe>,
+        limits: Setup,
+        removed: HashSet<ConnectionId>,
+        data_dir: PathBuf,
+        sample_ids: HashSet<ConnectionId>,
+    ) -> Self {
+        Self {
+            config,
+            host_keys,
+            checks: Arc::new(Semaphore::new(limits.max_concurrent_checks.max(1))),
+            limits,
+            lock: tokio::sync::Mutex::new(()),
+            removed: Mutex::new(removed),
+            data_dir,
+            sample_ids,
+        }
+    }
+
+    /// Waits until no other save, removal or project change is running.
+    pub(crate) async fn serial(&self) -> Serial<'_> {
+        Serial::wait_for(&self.lock).await
+    }
+
     pub(crate) fn is_removed(&self, id: &ConnectionId) -> bool {
         self.removed
             .lock()

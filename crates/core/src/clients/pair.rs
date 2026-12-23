@@ -120,12 +120,7 @@ impl Service {
     ) -> Result<PairedClient, ServiceError> {
         let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
         self.clients.gateway.link().map_err(unavailable)?;
-        let Ok(_asking) = self.clients.asking.try_lock() else {
-            return Err(ServiceError::new(
-                ErrorCode::Busy,
-                "Answer the open question about pairing first.",
-            ));
-        };
+        let _asking = self.clients.begin_pairing()?;
         let (name, project) = self.check_pairing(&project, &name).await?;
         let prompt = PairingPrompt {
             project_name: project.name.clone(),
@@ -156,7 +151,7 @@ impl Service {
     ) -> Result<PairedClient, ServiceError> {
         let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
         let link = self.clients.gateway.link().map_err(unavailable)?;
-        let _serial = self.clients.lock.lock().await;
+        let _serial = self.clients.change_list().await;
         self.ensure_open()?;
         let key = Key::generate();
         let client = ClientRecord {
@@ -193,7 +188,7 @@ impl Service {
         if let Some(standing) = self.clients.take_standing(&id) {
             standing.end().await;
         }
-        let _serial = self.clients.lock.lock().await;
+        let _serial = self.clients.change_list().await;
         if self.clients.get(&id).is_none() {
             return Err(not_found("program"));
         }
