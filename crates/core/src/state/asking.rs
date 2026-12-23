@@ -1,4 +1,5 @@
 use super::refusals::{Asked, Refused};
+use mirno_contracts::ServiceError;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -51,16 +52,17 @@ pub(crate) struct Question {
 }
 
 impl Question {
-    /// Whether a person said no to this very question while the call waited for its turn. Questions
-    /// are counted rather than timed, so a clock that stands still cannot make a later call look
-    /// like one that waited.
-    pub(crate) fn was_refused_meanwhile(&self, asked: Asked<'_>) -> bool {
+    /// How this very question ended without an allow while the call waited for its turn. The call
+    /// is told the same and does not ask again. Questions are counted rather than timed, so a
+    /// clock that stands still cannot make a later call look like one that waited.
+    pub(crate) fn ended_meanwhile(&self, asked: Asked<'_>) -> Option<&ServiceError> {
         self.last
             .as_ref()
-            .is_some_and(|(number, no)| *number > self.seen && no.is_the_same_as(asked))
+            .filter(|(number, no)| *number > self.seen && no.is_the_same_as(asked))
+            .map(|(_, no)| no.told())
     }
 
-    /// Ends the turn. Only a person's no is kept, for the calls that waited.
+    /// Ends the turn. What did not end in an allow is kept, for the calls that waited.
     pub(crate) fn settle(mut self, no: Option<Refused>) {
         let number = self.answered.fetch_add(1, Ordering::SeqCst) + 1;
         *self.last = no.map(|no| (number, no));
@@ -70,7 +72,7 @@ impl Question {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirno_contracts::{ConnectionId, GrantAction, TableRef};
+    use mirno_contracts::{ConnectionId, ErrorCode, GrantAction, TableRef};
 
     /// A question about one table, which a test can borrow as what is asked.
     struct Ask {
@@ -96,7 +98,10 @@ mod tests {
         }
 
         fn no(&self) -> Refused {
-            Refused::new(self.asked())
+            Refused::new(
+                self.asked(),
+                ServiceError::new(ErrorCode::PermissionDenied, "told"),
+            )
         }
     }
 
@@ -109,8 +114,12 @@ mod tests {
         assert!(futures_poll_pending(waiting.as_mut()));
         first.settle(Some(Ask::on("events").no()));
         let second = waiting.await;
-        assert!(second.was_refused_meanwhile(Ask::on("events").asked()));
-        assert!(!second.was_refused_meanwhile(Ask::on("accounts").asked()));
+        assert!(second.ended_meanwhile(Ask::on("events").asked()).is_some());
+        assert!(
+            second
+                .ended_meanwhile(Ask::on("accounts").asked())
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -121,22 +130,36 @@ mod tests {
             .await
             .settle(Some(Ask::on("events").no()));
         let later = asking.take_turn().await;
-        assert!(!later.was_refused_meanwhile(Ask::on("events").asked()));
+        assert!(later.ended_meanwhile(Ask::on("events").asked()).is_none());
     }
 
     #[tokio::test]
-    async fn running_out_of_time_is_not_a_no() {
+    async fn calls_that_waited_are_told_how_it_ended_and_do_not_ask_again() {
+        let asking = Asking::default();
+        let first = asking.take_turn().await;
+        let waiting = asking.take_turn();
+        tokio::pin!(waiting);
+        assert!(futures_poll_pending(waiting.as_mut()));
+        let ran_out = ServiceError::new(ErrorCode::PermissionDenied, "No one answered in time.");
+        first.settle(Some(Refused::new(Ask::on("events").asked(), ran_out)));
+        let waited = waiting.await;
+        let told = waited.ended_meanwhile(Ask::on("events").asked());
+        assert_eq!(
+            told.map(|t| t.message.as_str()),
+            Some("No one answered in time.")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_allow_leaves_nothing_to_tell_the_calls_that_waited() {
         let asking = Asking::default();
         let first = asking.take_turn().await;
         let waiting = asking.take_turn();
         tokio::pin!(waiting);
         assert!(futures_poll_pending(waiting.as_mut()));
         first.settle(None);
-        assert!(
-            !waiting
-                .await
-                .was_refused_meanwhile(Ask::on("events").asked())
-        );
+        let waited = waiting.await;
+        assert!(waited.ended_meanwhile(Ask::on("events").asked()).is_none());
     }
 
     fn futures_poll_pending<F: std::future::Future>(future: std::pin::Pin<&mut F>) -> bool {

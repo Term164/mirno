@@ -1,5 +1,7 @@
-//! What a person said no to. Two memories use it: a program's, which counts for every connection of
-//! the program for a while, and an asker's, which settles the calls that waited for one question.
+//! Questions that ended without an allow: a person's no, an answer that never came, a dialog nobody
+//! pressed, a stop. Two memories use them: a program's, which counts for every connection of the
+//! program for a while, and an asker's, which settles the calls that waited for one question.
+//! What was told stays with each, so a no and an expiry still read differently.
 
 use crate::access::Wanted;
 use chrono::{DateTime, TimeDelta, Utc};
@@ -48,20 +50,27 @@ impl<'a> Asked<'a> {
     }
 }
 
-/// Some actions on some tables of one connection, which a person said no to.
+/// Some actions on some tables of one connection, asked for and not allowed. `told` is how it was
+/// answered.
 pub(crate) struct Refused {
     connection: ConnectionId,
     actions: Vec<GrantAction>,
     tables: Vec<TableRef>,
+    told: ServiceError,
 }
 
 impl Refused {
-    pub(crate) fn new(asked: Asked<'_>) -> Self {
+    pub(crate) fn new(asked: Asked<'_>, told: ServiceError) -> Self {
         Self {
             connection: asked.connection.clone(),
             actions: asked.actions.to_vec(),
             tables: asked.tables.to_vec(),
+            told,
         }
+    }
+
+    pub(crate) fn told(&self) -> &ServiceError {
+        &self.told
     }
 
     /// Whether `asked` wants all of it, and maybe more. A program that heard no does not get
@@ -89,10 +98,16 @@ impl Refused {
 pub(crate) struct Refusals(VecDeque<(DateTime<Utc>, Refused)>);
 
 impl Refusals {
-    pub(crate) fn add(&mut self, request: &AccessRequest, now: DateTime<Utc>, limits: &Pairing) {
+    pub(crate) fn add(
+        &mut self,
+        request: &AccessRequest,
+        told: ServiceError,
+        now: DateTime<Utc>,
+        limits: &Pairing,
+    ) {
         self.forget_old(now, limits);
         self.0
-            .push_back((now, Refused::new(Asked::of_request(request))));
+            .push_back((now, Refused::new(Asked::of_request(request), told)));
     }
 
     /// The answer to a question that is not put to the person again.
@@ -144,7 +159,10 @@ mod tests {
         let actions = [GrantAction::RunQuery];
         let events = [table("events")];
         let both = [table("events"), table("accounts")];
-        let refused = Refused::new(Asked::new(&connection, &actions, &events));
+        let refused = Refused::new(
+            Asked::new(&connection, &actions, &events),
+            ServiceError::new(ErrorCode::PermissionDenied, "No."),
+        );
         let wider = Asked::new(&connection, &actions, &both);
         let every_table = Asked::new(&connection, &actions, &[]);
         let same = Asked::new(&connection, &actions, &events);

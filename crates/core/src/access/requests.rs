@@ -95,8 +95,8 @@ impl Service {
                 .and_then(Answer::granted);
         };
         let question = asker.asking().take_turn().await;
-        if question.was_refused_meanwhile(Asked::of_wanted(&wanted)) {
-            return Err(person_said_no());
+        if let Some(told) = question.ended_meanwhile(Asked::of_wanted(&wanted)) {
+            return Err(told.clone());
         }
         if asker.asking().stopped() {
             return Err(ServiceError::new(
@@ -153,9 +153,13 @@ impl Service {
         question: Question,
     ) -> Result<(), ServiceError> {
         let answer = self.ask_person(wanted, purpose, Some(asker)).await;
-        // Only a person's no is kept. Running out of time or being stopped is not one.
-        let no = matches!(answer, Ok(Answer::No)).then(|| Refused::new(Asked::of_wanted(&wanted)));
-        question.settle(no);
+        // Calls that waited for this question are told how it ended, a no or running out of time.
+        let ended = match &answer {
+            Ok(Answer::Yes) => None,
+            Ok(Answer::No) => Some(person_said_no()),
+            Err(error) => Some(error.clone()),
+        };
+        question.settle(ended.map(|told| Refused::new(Asked::of_wanted(&wanted), told)));
         answer.and_then(Answer::granted)
     }
 
@@ -337,7 +341,7 @@ impl Service {
     /// it is the same. Comes before the program hears of it, so it cannot ask again in between.
     fn refused(&self, request: &AccessRequest) {
         let now = self.clock.now();
-        self.clients.answered(request, false, now);
+        self.clients.answered(request, Some(person_said_no()), now);
         for open in self.pending_access.of_clients() {
             if open.id != request.id
                 && open.actor.client_id() == request.actor.client_id()
@@ -416,11 +420,10 @@ impl Service {
                 ));
             }
             _ => {
-                let said_no = pressed == Some(false);
-                if said_no {
-                    self.refused(&request);
-                }
-                let _ = answer.send(if said_no {
+                // A dialog nobody pressed counts as a no for a program, so it cannot bring
+                // the dialog up again and again for someone who is away.
+                self.refused(&request);
+                let _ = answer.send(if pressed == Some(false) {
                     AccessAnswer::Declined
                 } else {
                     AccessAnswer::Denied(DENIED.to_owned())
@@ -430,7 +433,7 @@ impl Service {
         };
         match self.create_grant(&request, &rt, denied, "confirmed").await {
             Ok(grant) => {
-                self.clients.answered(&request, true, self.clock.now());
+                self.clients.answered(&request, None, self.clock.now());
                 let _ = answer.send(AccessAnswer::Allowed);
                 if self.client_session(&request.actor).is_err() {
                     // It left while the grant was made, so nobody else would end it.

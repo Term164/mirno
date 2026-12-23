@@ -112,17 +112,25 @@ impl Clients {
         self.openings.guard().remove(id);
     }
 
-    /// Remembers what a person answered to a program. A yes ends what earlier noes stood for.
-    pub(crate) fn answered(&self, request: &AccessRequest, allowed: bool, now: DateTime<Utc>) {
+    /// Remembers how a question to a program ended. A yes ends what earlier noes stood for.
+    pub(crate) fn answered(
+        &self,
+        request: &AccessRequest,
+        no: Option<ServiceError>,
+        now: DateTime<Utc>,
+    ) {
         let Some(client_id) = request.actor.client_id() else {
             return;
         };
         let mut refusals = self.refusals.guard();
-        if allowed {
-            refusals.remove(client_id);
-        } else {
-            let of_client = refusals.entry(client_id.clone()).or_default();
-            of_client.add(request, now, &self.limits);
+        match no {
+            None => {
+                refusals.remove(client_id);
+            }
+            Some(told) => {
+                let of_client = refusals.entry(client_id.clone()).or_default();
+                of_client.add(request, told, now, &self.limits);
+            }
         }
     }
 
