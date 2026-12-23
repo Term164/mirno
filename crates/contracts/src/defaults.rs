@@ -53,6 +53,9 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
+    /// Variables of the person's environment that only this program gets, on top of the common
+    /// list. Each program is told where its own settings are and where the other's are not.
+    pub environment: Vec<String>,
     /// The first one is used until a person chooses another. Empty for a program that lists its
     /// models itself.
     pub models: Vec<String>,

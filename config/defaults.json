@@ -72,9 +72,7 @@
       "HTTPS_PROXY",
       "NO_PROXY",
       "SSL_CERT_FILE",
-      "NODE_EXTRA_CA_CERTS",
-      "CLAUDE_CONFIG_DIR",
-      "CODEX_HOME"
+      "NODE_EXTRA_CA_CERTS"
     ],
     "probeTimeoutMs": 10000,
     "startTimeoutMs": 60000,
@@ -86,6 +84,7 @@
       "name": "Claude Code",
       "program": "claude",
       "minimumVersion": "2.1.248",
+      "environment": ["CLAUDE_CONFIG_DIR"],
       "models": ["default", "opus", "sonnet", "haiku"]
     },
     "codex": {
@@ -93,6 +92,7 @@
       "name": "Codex",
       "program": "codex",
       "minimumVersion": "0.180.0",
+      "environment": ["CODEX_HOME"],
       "models": []
     }
   },

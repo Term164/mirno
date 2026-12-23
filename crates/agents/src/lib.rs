@@ -2,6 +2,7 @@
 
 mod choice;
 pub mod live;
+mod platform;
 pub mod simulator;
 
 pub use choice::ProgramChoice;
@@ -15,7 +16,6 @@ use tokio::sync::{mpsc, watch};
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProviderEvent {
     Text(String),
-    Notice(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,5 +70,4 @@ pub trait AgentProvider: Send + Sync {
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError>;
-    async fn shutdown(&self);
 }

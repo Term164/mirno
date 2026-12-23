@@ -1,7 +1,7 @@
 //! One turn: tool calls and text, both interruptible at every await.
 
 use super::data::{data, fill};
-use crate::{Prompt, ProviderEvent, ToolHost};
+use crate::{Prompt, ProviderEvent, ToolHost, live::session::Speech};
 use chrono::{DateTime, Utc};
 use mirno_contracts::{Connection, ErrorCode, ServiceError, ToolCall, ToolOutput, TurnOutcome};
 use std::future::Future;
@@ -31,7 +31,7 @@ pub struct Turn<'a> {
     events: &'a mpsc::Sender<ProviderEvent>,
     stop: watch::Receiver<bool>,
     delay: Duration,
-    spoke: bool,
+    speech: Speech,
     pub connection: &'a Connection,
     pub now: DateTime<Utc>,
 }
@@ -61,7 +61,7 @@ impl<'a> Turn<'a> {
             events,
             stop,
             delay,
-            spoke: false,
+            speech: Speech::default(),
             connection: &prompt.connection,
             now: prompt.now,
         }
@@ -99,12 +99,7 @@ impl<'a> Turn<'a> {
 
     /// Sends one chunk of text. Chunks after the first start a new paragraph.
     pub async fn say(&mut self, text: &str) -> Result<(), Halt> {
-        let chunk = if self.spoke {
-            format!("\n\n{text}")
-        } else {
-            text.to_owned()
-        };
-        self.spoke = true;
+        let chunk = self.speech.part(text);
         let events = self.events;
         match self.guard(events.send(ProviderEvent::Text(chunk))).await? {
             Ok(()) => Ok(()),

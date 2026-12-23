@@ -11,6 +11,7 @@ mod gate;
 mod installation;
 mod process;
 mod program;
+pub(crate) mod session;
 #[cfg(all(test, unix))]
 mod testing;
 mod trouble;
@@ -18,7 +19,10 @@ mod trouble;
 pub use claude::ClaudeCode;
 pub use codex::Codex;
 
-use crate::AgentProvider;
+use crate::{
+    AgentProvider,
+    platform::{SUPPORTED, UNSUPPORTED},
+};
 use mirno_contracts::defaults;
 use mirno_link::{Gateway, LinkServer};
 use std::{
@@ -53,10 +57,8 @@ impl Surroundings {
 
     /// The folder programs run in, or why no agent can work here.
     fn folder(&self) -> Result<&Path, String> {
-        if cfg!(not(unix)) {
-            return Err(
-                "Mirno cannot end everything an agent starts on this system yet.".to_owned(),
-            );
+        if !SUPPORTED {
+            return Err(UNSUPPORTED.to_owned());
         }
         self.folder.as_deref().map_err(Clone::clone)
     }

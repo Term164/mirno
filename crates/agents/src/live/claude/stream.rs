@@ -2,12 +2,18 @@
 //! Kinds and fields that are not named here are skipped, so a newer version can add more.
 
 use super::super::trouble::Trouble;
-use mirno_contracts::{ErrorCode, NextAction, ServiceError};
+use mirno_contracts::{ErrorCode, NextAction, ServiceError, defaults};
 use serde::Deserialize;
 
 /// The name Mirno's tools are registered under.
-pub(super) const SERVER: &str = "mirno";
-const TOOL_PREFIX: &str = "mcp__mirno__";
+pub(super) fn server() -> &'static str {
+    &defaults().product.slug
+}
+
+/// What Claude Code puts before the name of each tool of the server.
+pub(super) fn tool_prefix() -> String {
+    format!("mcp__{}__", server())
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -105,8 +111,8 @@ impl System {
                 "This version of Claude Code does not say which tools it has, so Mirno stopped it.",
             ));
         };
-        if tools.iter().any(|tool| !tool.starts_with(TOOL_PREFIX))
-            || servers.iter().any(|server| server.name != SERVER)
+        if tools.iter().any(|tool| !tool.starts_with(&tool_prefix()))
+            || servers.iter().any(|one| one.name != server())
         {
             return Heard::NotIsolated(unavailable(
                 "Claude Code started with tools that are not Mirno's, so Mirno stopped it.",
@@ -147,7 +153,7 @@ pub(super) fn read(line: &str) -> Heard {
         Line::StreamEvent { event } => match event {
             StreamEvent::ContentBlockStart { content_block } => match content_block {
                 Block::Text => Heard::NewText,
-                Block::ToolUse { name } if name.starts_with(TOOL_PREFIX) => Heard::ToolAnnounced,
+                Block::ToolUse { name } if name.starts_with(&tool_prefix()) => Heard::ToolAnnounced,
                 Block::ToolUse { .. } | Block::Other => Heard::Nothing,
             },
             StreamEvent::ContentBlockDelta {

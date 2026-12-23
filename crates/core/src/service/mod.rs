@@ -123,7 +123,6 @@ impl Service {
             let _ = rx.wait_for(|n| *n == 0).await;
         })
         .await;
-        self.providers.shutdown().await;
         for rt in self.connections.all() {
             rt.drop_sessions();
             *rt.metadata.lock().await = None;
