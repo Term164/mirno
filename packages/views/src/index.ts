@@ -23,6 +23,7 @@ export {
   pluralRows,
   daysInWords,
 } from "./format/review";
+export { receiptCopy } from "./format/receipt";
 export {
   dialectLabel,
   mirnoEditorTheme,

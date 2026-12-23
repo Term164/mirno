@@ -1,6 +1,6 @@
 # Progress
 
-Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md), and how to run the checks is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md), and how to run the checks is in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 | Milestone              | State       |
 | ---------------------- | ----------- |
@@ -11,17 +11,17 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | M4 · Recovery          | Gate met    |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M3, a real answer from Codex, which needs an account with usage left. Every part of M4 is built. The macOS app has not been looked at with the last four of them.
+**Next incomplete criterion:** M3, a real answer from Codex, which needs an account with usage left. Every part of M4 is built and was looked at in the macOS app.
 
 ## Gates
 
 **M0 · Risk checks**
 
-| Criterion                          | Result                                                                                                                                                                  |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Native shell launches              | Yes, on macOS. Start, restart, quit, the pairing and access dialogs, the connection window and the file dialogs were looked at on sample data. Not on Windows or Linux. |
-| Large grid scrolls                 | Yes. One million generated rows, in a browser.                                                                                                                          |
-| T3 renders a result, or a fallback | Partly. The view works in a stand-in with the rules of T3 Code, and the fallback is a text. T3 Code itself was not opened. See [`docs/t3-code.md`](docs/t3-code.md).    |
+| Criterion                          | Result                                                                                                                                                                                                         |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native shell launches              | Yes, on macOS. Start, restart, quit, the pairing and access dialogs, the connection window, the removal dialog, the review window and the file dialogs were looked at on sample data. Not on Windows or Linux. |
+| Large grid scrolls                 | Yes. One million generated rows, in a browser.                                                                                                                                                                 |
+| T3 renders a result, or a fallback | Partly. The view works in a stand-in with the rules of T3 Code, and the fallback is a text. T3 Code itself was not opened. See [`docs/t3-code.md`](docs/t3-code.md).                                           |
 
 **M1 · Vertical slice.** Checked by hand on 2026-12-22 with `pnpm dev:web`, which runs the real service against sample data:
 
@@ -61,10 +61,11 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 
 - By hand with `pnpm dev:web` on sample data on 2026-12-23: the agent proposed to disable the three test accounts, the review showed the rows, and the change was saved. An edit from outside stopped the revert without writing anything. After current values were fetched, the revert was saved.
 - By hand in the macOS app on 2026-12-23, on sample data: Cancel in the system dialog wrote nothing, an approval saved the three rows, and the revert put the old values back.
-- By hand with `pnpm dev:web --engine postgres` on sample data on 2026-12-23: three rows were changed after a review. An edit from outside stopped the revert, and after it was taken back the revert put the old values back. The macOS app has not been looked at with this version.
-- By hand with `pnpm dev:web --engine mysql` on sample data on 2026-12-23: the same round on MySQL, with an emoji and amounts of 18 decimals. The table with a restricted column was refused. The macOS app has not been looked at with this version either.
-- By hand with `pnpm dev:web` on sample data on 2026-12-23: two cells were edited in a result and proposed as one change, and the review showed both rows. The key could not be edited, and closing the tab with an edit asked first. The macOS app has not been looked at with this version.
-- By hand with `pnpm dev:web` on sample data on 2026-12-23: a change for Production was tested on the Production dump first. Production kept its rows, its old preview was over, and the fresh one showed what came of the test. The macOS app has not been looked at with this version.
+- By hand with `pnpm dev:web --engine postgres` on sample data on 2026-12-23: three rows were changed after a review. An edit from outside stopped the revert, and after it was taken back the revert put the old values back.
+- By hand with `pnpm dev:web --engine mysql` on sample data on 2026-12-23: the same round on MySQL, with an emoji and amounts of 18 decimals. The table with a restricted column was refused.
+- By hand with `pnpm dev:web` on sample data on 2026-12-23: two cells were edited in a result and proposed as one change, and the review showed both rows. The key could not be edited, and closing the tab with an edit asked first.
+- By hand with `pnpm dev:web` on sample data on 2026-12-23: a change for Production was tested on the Production dump first. Production kept its rows, its old preview was over, and the fresh one showed what came of the test.
+- By hand in the macOS app on 2026-12-24, on sample data: two edited cells were saved and reverted on SQLite, and so were changes on PostgreSQL 18 and MySQL 8.4, with connections added in the connection window. A change for Production was tested on its dump, and Production kept its rows. The databases were read afterwards. This led to six fixes in what the windows show. They were tested in a browser, and the macOS app was not built again with them.
 - `crates/core/tests/dump_tests.rs` covers tests on a dump on real SQLite files, with a dump that leads to production and a production that does not answer. `crates/bridge/tests/setup_servers.rs` does the same on PostgreSQL 18 and MySQL 8.4, where both databases are on one server.
 - `crates/core/tests/edits.rs` covers which results can be edited, and edits up to the saved row, on real SQLite files. `crates/bridge/tests/setup_servers.rs` edits a cell, saves it and reverts it on PostgreSQL 18 and MySQL 8.4.
 - `crates/core/tests/changes.rs` covers conflicts, one-time approval, expiry, a refused journal, a lost answer, a stop at the commit and a restart, on real SQLite files.

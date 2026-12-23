@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { presentTarget } from "../src/format/target";
+import { placeLabel, presentTarget } from "../src/format/target";
 import {
   approveLabel,
   changeVerb,
@@ -44,6 +44,11 @@ describe("target grammar", () => {
     expect(presentTarget({ environment: "productionDump", permission: "readOnly" }).detail).toBe(
       "Read only",
     );
+  });
+
+  it("names the connection in a sentence when its environment is not known", () => {
+    expect(placeLabel("production", "Main")).toBe("Production");
+    expect(placeLabel("unclassified", "Main")).toBe("Main");
   });
 });
 

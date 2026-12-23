@@ -456,9 +456,14 @@
     min-height: 0;
     outline: none;
   }
-  .grid:focus-visible {
-    outline: var(--mirno-ring) solid var(--mirno-focus);
-    outline-offset: -2px;
+  /* Lies over the header and the rows, which would cover an outline of the grid itself. */
+  .grid:focus-visible::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 4;
+    border: var(--mirno-ring) solid var(--mirno-focus);
+    pointer-events: none;
   }
   .scroller {
     position: absolute;

@@ -67,6 +67,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: The Tauri dialog plugin reports a dismissal with the second button's label, which made Escape look like consent. Linux backends do the same, so there the safe layout costs the safer default. (2026-12-22)
 - Removing a connection, and lowering the environment from production or unclassified to a less protected class, each need a native confirmation from the host. Removal keeps threads and artifacts readable but nothing can run on them.
   Why: Both reduce protection or destroy configuration, so a compromised page must not be able to do them alone. (2026-12-22)
+- A change outlives its connection too. Its receipt and SQL can still be read, its old values can be deleted, and an unknown outcome can be marked. It cannot be checked or reverted.
+  Why: A receipt is the only record of what was saved, and these actions need no database. (2026-12-24)
 - One access question at a time in an answer. However it ends without a yes, that also answers the same question that waited behind it.
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.

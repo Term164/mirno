@@ -70,27 +70,39 @@ describe("what can be done next", () => {
 
   const now = Date.parse("2026-12-23T10:00:00Z");
   it("offers a revert only while the way back is kept", () => {
-    expect(receiptActions(receipt({}), now)).toEqual(["revert", "forget"]);
-    expect(receiptActions(receipt({ recoveryExpiresAt: "2026-12-23T10:00:00Z" }), now)).toEqual([]);
-    expect(receiptActions(receipt({ revertedBy: "r2" }), now)).toEqual([]);
+    expect(receiptActions(receipt({}), now, true)).toEqual(["revert", "forget"]);
     expect(
-      receiptActions(receipt({ recovery: { kind: "none", reason: "Deleted." } }), now),
+      receiptActions(receipt({ recoveryExpiresAt: "2026-12-23T10:00:00Z" }), now, true),
+    ).toEqual([]);
+    expect(receiptActions(receipt({ revertedBy: "r2" }), now, true)).toEqual([]);
+    expect(
+      receiptActions(receipt({ recovery: { kind: "none", reason: "Deleted." } }), now, true),
     ).toEqual([]);
   });
 
   it("never offers a revert or a retry of an unknown outcome, and asks to check first", () => {
     const unknown = receipt({ state: "unknown" });
-    expect(receiptActions(unknown, now)).toEqual(["check", "forget"]);
+    expect(receiptActions(unknown, now, true)).toEqual(["check", "forget"]);
     const evidence = { checkedAt: "", newValues: 3, oldValues: 0, other: 0 };
-    expect(receiptActions({ ...unknown, evidence }, now)).toEqual([
+    expect(receiptActions({ ...unknown, evidence }, now, true)).toEqual([
       "check",
       "markSaved",
       "markNotSaved",
       "forget",
     ]);
     const gone = receipt({ state: "unknown", recovery: { kind: "none", reason: "Deleted." } });
-    expect(receiptActions(gone, now)).toEqual(["markSaved", "markNotSaved"]);
-    expect(receiptActions(receipt({ state: "pending" }), now)).toEqual([]);
+    expect(receiptActions(gone, now, true)).toEqual(["markSaved", "markNotSaved"]);
+    expect(receiptActions(receipt({ state: "pending" }), now, true)).toEqual([]);
+  });
+
+  it("offers nothing that needs the connection once that is removed", () => {
+    expect(receiptActions(receipt({}), now, false)).toEqual(["forget"]);
+    expect(receiptActions(receipt({ state: "unknown" }), now, false)).toEqual([
+      "markSaved",
+      "markNotSaved",
+      "forget",
+    ]);
+    expect(receiptActions(receipt({ revertedBy: "r2" }), now, false)).toEqual([]);
   });
 
   it("gives the reason a connected engine takes no changes", () => {

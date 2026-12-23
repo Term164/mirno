@@ -36,6 +36,14 @@ export function environmentLabel(environment: Environment): string {
   }
 }
 
+/**
+ * Where something happens, inside a sentence. "On Unknown" would not say where, so a connection
+ * without a known environment goes by its own name.
+ */
+export function placeLabel(environment: Environment, connectionName: string): string {
+  return environment === "unclassified" ? connectionName : environmentLabel(environment);
+}
+
 export function permissionLabel(permission: Permission): string {
   switch (permission) {
     case "readOnly":

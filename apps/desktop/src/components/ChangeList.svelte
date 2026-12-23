@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatUtc } from "@mirno/views";
   import { useApp } from "../context";
+  import { stateAt } from "../lib/rules/preview";
   import { changeStatus, receiptOf } from "../lib/rules/proposal-state";
 
   const app = useApp();
@@ -24,7 +25,10 @@
         >
           <span class="title">{proposal.title}</span>
           <span class="meta">
-            {changeStatus(proposal.state, receiptOf(proposal, app.proposals.receipts))} ·
+            {changeStatus(
+              stateAt(proposal.state, app.clock.now),
+              receiptOf(proposal, app.proposals.receipts),
+            )} ·
             {app.connection(proposal.target.connectionId)?.name ?? "Connection removed"}
           </span>
         </button>

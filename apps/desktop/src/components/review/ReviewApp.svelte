@@ -16,6 +16,7 @@
   } from "@mirno/views";
   import { onDestroy, onMount, untrack } from "svelte";
   import { ReviewState } from "../../lib/review/state.svelte";
+  import { stateAt } from "../../lib/rules/preview";
   import { testCopy } from "../../lib/rules/test-copy";
   import { conflictWords, proposalNotice } from "../../lib/rules/proposal-state";
   import { closeThisWindow } from "../../lib/window-close";
@@ -41,12 +42,7 @@
   const connection = $derived(subject?.connection ?? null);
   const current = $derived(proposal?.state ?? null);
   const secondsRemaining = $derived(review?.secondsRemaining ?? null);
-  /** A preview whose time is over cannot be approved, whether or not the service was asked. */
-  const shown = $derived(
-    current?.kind === "previewed" && secondsRemaining === 0
-      ? ({ kind: "expired" } as const)
-      : current,
-  );
+  const shown = $derived(current && review ? stateAt(current, review.clock.now) : null);
   const notice = $derived(shown ? proposalNotice(shown, connection?.name ?? "") : null);
 
   const tests = $derived(

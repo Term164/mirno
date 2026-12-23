@@ -59,6 +59,18 @@ export function proposalNotice(
   }
 }
 
+/** What still holds for a change whose connection was removed. Its receipt stays. */
+export function removedNotice(ran: boolean): NoticeSpec {
+  return notice(
+    "neutral",
+    "The connection was removed",
+    "status",
+    ran
+      ? "Nothing can run on it any more, so Mirno cannot check or revert this change."
+      : "Nothing can run on it any more, so Mirno cannot apply this change.",
+  );
+}
+
 /** Where a change stands, in a few words for a list. */
 export function changeStatus(state: ProposalState, receipt: Receipt | null): string {
   switch (state.kind) {
@@ -132,20 +144,30 @@ export const RECEIPT_ACTION_LABELS: Record<ReceiptAction, string> = {
   forget: "Delete old values",
 };
 
-/** What a person can do with a receipt now. */
-export function receiptActions(receipt: Receipt, now: number): ReceiptAction[] {
+/** What a person can do with a receipt now. Without its connection nothing can be run or read. */
+export function receiptActions(
+  receipt: Receipt,
+  now: number,
+  hasConnection: boolean,
+): ReceiptAction[] {
   const kept =
     receipt.recovery.kind === "revert" &&
     receipt.revertedBy === null &&
     (receipt.recoveryExpiresAt === null || Date.parse(receipt.recoveryExpiresAt) > now);
   switch (receipt.state) {
     case "committed":
-      return kept ? ["revert", "forget"] : [];
+      if (!kept) return [];
+      return hasConnection ? ["revert", "forget"] : ["forget"];
     case "unknown": {
-      // Without the values nothing can be checked, and only the person can say what happened.
+      const canCheck = kept && hasConnection;
+      // When nothing can be checked, only the person can say what happened.
       const decide: ReceiptAction[] =
-        receipt.evidence || !kept ? ["markSaved", "markNotSaved"] : [];
-      return kept ? ["check", ...decide, "forget"] : decide;
+        receipt.evidence || !canCheck ? ["markSaved", "markNotSaved"] : [];
+      return [
+        ...(canCheck ? ["check" as const] : []),
+        ...decide,
+        ...(kept ? ["forget" as const] : []),
+      ];
     }
     default:
       return [];

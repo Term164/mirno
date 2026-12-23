@@ -157,7 +157,7 @@
       <StateNotice
         tone="success"
         title="{setup.removed.name} was removed"
-        body="Threads and results that used it stay readable. Nothing can run on it any more."
+        body="Threads, results and changes that used it stay readable. Nothing can run on it any more."
         live="status"
         actions={[{ label: "Close", onclick: closeWindow }]}
       />

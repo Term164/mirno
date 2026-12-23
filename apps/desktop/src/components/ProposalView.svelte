@@ -8,6 +8,7 @@
     StateNotice,
     TargetBadge,
     formatUtc,
+    receiptCopy,
     type NoticeAction,
   } from "@mirno/views";
   import { CopyFeedback } from "../lib/clipboard.svelte";
@@ -21,10 +22,11 @@
     isReviewable,
     proposalNotice,
     receiptActions,
+    removedNotice,
     type ReceiptAction,
     receiptOf,
   } from "../lib/rules/proposal-state";
-  import { secondsUntil } from "../lib/rules/preview";
+  import { secondsUntil, stateAt } from "../lib/rules/preview";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -37,13 +39,14 @@
 
   const proposal = $derived(app.proposals.list.find((p) => p.id === tab.proposalId) ?? null);
   const connection = $derived(app.connection(proposal?.target.connectionId));
-  const state = $derived(proposal?.state);
+  const state = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
   const receipt = $derived(proposal ? receiptOf(proposal, app.proposals.receipts) : null);
   const secondsRemaining = $derived.by(() => {
     if (state?.kind !== "previewed") return null;
     return secondsUntil(state.expiresAt, app.clock.now);
   });
-  const notice = $derived(proposalNotice(state, connection?.name ?? ""));
+  const notice = $derived(connection ? proposalNotice(state, connection.name) : null);
+  const removed = $derived(removedNotice(receipt !== null));
   const off = $derived(connection ? changesOff(connection) : null);
   const canDiscard = $derived(
     state?.kind === "draft" || state?.kind === "expired" || state?.kind === "ineligible",
@@ -61,7 +64,7 @@
     if (!receipt) return [];
     const { id } = receipt;
     const wait = app.proposals.working ? { disabled: true } : {};
-    return receiptActions(receipt, app.clock.now).map((action) => ({
+    return receiptActions(receipt, app.clock.now, connection !== null).map((action) => ({
       label: RECEIPT_ACTION_LABELS[action],
       onclick: () => void run[action](id),
       ...wait,
@@ -71,7 +74,7 @@
   const dumps = $derived(proposal && connection ? dumpsFor(proposal, connection, others) : []);
   // A dump that can take a test gets one instead of a copy that nothing leads back from.
   const copyTargets = $derived(
-    proposal?.testOf || proposal?.reverts || receipt || state?.kind === "discarded"
+    !connection || proposal?.testOf || proposal?.reverts || receipt || state?.kind === "discarded"
       ? []
       : others.filter((other) => !dumps.includes(other)),
   );
@@ -85,7 +88,7 @@
 </script>
 
 <div class="proposal">
-  {#if !proposal || !connection}
+  {#if !proposal}
     <StateNotice
       tone="neutral"
       title="This proposal is not available"
@@ -96,7 +99,7 @@
       <h2>{proposal.title}</h2>
       {#if proposal.intent}<p class="intent">{proposal.intent}</p>{/if}
       <p class="meta">
-        Proposed by {actorLabel(proposal.actor)} on {connection.name} · {formatUtc(
+        Proposed by {actorLabel(proposal.actor)} on {connection?.name ?? "a removed connection"} · {formatUtc(
           proposal.createdAt,
         )}
       </p>
@@ -117,7 +120,17 @@
       </div>
     {/if}
 
-    {#if state?.kind === "previewed" && app.project}
+    {#if !connection}
+      <!-- Without its connection a change is only something to read. -->
+      <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
+      {#if receipt}
+        <StateNotice
+          {...receiptCopy(receipt, receipt.target.database)}
+          live="status"
+          actions={receiptButtons}
+        />
+      {/if}
+    {:else if state?.kind === "previewed" && app.project}
       <ChangeReviewCard
         projectName={app.project.name}
         environment={connection.environment}
@@ -149,7 +162,7 @@
       <RowChanges rows={state.rows} words={conflictWords(proposal)} label="Rows that differ" />
     {/if}
 
-    {#if state && state.kind !== "previewed" && isReviewable(state)}
+    {#if connection && state && state.kind !== "previewed" && isReviewable(state)}
       {#if off}
         <StateNotice tone="review" compact title="Mirno cannot apply this change" body={off} />
       {/if}
@@ -175,7 +188,7 @@
       </div>
     {/if}
 
-    {#if proposal.proposedSql && state?.kind !== "previewed"}
+    {#if proposal.proposedSql && (!connection || state?.kind !== "previewed")}
       <div class="row">
         <h3>{receipt ? "SQL" : "Proposed SQL"}</h3>
         <button
@@ -189,7 +202,7 @@
       </div>
       <SqlView
         sql={proposal.proposedSql}
-        dialect={connection.dialect}
+        dialect={connection?.dialect ?? null}
         label={receipt ? "SQL of this change" : "Proposed SQL, not run"}
       />
     {/if}
@@ -208,7 +221,7 @@
       </div>
     {/if}
 
-    {#if dumps.length > 0}
+    {#if connection && dumps.length > 0}
       <div class="copy">
         {#each dumps as dump (dump.id)}
           <button
