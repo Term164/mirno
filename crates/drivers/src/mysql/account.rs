@@ -1,9 +1,9 @@
 //! What the driver asks the server when it connects: which server this is, what the account can
 //! do, and whether the lock list works.
 
+use super::engine;
 use super::errors::{Phase, map};
 use super::grants::{Line, Rights, Violation, assess, parse_line};
-use super::guard::engine;
 use super::locks::{LockRow, lock_list_sql, probe_sql};
 use super::names::Names;
 use super::rows::{opt_text, opt_uint, text};

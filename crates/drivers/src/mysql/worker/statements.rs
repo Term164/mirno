@@ -2,7 +2,6 @@ use super::{Admitted, Check, Collected, Ctx, Delivery, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
-    guard::engine,
     locks::{self},
     plan, rows,
 };
@@ -166,10 +165,7 @@ impl Worker {
         // refused before anything runs. This also covers system tables that take no lock.
         for column in statement.columns().iter() {
             let schema = column.schema_str();
-            if engine::SYSTEM_SCHEMAS
-                .iter()
-                .any(|system| crate::mysql::names::maybe_same(system, &schema))
-            {
+            if crate::mysql::names::is_system_schema(&schema) {
                 return Err(
                     locks::Refusal::Table(format!("{schema}.{}", column.org_table_str()))
                         .into_error(),

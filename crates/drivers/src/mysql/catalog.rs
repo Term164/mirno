@@ -5,7 +5,7 @@
 //! information schema lists only what the account has some right on, so a column the account may
 //! not read does not appear.
 
-use super::guard::engine;
+use super::engine;
 use super::rows::{opt_text, opt_uint, text};
 use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
 use mysql_async::{Conn, Error, Row, prelude::Queryable};

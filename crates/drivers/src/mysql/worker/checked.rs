@@ -2,9 +2,9 @@ use super::{Ctx, Worker};
 use crate::mysql::{
     account,
     catalog::Listed,
+    engine,
     errors::{Phase, is_not_explainable, number},
     grants::Rights,
-    guard::engine,
     locks::{self, ColumnRef, Facts, GeneratedColumn, Outcome, probe_sql},
     plan, rows, value,
 };

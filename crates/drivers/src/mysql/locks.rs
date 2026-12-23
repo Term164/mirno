@@ -5,9 +5,9 @@
 //! the driver what a statement really touched, whatever its text looked like. This module is
 //! the decision only; it does no I/O.
 
+use super::engine;
 use super::grants::{Access, Proven, ProvenColumns, Rights, Violation};
-use super::guard::engine;
-use super::names::{Names, maybe_same, same_column};
+use super::names::{Names, is_system_schema, maybe_same, same_column};
 use crate::{DeniedColumn, DriverError, ReadScope};
 use mirno_contracts::ErrorCode;
 
@@ -265,12 +265,6 @@ impl Refusal {
 /// the table or hold it against others.
 fn is_read_lock(lock_type: &str) -> bool {
     matches!(lock_type, "SHARED_READ" | "SHARED_HIGH_PRIO" | "SHARED")
-}
-
-fn is_system_schema(schema: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
-        .iter()
-        .any(|system| maybe_same(system, schema))
 }
 
 /// Compares the locks with the scope. Returns what else it needs to know when it cannot decide yet.
