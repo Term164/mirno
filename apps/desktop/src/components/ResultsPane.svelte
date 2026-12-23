@@ -12,7 +12,7 @@
   } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { noticeActionsFor } from "../lib/result-actions";
-  import { staleTitle } from "../lib/rules/stale";
+  import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";
@@ -35,8 +35,6 @@
   const connection = $derived(app.connection(tab.connectionId));
   const version = $derived(tab.active);
   const result = $derived(tab.activeResult);
-  const connected = $derived(connection?.status.kind === "connected");
-  const stale = $derived(result !== null && result.status === "ready" && !connected);
   const rowHeight = $derived(
     prefs.density === "comfortable"
       ? defaults.grid.comfortableRowHeightPx
@@ -61,14 +59,6 @@
   const actionsFor = (action: NextAction | undefined): NoticeAction[] =>
     noticeActionsFor({ app, ui, tab, connection }, action);
 
-  function runAgain(versionNumber: number, why: string): NoticeAction[] {
-    return [
-      connected
-        ? { label: "Run again", onclick: () => void app.runner.runVersionAgain(tab, versionNumber) }
-        : { label: "Run again", onclick: () => undefined, disabled: true, reason: why },
-    ];
-  }
-
   // Computed columns have no declared type, so the suggestion reads what the loaded values are.
   const effectiveColumns = $derived.by(() => {
     if (!result) return [];
@@ -79,9 +69,63 @@
 
   const truncation = $derived(result?.summary?.truncated ?? null);
 
-  const targetName = $derived(connection?.name ?? "Unknown connection");
   const runName = $derived(connection ? `Run on ${connection.name}` : "Run");
+
+  const notices = $derived(
+    resultNotices({
+      view: tab.view,
+      runError: tab.runError,
+      connection: connection ? { name: connection.name, status: connection.status.kind } : null,
+      isCopy: tab.isCopy,
+      version: version?.version ?? null,
+      result: result
+        ? {
+            status: result.status,
+            loadedCount: result.rows.loadedCount,
+            rowCount: result.rows.rowCount,
+            executedAt: result.summary?.executedAt ?? null,
+            cancelConfirmed: result.cancelConfirmed,
+            error: result.error,
+          }
+        : null,
+      runName,
+      runShortcut: commands.get("runStatement").shortcutLabel,
+      cancelShortcut: commands.get("cancelQuery").shortcutLabel,
+    }),
+  );
+
+  function buttonsFor(spec: NoticeSpec): NoticeAction[] {
+    const own = spec.buttons.map((button): NoticeAction => {
+      const effect = button.effect;
+      const onclick =
+        effect.kind === "reconnect"
+          ? () => connection && void app.connections.connect(connection.id)
+          : effect.kind === "run"
+            ? () => void app.runner.run(tab)
+            : () => void app.runner.runVersionAgain(tab, effect.version);
+      return button.disabled === null
+        ? { label: button.label, onclick }
+        : {
+            label: button.label,
+            onclick: () => undefined,
+            disabled: true,
+            reason: button.disabled,
+          };
+    });
+    return [...own, ...actionsFor(spec.followUp)];
+  }
 </script>
+
+{#snippet placed(spec: NoticeSpec)}
+  <StateNotice
+    tone={spec.tone}
+    title={spec.title}
+    body={spec.body}
+    live={spec.live}
+    compact={spec.compact}
+    actions={buttonsFor(spec)}
+  />
+{/snippet}
 
 <div class="pane">
   <ResultHead {tab} />
@@ -95,125 +139,18 @@
     {#if tab.view === "explain"}
       <ExplainView {tab} />
     {:else}
-      {#if tab.runError}
-        <div class="notice">
-          <StateNotice
-            tone="production"
-            title="This did not run"
-            body={tab.runError.message}
-            live="alert"
-            actions={actionsFor(tab.runError.nextAction)}
-          />
-        </div>
-      {/if}
+      {#each notices.filter((n) => n.slot === "notice") as notice (notice.spec.title)}
+        <div class="notice">{@render placed(notice.spec)}</div>
+      {/each}
+      {#each notices.filter((n) => n.slot === "empty") as notice (notice.spec.title)}
+        <div class="empty">{@render placed(notice.spec)}</div>
+      {/each}
 
-      {#if stale}
-        <div class="notice">
-          <StateNotice
-            tone="review"
-            compact
-            title={staleTitle(targetName, connection?.status.kind ?? null)}
-            body="These rows are from {result?.summary
-              ? formatUtc(result.summary.executedAt)
-              : 'an earlier run'}. They may be out of date."
-            live="status"
-            actions={[
-              ...(connection
-                ? [
-                    {
-                      label: "Reconnect",
-                      onclick: () => void app.connections.connect(connection.id),
-                    },
-                  ]
-                : []),
-              {
-                label: "Run again",
-                onclick: () => void app.runner.run(tab),
-                disabled: true,
-                reason: "Reconnect first.",
-              },
-            ]}
-          />
-        </div>
-      {/if}
-
-      {#if !version}
-        {#if !tab.runError}
-          <div class="empty">
-            <StateNotice
-              tone="neutral"
-              title={tab.isCopy ? "Nothing has run on this copy" : "Nothing has run yet"}
-              body="Results appear here after you press {runName}. {commands.get('runStatement')
-                .shortcutLabel} runs the statement under the cursor."
-            />
-          </div>
-        {/if}
-      {:else if !result}
-        <div class="empty">
-          <StateNotice
-            tone="neutral"
-            title="Version {version.version} has no result"
-            body="It did not finish, so there are no rows to show. The SQL is kept."
-            live="status"
-            actions={[...runAgain(version.version, "Reconnect first.")]}
-          />
-        </div>
-      {:else if result.status === "expired"}
-        <div class="empty">
-          <StateNotice
-            tone="review"
-            title="This result has expired"
-            body="The rows are no longer kept in memory. The query and its settings are unchanged."
-            live="status"
-            actions={[...runAgain(version.version, `${targetName} is not connected.`)]}
-          />
-        </div>
-      {:else if result.status === "failed"}
-        <div class="empty">
-          <StateNotice
-            tone="production"
-            title="The query failed"
-            body={result.error?.message ?? "The database reported an error."}
-            live="alert"
-            actions={actionsFor(result.error?.nextAction)}
-          />
-        </div>
+      {#if !version || !result || notices.some((n) => n.slot === "empty")}
+        <!-- The notices above say it. -->
       {:else if result.status === "loading" && result.rows.loadedCount === 0}
         <p class="empty" role="status">Loading rows.</p>
-      {:else if result.status === "ready" && result.rows.rowCount === 0}
-        <div class="empty">
-          <StateNotice
-            tone="neutral"
-            title="No rows matched"
-            body="The query ran and returned no rows. That is a result, not an error."
-          />
-        </div>
       {:else if tab.view === "table"}
-        {#if result.status === "cancelled"}
-          <div class="notice">
-            <StateNotice
-              tone={result.cancelConfirmed ? "neutral" : "review"}
-              compact
-              title={result.cancelConfirmed ? "Cancelled" : "Stop requested"}
-              body={result.cancelConfirmed
-                ? `${formatCount(result.rows.loadedCount)} rows arrived before it stopped.`
-                : "The server has not confirmed that the query stopped."}
-              live="status"
-              actions={[{ label: "Run again", onclick: () => void app.runner.run(tab) }]}
-            />
-          </div>
-        {:else if result.status === "running"}
-          <div class="notice">
-            <StateNotice
-              tone="info"
-              compact
-              title="Running on {targetName}"
-              body="{formatCount(result.rows.loadedCount)} rows so far. {commands.get('cancelQuery')
-                .shortcutLabel} stops it."
-              live="none"
-            />
-          </div>
-        {/if}
         {#if showsGrid(result)}
           <div class="grid">
             <ResultGrid
