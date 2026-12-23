@@ -6,6 +6,7 @@
 mod analyze;
 mod builders;
 mod classify;
+mod dialect;
 mod environment;
 mod functions;
 mod grants;
