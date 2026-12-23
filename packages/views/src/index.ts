@@ -12,6 +12,8 @@ export { default as ReceiptCard } from "./components/ReceiptCard.svelte";
 export type { ReviewMode } from "./components/review";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
+export { CellEdits, type EditedCell, type GridEditing } from "./grid/edits.svelte";
+export { editedText } from "./grid/announce";
 export * from "./plain";
 export {
   approveLabel,

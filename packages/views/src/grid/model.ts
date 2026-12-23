@@ -223,7 +223,7 @@ export interface CopyResult {
 export function selectionToTsv(
   bounds: SelectionBounds,
   columns: readonly ResultColumn[],
-  source: RowSource,
+  source: Pick<RowSource, "rowAt">,
   view: ViewRows,
   options: { headers: boolean; spreadsheet?: boolean },
 ): CopyResult {

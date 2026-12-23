@@ -17,6 +17,7 @@
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";
   import ChartBuilder from "./ChartBuilder.svelte";
+  import EditBar from "./EditBar.svelte";
   import ResultHead from "./ResultHead.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
   import ExplainView from "./ExplainView.svelte";
@@ -65,6 +66,14 @@
     void result.rows.revision;
     void result.rows.rowCount;
     return result.rows.types.read(result.columns, result.rows);
+  });
+
+  /** Rows that are still coming in, or stopped half way, are only read. */
+  const editing = $derived(
+    result?.status === "ready" ? { rules: result.editing, edits: result.edits } : undefined,
+  );
+  $effect(() => {
+    if (tab.view === "table" && result?.status === "ready") void app.proposals.checkEditing(result);
   });
 
   const truncation = $derived(result?.summary?.truncated ?? null);
@@ -159,8 +168,10 @@
               label="{tab.title}, version {version.version}"
               truncated={truncation}
               {rowHeight}
+              {editing}
             />
           </div>
+          <EditBar {result} />
         {/if}
       {:else if chartSpec}
         <div class="chart">

@@ -1,5 +1,12 @@
 import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
-import { ChangeReviewCard, GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
+import {
+  CellEdits,
+  ChangeReviewCard,
+  GeneratedRows,
+  ResultGrid,
+  SqlView,
+  TargetBadge,
+} from "@mirno/views";
 import type { ComponentProps } from "svelte";
 import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
@@ -215,6 +222,96 @@ describe("ResultGrid", () => {
     );
     // An empty string is shown as two quotes, so it can never be confused with NULL.
     expect(active?.textContent?.trim()).toBe('""');
+  });
+});
+
+describe("ResultGrid editing", () => {
+  const people: ResultColumn[] = [
+    { id: "id", name: "id", type: "int", databaseType: "INTEGER" },
+    { id: "note", name: "note", type: "text", databaseType: "TEXT" },
+  ];
+  const rows = () =>
+    new GeneratedRows(40, (i) => [
+      { t: "int", v: String(i + 1) },
+      i === 0 ? { t: "null" } : { t: "text", v: `note ${i + 1}`, truncated: false, bytes: 6 },
+    ]);
+
+  async function editable() {
+    const edits = new CellEdits();
+    const screen = await render(ResultGrid, {
+      columns: people,
+      source: rows(),
+      label: "People",
+      editing: {
+        edits,
+        rules: {
+          kind: "editable",
+          table: { schema: "main", name: "people" },
+          columns: [
+            { columnId: "id", nullable: false, readOnly: "This is the key." },
+            { columnId: "note", nullable: true, readOnly: null },
+          ],
+        },
+      },
+    });
+    await screen.getByRole("grid").click({ position: { x: 5, y: 5 } });
+    await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight}");
+    const cell = (name: string | RegExp) => screen.getByRole("gridcell", { name });
+    return { edits, screen, cell, field: screen.getByRole("textbox", { name: "New value" }) };
+  }
+
+  it("edits with the keyboard, marks the cell in words and returns to the grid", async () => {
+    const { edits, screen, cell, field } = await editable();
+    await userEvent.keyboard("{ArrowDown}{F2}");
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("first{Shift>}{Enter}{/Shift}second{Enter}");
+    expect(edits.list()).toEqual([{ row: 1, col: 1, value: "first\nsecond" }]);
+    await expect.element(cell(/edited, was note 2/)).toBeVisible();
+    await expect.element(screen.getByRole("grid")).toHaveFocus();
+  });
+
+  it("cancels with Escape, and leaving an untouched NULL keeps it NULL", async () => {
+    const { edits, field } = await editable();
+    await userEvent.keyboard("{F2}typed{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    await userEvent.keyboard("{F2}{Enter}");
+    expect(edits.count).toBe(0);
+  });
+
+  it("sets NULL and an empty text only when asked, and undoes an edit", async () => {
+    const { edits, screen, cell } = await editable();
+    await userEvent.keyboard("{F2}");
+    await screen.getByRole("button", { name: "Set to empty text" }).click();
+    expect(edits.at(0, 1)?.value).toBe("");
+    await cell("note 3").dblClick();
+    await screen.getByRole("button", { name: "Set to NULL" }).click();
+    expect(edits.at(2, 1)?.value).toBeNull();
+    await cell(/edited, was note 3/).dblClick();
+    await screen.getByRole("button", { name: "Undo edit" }).click();
+    expect(edits.count).toBe(1);
+  });
+
+  it("keeps what was typed when the person clicks another cell", async () => {
+    const { edits, cell } = await editable();
+    await userEvent.keyboard("{F2}typed");
+    await cell("note 4").click();
+    expect(edits.list()).toEqual([{ row: 0, col: 1, value: "typed" }]);
+  });
+
+  it("says in view why a cell cannot be edited, until the person moves on", async () => {
+    const { screen, field } = await editable();
+    await userEvent.keyboard("{ArrowLeft}{F2}");
+    await expect.element(screen.getByText("This is the key.")).toBeVisible();
+    await expect.element(field).not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(screen.getByText("This is the key.")).not.toBeInTheDocument();
+  });
+
+  it("edits the row a person sees, also when the rows are sorted", async () => {
+    const { edits } = await editable();
+    await userEvent.keyboard("{ArrowLeft}{Alt>}{ArrowDown}{/Alt}");
+    await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight}{F2}last{Enter}");
+    expect(edits.list()).toEqual([{ row: 39, col: 1, value: "last" }]);
   });
 });
 

@@ -18,7 +18,7 @@ const press = (key: string, extra: Partial<KeyInput> = {}): KeyInput => ({
   shiftKey: false,
   ...extra,
 });
-const context = { inspecting: false, resizeStep: 16, resizeStepLarge: 64 };
+const context = { inspecting: false, editing: false, resizeStep: 16, resizeStepLarge: 64 };
 
 describe("grid key commands", () => {
   it("sorts with Alt and the up and down arrows", () => {
@@ -55,6 +55,13 @@ describe("grid key commands", () => {
     });
     expect(gridCommand(press(" ", { shiftKey: true }), context)).toEqual({ kind: "selectRow" });
     expect(gridCommand(press(" ", { ctrlKey: true }), context)).toEqual({ kind: "selectColumn" });
+  });
+
+  it("edits with F2 where cells can be edited, and Enter always inspects", () => {
+    const editing = { ...context, editing: true };
+    expect(gridCommand(press("F2"), editing)).toEqual({ kind: "edit" });
+    expect(gridCommand(press("F2"), context)).toEqual({ kind: "inspect" });
+    expect(gridCommand(press("Enter"), editing)).toEqual({ kind: "inspect" });
   });
 
   it("moves, extends and jumps", () => {

@@ -75,6 +75,8 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   openReview: "step",
   listReceipts: "step",
   draftChange: "step",
+  getEditing: "step",
+  draftEdits: "step",
   revertReceipt: "step",
   checkOutcome: "step",
   settleOutcome: "step",
@@ -536,6 +538,26 @@ export const STEPS: Step[] = [
       title: " ",
       sql: "UPDATE accounts SET status = 'inactive' WHERE id = 1",
     }),
+  },
+  {
+    name: "ask whether a computed result can be edited",
+    request: (c) => ({ kind: "getEditing", resultId: id(c, "result") }),
+  },
+  {
+    name: "edit a computed result",
+    request: (c) => ({
+      kind: "draftEdits",
+      resultId: id(c, "result"),
+      edits: [{ row: 0, columnId: "c0", value: "2" }],
+    }),
+  },
+  {
+    name: "ask whether an unknown result can be edited",
+    request: () => ({ kind: "getEditing", resultId: MISSING }),
+  },
+  {
+    name: "edit an unknown result",
+    request: () => ({ kind: "draftEdits", resultId: MISSING, edits: [] }),
   },
   ...(["revertReceipt", "checkOutcome", "forgetRecovery"] as const).map((kind) => ({
     name: `${kind} of an unknown receipt`,

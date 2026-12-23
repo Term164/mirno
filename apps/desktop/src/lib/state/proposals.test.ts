@@ -16,6 +16,14 @@ async function started(name: FixtureName, confirmChoice: "allow" | "cancel" = "a
   return { app, service: transport.service, shown };
 }
 
+/** A tab with the complete rows of one query. */
+async function ran(app: AppState, sql: string) {
+  const tab = (await app.queries.newQueryTab({ sql }))!;
+  await app.runner.run(tab);
+  await vi.waitUntil(() => tab.activeResult?.status === "ready");
+  return { tab, result: tab.activeResult! };
+}
+
 afterEach(() => {
   for (const app of apps.splice(0)) app.dispose();
 });
@@ -57,6 +65,60 @@ describe("proposals", () => {
     await app.proposals.propose(tab);
     expect(app.proposals.list).toHaveLength(1);
     expect(app.railError?.message).toMatch(/changes nothing/);
+  });
+
+  it("drafts edited cells as one change and lets go of them", async () => {
+    const { app } = await started("fresh");
+    const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
+    await app.proposals.checkEditing(result);
+    expect(result.editing?.kind).toBe("editable");
+    const country = result.columns.findIndex((c) => c.name === "country");
+    result.edits.set(0, country, "O'Land", result.rows.rowAt(0)![country]!);
+    await app.proposals.proposeEdits(result);
+    expect(app.tabs.active?.kind).toBe("proposal");
+    expect(app.proposals.list[0]).toMatchObject({
+      title: "Change country in accounts",
+      intent: "Edited by hand in a result: 1 cell in 1 row.",
+      state: { kind: "draft" },
+    });
+    expect(app.proposals.list[0]?.proposedSql).toContain("'O''Land'");
+    expect(result.edits.count).toBe(0);
+    expect(await tab.requestClose()).toBe("closed");
+  });
+
+  it("keeps the edits and says why when the service refuses them", async () => {
+    const { app, service } = await started("fresh");
+    const { result } = await ran(app, "SELECT id, status FROM accounts");
+    const status = result.columns.findIndex((c) => c.name === "status");
+    result.edits.set(0, status, null, result.rows.rowAt(0)![status]!);
+    await app.proposals.proposeEdits(result);
+    expect(result.editError?.message).toMatch(/Row 1, status: .*NULL/);
+    service.expire(result.resultId!);
+    await app.proposals.proposeEdits(result);
+    expect(result.editError?.code).toBe("RESULT_EXPIRED");
+    expect(result.edits.count).toBe(1);
+    expect(app.proposals.list).toHaveLength(0);
+    result.discardEdits();
+    expect([result.edits.count, result.editError]).toEqual([0, null]);
+  });
+
+  it("asks before a tab or the window closes over edits, and again after another edit", async () => {
+    const { app } = await started("fresh");
+    const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
+    const edit = (row: number) => result.edits.set(row, 1, "Elsewhere", { t: "null" });
+    edit(0);
+    expect(await tab.requestClose()).toBe("kept");
+    expect(tab.closeProblem).toBe(
+      "Not proposed yet: 1 edited cell in 1 row of version 1. Close the tab again to drop this.",
+    );
+    edit(1);
+    expect(tab.closeProblem).toBeNull();
+    expect(await app.queries.beforeClose()).toBe(false);
+    expect(tab.closeProblem).toContain("Close the window again");
+    expect(await app.queries.beforeClose()).toBe(true);
+    result.discardEdits();
+    expect(tab.closeProblem).toBeNull();
+    expect(await tab.requestClose()).toBe("closed");
   });
 
   it("drafts a revert of its own and leaves the receipt as it is", async () => {

@@ -222,6 +222,8 @@
     "resizeStepPx": 16,
     "resizeStepLargePx": 64,
     "fitSampleRows": 200,
+    "editorMinPx": 320,
+    "editorMaxHeightPx": 160,
     "filterDelayMs": 150
   },
   "charts": { "maxRows": 10000 },

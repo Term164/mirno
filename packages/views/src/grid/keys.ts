@@ -21,11 +21,14 @@ export type GridCommand =
   | { kind: "selectRow" }
   | { kind: "selectColumn" }
   | { kind: "inspect" }
+  | { kind: "edit" }
   | { kind: "closeInspect" }
   | { kind: "move"; key: NavigationKey; jump: boolean; extend: boolean };
 
 export interface KeyContext {
   inspecting: boolean;
+  /** Whether the cells of this grid can be edited at all. */
+  editing: boolean;
   resizeStep: number;
   resizeStepLarge: number;
 }
@@ -67,6 +70,7 @@ export function gridCommand(input: KeyInput, context: KeyContext): GridCommand |
   if (input.key === " " && (input.shiftKey || mod)) {
     return { kind: input.shiftKey ? "selectRow" : "selectColumn" };
   }
+  if (input.key === "F2" && context.editing) return { kind: "edit" };
   if (input.key === "Enter" || input.key === "F2") return { kind: "inspect" };
   if (input.key === "Escape" && context.inspecting) return { kind: "closeInspect" };
 
@@ -87,6 +91,7 @@ export function stopsPropagation(command: GridCommand): boolean {
     case "selectRow":
     case "selectColumn":
     case "inspect":
+    case "edit":
     case "move":
       return false;
     default:

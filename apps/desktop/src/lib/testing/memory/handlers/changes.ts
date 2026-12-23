@@ -1,5 +1,6 @@
 import type { Proposal, Receipt } from "@mirno/contracts";
 import { analyze } from "../analyze";
+import { changeOf, editingOf } from "../edits";
 import { Failure, notFound, sleep } from "../failure";
 import type { MemoryService } from "../../memory-transport";
 import type { Handlers } from "./types";
@@ -60,6 +61,26 @@ export const changeHandlers = {
       createdAt: new Date().toISOString(),
     });
     return { kind: "draftChange", proposal };
+  },
+  getEditing: (service, request) => ({
+    kind: "getEditing",
+    editing: editingOf(service, request.resultId),
+  }),
+  draftEdits: (service, request) => {
+    const { connection, title, intent, sql } = changeOf(service, request.resultId, request.edits);
+    const proposal = add(service, {
+      id: service.id("prp"),
+      threadId: null,
+      actor: { kind: "person" },
+      target: service.targetOf(connection),
+      title,
+      intent,
+      proposedSql: sql,
+      reverts: null,
+      state: { kind: "draft" },
+      createdAt: new Date().toISOString(),
+    });
+    return { kind: "draftEdits", proposal };
   },
   revertReceipt: (service, request) => {
     const receipt = receiptOf(service, request.receiptId);
