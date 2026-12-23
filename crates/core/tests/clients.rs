@@ -579,3 +579,177 @@ async fn a_host_that_was_left_answers_nothing() {
     });
     assert!(made_up.call(ToolCall::ListTargets {}).await.is_err());
 }
+
+/// Without a question the answer comes at once. A question nobody answers takes longer than this.
+async fn answer_without_asking(client: &Arc<Client>, call: ToolCall) -> ServiceError {
+    let answer = tokio::time::timeout(Duration::from_secs(2), client.call(call));
+    answer.await.expect("a person was asked").unwrap_err()
+}
+
+async fn say_no(h: &mut Harness, client: &Arc<Client>, call: ToolCall) {
+    let asked = spawn_call(client, call);
+    let request = next_access_request(&mut h.rx).await;
+    resolve(h, &request, false).await.unwrap();
+    let refused = asked.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn a_no_counts_for_the_whole_program_for_a_while() {
+    let mut h = Harness::new().await;
+    let ticket = ticket_of(&pair(&h, "Editor").await);
+    let session = connect(&ticket).await.unwrap();
+    let events = || run_call(PROD, "select id from events");
+    say_no(&mut h, &session, events()).await;
+
+    // Neither a new connection nor a wider question gets around it.
+    let other = connect(&ticket).await.unwrap();
+    let wider = run_call(
+        PROD,
+        "select e.id from events e join accounts a on a.id = e.id",
+    );
+    for (client, call) in [(&session, events()), (&other, events()), (&other, wider)] {
+        let refused = answer_without_asking(client, call).await;
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        assert!(refused.message.contains("did not ask again"), "{refused:?}");
+    }
+    // Something else is a new question, and another program has its own.
+    let accounts = run_call(PROD, "select id from accounts");
+    say_no(&mut h, &session, accounts).await;
+    let second = connect(&ticket_of(&pair(&h, "Other").await)).await.unwrap();
+    allowed(&mut h, &second, events()).await;
+
+    h.clock
+        .advance(i64::from(defaults().pairing.refusal_seconds));
+    allowed(&mut h, &session, events()).await;
+}
+
+#[tokio::test]
+async fn a_program_that_hears_no_too_often_can_ask_nothing_until_a_yes_or_later() {
+    let mut h = Harness::build(None, |options| options.pairing.refusals_max = 2, false).await;
+    let session = connect(&ticket_of(&pair(&h, "Editor").await))
+        .await
+        .unwrap();
+    let read = |connection, table: &str| run_call(connection, &format!("select id from {table}"));
+    say_no(&mut h, &session, read(PROD, "events")).await;
+    // A yes starts the count again.
+    allowed(&mut h, &session, read(PROD, "accounts")).await;
+    say_no(&mut h, &session, read(PROD, "events")).await;
+    say_no(&mut h, &session, read(SANDBOX, "events")).await;
+    let refused = answer_without_asking(&session, read(SANDBOX, "accounts")).await;
+    assert!(refused.message.contains("2 times"), "{refused:?}");
+    // What was allowed stays allowed.
+    session.call(read(PROD, "accounts")).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_no_also_answers_the_same_question_of_another_connection() {
+    let mut h = Harness::new().await;
+    let ticket = ticket_of(&pair(&h, "Editor").await);
+    let (one, two) = (
+        connect(&ticket).await.unwrap(),
+        connect(&ticket).await.unwrap(),
+    );
+    let read = || run_call(PROD, "select id from events");
+    let (first, second) = (spawn_call(&one, read()), spawn_call(&two, read()));
+    let request = next_access_request(&mut h.rx).await;
+    next_access_request(&mut h.rx).await;
+    resolve(&h, &request, false).await.unwrap();
+    for asked in [first, second] {
+        let refused = asked.await.unwrap().unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+        assert!(refused.message.contains("denied"), "{refused:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_program_leaves_only_so_many_drafts() {
+    let mut h = Harness::build(None, |options| options.pairing.drafts_max = 1, false).await;
+    let session = connect(&ticket_of(&pair(&h, "Editor").await))
+        .await
+        .unwrap();
+    let draft = || ToolCall::ProposeChange {
+        connection_id: PROD.into(),
+        title: "Fix".into(),
+        intent: "Correct one row.".into(),
+        sql: "update accounts set country = 'x' where id = 1".into(),
+    };
+    session.call(draft()).await.unwrap();
+    let proposal = next(&mut h.rx, |event| match event {
+        ServiceEvent::Proposal { proposal } => Some(proposal),
+        _ => None,
+    })
+    .await;
+    let full = session.call(draft()).await.unwrap_err();
+    assert_eq!(full.code, ErrorCode::Busy);
+    let proposal_id = proposal.id;
+    h.req(Request::DiscardProposal { proposal_id })
+        .await
+        .unwrap();
+    session.call(draft()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_person_never_waits_for_the_queries_of_a_program() {
+    let mut h = Harness::build(
+        None,
+        |options| options.limits.concurrent_queries_per_target = 2,
+        false,
+    )
+    .await;
+    let session = connect(&ticket_of(&pair(&h, "Editor").await))
+        .await
+        .unwrap();
+    let read = || run_call(PROD, "select id from events");
+    allowed(&mut h, &session, read()).await;
+    h.db(PROD).set_behavior(|sql| {
+        if sql.contains("events") {
+            Behavior::Hang
+        } else {
+            Behavior::Rows {
+                rows: 1,
+                delay: Duration::ZERO,
+            }
+        }
+    });
+    let waiting: Vec<_> = (0..4).map(|_| spawn_call(&session, read())).collect();
+    wait_until("a query of the program runs", async || {
+        h.db(PROD).executed().len() == 2
+    })
+    .await;
+    let artifact = h.artifact(PROD).await;
+    let sql = "select id from accounts";
+    h.run(&artifact.id, sql).await.unwrap();
+    wait_until("the person's query runs", async || {
+        h.db(PROD).executed().iter().any(|ran| ran.contains(sql))
+    })
+    .await;
+    assert_eq!(h.db(PROD).executed().len(), 3, "the others still wait");
+    for call in waiting {
+        call.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_removal_that_could_not_be_stored_still_takes_the_key_away() {
+    let h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let ticket = ticket_of(&client);
+    let key = Ticket::read(&ticket).unwrap();
+    let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
+    raw.execute_batch("ALTER TABLE clients RENAME TO away")
+        .unwrap();
+    remove(&h, &client).await.unwrap_err();
+    assert!(!ticket.exists());
+    assert!(
+        Client::connect(&key.socket, key.key.expose(), defaults())
+            .await
+            .is_err()
+    );
+    // It is still listed, so the person can try again.
+    raw.execute_batch("ALTER TABLE away RENAME TO clients")
+        .unwrap();
+    assert_eq!(clients(&h).await.len(), 1);
+    remove(&h, &client).await.unwrap();
+    assert!(clients(&h).await.is_empty());
+}

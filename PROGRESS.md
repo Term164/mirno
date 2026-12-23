@@ -55,7 +55,7 @@ Updated 2026-12-23.
 | Choosing the agent's program by hand       | Not built. Mirno looks in the search path and the usual folders.                                |
 | Reviewed summary when the provider changes | Not built. The new provider starts without the conversation.                                    |
 
-**Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. For M3 a separate review of the link to agents found four important defects, among them a key that another program could have used first. All are fixed, each with a test. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
+**Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. For M3 a separate review of the link to agents found four important defects, among them a key that another program could have used first. All are fixed, each with a test. A separate review of pairing found no way to data that was not allowed, and a program that could ask again without end after a no. That and most smaller findings are fixed. The rest are listed as limits in [`docs/programs.md`](docs/programs.md). What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
 
 **Upkeep.** After M2 the whole code was audited for complexity, mixed concerns and repeated knowledge, and every item was fixed: the drivers, the service, the contracts, the MCP server and the window are split by what they own. Two fresh reviews, one of the Rust side and one of the window, compared old and new behaviour. No Rust test was dropped. The window review also found defects that were older than the split. They are fixed and have tests.
 
@@ -67,7 +67,7 @@ Run on macOS on 2026-12-23. All passed.
 | ------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `pnpm format:check`                         | Formatting                                                                                 |
 | `pnpm check`                                | Types                                                                                      |
-| `pnpm test`                                 | 530 tests of views, MCP view and desktop                                                   |
+| `pnpm test`                                 | 532 tests of views, MCP view and desktop                                                   |
 | `pnpm lint:rust`                            | Clippy, no warnings                                                                        |
 | `pnpm test:rust`                            | 852 Rust tests                                                                             |
 | `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                                                   |

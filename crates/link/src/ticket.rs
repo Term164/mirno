@@ -21,13 +21,22 @@ struct Written {
     key: String,
 }
 
+/// Far more than a path and a key take.
+const FILE_BYTES_MAX: u64 = 16 * 1024;
+
 impl Ticket {
     /// # Errors
     /// Returns an error when there is no such file or it is not a key file of Mirno.
     pub fn read(path: &Path) -> io::Result<Self> {
-        let Written { socket, key } = serde_json::from_slice(&fs::read(path)?)
-            // The cause can quote the file, so it is left out.
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a key file"))?;
+        let not_one = || io::Error::new(io::ErrorKind::InvalidData, "not a key file");
+        // A pipe would keep the caller waiting for ever.
+        let about = fs::metadata(path)?;
+        if !about.is_file() || about.len() > FILE_BYTES_MAX {
+            return Err(not_one());
+        }
+        // The cause can quote the file, so it is left out.
+        let Written { socket, key } =
+            serde_json::from_slice(&fs::read(path)?).map_err(|_| not_one())?;
         Ok(Self {
             socket,
             key: key.into(),

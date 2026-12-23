@@ -115,7 +115,7 @@ impl Service {
         name: String,
     ) -> Result<PairedClient, ServiceError> {
         let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
-        let link = self.clients.gateway.link().map_err(unavailable)?;
+        self.clients.gateway.link().map_err(unavailable)?;
         let Ok(_asking) = self.clients.asking.try_lock() else {
             return Err(ServiceError::new(
                 ErrorCode::Busy,
@@ -136,12 +136,28 @@ impl Service {
                 "Pairing was not confirmed. Nothing was paired.",
             ));
         }
+        // Runs to its end once it began, so no program is ever let in that the list does not show.
+        let service = Arc::clone(self);
+        let request_id = request_id.to_owned();
+        let kept =
+            tokio::spawn(async move { service.keep_client(&request_id, project.id, name).await });
+        kept.await.map_err(|error| internal("pairing", &error))?
+    }
+
+    async fn keep_client(
+        self: &Arc<Self>,
+        request_id: &str,
+        project_id: ProjectId,
+        name: String,
+    ) -> Result<PairedClient, ServiceError> {
+        let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
+        let link = self.clients.gateway.link().map_err(unavailable)?;
         let _serial = self.clients.lock.lock().await;
         self.ensure_open()?;
         let key = Key::generate();
         let client = ClientRecord {
             id: ClientId::generate(),
-            project_id: project.id,
+            project_id,
             name,
             key_digest: key.digest().as_str().to_owned(),
             created_at: stamp(self.clock.now()),
@@ -177,18 +193,18 @@ impl Service {
         if self.clients.get(&id).is_none() {
             return Err(not_found("program"));
         }
+        // The key goes before the record. If the record then stays, the next start finds no key.
+        if let Ok(link) = self.clients.gateway.link()
+            && let Err(error) = link.remove_ticket(id.as_str())
+        {
+            tracing::warn!(%error, "the key file of a removed program could not be deleted");
+        }
         let key = id.clone();
         self.store
             .call_patiently(self.record_patience(), move |db| db.delete_client(&key))
             .await
             .map_err(store_error)?;
         self.clients.forget(&id);
-        if let Ok(link) = self.clients.gateway.link()
-            && let Err(error) = link.remove_ticket(id.as_str())
-        {
-            // It opens nothing any more, and the next start deletes it.
-            tracing::warn!(%error, "the key file of a removed program could not be deleted");
-        }
         self.record_pairing(request_id, &id, Outcome::Unpaired)
             .await;
         self.hub

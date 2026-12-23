@@ -6,10 +6,10 @@ use crate::{
     access::Authorization,
     audit::{Audit, AuditKind, Outcome, millis},
     results::ResultMeta,
-    runtime::Lease,
+    runtime::{Lease, Place},
     service::WorkGuard,
     state::ActiveQuery,
-    util::{Guard, internal, stamp},
+    util::{Guard, stamp},
 };
 use mirno_contracts::{
     Actor, ArtifactId, ErrorCode, NextAction, QueryEvent, QueryId, QueryParam, ResultColumn,
@@ -18,7 +18,7 @@ use mirno_contracts::{
 use mirno_drivers::{DriverError, DriverEvent, QueryStats, ReadQuery, SessionRole};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{
-    sync::{OwnedSemaphorePermit, mpsc, oneshot, watch},
+    sync::{mpsc, oneshot, watch},
     time::Instant,
 };
 
@@ -267,16 +267,16 @@ impl Service {
         &self,
         ctx: &QueryCtx,
         cancel: &mut watch::Receiver<Option<CancelReason>>,
-    ) -> Result<(OwnedSemaphorePermit, Lease), Terminal> {
+    ) -> Result<(Place, Lease), Terminal> {
         let launch = &ctx.launch;
         let rt = &launch.prepared.rt;
-        let permit = tokio::select! {
-            permit = Arc::clone(&rt.permits).acquire_owned() => permit,
+        let place = tokio::select! {
+            place = rt.place(ctx.role) => place,
             reason = wait_cancel(cancel) => return Err(cancelled_terminal(reason, true)),
         }
-        .map_err(|_| Terminal::Failed(internal("permit", &"semaphore closed")))?;
+        .map_err(Terminal::Failed)?;
 
-        // The wait for the permit can be long. Look again before touching the database.
+        // The wait for a place can be long. Look again before touching the database.
         if launch.prepared.is_outdated() {
             return Err(Terminal::Failed(rt.retired_error()));
         }
@@ -314,7 +314,7 @@ impl Service {
         if rt.is_retired() {
             return Err(Terminal::Failed(rt.retired_error()));
         }
-        Ok((permit, lease))
+        Ok((place, lease))
     }
 
     /// Stores one answer of the engine and tells the window. False when nobody is listening.

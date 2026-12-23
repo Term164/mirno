@@ -6,12 +6,15 @@ mod sessions;
 pub(crate) use sessions::Lease;
 use sessions::{Held, Pinned};
 
-use crate::{ConnectionSeed, util::Guard};
+use crate::{
+    ConnectionSeed,
+    util::{Guard, internal},
+};
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
     DraftEndpoint, ErrorCode, NextAction, SecretStates, ServiceError, Target,
 };
-use mirno_drivers::Session;
+use mirno_drivers::{Session, SessionRole};
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionRecord, SecretHome};
 use std::{
@@ -21,7 +24,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+use tokio::sync::{AcquireError, Mutex as AsyncMutex, OwnedSemaphorePermit, Semaphore};
 
 pub(crate) struct RtState {
     pub status: ConnectionStatus,
@@ -52,13 +55,47 @@ pub(crate) struct ConnRuntime {
     pub record: ConnectionRecord,
     /// Lower-case `(table, column)` pairs.
     pub restricted: HashSet<(String, String)>,
-    pub permits: Arc<Semaphore>,
+    places: Places,
     pub max_idle: usize,
     pub state: Mutex<RtState>,
     pub metadata: AsyncMutex<Option<Box<dyn Session>>>,
     pub idle_agents: Mutex<Vec<Held>>,
     pub consoles: Mutex<HashMap<ArtifactId, Pinned>>,
     pub expected_identity: Mutex<Option<String>>,
+}
+
+/// How many statements run on a connection at once. One place is kept for the person, so agents and
+/// programs cannot make them wait for all of theirs.
+struct Places {
+    all: Arc<Semaphore>,
+    others: Arc<Semaphore>,
+}
+
+/// Held while a statement runs.
+pub(crate) struct Place {
+    _place: OwnedSemaphorePermit,
+    _of_others: Option<OwnedSemaphorePermit>,
+}
+
+impl Places {
+    fn new(places: usize) -> Self {
+        let places = places.max(1);
+        Self {
+            all: Arc::new(Semaphore::new(places)),
+            others: Arc::new(Semaphore::new((places - 1).max(1))),
+        }
+    }
+
+    async fn take(&self, role: SessionRole) -> Result<Place, AcquireError> {
+        let of_others = match role {
+            SessionRole::AgentReader => Some(Arc::clone(&self.others).acquire_owned().await?),
+            _ => None,
+        };
+        Ok(Place {
+            _place: Arc::clone(&self.all).acquire_owned().await?,
+            _of_others: of_others,
+        })
+    }
 }
 
 fn not_connected() -> Capabilities {
@@ -74,6 +111,14 @@ fn not_connected() -> Capabilities {
 }
 
 impl ConnRuntime {
+    /// Waits until a statement in this role may run.
+    pub(crate) async fn place(&self, role: SessionRole) -> Result<Place, ServiceError> {
+        self.places
+            .take(role)
+            .await
+            .map_err(|error| internal("place", &error))
+    }
+
     pub(crate) fn new(seed: ConnectionSeed, record: ConnectionRecord, permits: usize) -> Self {
         let restricted = seed
             .restricted_columns
@@ -88,7 +133,7 @@ impl ConnRuntime {
             seed,
             record,
             restricted,
-            permits: Arc::new(Semaphore::new(permits.max(1))),
+            places: Places::new(permits),
             max_idle: permits.max(1),
             state: Mutex::new(RtState {
                 status: ConnectionStatus::Disconnected,

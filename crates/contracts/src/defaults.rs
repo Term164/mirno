@@ -85,6 +85,14 @@ pub struct Pairing {
     pub sessions_max: usize,
     /// A host can start the tool server once for each of its own conversations.
     pub sessions_per_client_max: usize,
+    /// How long a no counts for the same question of the same program.
+    pub refusal_seconds: u32,
+    /// After so many in that time, the program can ask nothing until the oldest is over.
+    pub refusals_max: usize,
+    /// Drafts of one program that wait for a person.
+    pub drafts_max: usize,
+    /// What the rows for programs may take of the result memory. The rest stays for the person.
+    pub result_store_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

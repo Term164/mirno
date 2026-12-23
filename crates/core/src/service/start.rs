@@ -119,6 +119,7 @@ impl Service {
             )),
             results: ResultStore::new(
                 options.limits.result_store_bytes,
+                options.pairing.result_store_bytes,
                 options.limits.result_handles_max,
             ),
             limits: options.limits,

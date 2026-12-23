@@ -94,6 +94,35 @@ describe("AccessCard", () => {
     expect(resolve).toHaveBeenCalledWith(request.id, true, ["a.first name"]);
   });
 
+  it("keeps a ticked column hidden when the definitions change before Allow…", async () => {
+    const { app, request } = await setup();
+    const connectionId = request.target.connectionId;
+    const state = app.connections.catalogs.get(connectionId)!;
+    const [table] = state.catalog!.tables.filter((t) => t.name === request.tables[0]!.name);
+    const name = table!.columns[0]!.name;
+    const resolve = vi.spyOn(app.access, "resolve").mockResolvedValue();
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByRole("checkbox").first().click();
+    app.connections.catalogs.set(connectionId, {
+      ...state,
+      catalog: { ...state.catalog!, tables: [] },
+    });
+    await screen.getByRole("button", { name: "Allow…" }).click();
+    expect(resolve).toHaveBeenCalledWith(request.id, true, [name]);
+  });
+
+  it("connects to read the columns only when the person wants to hide some", async () => {
+    const { app, request } = await setup();
+    app.connections.catalogs.delete(request.target.connectionId);
+    const load = vi.spyOn(app.connections, "loadCatalog");
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    const choose = screen.getByRole("button", { name: "Choose columns to hide" });
+    await expect.element(choose).toBeVisible();
+    expect(load).not.toHaveBeenCalled();
+    await choose.click();
+    await expect.element(screen.getByRole("checkbox").first()).toBeVisible();
+  });
+
   it("says when nobody answered in time", async () => {
     const { app, request } = await setup();
     await render(AccessCardHarness, { app, requestId: request.id });

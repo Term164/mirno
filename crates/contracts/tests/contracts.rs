@@ -402,4 +402,25 @@ fn paired_programs_leave_places_for_agents() {
     assert!(pairing.sessions_per_client_max < pairing.sessions_max);
     assert!(pairing.sessions_max < link.connections_max);
     assert!(link.calls_per_connection_max < link.calls_waiting_max);
+    assert!(pairing.result_store_bytes < defaults().limits.result_store_bytes);
+}
+
+/// Hosts may run a tool unasked when it says that it only reads.
+#[test]
+fn only_tools_that_leave_nothing_behind_are_called_read_only() {
+    let reads: Vec<_> = mirno_contracts::tool_definitions()
+        .iter()
+        .filter(|tool| tool.read_only)
+        .map(|tool| tool.name.as_str())
+        .collect();
+    assert_eq!(
+        reads,
+        [
+            "list_targets",
+            "search_schema",
+            "describe_table",
+            "run_read_query",
+            "explain_query"
+        ]
+    );
 }

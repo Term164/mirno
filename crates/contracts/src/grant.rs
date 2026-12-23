@@ -33,6 +33,15 @@ impl Actor {
         }
     }
 
+    /// The paired program, or `None` for anybody else.
+    #[must_use]
+    pub fn client_id(&self) -> Option<&ClientId> {
+        match self {
+            Self::ExternalClient { client_id, .. } => Some(client_id),
+            Self::Person | Self::Agent { .. } => None,
+        }
+    }
+
     /// The connection a paired program acts in. Nobody else has one.
     #[must_use]
     pub fn session_id(&self) -> Option<&ClientSessionId> {

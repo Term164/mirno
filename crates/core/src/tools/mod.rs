@@ -217,10 +217,13 @@ impl Service {
         actor: &Actor,
         id: &ConnectionId,
     ) -> Result<Arc<ConnRuntime>, ServiceError> {
-        let rt = self.runtime(id)?;
-        if let Some(project) = self.actor_project(actor).await?
-            && rt.seed.project_id != project
-        {
+        let project = self.actor_project(actor).await?;
+        let rt = match self.runtime(id) {
+            // It may have been in another project, which a program is told nothing about.
+            Err(_) if actor.client_id().is_some() => return Err(not_found("connection")),
+            found => found?,
+        };
+        if project.is_some_and(|project| rt.seed.project_id != project) {
             // The same answer as for a connection that does not exist.
             return Err(not_found("connection"));
         }

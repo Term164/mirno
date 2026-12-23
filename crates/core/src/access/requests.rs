@@ -17,6 +17,8 @@ use tokio::{
     time::Instant,
 };
 
+const DENIED: &str = "The person denied access.";
+
 fn describe_tables(tables: &[TableRef]) -> String {
     if tables.is_empty() {
         "the tables it can see".to_owned()
@@ -197,6 +199,9 @@ impl Service {
             return Ok(());
         }
 
+        if let Some(error) = self.clients.refusal(&request, self.clock.now()) {
+            return Err(error);
+        }
         let mut rx = self.pending_access.open(request.clone());
         if let Some(turn) = turn {
             self.push_part(
@@ -314,6 +319,21 @@ impl Service {
         Ok(out)
     }
 
+    /// A person said no to a program. That also answers what its other connections ask, as far as
+    /// it is the same. Comes before the program hears of it, so it cannot ask again in between.
+    fn refused(&self, request: &AccessRequest) {
+        let now = self.clock.now();
+        self.clients.answered(request, false, now);
+        for open in self.pending_access.of_clients() {
+            if open.id != request.id
+                && open.actor.client_id() == request.actor.client_id()
+                && self.clients.refusal(&open, now).is_some()
+            {
+                self.pending_access.deny(&open.id, DENIED);
+            }
+        }
+    }
+
     /// The renderer's answer to an access request.
     pub(crate) async fn resolve_access(
         self: &Arc<Self>,
@@ -322,7 +342,10 @@ impl Service {
         denied_columns: &[String],
     ) -> Result<Option<Grant>, ServiceError> {
         if !allow {
-            return if self.pending_access.deny(id, "The person denied access.") {
+            if let Some(request) = self.pending_access.request(id) {
+                self.refused(&request);
+            }
+            return if self.pending_access.deny(id, DENIED) {
                 Ok(None)
             } else {
                 Err(not_found("access request"))
@@ -380,12 +403,16 @@ impl Service {
                 ));
             }
             _ => {
-                let _ = answer.send(AccessAnswer::Denied("The person denied access.".to_owned()));
+                if !confirmed {
+                    self.refused(&request);
+                }
+                let _ = answer.send(AccessAnswer::Denied(DENIED.to_owned()));
                 return Ok(None);
             }
         };
         match self.create_grant(&request, &rt, denied, "confirmed").await {
             Ok(grant) => {
+                self.clients.answered(&request, true, self.clock.now());
                 let _ = answer.send(AccessAnswer::Allowed);
                 if self.client_session(&request.actor).is_err() {
                     // It left while the grant was made, so nobody else would end it.

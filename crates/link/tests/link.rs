@@ -495,3 +495,17 @@ async fn a_key_file_is_private_and_goes_with_its_program() {
     server.remove_ticket("cli_1").unwrap();
     assert!(!path.exists());
 }
+
+/// The path comes from the settings of another program, so it can be anything.
+#[tokio::test]
+async fn only_a_small_plain_file_is_read_as_a_key_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = dir.path().join("large.json");
+    std::fs::write(&large, vec![b' '; 1024 * 1024]).unwrap();
+    let pipe = dir.path().join("pipe.json");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    for path in [dir.path(), &large, &pipe] {
+        assert!(Ticket::read(path).is_err(), "{}", path.display());
+    }
+}

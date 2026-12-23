@@ -11,6 +11,7 @@ mod pending_access;
 mod private_values;
 mod providers;
 mod queries;
+mod refusals;
 mod turns;
 
 pub(crate) use asking::{Asking, Refusal};
@@ -21,4 +22,5 @@ pub(crate) use pending_access::{AccessAnswer, PendingAccess};
 pub(crate) use private_values::PrivateValues;
 pub(crate) use providers::Providers;
 pub(crate) use queries::{ActiveQueries, ActiveQuery};
+pub(crate) use refusals::Refusals;
 pub(crate) use turns::{Draft, TurnCtx, Turns};

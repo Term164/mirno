@@ -1,6 +1,9 @@
-use super::Asking;
+use super::{Asking, Refusals};
 use crate::util::Guard;
-use mirno_contracts::{Actor, ClientId, ClientSessionId, defaults::Pairing};
+use chrono::{DateTime, Utc};
+use mirno_contracts::{
+    AccessRequest, Actor, ClientId, ClientSessionId, ServiceError, defaults::Pairing,
+};
 use mirno_link::{Gateway, Standing};
 use mirno_store::ClientRecord;
 use std::{
@@ -41,6 +44,7 @@ pub(crate) struct Clients {
     pub asking: tokio::sync::Mutex<()>,
     paired: Mutex<BTreeMap<ClientId, Paired>>,
     sessions: Mutex<HashMap<ClientSessionId, Arc<PairedSession>>>,
+    refusals: Mutex<HashMap<ClientId, Refusals>>,
 }
 
 impl Clients {
@@ -52,6 +56,7 @@ impl Clients {
             asking: tokio::sync::Mutex::default(),
             paired: Mutex::default(),
             sessions: Mutex::default(),
+            refusals: Mutex::default(),
         }
     }
 
@@ -84,6 +89,34 @@ impl Clients {
 
     pub(crate) fn forget(&self, id: &ClientId) {
         self.paired.guard().remove(id);
+        self.refusals.guard().remove(id);
+    }
+
+    /// Remembers what a person answered to a program. A yes ends what earlier noes stood for.
+    pub(crate) fn answered(&self, request: &AccessRequest, allowed: bool, now: DateTime<Utc>) {
+        let Some(client_id) = request.actor.client_id() else {
+            return;
+        };
+        let mut refusals = self.refusals.guard();
+        if allowed {
+            refusals.remove(client_id);
+        } else {
+            let of_client = refusals.entry(client_id.clone()).or_default();
+            of_client.add(request, now, &self.limits);
+        }
+    }
+
+    /// The answer when a person said no to this a short while ago.
+    pub(crate) fn refusal(
+        &self,
+        request: &AccessRequest,
+        now: DateTime<Utc>,
+    ) -> Option<ServiceError> {
+        let client_id = request.actor.client_id()?;
+        let mut refusals = self.refusals.guard();
+        refusals
+            .get_mut(client_id)?
+            .answer(request, now, &self.limits)
     }
 
     pub(crate) fn begin_session(&self, client: ClientRecord) -> Arc<PairedSession> {

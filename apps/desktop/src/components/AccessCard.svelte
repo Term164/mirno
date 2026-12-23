@@ -11,9 +11,8 @@
 
   const request = $derived(card.request);
   const connection = $derived(app.connection(request.target.connectionId));
-  const catalog = $derived(
-    app.connections.catalogs.get(request.target.connectionId)?.catalog ?? null,
-  );
+  const loaded = $derived(app.connections.catalogs.get(request.target.connectionId));
+  const catalog = $derived(loaded?.catalog ?? null);
 
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
@@ -23,11 +22,6 @@
     runQuery: "Run read-only queries",
     shareWithProvider: `Send rows to ${program ?? "the model provider"}`,
     showInHost: `Show results in ${program ?? "this window"}`,
-  });
-
-  // A program can ask about a project that is not in front. Its columns are needed to hide some.
-  $effect(() => {
-    if (program && pending) void app.connections.loadCatalog(request.target.connectionId);
   });
 
   /** Column names with the tables that have them. A grant hides a name in every table. */
@@ -52,8 +46,6 @@
     else next.add(name);
     denied = next;
   }
-
-  const deniedList = $derived(columns.map((c) => c.name).filter((name) => denied.has(name)));
 </script>
 
 <section class="card" aria-label="Access request" data-decision={card.decision}>
@@ -127,6 +119,21 @@
         {/each}
       </div>
     </fieldset>
+  {:else if pending && !catalog}
+    <!-- Reading them connects to the database, so only the person starts it. -->
+    <p class="load">
+      {#if loaded?.status === "error"}
+        The columns could not be read. {loaded.error?.message ?? ""}
+      {/if}
+      <button
+        type="button"
+        class="m-btn"
+        disabled={loaded?.status === "loading" || card.confirming}
+        onclick={() => void app.connections.loadCatalog(request.target.connectionId)}
+      >
+        {loaded?.status === "loading" ? "Reading columns…" : "Choose columns to hide"}
+      </button>
+    </p>
   {/if}
 
   {#if card.error}<p class="error" role="alert">{card.error.message}</p>{/if}
@@ -147,7 +154,7 @@
         type="button"
         class="m-btn accent"
         disabled={card.confirming}
-        onclick={() => void app.access.resolve(request.id, true, deniedList)}
+        onclick={() => void app.access.resolve(request.id, true, [...denied])}
       >
         Allow…
       </button>
@@ -248,6 +255,9 @@
     min-height: 24px;
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
+  }
+  .load {
+    margin: 0;
   }
   .in {
     color: var(--mirno-muted);

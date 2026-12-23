@@ -151,7 +151,7 @@ impl Source for Linked {
                     "description": tool.description,
                     "inputSchema": tool.input_schema,
                     "annotations": {
-                        "readOnlyHint": true,
+                        "readOnlyHint": tool.read_only,
                         "destructiveHint": false,
                         "openWorldHint": false
                     }

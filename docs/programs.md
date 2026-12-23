@@ -23,17 +23,25 @@ Each connection is a caller of its own. It starts without access, also when the 
 
 A host may give up on a call before a person has answered. The question stays, and the answer counts for the next try. One question is open at a time for each connection.
 
+A no counts for the whole program for a few minutes. The same question, or a wider one, is then refused without asking again, also from a new connection. After several noes in that time the program can ask nothing until the oldest is over. A yes starts the count again.
+
+A program cannot crowd out the person: one place for queries is kept free on each connection, its rows can fill only a part of the result memory, and only so many of its drafts can wait.
+
+Before the answer, the question makes no connection to the database. Columns to hide are read when the person asks for them.
+
 ## The key
 
 - The key file is in `link/clients` in Mirno's data folder. Only the user can read it. Mirno's own database keeps a digest, which opens nothing.
 - The key opens the private socket while Mirno runs. By itself it reads no data.
-- Removing the pairing ends its connections first, then deletes the record and the file.
+- Removing the pairing ends its connections first, then deletes the file and the record.
 - Any program that runs as the same user can read the file and pass for the paired one. It would still have to ask, under the paired program's name. That is why the dialog and the question say where rows go, and why access ends with the connection.
 
 ## Limits
 
 - Not on Windows yet, for the reason given in [agents](agents.md). Settings says so.
 - Answers are text. Results are not drawn inside the other program yet.
+- A system dialog stays on screen when its question has ended, for example because the program left. Allowing it then does nothing.
+- A program can connect and leave as often as it likes. Each time is written to the audit log.
 - Mirno cannot see what a program does with the rows it gets.
 - The numbers are in `pairing` and `link` in `config/defaults.json`.
 

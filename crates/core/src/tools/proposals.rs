@@ -48,7 +48,11 @@ impl Service {
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };
-        self.add_proposal(&proposal).await?;
+        let most = actor
+            .client_id()
+            .is_some()
+            .then_some(self.clients.limits.drafts_max);
+        self.add_proposal(&proposal, most).await?;
         if let Some(turn) = turn {
             self.push_part(
                 turn,

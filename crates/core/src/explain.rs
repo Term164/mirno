@@ -158,11 +158,8 @@ impl Service {
         tab: Option<&ArtifactId>,
     ) -> Result<ExplainPlan, ServiceError> {
         let rt = &prepared.rt;
-        let _permit = Arc::clone(&rt.permits)
-            .acquire_owned()
-            .await
-            .map_err(|_| internal("permit", &"semaphore closed"))?;
-        // Waiting for the permit can take a while: look again before touching the database.
+        let _place = rt.place(role).await?;
+        // Waiting for a place can take a while: look again before touching the database.
         if prepared.is_outdated() {
             return Err(changed_before());
         }
