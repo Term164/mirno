@@ -19,6 +19,7 @@ import {
   type SetupResponseOf,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
+import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
 import { CheckSession } from "./check.svelte";
 import { HostKeyPins } from "./pins.svelte";
@@ -127,14 +128,14 @@ export class SetupState {
   closeAsk = $state(false);
   closeHint = $state(false);
   choosing = $state<FilePurpose | null>(null);
-  /** Bumped after a project was made or renamed, so focus can move on to the name. */
-  focusName = $state(0);
-  /** Bumped to move focus to the first field with a problem. */
-  focusProblem = $state(0);
-  /** Bumped to move focus to the alert that explains a failed save or removal. */
-  focusAlert = $state(0);
-  /** Bumped to move focus to the start of the check results. */
-  focusResults = $state(0);
+  /** Moves focus to the name after a project was made or renamed. */
+  readonly focusName = new FocusSignal();
+  /** Moves focus to the first field with a problem. */
+  readonly focusProblem = new FocusSignal();
+  /** Moves focus to the alert that explains a failed save or removal. */
+  readonly focusAlert = new FocusSignal();
+  /** Moves focus to the start of the check results. */
+  readonly focusResults = new FocusSignal();
 
   #stopLink: (() => void) | null = null;
 
@@ -503,7 +504,7 @@ export class SetupState {
       announcer.say(`Renamed the project to ${project.name}.`);
     }
     this.projectEditor = null;
-    this.focusName += 1;
+    this.focusName.request();
   }
 
   #projectFailed(editor: ProjectEditor, detail: ServiceError): void {
@@ -550,7 +551,7 @@ export class SetupState {
     this.attempted = true;
     const count = Object.keys(this.errors).length;
     if (count === 0) return true;
-    this.focusProblem += 1;
+    this.focusProblem.request();
     announcer.say(
       `${count} ${count === 1 ? "field needs" : "fields need"} attention before this can go on.`,
       "assertive",
@@ -574,7 +575,7 @@ export class SetupState {
     this.touched[kind] = true;
     this.secrets.demandNew(kind);
     this.attempted = true;
-    this.focusProblem += 1;
+    this.focusProblem.request();
     announcer.say(detail.message, "assertive");
     return true;
   }
@@ -612,7 +613,7 @@ export class SetupState {
         checkSummary(sent.response.report),
         sent.response.report.outcome === "failed" ? "assertive" : "polite",
       );
-      this.focusResults += 1;
+      this.focusResults.request();
     } finally {
       session.checking = false;
     }
@@ -704,9 +705,9 @@ export class SetupState {
       this.fieldProblems = { ...this.fieldProblems, name: detail.message };
       this.touched["name"] = true;
       this.attempted = true;
-      this.focusProblem += 1;
+      this.focusProblem.request();
     } else {
-      this.focusAlert += 1;
+      this.focusAlert.request();
     }
     announcer.say(detail.message, "assertive");
   }
@@ -721,7 +722,7 @@ export class SetupState {
       const sent = await this.#send({ kind: "removeConnection", connectionId: id });
       if (!sent.ok) {
         this.saveError = sent.error;
-        this.focusAlert += 1;
+        this.focusAlert.request();
         announcer.say(sent.error.message, "assertive");
         return;
       }

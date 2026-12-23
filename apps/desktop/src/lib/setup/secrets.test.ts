@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FINGERPRINT } from "../testing/setup-memory";
-import { SECRET, existing, fill, open, sent } from "../testing/setup-harness";
+import { SECRET, existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
 
 describe("secrets in requests", () => {
   it("sends keep, clear and set as the person chose", async () => {
@@ -45,7 +45,7 @@ describe("secrets in requests", () => {
     expect(state.saveError).toBeNull();
     expect(state.problem("password")).toMatch(/Enter the password again/);
     expect(state.password.change).toBe("set");
-    expect(state.focusProblem).toBe(1);
+    expect(focusAsked(state.focusProblem)).toBe(true);
     // Typing the password goes on from there, and the old refusal does not block.
     state.typeSecret("password", SECRET);
     expect(state.problem("password")).toBeNull();

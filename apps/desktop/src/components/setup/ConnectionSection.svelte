@@ -9,13 +9,12 @@
   import ProjectField from "./ProjectField.svelte";
 
   const setup = useSetup();
-  let seenName = 0;
 
-  $effect(() => {
-    if (setup.focusName === seenName) return;
-    seenName = setup.focusName;
-    void tick().then(() => document.getElementById("setup-name")?.focus());
-  });
+  $effect(() =>
+    setup.focusName.consume(() => {
+      void tick().then(() => document.getElementById("setup-name")?.focus());
+    }),
+  );
 
   const ENVIRONMENT_HINT = {
     local: "A database on this computer.",

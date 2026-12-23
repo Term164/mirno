@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECRET, existing, fill, open, sent } from "../testing/setup-harness";
+import { SECRET, existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
 
 describe("loading", () => {
   it("starts a new connection with the one own project chosen and nothing else", async () => {
@@ -61,7 +61,7 @@ describe("errors", () => {
     await state.save();
     expect(state.saveError?.code).toBe("NAME_TAKEN");
     expect(state.problem("name")).toMatch(/already has a connection/);
-    expect(state.focusProblem).toBe(1);
+    expect(focusAsked(state.focusProblem)).toBe(true);
     expect(state.reloadOffered).toBe(false);
     // Another name is the fix, and it does not stay blocked.
     state.clearProblem("name");

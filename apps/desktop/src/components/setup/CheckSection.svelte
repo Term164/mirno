@@ -22,13 +22,7 @@
   const seconds = Math.round(defaults.setup.checkDeadlineMs / 1000);
 
   let results = $state<HTMLElement | undefined>();
-  let seen = 0;
-  $effect(() => {
-    if (setup.focusResults !== seen) {
-      seen = setup.focusResults;
-      results?.focus();
-    }
-  });
+  $effect(() => setup.focusResults.consume(() => results?.focus()));
 
   const TONE: Record<StepStatus, string> = {
     passed: "success",

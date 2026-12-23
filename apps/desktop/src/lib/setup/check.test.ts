@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TOKEN, passedReport } from "../testing/setup-memory";
-import { existing, fill, open, sent } from "../testing/setup-harness";
+import { existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
 import { newRestrictedRow } from "./form";
 
 describe("what a save covers", () => {
@@ -187,7 +187,7 @@ describe("checks and staleness", () => {
     await state.check();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(0);
     expect(state.attempted).toBe(true);
-    expect(state.focusProblem).toBe(1);
+    expect(focusAsked(state.focusProblem)).toBe(true);
   });
 
   it("takes a new default port with the engine and drops the schema", async () => {

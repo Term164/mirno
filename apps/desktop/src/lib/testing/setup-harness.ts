@@ -1,5 +1,6 @@
 import type { ConnectionDraft, SetupRequest } from "@mirno/contracts";
 import { afterEach } from "vitest";
+import type { FocusSignal } from "../focus.svelte";
 import { SetupClient } from "../setup/client";
 import { SetupState } from "../setup/state.svelte";
 import { createMemorySetupTransport, newDraft, type MemorySetupOptions } from "./setup-memory";
@@ -56,3 +57,10 @@ afterEach(() => {
 afterEach(() => {
   for (const state of opened.splice(0)) state.dispose();
 });
+
+/** Whether focus was asked for since the last time anyone looked. Looking answers the request. */
+export function focusAsked(signal: FocusSignal): boolean {
+  let asked = false;
+  signal.consume(() => (asked = true));
+  return asked;
+}
