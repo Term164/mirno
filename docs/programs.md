@@ -1,0 +1,42 @@
+# Programs you pair with Mirno
+
+An editor or another agent can use Mirno's tools without Mirno starting it. A person pairs it once. This page is about those programs. For agents that Mirno starts itself, see [agents](agents.md).
+
+## Pair one
+
+1. In Mirno, open Settings, then Programs. Name the program and pick a project.
+2. Confirm in the system dialog.
+3. Copy the command or the JSON entry into the program's MCP settings. In T3 Code that is Settings, then Tools.
+
+The entry starts `mirno-mcp --pairing <key file>`. It names a file and holds no secret. The program can be started before Mirno, and finds it again after Mirno was closed.
+
+## What it can do
+
+| Without asking                                                                    | After a person allowed it                                         | Never                                            |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------ |
+| See the names, environments and database types of the connections of one project. | Read definitions, run a read, fetch the rows of a result it made. | Approve or commit a change, or widen its access. |
+| Draft a change for the person to review.                                          |                                                                   | See that another project exists.                 |
+
+A program asks even for a local database, because what it reads leaves Mirno. The question is shown over the work in Mirno's window, and the answer is confirmed in the system dialog.
+
+Each connection is a caller of its own. It starts without access, also when the same program connects again. Its access, queries and open questions end when it leaves, when the pairing is removed and when Mirno closes. Revoking a grant in Settings stops the next fetch.
+
+A host may give up on a call before a person has answered. The question stays, and the answer counts for the next try. One question is open at a time for each connection.
+
+## The key
+
+- The key file is in `link/clients` in Mirno's data folder. Only the user can read it. Mirno's own database keeps a digest, which opens nothing.
+- The key opens the private socket while Mirno runs. By itself it reads no data.
+- Removing the pairing ends its connections first, then deletes the record and the file.
+- Any program that runs as the same user can read the file and pass for the paired one. It would still have to ask, under the paired program's name. That is why the dialog and the question say where rows go, and why access ends with the connection.
+
+## Limits
+
+- Not on Windows yet, for the reason given in [agents](agents.md). Settings says so.
+- Answers are text. Results are not drawn inside the other program yet.
+- Mirno cannot see what a program does with the rows it gets.
+- The numbers are in `pairing` and `link` in `config/defaults.json`.
+
+## Tests
+
+`pnpm test:agents` pairs a program with the real service, starts the real `mirno-mcp` and goes through reading, revoking, removing, closing Mirno and a call that is cancelled. The rules are tested in `crates/core/tests/clients.rs` and `crates/link/tests/link.rs`.

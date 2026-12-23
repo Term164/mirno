@@ -2,7 +2,7 @@
 
 Mirno can answer with an agent a person has installed and signed in to. It starts their unmodified program, gives it Mirno's tools and nothing else, and leaves the sign-in to it. Mirno never reads a token.
 
-Claude Code is the first one. Codex is planned the same way.
+Claude Code is the first one. Codex is planned the same way. Programs that Mirno does not start are [paired](programs.md) instead.
 
 ## One answer
 

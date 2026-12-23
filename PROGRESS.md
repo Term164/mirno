@@ -11,7 +11,7 @@ Updated 2026-12-23.
 | M4 · Recovery          | Not started |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M3, live sessions with Codex, and pairing with programs Mirno did not start.
+**Next incomplete criterion:** M3, live sessions with Codex.
 
 ## Gates
 
@@ -42,6 +42,7 @@ Updated 2026-12-23.
 
 - `pnpm test:agents:live` asks the real Claude Code three questions. It asked for access and read, answered a follow-up from the conversation, and was refused once its grants were revoked.
 - By hand with `pnpm dev:web --live-agents`: it drew a weekly chart, and it ignored and reported the instruction planted in a table comment.
+- A program that Mirno did not start was paired and read after a yes: once with the real Claude Code as the other program, and in `pnpm test:agents` with a small stand-in. How it works is in [`docs/programs.md`](docs/programs.md).
 - Without an agent, tabs, queries and connections work as before.
 
 | Part of M3                                 | State                                                                                           |
@@ -49,7 +50,7 @@ Updated 2026-12-23.
 | Claude Code                                | Works on macOS. Unavailable on Windows, with a reason. Not run on Linux.                        |
 | Conversation history                       | Done. A provider is only reminded of its own answers.                                           |
 | Codex                                      | Its isolated start was tried without a question. Not built. A live test needs usage to be left. |
-| Pairing with programs Mirno did not start  | Not built. They get `APP_NOT_RUNNING`.                                                          |
+| Pairing with programs Mirno did not start  | Done on macOS and Linux. Unavailable on Windows, with a reason. Not tried from T3 Code itself.  |
 | Views in T3 Code                           | Not built beyond the sample data.                                                               |
 | Choosing the agent's program by hand       | Not built. Mirno looks in the search path and the usual folders.                                |
 | Reviewed summary when the provider changes | Not built. The new provider starts without the conversation.                                    |
@@ -62,20 +63,20 @@ Updated 2026-12-23.
 
 Run on macOS on 2026-12-23. All passed.
 
-| Command                                     | Covers                                                              |
-| ------------------------------------------- | ------------------------------------------------------------------- |
-| `pnpm format:check`                         | Formatting                                                          |
-| `pnpm check`                                | Types                                                               |
-| `pnpm test`                                 | 520 tests of views, MCP view and desktop                            |
-| `pnpm lint:rust`                            | Clippy, no warnings                                                 |
-| `pnpm test:rust`                            | 852 Rust tests                                                      |
-| `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                            |
-| `pnpm test:parity`                          | 70 comparisons of the real service with the in-memory one           |
-| `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                               |
-| `pnpm test:agents`                          | 6 tests of a whole answer, with a scripted stand-in for Claude Code |
-| `pnpm test:agents:live`                     | One conversation with the real Claude Code. Not part of CI          |
-| `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source                             |
-| `pnpm build:desktop`                        | The macOS app bundle                                                |
+| Command                                     | Covers                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `pnpm format:check`                         | Formatting                                                                                 |
+| `pnpm check`                                | Types                                                                                      |
+| `pnpm test`                                 | 530 tests of views, MCP view and desktop                                                   |
+| `pnpm lint:rust`                            | Clippy, no warnings                                                                        |
+| `pnpm test:rust`                            | 852 Rust tests                                                                             |
+| `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                                                   |
+| `pnpm test:parity`                          | 77 comparisons of the real service with the in-memory one                                  |
+| `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                                                      |
+| `pnpm test:agents`                          | 9 tests of whole answers, with a scripted stand-in for Claude Code, and of paired programs |
+| `pnpm test:agents:live`                     | One conversation with the real Claude Code. Not part of CI                                 |
+| `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source                                                    |
+| `pnpm build:desktop`                        | The macOS app bundle                                                                       |
 
 `pnpm test` needs a Chromium. Run `pnpm --filter @mirno/desktop exec playwright install chromium`, or set `MIRNO_CHROMIUM` to one that is already installed.
 
@@ -83,14 +84,13 @@ Run on macOS on 2026-12-23. All passed.
 
 - The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
-- Windows code paths have not been run on Windows.
+- On Windows only the Rust tests have run, in CI. The app itself has not been started there.
 - The native app was last started before it used the Keychain and before its start-up was split. Since then the bundle has only been built.
 - The native window and access dialog have not been seen on screen on any platform. The dialog's text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.
-- An external client is not tied to a project yet. Without a grant it can list the names, environments and database types of every connection, and draft a proposal against any of them. It cannot read data. No external client can connect until pairing arrives in M3, and pairing must bind it to a project.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - Provider terms have not been reviewed. Anthropic's Commercial Terms apply to running Claude Code in a product, so an official build must wait for the owner and a lawyer.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
 - Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
-- The checks above are from one Mac. CI repeats most of them on macOS, and runs the Rust tests on Linux and Windows too. The first runs there failed: Linux ran out of disk space while linking, and four tests used paths that are not full paths on Windows.
+- The checks above are from one Mac. CI repeats most of them on macOS and runs the Rust tests on Linux and Windows too.
