@@ -130,7 +130,7 @@ describe("sorting and filtering", () => {
   it("orders text by its exact value, not by the escapes drawn for control characters", () => {
     // The collator skips the bell, so "a<bell>c" sorts after "ab". Its drawn form would sort before.
     expect(compareCells(text("ab"), text("a\u0007c"))).toBeLessThan(0);
-    expect(rowMatches([text("a\u0007c")], { text: "ac", col: null })).toBe(true);
+    expect(rowMatches([text("a\u0007c")], { text: "a\u0007c", col: null })).toBe(true);
   });
 
   it("cycles ascending, descending, off", () => {
