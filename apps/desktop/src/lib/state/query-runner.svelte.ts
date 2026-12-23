@@ -36,7 +36,7 @@ export class QueryRunner {
     this.#host = host;
     this.runs = new QueryRuns(
       host.client,
-      (run, queryId, binding, kind) => this.#onRun(run, queryId, binding, kind),
+      (run, queryId, binding, kind, skipped) => this.#onRun(run, queryId, binding, kind, skipped),
       (binding) => binding.artifactId !== null && host.homeOf(binding.artifactId) !== null,
     );
   }
@@ -69,11 +69,12 @@ export class QueryRunner {
     queryId: QueryId,
     binding: RunBinding,
     kind: "started" | "finished" | "cancelled" | "failed" | "expired",
+    skipped: boolean,
   ): void {
     const tab = binding.artifactId ? this.#host.findTab(binding.artifactId) : undefined;
     if (tab?.kind === "query") {
       // Rows this window passed over are fetched again when the tab shows them.
-      if (binding.version !== null && !run.skipped) tab.results.set(binding.version, run);
+      if (binding.version !== null && !skipped) tab.results.set(binding.version, run);
       if (kind === "started" && binding.version !== null && tab.runningQueryId === null) {
         tab.activeVersion = binding.version;
       }

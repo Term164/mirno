@@ -125,7 +125,6 @@ describe("tabs and projects", () => {
     await app.selectProject(first);
     expect(app.tabs.find(tab.id)).toBe(tab);
     expect(tab.sql).toBe("SELECT 'never stored'");
-    expect(tab.activeResult?.skipped).toBe(false);
     expect(tab.activeResult?.rows.loadedCount).toBe(tab.activeResult?.rows.rowCount);
   });
 

@@ -10,6 +10,7 @@ import {
   type Transport,
 } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { until, settle as quiet } from "../testing/wait";
 import { QueryRuns, type ResultSet } from "./results.svelte";
 
 const target = { projectId: "p", connectionId: "c", revision: 1, database: "d" };
@@ -98,10 +99,7 @@ const finished = (rows: number): QueryEvent => ({
 });
 
 /** The run is taken before its events, because it is let go of once it has ended. */
-const settle = async (run: ResultSet) => {
-  await run.chain;
-  await run.chain;
-};
+const settle = (run: ResultSet) => until(() => run.status !== "running");
 
 describe("query events", () => {
   it("fetches each page and then acknowledges it, one batch at a time", async () => {
@@ -238,25 +236,28 @@ describe("query events", () => {
   it("acknowledges rows that no tab shows without fetching them, and keeps none", async () => {
     const { client, log } = scripted();
     let shown = true;
+    const skipped: boolean[] = [];
     const runs = new QueryRuns(
       client,
-      () => undefined,
+      (_run, _id, _binding, kind, wasSkipped) => {
+        if (kind === "finished") skipped.push(wasSkipped);
+      },
       () => shown,
     );
     const run = runs.obtain("q1");
     runs.handle(started);
     runs.handle(batch(0));
-    await settle(run);
+    await until(() => log.includes("ack:0"));
     shown = false;
     for (const event of [batch(1), batch(2), finished(6)]) runs.handle(event);
     await settle(run);
     expect(log).toEqual(["getPage:0", "ack:0", "ack:1", "ack:2"]);
-    expect(run.skipped).toBe(true);
+    expect(skipped).toEqual([true]);
     expect(run.rows.loadedCount).toBe(0);
   });
 
   it("lets go of a run once it has ended", async () => {
-    const { client } = scripted();
+    const { client, log } = scripted();
     const runs = new QueryRuns(
       client,
       () => undefined,
@@ -264,7 +265,7 @@ describe("query events", () => {
     );
     const run = runs.obtain("q1");
     for (const event of [started, batch(0)]) runs.handle(event);
-    await settle(run);
+    await until(() => log.includes("ack:0"));
     expect(runs.held).toBe(1);
     runs.handle(finished(2));
     await settle(run);
@@ -315,7 +316,7 @@ describe("query events that are repeated, late or missing", () => {
     for (const event of [started, batch(0), finished(2)]) runs.handle(event);
     await settle(run);
     runs.handle(batch(1));
-    await settle(runs.obtain("q1"));
+    await quiet();
     expect(log).toEqual(["getPage:0", "ack:0"]);
     expect(run.status).toBe("ready");
     expect(run.rows.loadedCount).toBe(2);
@@ -355,10 +356,22 @@ describe("query events that are repeated, late or missing", () => {
     runs.handle(started);
     runs.lose("q1", { code: "DISCONNECTED", message: "The link was lost." });
     for (const event of [batch(0), finished(2)]) runs.handle(event);
-    await settle(run);
+    await quiet();
     expect(run.status).toBe("failed");
     expect(run.error?.code).toBe("DISCONNECTED");
     expect(kinds).toEqual(["started"]);
+  });
+
+  it("does not start a run that was lost before it started", async () => {
+    const { client } = scripted();
+    const kinds: string[] = [];
+    const runs = follow(client, kinds);
+    const run = runs.obtain("q1");
+    runs.lose("q1", { code: "DISCONNECTED", message: "The link was lost." });
+    runs.handle(started);
+    await quiet();
+    expect(run.status).toBe("failed");
+    expect(kinds).toEqual([]);
   });
 
   it("holds a run that was lost before it started until it has a place", () => {
