@@ -299,7 +299,7 @@ async fn forward(
             break;
         }
         if wanted_in_front {
-            crate::focus_main(window.app_handle());
+            crate::windows::focus_main(window.app_handle());
         }
     }
 }
