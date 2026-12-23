@@ -1,7 +1,7 @@
 import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
 import { ChangeReviewCard, GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
 import type { ComponentProps } from "svelte";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -111,7 +111,11 @@ describe("ResultGrid clipboard", () => {
       .dispatchEvent(
         new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
       );
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll("[role=status]")].some((n) => /^Copied /.test(n.textContent)),
+      ).toBe(true),
+    );
     const notice = [...document.querySelectorAll("[role=status]")]
       .map((n) => n.textContent)
       .join(" ");
@@ -150,7 +154,7 @@ describe("ResultGrid clipboard", () => {
       await screen.getByRole("grid").click();
       await userEvent.keyboard("{Control>}a{/Control}");
       await button.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.waitFor(() => expect(written).toHaveLength(1));
       expect(written).toEqual(["name\tgain\n'=1+1\t-3\n'@home\t5"]);
     } finally {
       Object.defineProperty(navigator.clipboard, "writeText", {

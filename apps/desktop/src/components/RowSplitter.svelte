@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackPointer } from "@mirno/views";
   import { SPLIT_STEP_PX } from "../lib/layout";
 
   interface Props {
@@ -19,19 +20,13 @@
   function onPointerDown(event: PointerEvent): void {
     if (!host) return;
     event.preventDefault();
-    const handle = event.currentTarget as HTMLElement;
-    handle.setPointerCapture(event.pointerId);
     const frame = host;
-    const move = (e: PointerEvent) => {
-      const { top, height } = frame.getBoundingClientRect();
-      onChange(clamp((e.clientY - top) / height));
-    };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
+    trackPointer(event, {
+      onMove: (e) => {
+        const { top, height } = frame.getBoundingClientRect();
+        onChange(clamp((e.clientY - top) / height));
+      },
+    });
   }
 
   function onKeyDown(event: KeyboardEvent): void {

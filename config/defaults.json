@@ -188,6 +188,7 @@
     "maxColumnPx": 640,
     "resizeStepPx": 16,
     "resizeStepLargePx": 64,
+    "fitSampleRows": 200,
     "filterDelayMs": 150
   },
   "charts": { "maxRows": 10000 },

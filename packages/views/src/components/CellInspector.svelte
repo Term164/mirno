@@ -58,7 +58,7 @@
   });
 </script>
 
-<aside class="inspector" aria-label="Value inspector">
+<aside class="inspector" aria-label="Value inspector" data-grid-ignore>
   <header>
     <p class="title">
       <strong>{inert(column.name)}</strong>
