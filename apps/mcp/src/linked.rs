@@ -113,20 +113,9 @@ impl Linked {
         name: &str,
         arguments: Option<&Map<String, Value>>,
     ) -> Result<String, ServiceError> {
-        let call = to_call(name, arguments)?;
+        let call = ToolCall::from_parts(name, arguments)?;
         self.client().await?.call(call).await
     }
-}
-
-/// The call as the service takes it. The cause names the argument that is wrong.
-fn to_call(name: &str, arguments: Option<&Map<String, Value>>) -> Result<ToolCall, ServiceError> {
-    let arguments = arguments.cloned().unwrap_or_default();
-    serde_json::from_value(json!({ "tool": name, "arguments": arguments })).map_err(|error| {
-        ServiceError::new(
-            ErrorCode::InvalidRequest,
-            format!("The arguments of {name} are not right: {error}."),
-        )
-    })
 }
 
 #[async_trait]
@@ -181,22 +170,6 @@ impl Source for Linked {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn arguments_are_checked_before_they_are_sent() {
-        assert_eq!(
-            to_call("list_targets", None).unwrap(),
-            ToolCall::ListTargets {}
-        );
-        let extra = json!({ "force": true });
-        for (name, arguments) in [
-            ("list_targets", extra.as_object()),
-            ("run_read_query", None),
-        ] {
-            let error = to_call(name, arguments).unwrap_err();
-            assert_eq!(error.code, ErrorCode::InvalidRequest);
-        }
-    }
 
     #[tokio::test]
     async fn without_the_app_every_tool_says_so() {

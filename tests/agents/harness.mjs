@@ -32,6 +32,14 @@ export function build() {
   return join(JSON.parse(metadata).target_directory, "debug", "mirno-bridge");
 }
 
+/** Puts one of the scripts beside this file in the place of a program. */
+export function script(file, program) {
+  return (bin) => {
+    copyFileSync(join(here, file), join(bin, program));
+    chmodSync(join(bin, program), 0o755);
+  };
+}
+
 export class App {
   #bridge;
   #socket;
@@ -47,14 +55,11 @@ export class App {
     this.bin = join(home, "bin");
   }
 
-  /** `scripted` puts the stand-in where the service looks first. */
-  static async start(binary, { scripted }) {
+  /** `install` gets the folder the service looks in first. Without it only real agents are found. */
+  static async start(binary, install) {
     const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
-    if (scripted) {
-      copyFileSync(join(here, "fake-claude.mjs"), join(app.bin, "claude"));
-      chmodSync(join(app.bin, "claude"), 0o755);
-    }
+    await install?.(app.bin);
     // A file without an extension is read as CommonJS unless the folder says otherwise.
     execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);
     await app.#open(binary);
@@ -148,9 +153,8 @@ export class App {
     return this.next(fits, kinds.join(" or ")).then((e) => e.event);
   }
 
-  /** Waits until the service has finished looking for Claude Code. */
-  async claude() {
-    const id = defaults.agents.claudeCode.id;
+  /** Waits until the service has finished looking for an agent. */
+  async provider(id) {
     const { providers } = await this.request({ kind: "listProviders", refresh: true });
     return providers.find((provider) => provider.id === id);
   }

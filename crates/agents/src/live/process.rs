@@ -90,6 +90,8 @@ pub(super) struct Running {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
+    /// The part of the next line that has arrived.
+    line: Vec<u8>,
 }
 
 impl Running {
@@ -112,6 +114,7 @@ impl Running {
             child,
             input,
             output,
+            line: Vec::new(),
         })
     }
 
@@ -122,18 +125,24 @@ impl Running {
         input.flush().await
     }
 
-    /// The next line, or `None` at the end.
+    /// The next line, or `None` at the end. Nothing is lost when this is dropped half way: the next
+    /// call goes on from there.
     pub(super) async fn hear(&mut self) -> io::Result<Option<String>> {
-        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
-        let mut line = String::new();
-        let read = (&mut self.output).take(most).read_line(&mut line).await?;
-        if read as u64 == most {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a line is too long",
-            ));
+        let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what);
+        let room = defaults()
+            .agents
+            .message_max_bytes
+            .saturating_sub(self.line.len());
+        (&mut self.output)
+            .take(u64::try_from(room).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut self.line)
+            .await?;
+        if self.line.len() >= defaults().agents.message_max_bytes {
+            return Err(invalid("a line is too long"));
         }
-        Ok((read > 0).then_some(line))
+        let line = String::from_utf8(std::mem::take(&mut self.line))
+            .map_err(|_| invalid("a line is not text"))?;
+        Ok((!line.is_empty()).then_some(line))
     }
 
     /// The number of the program and of its process group.
