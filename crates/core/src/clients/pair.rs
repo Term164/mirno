@@ -25,7 +25,11 @@ impl Service {
             link.sweep_tickets(&ids);
         }
         for record in records {
-            let standing = link.map(|link| self.let_in(link, &record));
+            // Without its key file a program was being removed. It is listed, so the person can
+            // finish that, and a copy of the key opens nothing.
+            let standing = link
+                .filter(|link| link.ticket_path(record.id.as_str()).is_file())
+                .map(|link| self.let_in(link, &record));
             self.clients.add(record, standing);
         }
         if let Some(link) = link {
@@ -193,7 +197,7 @@ impl Service {
         if self.clients.get(&id).is_none() {
             return Err(not_found("program"));
         }
-        // The key goes before the record. If the record then stays, the next start finds no key.
+        // The key goes before the record. If the record then stays, the next start lets nobody in with it.
         if let Ok(link) = self.clients.gateway.link()
             && let Err(error) = link.remove_ticket(id.as_str())
         {

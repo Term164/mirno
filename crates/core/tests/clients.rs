@@ -749,7 +749,16 @@ async fn a_removal_that_could_not_be_stored_still_takes_the_key_away() {
     // It is still listed, so the person can try again.
     raw.execute_batch("ALTER TABLE away RENAME TO clients")
         .unwrap();
+    drop(raw);
+    let h = h.restart().await;
     assert_eq!(clients(&h).await.len(), 1);
+    // A copy of the key does not work after a restart either.
+    let Err(ConnectError::Refused(refused)) =
+        Client::connect(&key.socket, key.key.expose(), defaults()).await
+    else {
+        panic!("let in with a removed key")
+    };
+    assert_eq!(refused.code, ErrorCode::NotPaired);
     remove(&h, &client).await.unwrap();
     assert!(clients(&h).await.is_empty());
 }
