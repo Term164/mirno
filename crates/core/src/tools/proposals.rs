@@ -76,6 +76,7 @@ impl Service {
                     proposal_id: proposal.id,
                     title: proposal.title,
                 }),
+                ticket: None,
             },
         })
     }

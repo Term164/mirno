@@ -16,3 +16,4 @@ apps/desktop/src-tauri/gen/schemas/
 .claude/settings.local.json
 /.claude/worktrees/
 apps/desktop/src-tauri/sidecars/
+packages/mcp-view/render-output/

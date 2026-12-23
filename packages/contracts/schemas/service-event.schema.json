@@ -72,6 +72,24 @@
       ]
     },
     {
+      "description": "A paired program asked to see this tab in Mirno. The window comes forward with it.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "artifactRequested"
+        },
+        "artifact": {
+          "$ref": "#/$defs/Artifact"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "artifact"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "kind": {

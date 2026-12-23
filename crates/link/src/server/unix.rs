@@ -3,7 +3,7 @@ use crate::{
     KeyDigest, ToolHost,
     wire::{FromClient, FromServer, LINK_VERSION, read, write},
 };
-use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall, defaults::Link};
+use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall, ViewRequest, defaults::Link};
 use rustix::process::{Pid, getpgid};
 use std::{
     collections::HashMap,
@@ -298,6 +298,29 @@ async fn deliver(
     }
 }
 
+/// What a connection can ask for.
+enum Asked {
+    Call(ToolCall),
+    View(ViewRequest),
+}
+
+impl Asked {
+    async fn answer(self, host: &dyn ToolHost, id: u64) -> FromServer {
+        let answer = match self {
+            Self::Call(call) => host.call(call).await.map(|output| FromServer::Answer {
+                id,
+                text: output.text,
+                ticket: output.ticket,
+            }),
+            Self::View(request) => host.view(request).await.map(|page| FromServer::Page {
+                id,
+                page: Box::new(page),
+            }),
+        };
+        answer.unwrap_or_else(|error| FromServer::Failed { id, error })
+    }
+}
+
 /// The calls of one connection.
 struct Calls {
     host: Arc<dyn ToolHost>,
@@ -328,7 +351,8 @@ impl Calls {
     async fn take(&mut self, reader: &mut BufReader<OwnedReadHalf>) -> io::Result<()> {
         while let Some(message) = read::<FromClient>(reader, self.most).await? {
             match message {
-                FromClient::Call { id, call } => self.start(id, call).await?,
+                FromClient::Call { id, call } => self.start(id, Asked::Call(call)).await?,
+                FromClient::View { id, request } => self.start(id, Asked::View(request)).await?,
                 FromClient::Cancel { id } => {
                     if let Some(cancel) = self.cancel.remove(&id) {
                         let _ = cancel.send(());
@@ -345,7 +369,7 @@ impl Calls {
         Ok(())
     }
 
-    async fn start(&mut self, id: u64, call: ToolCall) -> io::Result<()> {
+    async fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
         while self.running.try_join_next().is_some() {}
         self.cancel.retain(|_, cancel| !cancel.is_closed());
         if self.running.len() >= self.waiting_max {
@@ -367,18 +391,11 @@ impl Calls {
         self.running.spawn(async move {
             let answered = async {
                 let _place = places.acquire_owned().await;
-                host.call(call).await
+                asked.answer(host.as_ref(), id).await
             };
             let answer = tokio::select! {
                 Ok(()) = cancelled => return,
                 answer = answered => answer,
-            };
-            let answer = match answer {
-                Ok(output) => FromServer::Answer {
-                    id,
-                    text: output.text,
-                },
-                Err(error) => FromServer::Failed { id, error },
             };
             if let Err(error) = deliver(&mut *writer.lock().await, id, &answer, most).await {
                 tracing::debug!(%error, "an answer could not be delivered");

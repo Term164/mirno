@@ -55,6 +55,7 @@ The models are the ones Codex lists. The first one is its own choice.
 pnpm dev:web --live-agents   # the app in a browser, on sample data
 pnpm test:agents             # scripted stand-ins for both agents
 pnpm test:agents:codex       # the Codex installed here, with a script as its model; no account, no usage
+pnpm test:agents:views       # the Claude Code and Codex installed here as paired programs with views; no account, no usage
 pnpm test:agents:live        # the real Claude Code; uses your sign-in and counts towards your usage
 ```
 

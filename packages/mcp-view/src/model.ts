@@ -1,10 +1,10 @@
 /**
  * What the server sends and how the view reads it.
  *
- * `structuredContent` carries the display envelope: target, title, SQL, columns and chart.
- * Rows travel in `_meta["mirno/rows"]`, which the MCP Apps spec keeps out of model context.
- * Everything here is validated before anything is drawn. Anything unexpected becomes a
- * plain error state, never a partial render.
+ * The answer to the agent's call carries a ticket in `_meta`. The view shows it to `read_view`,
+ * whose answer carries one page in `_meta`. Neither is anywhere a model reads. Everything here is
+ * checked before anything is drawn. Anything unexpected becomes a plain error state, never a
+ * partial render.
  */
 
 import type {
@@ -13,28 +13,27 @@ import type {
   ColumnType,
   Environment,
   Permission,
+  QueryParam,
+  ResultColumn,
   ResultEnvelope,
   ResultSchema,
-  ViewChoice,
-  ViewColumn,
-  ViewParam,
+  ViewPage,
+  ViewTicket,
 } from "@mirno/contracts";
 
 export const RESULT_SCHEMA: ResultSchema = "mirno.result/1";
-export const ROWS_META_KEY = "mirno/rows";
+export const TICKET_META_KEY = "mirno/ticket";
+export const PAGE_META_KEY = "mirno/page";
 
-/** The envelope once it is checked, with the rows that came apart from it. */
-export interface ViewResult extends Omit<ResultEnvelope, "schema" | "executedAt" | "view"> {
-  /** Missing only when the server sent something else. The view then leaves the line out. */
-  executedAt: string | null;
-  /** May hold fewer rows than `rowCount`. */
-  rows: Cell[][];
-  /** The chart only when there is one that can be drawn. */
-  preferred: ViewChoice;
+/** A page once it is checked. */
+export interface CheckedPage extends Omit<ViewPage, "result"> {
+  result: Omit<ResultEnvelope, "schema" | "executedAt"> & {
+    /** Missing only when the server sent something else. The view then leaves the line out. */
+    executedAt: string | null;
+  };
 }
 
-export type Parsed =
-  | { kind: "result"; result: ViewResult }
+export type Failure =
   | { kind: "error"; message: string; code: string | null }
   | { kind: "unsupported"; message: string };
 
@@ -80,7 +79,6 @@ const CELL_TAGS: Record<Cell["t"], true> = {
   bytes: true,
   unsupported: true,
 };
-const NUMERIC_COLUMN_TYPES: readonly ColumnType[] = ["int", "decimal", "float"];
 
 function isMember<T extends string>(set: Record<T, true>, value: string): value is T {
   return Object.hasOwn(set, value);
@@ -122,35 +120,42 @@ export function isCell(value: unknown): value is Cell {
   }
 }
 
-function parseColumns(value: unknown): ViewColumn[] | null {
-  if (!Array.isArray(value)) return null;
-  const columns: ViewColumn[] = [];
-  const seen = new Set<string>();
-  for (const item of value) {
-    if (!isObject(item)) return null;
-    const id = str(item["id"]);
-    const name = str(item["name"]);
-    const type = str(item["type"]);
-    if (id === null || name === null || type === null) return null;
-    if (!isMember(COLUMN_TYPES, type) || seen.has(id)) return null;
-    seen.add(id);
-    columns.push({ id, name, type });
-  }
-  return columns;
+function columnType(value: unknown): ColumnType | null {
+  return typeof value === "string" && isMember(COLUMN_TYPES, value) ? value : null;
 }
 
-function parseParams(value: unknown): ViewParam[] | null {
-  if (value === undefined || value === null) return [];
+/** Every item read by `read`, or null when one of them is not what it should be. */
+function listOf<T>(value: unknown, read: (item: Obj) => T | null): T[] | null {
   if (!Array.isArray(value)) return null;
-  const params: ViewParam[] = [];
+  const items: T[] = [];
   for (const item of value) {
-    if (!isObject(item)) return null;
-    const label = str(item["label"]);
-    const text = str(item["value"]);
-    if (label === null || text === null) return null;
-    params.push({ label, value: text });
+    const one = isObject(item) ? read(item) : null;
+    if (one === null) return null;
+    items.push(one);
   }
-  return params;
+  return items;
+}
+
+function parseColumns(value: unknown): ResultColumn[] | null {
+  const columns = listOf(value, (item): ResultColumn | null => {
+    const id = str(item["id"]);
+    const name = str(item["name"]);
+    const type = columnType(item["type"]);
+    if (id === null || name === null || type === null) return null;
+    return { id, name, type, databaseType: str(item["databaseType"]) ?? "" };
+  });
+  const ids = new Set(columns?.map((column) => column.id));
+  return columns?.length === ids.size ? columns : null;
+}
+
+function parseParams(value: unknown): QueryParam[] | null {
+  return listOf(value, (item): QueryParam | null => {
+    const label = str(item["label"]);
+    const type = columnType(item["type"]);
+    const cell = item["value"];
+    if (label === null || type === null || (cell !== null && !isCell(cell))) return null;
+    return { label, type, value: cell };
+  });
 }
 
 function parseRows(value: unknown, width: number): Cell[][] | null {
@@ -164,25 +169,19 @@ function parseRows(value: unknown, width: number): Cell[][] | null {
   return rows;
 }
 
-/** A chart is drawn only when its columns exist and have usable types. Otherwise the table stands alone. */
-function parseChart(value: unknown, columns: ViewColumn[]): ChartSpec | null {
+/** Whether it can be drawn is decided with the rows, by the rules the app itself has. */
+function parseChart(value: unknown): ChartSpec | null {
   if (!isObject(value)) return null;
   const chart = str(value["chart"]);
   const x = str(value["xColumnId"]);
   const y = str(value["yColumnId"]);
   const title = str(value["title"]);
   const measure = str(value["measure"]);
-  const series = value["seriesColumnId"];
+  const series = str(value["seriesColumnId"]);
   if (chart !== "bar" && chart !== "line") return null;
   if (x === null || y === null || title === null || measure === null) return null;
-  const byId = new Map(columns.map((c) => [c.id, c]));
-  const yColumn = byId.get(y);
-  if (!byId.has(x) || yColumn === undefined) return null;
-  if (!NUMERIC_COLUMN_TYPES.includes(yColumn.type)) return null;
-  if (series !== undefined && (typeof series !== "string" || !byId.has(series))) return null;
   const spec: ChartSpec = { chart, xColumnId: x, yColumnId: y, title, measure };
-  if (typeof series === "string") spec.seriesColumnId = series;
-  return spec;
+  return series === null ? spec : { ...spec, seriesColumnId: series };
 }
 
 function errorText(result: Obj): { message: string; code: string | null } {
@@ -202,66 +201,96 @@ function errorText(result: Obj): { message: string; code: string | null } {
   return { message: "The tool reported an error.", code: null };
 }
 
-/** Reads a `CallToolResult` as the host delivered it. */
-export function parseToolResult(result: unknown): Parsed {
-  if (!isObject(result)) return { kind: "unsupported", message: "The result was not readable." };
+/** What went wrong in a tool call, or null when nothing did. */
+export function failureOf(result: unknown): { message: string; code: string | null } | null {
+  return isObject(result) && result["isError"] !== true
+    ? null
+    : errorText(isObject(result) ? result : {});
+}
+
+const UNREADABLE: Failure = { kind: "unsupported", message: "The result could not be read." };
+
+/** The `_meta` of a `CallToolResult`, unless it is an error. */
+function metaOf(result: unknown): { kind: "meta"; meta: Obj } | Failure {
+  if (!isObject(result)) return UNREADABLE;
   if (result["isError"] === true) return { kind: "error", ...errorText(result) };
-
-  const structured = result["structuredContent"];
-  if (!isObject(structured) || structured["schema"] !== RESULT_SCHEMA) {
-    return { kind: "unsupported", message: "This result has no view in Mirno." };
-  }
-  const unreadable: Parsed = { kind: "unsupported", message: "The result could not be read." };
-
-  const title = str(structured["title"]);
-  const sql = str(structured["sql"]);
-  const target = structured["target"];
-  const columns = parseColumns(structured["columns"]);
-  const params = parseParams(structured["params"]);
-  if (title === null || sql === null || !isObject(target) || columns === null || params === null) {
-    return unreadable;
-  }
-
-  const name = str(target["name"]);
-  const environment = str(target["environment"]);
-  const permission = str(target["permission"]);
-  if (name === null || environment === null || permission === null) return unreadable;
-  if (!isMember(ENVIRONMENTS, environment) || !isMember(PERMISSIONS, permission)) {
-    return unreadable;
-  }
-
   const meta = result["_meta"];
-  const rows = parseRows(isObject(meta) ? meta[ROWS_META_KEY] : undefined, columns.length);
-  if (rows === null) return unreadable;
+  return { kind: "meta", meta: isObject(meta) ? meta : {} };
+}
 
-  const rowCount = structured["rowCount"];
-  const view = str(structured["view"]);
-  const chart = parseChart(structured["chart"], columns);
+/** Reads the answer to the agent's call, as the host passed it on. */
+export function parseAnswer(result: unknown): { kind: "ticket"; ticket: ViewTicket } | Failure {
+  const read = metaOf(result);
+  if (read.kind !== "meta") return read;
+  const ticket = str(read.meta[TICKET_META_KEY]);
+  if (ticket === null) {
+    return { kind: "unsupported", message: "Open Mirno to see this result. It has no view here." };
+  }
+  return { kind: "ticket", ticket };
+}
+
+function count(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+function parseTarget(value: unknown): ResultEnvelope["target"] | null {
+  if (!isObject(value)) return null;
+  const name = str(value["name"]);
+  const environment = str(value["environment"]);
+  const permission = str(value["permission"]);
+  if (name === null || environment === null || permission === null) return null;
+  if (!isMember(ENVIRONMENTS, environment) || !isMember(PERMISSIONS, permission)) return null;
   return {
-    kind: "result",
-    result: {
-      title,
-      sample: structured["sample"] === true,
-      target: {
-        name,
-        project: str(target["project"]),
-        environment,
-        permission,
-        detail: str(target["detail"]),
+    name,
+    project: str(value["project"]),
+    environment,
+    permission,
+    snapshotAt: str(value["snapshotAt"]),
+  };
+}
+
+/** Reads the answer to the view's own call. */
+export function parsePage(result: unknown): { kind: "page"; page: CheckedPage } | Failure {
+  const read = metaOf(result);
+  if (read.kind !== "meta") return read;
+  const page = read.meta[PAGE_META_KEY];
+  const envelope = isObject(page) ? page["result"] : null;
+  if (!isObject(page) || !isObject(envelope) || envelope["schema"] !== RESULT_SCHEMA) {
+    return UNREADABLE;
+  }
+  const title = str(envelope["title"]);
+  const sql = str(envelope["sql"]);
+  const target = parseTarget(envelope["target"]);
+  const columns = parseColumns(envelope["columns"]);
+  const params = parseParams(envelope["params"]);
+  const rowCount = count(envelope["rowCount"]);
+  if (title === null || sql === null || target === null) return UNREADABLE;
+  if (columns === null || params === null || rowCount === null) return UNREADABLE;
+  const rows = parseRows(page["rows"], columns.length);
+  const number = count(page["page"]);
+  const pages = count(page["pages"]);
+  if (rows === null || number === null || pages === null) return UNREADABLE;
+  return {
+    kind: "page",
+    page: {
+      result: {
+        title,
+        sample: envelope["sample"] === true,
+        target,
+        sql,
+        params,
+        note: str(envelope["note"]),
+        executedAt: str(envelope["executedAt"]),
+        columns,
+        rowCount,
+        truncated: envelope["truncated"] === true,
+        chart: parseChart(envelope["chart"]),
+        view: envelope["view"] === "chart" ? "chart" : "table",
       },
-      sql,
-      params,
-      note: str(structured["note"]),
-      executedAt: str(structured["executedAt"]),
-      columns,
+      artifactId: str(page["artifactId"]),
+      page: number,
+      pages,
       rows,
-      rowCount:
-        typeof rowCount === "number" && Number.isInteger(rowCount) && rowCount >= rows.length
-          ? rowCount
-          : rows.length,
-      truncated: structured["truncated"] === true,
-      chart,
-      preferred: view === "chart" && chart !== null ? "chart" : "table",
     },
   };
 }

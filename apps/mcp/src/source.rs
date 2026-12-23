@@ -10,16 +10,15 @@ pub trait Source: std::fmt::Debug + Send + Sync {
     /// Told to the host when it connects.
     fn instructions(&self) -> &'static str;
 
-    /// Tool definitions for `tools/list`. `ui` is true when the host offers MCP Apps.
-    fn definitions(&self, ui: bool) -> Vec<Value>;
+    /// Whether results can be drawn in the host. What the host says it supports is not asked:
+    /// Claude Code passes a view on to the program that runs it and does not say so.
+    fn has_view(&self) -> bool;
+
+    /// Tool definitions for `tools/list`.
+    fn definitions(&self) -> Vec<Value>;
 
     /// A `CallToolResult` as JSON, or `None` when there is no such tool.
-    async fn call(
-        &self,
-        name: &str,
-        arguments: Option<&Map<String, Value>>,
-        ui: bool,
-    ) -> Option<Value>;
+    async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value>;
 }
 
 /// The two viewing tools over a [`Backend`] inside this program.
@@ -32,16 +31,15 @@ impl Source for Local {
         self.0.instructions()
     }
 
-    fn definitions(&self, ui: bool) -> Vec<Value> {
-        tools::definitions(self.0.as_ref(), ui)
+    fn has_view(&self) -> bool {
+        true
     }
 
-    async fn call(
-        &self,
-        name: &str,
-        arguments: Option<&Map<String, Value>>,
-        ui: bool,
-    ) -> Option<Value> {
-        tools::call(self.0.as_ref(), name, arguments, ui)
+    fn definitions(&self) -> Vec<Value> {
+        tools::definitions(self.0.as_ref())
+    }
+
+    async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value> {
+        tools::call(self.0.as_ref(), name, arguments)
     }
 }

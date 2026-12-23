@@ -17,6 +17,14 @@ impl Service {
             .await;
     }
 
+    /// Asks the window to come forward with this tab.
+    pub(crate) async fn publish_artifact_request(&self, artifact: &Artifact) {
+        let artifact = artifact.clone();
+        self.hub
+            .broadcast(ServiceEvent::ArtifactRequested { artifact })
+            .await;
+    }
+
     pub(crate) async fn publish_connection(&self, rt: &ConnRuntime) {
         let connection = rt.view();
         self.hub

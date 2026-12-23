@@ -3,19 +3,19 @@
 //
 //   node scripts/render.mjs [--out <dir>]
 //
-// Data comes from the real `mirno-mcp --demo` binary, so this exercises the whole path:
-// resources/read for the HTML, tools/call for the result, the host page for the protocol.
+// Data comes from the real `mirno-mcp`, first with --demo and then paired with the real service,
+// so this exercises the whole path: resources/read for the HTML, tools/call for the ticket, the
+// host page for the protocol, and the view's own calls for the rows.
 // Set MIRNO_CHROMIUM to use a browser that is already installed. Nothing is downloaded here.
 
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright";
+import { App, build } from "../../../tests/agents/harness.mjs";
 import { McpProcess, UI_URI, binaryPath } from "../../../tests/mcp/harness.mjs";
+import { openView } from "../../../tests/mcp/host/host.mjs";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const hostPage = pathToFileURL(path.resolve(here, "../../../tests/mcp/host/host.html")).href;
 const outArg = process.argv.indexOf("--out");
 const outDir = path.resolve(outArg > 0 ? (process.argv[outArg + 1] ?? ".") : "render-output");
 await mkdir(outDir, { recursive: true });
@@ -23,7 +23,7 @@ await mkdir(outDir, { recursive: true });
 // ---- get the HTML and the results from the server ----------------------------------------------
 
 const server = new McpProcess(binaryPath(), ["--demo"]);
-await server.initialize({ ui: true });
+await server.initialize();
 const html = (await server.request("resources/read", { uri: UI_URI })).result.contents[0].text;
 const handles = ["sample_signup_change", "sample_weekly_signups", "sample_accounts"];
 const results = {};
@@ -34,9 +34,9 @@ const tableResult = (
   await server.callTool("show_result", { resultId: "sample_signup_change", view: "table" })
 ).result;
 const errorServer = new McpProcess(binaryPath());
-await errorServer.initialize({ ui: true });
+await errorServer.initialize();
 const errorResult = (await errorServer.callTool("show_result", { resultId: "x" })).result;
-await Promise.all([server.close(), errorServer.close()]);
+await errorServer.close();
 
 // ---- drive the browser --------------------------------------------------------------------------
 
@@ -46,32 +46,17 @@ const browser = await chromium.launch(
 );
 const problems = [];
 
-async function open({ width, theme, result, input, cancel = false }) {
-  const context = await browser.newContext({
-    viewport: { width, height: 900 },
-    colorScheme: theme,
-    reducedMotion: "reduce",
-  });
-  const page = await context.newPage();
-  page.on("console", (message) => {
-    if (message.type() === "error" || message.type() === "warning")
-      problems.push(`${message.type()}: ${message.text()}`);
-  });
-  page.on("pageerror", (error) => problems.push(`pageerror: ${error.message}`));
-  await page.addInitScript(
-    (config) => {
-      window.__HOST__ = config;
-    },
-    { html, result, input, theme, locale: "en-GB", cancel },
-  );
-  await page.goto(hostPage);
-  const frame = page.frameLocator("#frame");
-  return { context, page, frame };
-}
+const open = (options) => openView(browser, { server, html, problems, ...options });
 
 async function settle(page) {
   await page.waitForFunction(() => window.hostState?.initialized === true);
   await page.waitForTimeout(350);
+}
+
+async function shoot(page, name) {
+  const file = path.join(outDir, `${name}.png`);
+  await page.screenshot({ path: file, fullPage: true });
+  return file;
 }
 
 const shots = [];
@@ -87,9 +72,7 @@ for (const width of [320, 720]) {
       const { context, page, frame } = await open({ width, theme, result });
       await settle(page);
       await frame.locator("main").waitFor();
-      const file = path.join(outDir, `${name}-${width}-${theme}.png`);
-      await page.screenshot({ path: file, fullPage: true });
-      shots.push(file);
+      shots.push(await shoot(page, `${name}-${width}-${theme}`));
 
       // ---- checks that apply to every render ----
       const doc = await frame.locator("html").evaluate((el) => ({
@@ -159,9 +142,12 @@ for (const width of [320, 720]) {
   );
   for (const method of sent) {
     assert.ok(
-      ["ui/initialize", "ui/notifications/initialized", "ui/notifications/size-changed"].includes(
-        method,
-      ),
+      [
+        "ui/initialize",
+        "ui/notifications/initialized",
+        "ui/notifications/size-changed",
+        "tools/call",
+      ].includes(method),
       `unexpected message ${method}`,
     );
   }
@@ -181,7 +167,7 @@ for (const width of [320, 720]) {
   await frame.getByRole("img").first().waitFor();
   assert.match(
     await frame.getByRole("img").first().getAttribute("aria-label"),
-    /Bar chart, 3 bars/,
+    /^Bar chart\. Absolute change in signups.* 3 categories\./,
   );
   const text = await frame.locator("main").innerText();
   assert.match(text, /\+19/);
@@ -248,11 +234,103 @@ for (const width of [320, 720]) {
   // Line chart: legend at narrow width, table has all 24 rows (limit 50).
   assert.match(
     await frame.getByRole("img").first().getAttribute("aria-label"),
-    /Line chart, 3 series: Austria, Italy, Slovenia/,
+    /^Line chart\. Signups per week.* 8 points .* 3 series\./,
   );
   await frame.getByRole("tab", { name: "Table" }).click();
   assert.equal(await frame.locator("tbody tr").count(), 24);
   await context.close();
+}
+
+{
+  // A host that does not pass calls on, and an agent that has stopped.
+  for (const [passesCalls, stopped] of [
+    [false, false],
+    [true, true],
+  ]) {
+    const { context, page, frame } = await open({
+      width: 320,
+      theme: "light",
+      result: results.sample_accounts,
+      passesCalls,
+      stopped,
+    });
+    await settle(page);
+    assert.match(await frame.locator("main").innerText(), /Open Mirno to see this result/);
+    if (stopped) shots.push(await shoot(page, "stopped-320-light"));
+    await context.close();
+  }
+}
+await server.close();
+
+// ---- a paired program, with the real service and a database ----------------------------------
+
+const app = await App.start(build());
+try {
+  const { client } = await app.request({
+    kind: "pairClient",
+    projectId: "prj_lumen",
+    name: "Stand-in host",
+  });
+  const paired = new McpProcess(client.start.program, client.start.arguments);
+  await paired.initialize();
+  const call = async (name, args) => (await paired.callTool(name, args)).result;
+
+  /** SQLite gives a computed column no type, and this result has two pages. */
+  const sql = `with recursive n(i) as (select 1 union all select i + 1 from n where i < 300)
+select (select min(id) from accounts) + i as step, i * (150 - i) as height from n`;
+  const reading = call("run_read_query", {
+    connectionId: "con_lumen_production",
+    title: "A curve",
+    sql,
+  });
+  const { request } = await app.nextAgent("accessRequested");
+  const { grant } = await app.request({
+    kind: "resolveAccess",
+    accessRequestId: request.id,
+    allow: true,
+    deniedColumns: [],
+  });
+  const text = (await reading).content[0].text;
+  const resultId = /Result id: (\S+)\./.exec(text)[1];
+  const [xColumnId, yColumnId] = [...text.matchAll(/"id":"([^"]+)"/g)].map((m) => m[1]);
+  const chart = { chart: "line", xColumnId, yColumnId, title: "A curve", measure: "Height" };
+  const result = await call("show_result", { resultId, chart });
+  assert.equal(result.isError, undefined, JSON.stringify(result));
+
+  const { context, page, frame, asked } = await open({
+    server: paired,
+    width: 720,
+    theme: "dark",
+    result,
+  });
+  await settle(page);
+  const image = frame.getByRole("img").first();
+  await image.waitFor();
+  assert.match(await image.getAttribute("aria-label"), /300 points/);
+  shots.push(await shoot(page, "paired-line-720-dark"));
+  await frame.getByRole("tab", { name: "Table" }).click();
+  assert.match(await frame.locator("main").innerText(), /Showing 50 of 300 rows/);
+  assert.doesNotMatch(await frame.locator("main").innerText(), /Sample data/);
+  assert.deepEqual(asked, [], "a person is not asked for rows they allowed");
+
+  // The person closed the tab. The button brings it back and Mirno forward.
+  const artifactId = /Tab id: (\S+)\./.exec(text)[1];
+  await app.request({ kind: "closeArtifact", artifactId });
+  await frame.getByRole("button", { name: "Open in Mirno" }).click();
+  const opened = await app.next((e) => e.kind === "artifactRequested", "the tab");
+  assert.equal(opened.artifact.id, artifactId);
+  assert.deepEqual(asked, ["open_workspace"]);
+
+  // The view is drawn again after the person took the access back.
+  await app.request({ kind: "revokeGrant", grantId: grant.id });
+  await frame.getByRole("button", { name: "Open in Mirno", disabled: false }).waitFor();
+  await page.evaluate((r) => window.sendResult(r), result);
+  await frame.getByText("Access to this result ended").waitFor();
+  assert.equal(await frame.locator("table, [role=img]").count(), 0, "no row is left on screen");
+  await context.close();
+  await paired.close();
+} finally {
+  await app.stop();
 }
 
 await browser.close();

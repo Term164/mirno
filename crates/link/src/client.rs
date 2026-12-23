@@ -1,7 +1,9 @@
 use crate::wire::{FromClient, encode};
 #[cfg(unix)]
 use crate::wire::{FromServer, LINK_VERSION, read, write};
-use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall};
+use mirno_contracts::{
+    Defaults, ErrorCode, ServiceError, ToolCall, ViewPage, ViewRequest, ViewTicket,
+};
 use std::{
     collections::HashMap,
     io,
@@ -28,8 +30,23 @@ pub enum ConnectError {
     Refused(ServiceError),
 }
 
-type Answer = Result<String, ServiceError>;
-type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Answer>>>>>;
+/// What a tool call gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    /// For the model.
+    pub text: String,
+    /// For the view, and never for the model.
+    pub ticket: Option<ViewTicket>,
+}
+
+#[derive(Debug)]
+enum Reply {
+    Answer(Answer),
+    Page(Box<ViewPage>),
+}
+
+type Told = Result<Reply, ServiceError>;
+type Waiting = Arc<Mutex<Option<HashMap<u64, oneshot::Sender<Told>>>>>;
 
 /// A connection to the running app. Calls can overlap.
 #[derive(Debug)]
@@ -118,7 +135,10 @@ impl Client {
         tokio::spawn(async move {
             while let Ok(Some(message)) = read::<FromServer>(&mut reader, most).await {
                 let (id, answer) = match message {
-                    FromServer::Answer { id, text } => (id, Ok(text)),
+                    FromServer::Answer { id, text, ticket } => {
+                        (id, Ok(Reply::Answer(Answer { text, ticket })))
+                    }
+                    FromServer::Page { id, page } => (id, Ok(Reply::Page(page))),
                     FromServer::Failed { id, error } => (id, Err(error)),
                     FromServer::Welcome | FromServer::Refused { .. } => break,
                 };
@@ -165,21 +185,36 @@ impl Client {
             .is_some()
     }
 
-    /// Calls a tool and returns what a model may read. Dropping the call stops it in Mirno too.
+    /// Calls a tool. Dropping the call stops it in Mirno too.
     ///
     /// # Errors
     /// Returns the service's own error, or `APP_NOT_RUNNING` when the link has ended.
-    pub async fn call(&self, call: ToolCall) -> Answer {
+    pub async fn call(&self, call: ToolCall) -> Result<Answer, ServiceError> {
+        match self.ask(|id| FromClient::Call { id, call }).await? {
+            Reply::Answer(answer) => Ok(answer),
+            Reply::Page(_) => Err(gone()),
+        }
+    }
+
+    /// Fetches one page for a view.
+    ///
+    /// # Errors
+    /// Returns the service's own error, or `APP_NOT_RUNNING` when the link has ended.
+    pub async fn view(&self, request: ViewRequest) -> Result<ViewPage, ServiceError> {
+        match self.ask(|id| FromClient::View { id, request }).await? {
+            Reply::Page(page) => Ok(*page),
+            Reply::Answer(_) => Err(gone()),
+        }
+    }
+
+    async fn ask(&self, message: impl FnOnce(u64) -> FromClient) -> Told {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        let line =
-            encode(&FromClient::Call { id, call }, self.most).map_err(|error| {
-                match error.kind() {
-                    io::ErrorKind::FileTooLarge => {
-                        ServiceError::new(ErrorCode::InvalidRequest, "This call is too long.")
-                    }
-                    _ => gone(),
-                }
-            })?;
+        let line = encode(&message(id), self.most).map_err(|error| match error.kind() {
+            io::ErrorKind::FileTooLarge => {
+                ServiceError::new(ErrorCode::InvalidRequest, "This call is too long.")
+            }
+            _ => gone(),
+        })?;
         let (tell, told) = oneshot::channel();
         self.waiting
             .lock()

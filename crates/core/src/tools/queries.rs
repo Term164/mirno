@@ -172,7 +172,11 @@ impl Service {
         Ok(Done {
             summary: "Ran 1 query".to_owned(),
             detail: Some(detail),
-            output: ToolOutput { text, view },
+            output: ToolOutput {
+                text,
+                view,
+                ticket: None,
+            },
         })
     }
 
@@ -206,6 +210,7 @@ impl Service {
             output: ToolOutput {
                 text: format!("Query plan. {caveats}\n{raw}"),
                 view: Some(ToolView::Plan { plan }),
+                ticket: None,
             },
         })
     }

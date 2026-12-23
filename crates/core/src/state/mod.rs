@@ -13,6 +13,7 @@ mod providers;
 mod queries;
 mod refusals;
 mod turns;
+mod views;
 
 pub(crate) use asking::{Asking, Refusal};
 pub(crate) use clients::{Clients, PairedSession};
@@ -24,3 +25,4 @@ pub(crate) use providers::Providers;
 pub(crate) use queries::{ActiveQueries, ActiveQuery};
 pub(crate) use refusals::Refusals;
 pub(crate) use turns::{Draft, TurnCtx, Turns};
+pub(crate) use views::{Shown, Views};

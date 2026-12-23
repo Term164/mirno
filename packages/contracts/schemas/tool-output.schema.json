@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ToolOutput",
-  "description": "Result of a tool call. `text` is what a model may read; `view` is display-only data for an\nauthorized host and must never be copied into model-visible content.",
+  "description": "Result of a tool call. `text` is what a model may read; `view` is display-only data for an\nauthorized host and must never be copied into model-visible content. `ticket` opens the\nview in a paired program, and is not for a model either.",
   "type": "object",
   "properties": {
     "text": {
@@ -11,6 +11,16 @@
       "anyOf": [
         {
           "$ref": "#/$defs/ToolView"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "ticket": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ViewTicket"
         },
         {
           "type": "null"
@@ -921,6 +931,10 @@
         "label",
         "children"
       ]
+    },
+    "ViewTicket": {
+      "description": "Opens the view of one result, for the connection that asked to show it.",
+      "type": "string"
     }
   }
 }

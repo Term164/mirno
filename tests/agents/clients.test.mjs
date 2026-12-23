@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { after, before, it } from "node:test";
-import { McpProcess } from "../mcp/harness.mjs";
+import { McpProcess, PAGE_META_KEY, TICKET_META_KEY } from "../mcp/harness.mjs";
 import { App, build } from "./harness.mjs";
 
 const PROJECT = "prj_lumen";
@@ -46,6 +46,7 @@ async function call(host, name, args = {}) {
     text: result.content[0].text,
     failed: result.isError === true,
     code: result.structuredContent?.error?.code,
+    meta: result._meta,
   };
 }
 
@@ -83,7 +84,18 @@ it("reads after a yes, until that is taken back or the program is removed", asyn
   assert.equal(again.failed, false);
   const resultId = /Result id: (\S+)\./.exec(again.text)[1];
 
+  const { meta, text } = await call(host, "show_result", { resultId });
+  assert.doesNotMatch(text, /UNTRUSTED DATA/);
+  const view = { ticket: meta[TICKET_META_KEY], page: 0 };
+  const shown = await call(host, "read_view", view);
+  assert.equal(shown.meta[PAGE_META_KEY].rows.length, 1);
+  const stranger = await open((await pair("Stranger")).start);
+  assert.equal((await call(stranger, "read_view", view)).code, "RESULT_EXPIRED");
+
   await app.request({ kind: "revokeGrant", grantId: grant.id });
+  const ended = await call(host, "read_view", view);
+  assert.equal(ended.failed, true);
+  assert.equal(ended.meta, undefined);
   assert.equal((await call(host, "show_result", { resultId })).failed, true);
   const asked = read(host);
   await answer(false);

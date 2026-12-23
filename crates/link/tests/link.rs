@@ -2,7 +2,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use async_trait::async_trait;
-use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, defaults};
+use mirno_contracts::{
+    ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, ViewPage, ViewRequest, defaults,
+};
 use mirno_link::{Client, ConnectError, Guest, Key, LinkServer, Pass, Ticket, ToolHost};
 use std::{
     os::unix::fs::PermissionsExt,
@@ -45,6 +47,7 @@ impl ToolHost for Named {
             ToolCall::SearchSchema { query, .. } if query == "much" => Ok(ToolOutput {
                 text: "x".repeat(defaults().link.message_max_bytes),
                 view: None,
+                ticket: None,
             }),
             ToolCall::SearchSchema { .. } => Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
@@ -53,9 +56,38 @@ impl ToolHost for Named {
             _ => Ok(ToolOutput {
                 text: self.name.to_owned(),
                 view: Some(ToolView::Targets { targets: vec![] }),
+                ticket: None,
             }),
         }
     }
+
+    /// Holds one page, of a result with its own name.
+    async fn view(&self, request: ViewRequest) -> Result<ViewPage, ServiceError> {
+        if request.page > 0 {
+            return Err(ServiceError::new(
+                ErrorCode::InvalidRequest,
+                "No such page.",
+            ));
+        }
+        Ok(page_of(self.name))
+    }
+}
+
+fn page_of(title: &str) -> ViewPage {
+    serde_json::from_value(serde_json::json!({
+        "result": {
+            "schema": "mirno.result/1", "sample": false, "title": title,
+            "target": {
+                "name": "Local", "project": null, "environment": "local",
+                "permission": "readOnly", "snapshotAt": null
+            },
+            "sql": "select 1", "params": [], "note": null,
+            "executedAt": "2026-12-22T09:00:00Z", "columns": [], "rowCount": 1,
+            "truncated": false, "chart": null, "view": "table"
+        },
+        "artifactId": null, "page": 0, "pages": 1, "rows": [[]]
+    }))
+    .unwrap()
 }
 
 fn named(name: &'static str) -> Arc<Named> {
@@ -93,6 +125,10 @@ async fn connect(socket: &Path, key: &str) -> Result<Client, ConnectError> {
     Client::connect(socket, key, defaults()).await
 }
 
+async fn text(client: &Client, call: ToolCall) -> String {
+    client.call(call).await.unwrap().text
+}
+
 #[tokio::test]
 async fn a_key_reaches_only_its_own_host() {
     let dir = tempfile::tempdir().unwrap();
@@ -101,10 +137,31 @@ async fn a_key_reaches_only_its_own_host() {
     assert_ne!(one.key(), two.key());
     let first = connect(one.socket(), one.key()).await.unwrap();
     let second = connect(two.socket(), two.key()).await.unwrap();
-    assert_eq!(first.call(ToolCall::ListTargets {}).await.unwrap(), "one");
-    assert_eq!(second.call(ToolCall::ListTargets {}).await.unwrap(), "two");
+    assert_eq!(text(&first, ToolCall::ListTargets {}).await, "one");
+    assert_eq!(text(&second, ToolCall::ListTargets {}).await, "two");
     let refused = first.call(search("x")).await.unwrap_err();
     assert_eq!(refused.code, ErrorCode::PermissionDenied);
+}
+
+/// A call and a page wait for their own answers on one connection.
+#[tokio::test]
+async fn a_view_gets_its_page_and_a_call_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let pass = admit(&server, named("one"));
+    let client = connect(pass.socket(), pass.key()).await.unwrap();
+    let request = |page| ViewRequest {
+        ticket: "vtk_1".into(),
+        page,
+    };
+    let (page, answer) = tokio::join!(
+        client.view(request(0)),
+        client.call(ToolCall::ListTargets {})
+    );
+    assert_eq!(page.unwrap(), page_of("one"));
+    assert_eq!(answer.unwrap().text, "one");
+    let error = client.view(request(1)).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
 }
 
 #[tokio::test]
@@ -132,7 +189,7 @@ async fn a_key_opens_one_connection() {
         connect(pass.socket(), pass.key()).await,
         Err(ConnectError::Refused(_))
     ));
-    assert_eq!(first.call(ToolCall::ListTargets {}).await.unwrap(), "one");
+    assert_eq!(text(&first, ToolCall::ListTargets {}).await, "one");
 }
 
 /// Someone who reads the key first cannot use it, and does not spoil it either.
@@ -181,7 +238,7 @@ async fn too_much_text_fails_one_call_only() {
     for query in ["much", &long] {
         let error = client.call(search(query)).await.unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidRequest);
-        assert_eq!(client.call(ToolCall::ListTargets {}).await.unwrap(), "one");
+        assert_eq!(text(&client, ToolCall::ListTargets {}).await, "one");
     }
 }
 
@@ -292,7 +349,7 @@ async fn an_answer_holds_text_and_never_the_view() {
     let pass = admit(&server, named("one"));
     let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
     let hello = format!(
-        "{{\"kind\":\"hello\",\"version\":2,\"key\":\"{}\"}}\n{}\n",
+        "{{\"kind\":\"hello\",\"version\":3,\"key\":\"{}\"}}\n{}\n",
         pass.key(),
         r#"{"kind":"call","id":7,"call":{"tool":"list_targets","arguments":{}}}"#
     );
@@ -301,11 +358,12 @@ async fn an_answer_holds_text_and_never_the_view() {
     while seen.lines().count() < 2 || !seen.ends_with('\n') {
         let mut part = [0u8; 512];
         let read = stream.read(&mut part).await.unwrap();
+        assert!(read > 0, "hung up after {seen}");
         seen.push_str(std::str::from_utf8(&part[..read]).unwrap());
     }
     assert_eq!(
         seen,
-        "{\"kind\":\"welcome\"}\n{\"kind\":\"answer\",\"id\":7,\"text\":\"one\"}\n"
+        "{\"kind\":\"welcome\"}\n{\"kind\":\"answer\",\"id\":7,\"text\":\"one\",\"ticket\":null}\n"
     );
 }
 
@@ -377,8 +435,8 @@ async fn a_standing_key_makes_a_host_for_each_connection() {
     let one = connect(&socket, key.expose()).await.unwrap();
     let two = connect(&socket, key.expose()).await.unwrap();
     let list = || ToolCall::ListTargets {};
-    assert_eq!(one.call(list()).await.unwrap(), "visitor 0");
-    assert_eq!(two.call(list()).await.unwrap(), "visitor 1");
+    assert_eq!(text(&one, list()).await, "visitor 0");
+    assert_eq!(text(&two, list()).await, "visitor 1");
     assert!(one.is_open());
     let waiting = tokio::spawn(async move { one.call(search("wait")).await });
     tokio::time::sleep(Duration::from_millis(50)).await;
@@ -446,7 +504,7 @@ async fn a_call_that_is_dropped_stops_on_the_other_side() {
     tokio::time::timeout(Duration::from_secs(5), stopped)
         .await
         .expect("stops");
-    assert_eq!(client.call(ToolCall::ListTargets {}).await.unwrap(), "one");
+    assert_eq!(text(&client, ToolCall::ListTargets {}).await, "one");
 }
 
 #[tokio::test]

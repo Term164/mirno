@@ -4,13 +4,14 @@ mod artifacts;
 mod proposals;
 mod queries;
 mod schema;
+mod views;
 
 use crate::{Service, runtime::ConnRuntime, state::TurnCtx, util::not_found};
 use async_trait::async_trait;
 use mirno_agents::ToolHost;
 use mirno_contracts::{
     Actor, ConnectionId, ErrorCode, ProjectId, ServiceError, ToolActivity, ToolCall, ToolOutput,
-    ToolState, ToolTarget, ToolView,
+    ToolState, ToolTarget, ToolView, ViewPage, ViewRequest,
 };
 use std::sync::Arc;
 
@@ -23,6 +24,10 @@ pub(crate) struct Host {
 impl ToolHost for Host {
     async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
         self.service.run_tool(&self.actor, call).await
+    }
+
+    async fn view(&self, request: ViewRequest) -> Result<ViewPage, ServiceError> {
+        self.service.view_page(&self.actor, request).await
     }
 
     async fn left(&self) {
@@ -258,6 +263,7 @@ impl Service {
             output: ToolOutput {
                 text,
                 view: Some(ToolView::Targets { targets }),
+                ticket: None,
             },
         })
     }

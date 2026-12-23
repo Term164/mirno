@@ -4,20 +4,19 @@
 //! the list of names is fixed in [`TOOL_NAMES`] and a test checks it.
 
 use crate::backend::Backend;
-use crate::payload::{ROWS_META_KEY, target_label};
-use crate::view;
-use mirno_contracts::{ErrorCode, ServiceError, ViewChoice};
+use crate::payload::{summary, target_label};
+use crate::view::{self, READ_VIEW, SHOW_RESULT};
+use mirno_contracts::{ErrorCode, ServiceError, ViewChoice, ViewTicket};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 pub const LIST_TARGETS: &str = "list_targets";
-pub const SHOW_RESULT: &str = "show_result";
 /// Every tool this server offers.
-pub const TOOL_NAMES: [&str; 2] = [LIST_TARGETS, SHOW_RESULT];
+pub const TOOL_NAMES: [&str; 3] = [LIST_TARGETS, SHOW_RESULT, READ_VIEW];
 
-/// Tool definitions for `tools/list`. UI metadata is added only when the host offers MCP Apps.
+/// Tool definitions for `tools/list`.
 #[must_use]
-pub fn definitions(backend: &dyn Backend, ui: bool) -> Vec<Value> {
+pub fn definitions(backend: &dyn Backend) -> Vec<Value> {
     let known = backend.known_results();
     let mut result_id = json!({
         "type": "string",
@@ -28,7 +27,7 @@ pub fn definitions(backend: &dyn Backend, ui: bool) -> Vec<Value> {
         result_id["enum"] = json!(known);
         handles_note = format!(" Results you can show: {}.", known.join(", "));
     }
-    let mut show = json!({
+    let show = json!({
         "name": SHOW_RESULT,
         "title": "Show result",
         "description": format!(
@@ -49,12 +48,6 @@ pub fn definitions(backend: &dyn Backend, ui: bool) -> Vec<Value> {
         },
         "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false }
     });
-    if ui {
-        show["_meta"] = json!({
-            "ui": { "resourceUri": view::URI, "visibility": ["model", "app"] },
-            "ui/resourceUri": view::URI
-        });
-    }
     let list = json!({
         "name": LIST_TARGETS,
         "title": "List targets",
@@ -62,7 +55,7 @@ pub fn definitions(backend: &dyn Backend, ui: bool) -> Vec<Value> {
         "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false }
     });
-    vec![list, show]
+    view::with_view(vec![list, show])
 }
 
 #[derive(Debug, Deserialize)]
@@ -79,11 +72,11 @@ pub fn call(
     backend: &dyn Backend,
     name: &str,
     arguments: Option<&Map<String, Value>>,
-    ui: bool,
 ) -> Option<Value> {
     let outcome = match name {
         LIST_TARGETS => list_targets(backend, arguments),
-        SHOW_RESULT => show_result(backend, arguments, ui),
+        SHOW_RESULT => show_result(backend, arguments),
+        READ_VIEW => read_view(backend, arguments),
         _ => return None,
     };
     Some(outcome.unwrap_or_else(|error| error_result(&error)))
@@ -148,35 +141,47 @@ fn list_targets(
     }))
 }
 
+/// Sample data needs no protection, so its ticket is what was asked for.
+fn ticket_for(handle: &str, choice: ViewChoice) -> ViewTicket {
+    let choice = match choice {
+        ViewChoice::Table => "table",
+        ViewChoice::Chart => "chart",
+    };
+    ViewTicket(format!("{handle}:{choice}"))
+}
+
 fn show_result(
     backend: &dyn Backend,
     arguments: Option<&Map<String, Value>>,
-    ui: bool,
 ) -> Result<Value, ServiceError> {
-    let empty = Map::new();
-    let args: ShowArgs = serde_json::from_value(Value::Object(arguments.unwrap_or(&empty).clone()))
-        .map_err(|e| {
-            invalid(format!(
-                "show_result needs a resultId and may take a view. {e}"
-            ))
-        })?;
-    let mut result = backend.result(&args.result_id)?;
-    match args.view {
-        Some(ViewChoice::Table) => result.preferred = ViewChoice::Table,
-        Some(ViewChoice::Chart) if result.chart.is_none() => {
-            return Err(invalid("This result has no chart. Ask for the table."));
-        }
-        Some(ViewChoice::Chart) => result.preferred = ViewChoice::Chart,
-        None => {}
+    let arguments = Value::Object(arguments.cloned().unwrap_or_default());
+    let args: ShowArgs = serde_json::from_value(arguments).map_err(|e| {
+        invalid(format!(
+            "show_result needs a resultId and may take a view. {e}"
+        ))
+    })?;
+    let page = backend.result(&args.result_id)?;
+    if args.view == Some(ViewChoice::Chart) && page.result.chart.is_none() {
+        return Err(invalid("This result has no chart. Ask for the table."));
     }
-    let mut out = json!({
-        "content": [{ "type": "text", "text": result.summary(ui) }]
-    });
-    if ui {
-        out["structuredContent"] = json!(result.envelope());
-        out["_meta"] = json!({ ROWS_META_KEY: result.rows_json() });
+    let ticket = ticket_for(&args.result_id, args.view.unwrap_or(page.result.view));
+    Ok(view::answer(&summary(&page), Some(&ticket)))
+}
+
+fn read_view(
+    backend: &dyn Backend,
+    arguments: Option<&Map<String, Value>>,
+) -> Result<Value, ServiceError> {
+    let request = view::request(arguments)?;
+    let handle = request.ticket.as_str().split(':').next();
+    let mut page = backend.result(handle.unwrap_or_default())?;
+    if request.page >= page.pages {
+        return Err(invalid("That page does not exist."));
     }
-    Ok(out)
+    if request.ticket == ticket_for(handle.unwrap_or_default(), ViewChoice::Table) {
+        page.result.view = ViewChoice::Table;
+    }
+    Ok(view::page(&page))
 }
 
 #[cfg(test)]
@@ -191,13 +196,13 @@ mod tests {
 
     #[test]
     fn tool_names_are_fixed_and_unprivileged() {
-        assert_eq!(TOOL_NAMES, [LIST_TARGETS, SHOW_RESULT]);
+        assert_eq!(TOOL_NAMES, [LIST_TARGETS, SHOW_RESULT, READ_VIEW]);
         for name in TOOL_NAMES {
             for word in ["approve", "commit", "credential", "grant", "write"] {
                 assert!(!name.contains(word), "{name}");
             }
         }
-        let names: Vec<String> = definitions(&Demo, true)
+        let names: Vec<String> = definitions(&Demo)
             .iter()
             .filter_map(|d| d["name"].as_str().map(str::to_owned))
             .collect();
@@ -205,26 +210,13 @@ mod tests {
     }
 
     #[test]
-    fn ui_metadata_only_with_ui() {
-        assert!(
-            definitions(&Demo, false)
-                .iter()
-                .all(|d| d.get("_meta").is_none())
-        );
-        assert!(
-            definitions(&Demo, true)
-                .iter()
-                .any(|d| d["_meta"]["ui"]["resourceUri"] == view::URI)
-        );
-    }
-
-    #[test]
     fn offline_every_tool_is_app_not_running() {
         for (name, a) in [
             (LIST_TARGETS, json!({})),
             (SHOW_RESULT, json!({ "resultId": "x" })),
+            (READ_VIEW, json!({ "ticket": "x" })),
         ] {
-            let out = call(&Offline, name, Some(&args(a)), true).expect("known tool");
+            let out = call(&Offline, name, Some(&args(a))).expect("known tool");
             assert_eq!(out["isError"], true);
             assert_eq!(out["structuredContent"]["error"]["code"], "APP_NOT_RUNNING");
         }
@@ -232,34 +224,35 @@ mod tests {
 
     #[test]
     fn unknown_tool_is_none() {
-        assert!(call(&Demo, "approve_change", None, true).is_none());
+        assert!(call(&Demo, "approve_change", None).is_none());
     }
 
     #[test]
-    fn rows_stay_out_of_model_visible_fields() {
-        let out = call(
-            &Demo,
-            SHOW_RESULT,
-            Some(&args(json!({ "resultId": "sample_accounts" }))),
-            true,
-        )
-        .expect("known");
-        let visible = json!([out["content"], out["structuredContent"]]).to_string();
-        assert!(!visible.contains("SENTINEL"));
-        assert!(out["_meta"][ROWS_META_KEY].is_array());
+    fn an_answer_carries_a_ticket_and_the_page_no_visible_row() {
+        let call = |name, a| call(&Demo, name, Some(&args(a))).expect("known");
+        let shown = call(SHOW_RESULT, json!({ "resultId": "sample_accounts" }));
+        assert!(!shown.to_string().contains("SENTINEL"));
+        assert!(shown.get("structuredContent").is_none());
+
+        let ticket = &shown["_meta"][view::TICKET_META_KEY];
+        let mut read = call(READ_VIEW, json!({ "ticket": ticket }));
+        let page = read["_meta"][view::PAGE_META_KEY].take();
+        assert!(page["rows"].to_string().contains("SENTINEL"));
+        assert!(!read.to_string().contains("SENTINEL"));
+        assert!(read.get("structuredContent").is_none());
     }
 
     #[test]
-    fn no_ui_means_no_structured_content_or_rows() {
-        let out = call(
-            &Demo,
-            SHOW_RESULT,
-            Some(&args(json!({ "resultId": "sample_accounts" }))),
-            false,
-        )
-        .expect("known");
-        assert!(out.get("structuredContent").is_none());
-        assert!(out.get("_meta").is_none());
+    fn the_ticket_keeps_what_was_asked_for() {
+        for (view, expected) in [(None, "chart"), (Some("table"), "table")] {
+            let shown = json!({ "resultId": "sample_signup_change", "view": view });
+            let shown = call(&Demo, SHOW_RESULT, Some(&args(shown))).expect("known");
+            let ticket = &shown["_meta"][view::TICKET_META_KEY];
+            let read = json!({ "ticket": ticket });
+            let read = call(&Demo, READ_VIEW, Some(&args(read))).expect("known");
+            let page = &read["_meta"][view::PAGE_META_KEY];
+            assert_eq!(page["result"]["view"], expected);
+        }
     }
 
     #[test]
@@ -270,7 +263,7 @@ mod tests {
             json!({ "resultId": "sample_accounts", "x": 1 }),
             json!({ "resultId": "nope" }),
         ] {
-            let out = call(&Demo, SHOW_RESULT, Some(&args(a)), true).expect("known");
+            let out = call(&Demo, SHOW_RESULT, Some(&args(a))).expect("known");
             assert_eq!(out["isError"], true);
         }
     }

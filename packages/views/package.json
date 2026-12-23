@@ -10,6 +10,7 @@
       "svelte": "./src/index.ts",
       "default": "./src/index.ts"
     },
+    "./plain": "./src/plain.ts",
     "./theme.css": "./src/theme/tokens.css",
     "./fonts.css": "./src/theme/fonts.css"
   },

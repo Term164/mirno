@@ -1,12 +1,9 @@
 <script lang="ts">
-  import type { LineModel } from "../chart";
-  import { plain, shortDate } from "../format";
+  import type { ChartModel } from "@mirno/views/plain";
+  import { axisFor } from "../axis";
+  import { axisNumber, inert, shortDate } from "../format";
 
-  let {
-    model,
-    summary,
-    locale,
-  }: { model: LineModel; summary: string; locale: string | undefined } = $props();
+  let { model, locale }: { model: ChartModel; locale: string | undefined } = $props();
 
   const COLORS = [
     "var(--mirno-accent)",
@@ -15,15 +12,16 @@
     "var(--mirno-ink)",
     "var(--mirno-muted)",
   ];
-  const DASHES = ["", "7 3", "2 3", "10 3 2 3", "1 4"];
+  const DASHES = ["", "7 3", "2 3", "10 3 2 3", "1 4", "14 4"];
   const HEIGHT = 220;
   const TOP = 12;
   const BOTTOM = 28;
-  const LEFT = 40;
+  const LEFT = 48;
   const LABEL_ROOM = 80;
   const MIN_LABEL_WIDTH = 440;
   const X_LABEL_SPACING = 56;
   const TICKS = 4;
+  const LABEL_CHARS = 11;
 
   let width = $state(320);
 
@@ -31,17 +29,28 @@
   const right = $derived(direct ? LABEL_ROOM : 12);
   const plotW = $derived(Math.max(40, width - LEFT - right));
   const plotH = HEIGHT - TOP - BOTTOM;
-  const count = $derived(model.labels.length);
+  const count = $derived(model.categories.length);
+  /** Null where a series has no value. */
+  const lines = $derived(
+    model.series.map(({ name, points }) => ({
+      name: inert(name),
+      values: points.map((p) => (Number.isFinite(p.value) ? p.value : null)),
+    })),
+  );
+  const axis = $derived(
+    axisFor(
+      lines.flatMap((line) => line.values).filter((value) => value !== null),
+      TICKS,
+    ),
+  );
   const showMarkers = $derived(count <= 24);
 
   function x(index: number): number {
     return count === 1 ? LEFT + plotW / 2 : LEFT + (index * plotW) / (count - 1);
   }
   function y(value: number): number {
-    return TOP + plotH - (value / model.max) * plotH;
+    return TOP + plotH - ((value - axis.low) / (axis.high - axis.low)) * plotH;
   }
-
-  const ticks = $derived(Array.from({ length: TICKS + 1 }, (_, k) => (model.max * k) / TICKS));
   const step = $derived(
     Math.max(1, Math.ceil(count / Math.max(1, Math.floor(plotW / X_LABEL_SPACING)))),
   );
@@ -62,7 +71,7 @@
 
   function marker(shape: number, cx: number, cy: number): string {
     const r = 3.5;
-    switch (shape % 5) {
+    switch (shape % 6) {
       case 0:
         return `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
       case 1:
@@ -71,23 +80,25 @@
         return `M${cx} ${cy - r - 0.5}l${r + 0.5} ${2 * r + 1}h${-2 * (r + 0.5)}z`;
       case 3:
         return `M${cx} ${cy - r - 1}l${r + 1} ${r + 1}l${-r - 1} ${r + 1}l${-r - 1} ${-r - 1}z`;
-      default:
+      case 4:
         return `M${cx - r} ${cy}h${2 * r}M${cx} ${cy - r}v${2 * r}`;
+      default:
+        return `M${cx - r} ${cy - r}h${2 * r}l${-r} ${2 * r}z`;
     }
   }
 
   /** End labels sit at the last point of each line, pushed apart so they never overlap. */
   const endLabels = $derived.by(() => {
-    const items = model.series
-      .map((series, index) => {
+    const items = lines
+      .map((line, index) => {
         let last = -1;
-        series.values.forEach((value, i) => {
+        line.values.forEach((value, i) => {
           if (value !== null) last = i;
         });
-        const value = last < 0 ? null : series.values[last];
+        const value = last < 0 ? null : line.values[last];
         return {
           index,
-          name: series.name,
+          name: line.name,
           y: value === null || value === undefined ? null : y(value),
         };
       })
@@ -108,7 +119,7 @@
 <div class="chart" bind:clientWidth={width}>
   {#if !direct}
     <ul class="legend" aria-hidden="true">
-      {#each model.series as series, i (i)}
+      {#each lines as line, i (i)}
         <li>
           <svg width="28" height="12" viewBox="0 0 28 12" aria-hidden="true">
             <path
@@ -125,35 +136,41 @@
               stroke-width="1.5"
             />
           </svg>
-          <span>{series.name}</span>
+          <span>{line.name}</span>
         </li>
       {/each}
     </ul>
   {/if}
-  <svg {width} height={HEIGHT} viewBox="0 0 {width} {HEIGHT}" role="img" aria-label={summary}>
-    {#each ticks as tick, k (k)}
+  <svg
+    {width}
+    height={HEIGHT}
+    viewBox="0 0 {width} {HEIGHT}"
+    role="img"
+    aria-label={inert(model.summary)}
+  >
+    {#each axis.ticks as tick (tick)}
       <line
         x1={LEFT}
         x2={LEFT + plotW}
         y1={y(tick)}
         y2={y(tick)}
-        stroke={k === 0 ? "var(--mirno-edge)" : "var(--mirno-rule)"}
-        stroke-width={k === 0 ? 1.5 : 1}
+        stroke={tick === 0 ? "var(--mirno-edge)" : "var(--mirno-rule)"}
+        stroke-width={tick === 0 ? 1.5 : 1}
       />
       <text class="tick" x={LEFT - 6} y={y(tick)} text-anchor="end" dominant-baseline="middle">
-        {plain(Math.round(tick * 100) / 100)}
+        {axisNumber(tick)}
       </text>
     {/each}
-    {#each model.labels as label, i (i)}
+    {#each model.categories as label, i (i)}
       {#if i % step === 0}
         <text class="tick" x={x(i)} y={HEIGHT - 8} text-anchor="middle">
-          {shortDate(label, locale)}
+          {shortDate(inert(label), locale)}
         </text>
       {/if}
     {/each}
-    {#each model.series as series, i (i)}
+    {#each lines as line, i (i)}
       <path
-        d={path(series.values)}
+        d={path(line.values)}
         fill="none"
         stroke={COLORS[i % COLORS.length]}
         stroke-width="2"
@@ -162,11 +179,11 @@
         stroke-linecap="round"
       />
       {#if showMarkers}
-        {#each series.values as value, p (p)}
+        {#each line.values as value, p (p)}
           {#if value !== null}
             <path
               d={marker(i, x(p), y(value))}
-              fill={i % 5 === 4 ? "none" : "var(--mirno-surface)"}
+              fill={i % 6 === 4 ? "none" : "var(--mirno-surface)"}
               stroke={COLORS[i % COLORS.length]}
               stroke-width="1.75"
             />
@@ -183,7 +200,9 @@
           dominant-baseline="middle"
           fill="var(--mirno-ink)"
         >
-          {item.name.length > 11 ? `${item.name.slice(0, 10)}\u2026` : item.name}
+          {item.name.length > LABEL_CHARS
+            ? `${item.name.slice(0, LABEL_CHARS - 1)}\u2026`
+            : item.name}
         </text>
       {/each}
     {/if}

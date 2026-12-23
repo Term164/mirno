@@ -645,6 +645,27 @@ describe("tabs and projects", () => {
     void transport;
   });
 
+  it("shows a tab another program asked for, in its own project", async () => {
+    const { app, transport } = await open("fresh");
+    const first = app.projectId!;
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const { artifact } = tab;
+    await app.queries.closeTab(tab.id);
+    app.handle({ kind: "artifactRequested", artifact });
+    expect(app.tabs.active?.id).toBe(artifact.id);
+
+    await app.selectProject(secondProject(app, transport).id);
+    await app.queries.newQueryTab({ sql: "SELECT 2" });
+    app.handle({ kind: "artifactRequested", artifact });
+    expect(app.projectId).toBe(first);
+    expect(app.tabs.active?.id).toBe(artifact.id);
+    expect(app.tabs.tabs.filter((t) => t.id === artifact.id)).toHaveLength(1);
+
+    const target = { ...artifact.target, connectionId: "con_unknown" };
+    app.handle({ kind: "artifactRequested", artifact: { ...artifact, id: "art_x", target } });
+    expect(app.tabs.active?.id).toBe(artifact.id);
+  });
+
   it("keeps late answers in the project they were asked for", async () => {
     const { app, transport } = await open("fresh");
     const other = secondProject(app, transport);

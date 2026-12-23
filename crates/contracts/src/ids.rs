@@ -45,4 +45,6 @@ ids! {
     ClientId => "cli",
     /// One connection of a paired program.
     ClientSessionId => "cse",
+    /// Opens the view of one result, for the connection that asked to show it.
+    ViewTicket => "vtk",
 }

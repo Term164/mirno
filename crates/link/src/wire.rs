@@ -1,12 +1,12 @@
 //! One JSON message per line.
 
-use mirno_contracts::{ServiceError, ToolCall};
+use mirno_contracts::{ServiceError, ToolCall, ViewPage, ViewRequest, ViewTicket};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Bumped on any incompatible change. The MCP server and the app can be of different versions.
-pub(crate) const LINK_VERSION: u32 = 2;
+pub(crate) const LINK_VERSION: u32 = 3;
 
 /// Has no `Debug`, because it can hold a key.
 #[derive(Serialize, Deserialize)]
@@ -20,6 +20,11 @@ pub(crate) enum FromClient {
         id: u64,
         call: ToolCall,
     },
+    /// Asked by a view and never by a model.
+    View {
+        id: u64,
+        request: ViewRequest,
+    },
     /// Nobody waits for the answer any more.
     Cancel {
         id: u64,
@@ -30,9 +35,22 @@ pub(crate) enum FromClient {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FromServer {
     Welcome,
-    Refused { error: ServiceError },
-    Answer { id: u64, text: String },
-    Failed { id: u64, error: ServiceError },
+    Refused {
+        error: ServiceError,
+    },
+    Answer {
+        id: u64,
+        text: String,
+        ticket: Option<ViewTicket>,
+    },
+    Page {
+        id: u64,
+        page: Box<ViewPage>,
+    },
+    Failed {
+        id: u64,
+        error: ServiceError,
+    },
 }
 
 /// The next message, or `None` when the other side has closed. A line over `most` bytes is an

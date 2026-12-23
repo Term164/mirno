@@ -11,6 +11,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 export const UI_EXTENSION = "io.modelcontextprotocol/ui";
 export const UI_MIME = "text/html;profile=mcp-app";
 export const UI_URI = "ui://mirno/result.html";
+export const TICKET_META_KEY = "mirno/ticket";
+export const PAGE_META_KEY = "mirno/page";
 
 /** Path to the binary: MIRNO_MCP_BIN, or a fresh debug build. */
 export function binaryPath() {

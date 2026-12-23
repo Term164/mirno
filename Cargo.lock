@@ -2899,6 +2899,7 @@ dependencies = [
  "mirno-contracts",
  "mirno-link",
  "rmcp",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "tokio",

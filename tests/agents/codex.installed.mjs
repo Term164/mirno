@@ -7,7 +7,6 @@
 // session that is not isolated, or the others would prove nothing.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
 import {
   appendFileSync,
   chmodSync,
@@ -21,9 +20,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { after, describe, it } from "node:test";
 import { defaults } from "./harness.mjs";
+import { AppServer, installed } from "./installed.mjs";
 import { startModel } from "./local-model.mjs";
 import { describeAgent } from "./scenarios.mjs";
 
@@ -40,66 +39,6 @@ const TOOLS = [
   "propose_change",
 ];
 const TRACES = ["hook-ran", "server-ran", "notifier-ran"];
-
-function installed() {
-  try {
-    const program = execFileSync("/bin/sh", ["-c", `command -v ${codex.program}`], {
-      encoding: "utf8",
-    }).trim();
-    const version = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
-    return { program, version: version.split(" ").at(-1) };
-  } catch {
-    return null;
-  }
-}
-
-/** A `codex app-server` that is spoken to directly. */
-class AppServer {
-  #child;
-  #waiting = new Map();
-  #requests = 0;
-  finished;
-
-  constructor(program, folder) {
-    this.#child = spawn(program, ["app-server"], {
-      cwd: folder,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-    let finish;
-    this.finished = new Promise((done) => (finish = done));
-    createInterface({ input: this.#child.stdout }).on("line", (line) => {
-      const message = JSON.parse(line);
-      if (message.method === "turn/completed") finish(message.params.turn.status);
-      else if (message.method === undefined) this.#waiting.get(message.id)?.(message);
-    });
-  }
-
-  async ask(method, params) {
-    this.#requests += 1;
-    const id = this.#requests;
-    const answer = new Promise((done) => this.#waiting.set(id, done));
-    this.#child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
-    const { result, error } = await answer;
-    assert.equal(error, undefined, `${method}: ${JSON.stringify(error)}`);
-    return result;
-  }
-
-  static async open(program, folder) {
-    const server = new AppServer(program, folder);
-    await server.ask("initialize", {
-      clientInfo: { name: "mirno-tests", version: "1" },
-      capabilities: { experimentalApi: true },
-    });
-    server.#child.stdin.write(`${JSON.stringify({ method: "initialized" })}\n`);
-    return server;
-  }
-
-  async close() {
-    const left = new Promise((done) => this.#child.once("exit", done));
-    this.#child.stdin.end();
-    await left;
-  }
-}
 
 /** Puts Codex into `bin` with a profile where everything a person can set up is set up. */
 async function install(program, bin, models) {
@@ -151,7 +90,7 @@ command = ${JSON.stringify(touch("hook-ran"))}
   return wrapper;
 }
 
-const found = installed();
+const found = installed(codex.program);
 describe("Codex as it is installed", { skip: found ? false : "Codex is not installed" }, () => {
   const models = [];
   after(() => {

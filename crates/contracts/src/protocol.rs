@@ -3,7 +3,7 @@ use crate::{
     ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId,
     Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId,
     QueryParam, Receipt, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
-    StatementSpan, SummaryDraft, Thread, ThreadId, ThreadSummary, contract,
+    StatementSpan, SummaryDraft, Thread, ThreadId, ThreadSummary, ViewTicket, contract,
 };
 
 contract! {
@@ -178,6 +178,8 @@ contract! {
         Agent { event: AgentEvent },
         Connection { connection: Connection },
         Artifact { artifact: Artifact },
+        /// A paired program asked to see this tab in Mirno. The window comes forward with it.
+        ArtifactRequested { artifact: Artifact },
         Thread { thread: ThreadSummary },
         Grant { grant: Grant },
         /// A program was paired, or connected or left.
@@ -293,10 +295,12 @@ contract! {
 
 contract! {
     /// Result of a tool call. `text` is what a model may read; `view` is display-only data for an
-    /// authorized host and must never be copied into model-visible content.
+    /// authorized host and must never be copied into model-visible content. `ticket` opens the
+    /// view in a paired program, and is not for a model either.
     pub struct ToolOutput {
         pub text: String,
         pub view: Option<ToolView>,
+        pub ticket: Option<ViewTicket>,
     }
 }
 

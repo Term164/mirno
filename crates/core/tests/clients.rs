@@ -75,7 +75,7 @@ type Answer = Result<String, ServiceError>;
 
 fn spawn_call(client: &Arc<Client>, call: ToolCall) -> JoinHandle<Answer> {
     let client = Arc::clone(client);
-    tokio::spawn(async move { client.call(call).await })
+    tokio::spawn(async move { client.call(call).await.map(|answer| answer.text) })
 }
 
 async fn resolve(
@@ -256,7 +256,7 @@ async fn a_program_sees_one_project_only() {
     let h = Harness::new().await;
     let client = pair(&h, "Editor").await;
     let session = connect(&ticket_of(&client)).await.unwrap();
-    let targets = session.call(ToolCall::ListTargets {}).await.unwrap();
+    let targets = session.call(ToolCall::ListTargets {}).await.unwrap().text;
     assert!(targets.contains(LOCAL) && targets.contains(PROD));
     assert!(!targets.contains(OTHER));
     for call in [
@@ -364,6 +364,199 @@ async fn each_connection_starts_without_access() {
         outcomes(&h, "client").await,
         ["paired", "connected", "connected", "left"]
     );
+}
+
+fn show(text: &str, chart: Option<ChartSpec>) -> ToolCall {
+    ToolCall::ShowResult {
+        result_id: word_after(text, "Result id: ").into(),
+        chart,
+    }
+}
+
+async fn ticket_to(client: &Client, text: &str) -> ViewTicket {
+    let answer = client.call(show(text, None)).await.unwrap();
+    answer.ticket.expect("a ticket for the view")
+}
+
+fn page(ticket: &ViewTicket, page: u32) -> ViewRequest {
+    ViewRequest {
+        ticket: ticket.clone(),
+        page,
+    }
+}
+
+/// The view gets the rows, page by page. The answer to the agent only says that they are shown.
+#[tokio::test]
+async fn a_view_reads_the_result_with_the_ticket_of_its_answer() {
+    let mut h = Harness::new().await;
+    let most = defaults().limits.batch.max_rows;
+    h.db(PROD).set_behavior(move |_| Behavior::Rows {
+        rows: most as usize + 1,
+        delay: Duration::ZERO,
+    });
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let (text, _) = allowed(&mut h, &session, run_call(PROD, "select id from events")).await;
+    let runs = h.db(PROD).executed().len();
+    let columns: Vec<String> = text
+        .split("\"id\":\"")
+        .skip(1)
+        .map(|rest| rest.split('"').next().unwrap().to_owned())
+        .collect();
+    let chart = ChartSpec {
+        chart: ChartType::Bar,
+        x_column_id: columns[1].clone(),
+        y_column_id: columns[0].clone(),
+        series_column_id: None,
+        title: "Events".into(),
+        measure: "Events by kind".into(),
+    };
+    let answer = session
+        .call(show(&text, Some(chart.clone())))
+        .await
+        .unwrap();
+    assert!(!answer.text.contains(&format!("{PROD}-0")));
+    let ticket = answer.ticket.unwrap();
+
+    let first = session.view(page(&ticket, 0)).await.unwrap();
+    assert_eq!((first.page, first.pages), (0, 2));
+    assert_eq!(first.rows.len(), most as usize);
+    assert_eq!(first.result.row_count, most + 1);
+    assert_eq!(first.result.sql, "select id from events");
+    assert_eq!(first.result.target.environment, Environment::Production);
+    assert!(first.result.target.project.is_some());
+    assert_eq!(first.result.chart, Some(chart));
+    assert_eq!(first.result.view, ViewChoice::Chart);
+    assert_eq!(
+        first.artifact_id.unwrap().as_str(),
+        word_after(&text, "Tab id: ")
+    );
+    let last = session.view(page(&ticket, 1)).await.unwrap();
+    let expected = vec![
+        Cell::int(i64::from(most)),
+        Cell::text(format!("{PROD}-{most}")),
+    ];
+    assert_eq!(last.rows, [expected]);
+    let none = session.view(page(&ticket, 2)).await.unwrap_err();
+    assert_eq!(none.code, ErrorCode::InvalidRequest);
+    // Nothing ran again, and nobody was asked again.
+    assert_eq!(h.db(PROD).executed().len(), runs);
+}
+
+#[tokio::test]
+async fn a_view_ends_with_its_connection_and_works_for_no_other() {
+    let mut h = Harness::new().await;
+    let (one, two) = (pair(&h, "Editor").await, pair(&h, "Other").await);
+    let session = connect(&ticket_of(&one)).await.unwrap();
+    let read = run_call(PROD, "select id from events");
+    let (text, _) = allowed(&mut h, &session, read).await;
+    let ticket = ticket_to(&session, &text).await;
+    session.view(page(&ticket, 0)).await.unwrap();
+    for client in [&one, &two] {
+        let other = connect(&ticket_of(client)).await.unwrap();
+        let refused = other.view(page(&ticket, 0)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::ResultExpired);
+    }
+    let agent = h.service.tool_host(Actor::Agent {
+        provider_id: PROVIDER.into(),
+        thread_id: "thr_1".into(),
+    });
+    for host in [agent, h.service.tool_host(Actor::Person)] {
+        let refused = host.view(page(&ticket, 0)).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::PermissionDenied);
+    }
+    remove(&h, &one).await.unwrap();
+    let ended = session.view(page(&ticket, 0)).await.unwrap_err();
+    assert_eq!(ended.code, ErrorCode::AppNotRunning);
+}
+
+#[tokio::test]
+async fn revoking_a_grant_empties_an_open_view_without_asking_again() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = run_call(PROD, "select id from events");
+    let (text, grant) = allowed(&mut h, &session, read).await;
+    let ticket = ticket_to(&session, &text).await;
+    session.view(page(&ticket, 0)).await.unwrap();
+    let grant_id = grant.id;
+    h.req(Request::RevokeGrant { grant_id }).await.unwrap();
+    // An answer at once. A question to the person would wait.
+    let refused = session.view(page(&ticket, 0)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+}
+
+/// The person closed the tab. Asking for it brings it back, and the window with it.
+#[tokio::test]
+async fn a_program_can_ask_the_window_to_show_its_tab() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = run_call(PROD, "select id from events");
+    let (text, _) = allowed(&mut h, &session, read).await;
+    let artifact_id: ArtifactId = word_after(&text, "Tab id: ").into();
+    let close = artifact_id.clone();
+    h.req(Request::CloseArtifact { artifact_id: close })
+        .await
+        .unwrap();
+    let open = ToolCall::OpenWorkspace {
+        artifact_id: artifact_id.clone(),
+    };
+    session.call(open).await.unwrap();
+    let shown = next(&mut h.rx, |event| match event {
+        ServiceEvent::ArtifactRequested { artifact } => Some(artifact),
+        _ => None,
+    })
+    .await;
+    assert_eq!(shown.id, artifact_id);
+}
+
+/// A program, or a text in a database that steers it, must not take the screen again and again.
+#[tokio::test]
+async fn a_program_brings_the_window_forward_only_so_often() {
+    let mut h = Harness::build(None, |options| options.pairing.openings_max = 2, false).await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = || run_call(PROD, "select id from events");
+    let open = |text: &str| ToolCall::OpenWorkspace {
+        artifact_id: word_after(text, "Tab id: ").into(),
+    };
+    let (text, _) = allowed(&mut h, &session, read()).await;
+    session.call(open(&text)).await.unwrap();
+    session.call(open(&text)).await.unwrap();
+    let refused = session.call(open(&text)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Busy);
+    // A new connection of the same program does not start again from none.
+    let again = connect(&ticket_of(&client)).await.unwrap();
+    let (other, _) = allowed(&mut h, &again, read()).await;
+    let refused = again.call(open(&other)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Busy);
+    h.clock
+        .advance(i64::from(defaults().pairing.opening_seconds));
+    session.call(open(&text)).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_view_of_no_rows_is_empty_and_not_an_error() {
+    let mut h = Harness::new().await;
+    h.db(PROD).set_behavior(|_| Behavior::Rows {
+        rows: 0,
+        delay: Duration::ZERO,
+    });
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = run_call(PROD, "select id from events");
+    let (text, grant) = allowed(&mut h, &session, read).await;
+    let ticket = ticket_to(&session, &text).await;
+    let empty = session.view(page(&ticket, 0)).await.unwrap();
+    assert_eq!((empty.pages, empty.result.row_count), (0, 0));
+    assert!(empty.rows.is_empty() && !empty.result.columns.is_empty());
+    let none = session.view(page(&ticket, 1)).await.unwrap_err();
+    assert_eq!(none.code, ErrorCode::InvalidRequest);
+    let grant_id = grant.id;
+    h.req(Request::RevokeGrant { grant_id }).await.unwrap();
+    let refused = session.view(page(&ticket, 0)).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]
