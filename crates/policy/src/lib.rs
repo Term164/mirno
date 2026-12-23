@@ -121,3 +121,9 @@ pub fn authorize(
 ) -> Result<(), ServiceError> {
     grants::authorize(actor, target, action, tables, columns, grants, now)
 }
+
+/// Whether a grant is in force at `now`: not revoked, started, and not past its end.
+#[must_use]
+pub fn grant_in_force(grant: &Grant, now: chrono::DateTime<chrono::Utc>) -> bool {
+    grants::in_force(grant, now)
+}

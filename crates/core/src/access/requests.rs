@@ -4,7 +4,7 @@ use super::{Asker, Coverage, Ended, Wanted};
 use crate::{
     AccessPrompt, Service,
     runtime::ConnRuntime,
-    state::{AccessAnswer, Refusal, TurnCtx},
+    state::{AccessAnswer, Asked, Question, Refused, TurnCtx},
     util::{internal, invalid, not_found},
 };
 use mirno_contracts::{
@@ -12,12 +12,28 @@ use mirno_contracts::{
     GrantAction, Message, MessagePart, ServiceError, TableRef,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::{
-    sync::{OwnedMutexGuard, oneshot},
-    time::Instant,
-};
+use tokio::sync::oneshot;
 
 const DENIED: &str = "The person denied access.";
+
+fn person_said_no() -> ServiceError {
+    ServiceError::new(ErrorCode::PermissionDenied, DENIED)
+}
+
+/// How a question to a person ended when the person answered it.
+enum Answer {
+    Yes,
+    No,
+}
+
+impl Answer {
+    fn granted(self) -> Result<(), ServiceError> {
+        match self {
+            Self::Yes => Ok(()),
+            Self::No => Err(person_said_no()),
+        }
+    }
+}
 
 fn describe_tables(tables: &[TableRef]) -> String {
     if tables.is_empty() {
@@ -73,12 +89,14 @@ impl Service {
         purpose: &str,
     ) -> Result<(), ServiceError> {
         let Some(asker) = self.asker(wanted.actor)? else {
-            return self.ask_person(wanted, purpose, None).await;
+            return self
+                .ask_person(wanted, purpose, None)
+                .await
+                .and_then(Answer::granted);
         };
-        let since = Instant::now();
-        let refusal = Arc::clone(&asker.asking().refusal).lock_owned().await;
-        if let Some(refusal) = refusal.as_ref().filter(|r| r.answers(wanted, since)) {
-            return Err(refusal.error.clone());
+        let question = asker.asking().take_turn().await;
+        if let Some(told) = question.ended_meanwhile(Asked::of_wanted(&wanted)) {
+            return Err(told.clone());
         }
         if asker.asking().stopped() {
             return Err(ServiceError::new(
@@ -90,9 +108,9 @@ impl Service {
             return Ok(());
         }
         match asker {
-            Asker::Turn(_) => self.ask_one(wanted, purpose, &asker, refusal).await,
+            Asker::Turn(_) => self.ask_one(wanted, purpose, &asker, question).await,
             Asker::Client(_) => {
-                self.ask_beyond_the_call(wanted, purpose, asker, refusal)
+                self.ask_beyond_the_call(wanted, purpose, asker, question)
                     .await
             }
         }
@@ -100,13 +118,13 @@ impl Service {
 
     /// Other hosts give up on a call long before a person has read a question. The question then
     /// stays open for as long as the program is connected, and the answer counts for its next
-    /// call. There is one at most, because it keeps holding `refusal`.
+    /// call. There is one at most, because it keeps holding its turn.
     async fn ask_beyond_the_call(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
         purpose: &str,
         asker: Asker,
-        refusal: OwnedMutexGuard<Option<Refusal>>,
+        question: Question,
     ) -> Result<(), ServiceError> {
         let service = Arc::clone(self);
         let (actor, rt) = (wanted.actor.clone(), Arc::clone(wanted.rt));
@@ -120,7 +138,7 @@ impl Service {
                 tables: &tables,
                 columns: &columns,
             };
-            service.ask_one(wanted, &purpose, &asker, refusal).await
+            service.ask_one(wanted, &purpose, &asker, question).await
         });
         asked
             .await
@@ -132,14 +150,17 @@ impl Service {
         wanted: Wanted<'_>,
         purpose: &str,
         asker: &Asker,
-        mut refusal: OwnedMutexGuard<Option<Refusal>>,
+        question: Question,
     ) -> Result<(), ServiceError> {
         let answer = self.ask_person(wanted, purpose, Some(asker)).await;
-        *refusal = answer
-            .as_ref()
-            .err()
-            .map(|error| Refusal::new(wanted, error.clone()));
-        answer
+        // Calls that waited for this question are told how it ended, a no or running out of time.
+        let ended = match &answer {
+            Ok(Answer::Yes) => None,
+            Ok(Answer::No) => Some(person_said_no()),
+            Err(error) => Some(error.clone()),
+        };
+        question.settle(ended.map(|told| Refused::new(Asked::of_wanted(&wanted), told)));
+        answer.and_then(Answer::granted)
     }
 
     async fn ask_person(
@@ -147,7 +168,7 @@ impl Service {
         wanted: Wanted<'_>,
         purpose: &str,
         asker: Option<&Asker>,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<Answer, ServiceError> {
         let turn = asker.and_then(Asker::turn);
         let Wanted {
             actor, rt, tables, ..
@@ -196,7 +217,7 @@ impl Service {
                 )
                 .await;
             }
-            return Ok(());
+            return Ok(Answer::Yes);
         }
 
         if let Some(error) = self.clients.refusal(&request, self.clock.now()) {
@@ -233,7 +254,8 @@ impl Service {
         };
         let (answer, decision) = tokio::select! {
             answer = &mut rx => match answer {
-                Ok(AccessAnswer::Allowed) => (Ok(()), AccessDecision::Allowed),
+                Ok(AccessAnswer::Allowed) => (Ok(Answer::Yes), AccessDecision::Allowed),
+                Ok(AccessAnswer::Declined) => (Ok(Answer::No), AccessDecision::Denied),
                 Ok(AccessAnswer::Denied(reason)) => (Err(reason), AccessDecision::Denied),
                 Err(_) => (Err("The request was withdrawn.".to_owned()), AccessDecision::Denied),
             },
@@ -258,12 +280,12 @@ impl Service {
         rx: &mut oneshot::Receiver<AccessAnswer>,
         decision: AccessDecision,
         reason: &str,
-    ) -> (Result<(), String>, AccessDecision) {
+    ) -> (Result<Answer, String>, AccessDecision) {
         if self.pending_access.take(id).is_some() {
             return (Err(reason.to_owned()), decision);
         }
         match rx.await {
-            Ok(AccessAnswer::Allowed) => (Ok(()), AccessDecision::Allowed),
+            Ok(AccessAnswer::Allowed) => (Ok(Answer::Yes), AccessDecision::Allowed),
             _ => (Err(reason.to_owned()), decision),
         }
     }
@@ -302,18 +324,14 @@ impl Service {
         if columns.len() > self.grants.denied_columns_max {
             return Err(invalid("Too many columns were listed."));
         }
+        let rules = self.setup.rules();
         let mut out: Vec<String> = Vec::with_capacity(columns.len());
         for column in columns {
-            let ok = !column.is_empty()
-                && column.chars().count() <= self.setup.limits.identifier_max_chars
-                && !column.chars().any(crate::util::is_unsafe_char);
-            if !ok {
-                return Err(invalid(
-                    "A column name contained characters that are not allowed.",
-                ));
-            }
-            if !out.iter().any(|c| c.eq_ignore_ascii_case(column)) {
-                out.push(column.clone());
+            let column = rules
+                .identifier("column name", column)
+                .map_err(|_| invalid("A column name contained characters that are not allowed."))?;
+            if !out.iter().any(|c| c.eq_ignore_ascii_case(&column)) {
+                out.push(column);
             }
         }
         Ok(out)
@@ -323,13 +341,13 @@ impl Service {
     /// it is the same. Comes before the program hears of it, so it cannot ask again in between.
     fn refused(&self, request: &AccessRequest) {
         let now = self.clock.now();
-        self.clients.answered(request, false, now);
+        self.clients.answered(request, Some(person_said_no()), now);
         for open in self.pending_access.of_clients() {
             if open.id != request.id
                 && open.actor.client_id() == request.actor.client_id()
                 && self.clients.refusal(&open, now).is_some()
             {
-                self.pending_access.deny(&open.id, DENIED);
+                self.pending_access.decline(&open.id);
             }
         }
     }
@@ -345,7 +363,7 @@ impl Service {
             if let Some(request) = self.pending_access.request(id) {
                 self.refused(&request);
             }
-            return if self.pending_access.deny(id, DENIED) {
+            return if self.pending_access.decline(id) {
                 Ok(None)
             } else {
                 Err(not_found("access request"))
@@ -381,10 +399,8 @@ impl Service {
             environment,
             denied_columns: denied.clone(),
         };
-        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        let confirmed = tokio::time::timeout(wait, self.confirmation.confirm_access(prompt))
-            .await
-            .unwrap_or(false);
+        let pressed = self.pressed(self.confirmation.confirm_access(prompt)).await;
+        let confirmed = pressed == Some(true);
 
         let Some(answer) = self.pending_access.take(id) else {
             return Err(ServiceError::new(
@@ -404,16 +420,20 @@ impl Service {
                 ));
             }
             _ => {
-                if !confirmed {
-                    self.refused(&request);
-                }
-                let _ = answer.send(AccessAnswer::Denied(DENIED.to_owned()));
+                // A dialog nobody pressed counts as a no for a program, so it cannot bring
+                // the dialog up again and again for someone who is away.
+                self.refused(&request);
+                let _ = answer.send(if pressed == Some(false) {
+                    AccessAnswer::Declined
+                } else {
+                    AccessAnswer::Denied(DENIED.to_owned())
+                });
                 return Ok(None);
             }
         };
         match self.create_grant(&request, &rt, denied, "confirmed").await {
             Ok(grant) => {
-                self.clients.answered(&request, true, self.clock.now());
+                self.clients.answered(&request, None, self.clock.now());
                 let _ = answer.send(AccessAnswer::Allowed);
                 if self.client_session(&request.actor).is_err() {
                     // It left while the grant was made, so nobody else would end it.

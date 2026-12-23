@@ -8,9 +8,17 @@ use crate::{
 };
 use mirno_contracts::{
     Catalog, CatalogTable, ConnectionStatus, ErrorCode, NextAction, RelationKind, ServiceError,
+    TableRef,
 };
 use mirno_drivers::{Session, SessionRole};
 use std::{sync::Arc, time::Duration};
+
+/// What the catalog says about one table a statement names.
+pub(crate) enum Lookup {
+    Found(TableRef),
+    Missing(TableRef),
+    Ambiguous(TableRef),
+}
 
 impl Service {
     pub(crate) async fn connect_runtime(
@@ -109,11 +117,8 @@ impl Service {
         mut tables: Vec<CatalogTable>,
     ) -> Vec<CatalogTable> {
         for table in &mut tables {
-            let name = table.name.to_lowercase();
             for column in &mut table.columns {
-                column.restricted = rt
-                    .restricted
-                    .contains(&(name.clone(), column.name.to_lowercase()));
+                column.restricted = rt.restricted.contains(&table.name, &column.name);
             }
         }
         tables
@@ -152,5 +157,60 @@ impl Service {
             .tables
             .iter()
             .any(|t| t.kind != RelationKind::Table && same_ignoring_case(&t.name, table))
+    }
+
+    /// Looks each named table up in the catalog, after one refresh when it is not found. It
+    /// says nothing about why a lookup failed: callers decide what the actor may be told.
+    pub(crate) async fn lookup_tables(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+        named: &[TableRef],
+    ) -> Result<Vec<Lookup>, ServiceError> {
+        let mut catalog = self.catalog(rt, false).await?;
+        let mut refreshed = false;
+        let mut out = Vec::with_capacity(named.len());
+        for table in named {
+            let wanted_schema = if table.schema.is_empty() {
+                rt.default_schema()
+            } else {
+                table.schema.clone()
+            };
+            let requested = TableRef {
+                schema: wanted_schema.clone(),
+                name: table.name.clone(),
+            };
+            loop {
+                let found: Vec<&CatalogTable> = catalog
+                    .tables
+                    .iter()
+                    .filter(|t| {
+                        rt.same_name(&t.name, &table.name)
+                            && rt.same_name(&t.schema, &wanted_schema)
+                    })
+                    .collect();
+                match found.as_slice() {
+                    [one] => {
+                        out.push(Lookup::Found(TableRef {
+                            schema: one.schema.clone(),
+                            name: one.name.clone(),
+                        }));
+                        break;
+                    }
+                    [] if !refreshed => {
+                        refreshed = true;
+                        catalog = self.catalog(rt, true).await?;
+                    }
+                    [] => {
+                        out.push(Lookup::Missing(requested));
+                        break;
+                    }
+                    _ => {
+                        out.push(Lookup::Ambiguous(requested));
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 }

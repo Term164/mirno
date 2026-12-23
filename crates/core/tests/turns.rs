@@ -175,7 +175,7 @@ async fn only_one_turn_per_thread_and_stop_ends_the_provider_and_its_queries() {
     prompt(&h, &thread, LOCAL, "slow one").await.unwrap();
     let busy = prompt(&h, &thread, LOCAL, "again").await.unwrap_err();
     assert_eq!(busy.code, ErrorCode::Busy);
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    h.db(LOCAL).wait_executed(1).await;
     h.req(Request::StopTurn {
         thread_id: thread.clone(),
     })
@@ -667,15 +667,19 @@ async fn a_provider_that_hung_up_can_still_finish_its_tool_call() {
 #[tokio::test]
 async fn a_provider_that_hung_up_and_hangs_can_still_be_stopped() {
     let mut h = Harness::build(None, |o| o.limits.metadata.timeout_ms = 100, false).await;
-    *h.provider.script.lock().unwrap() = script(|_, _, events, _| {
+    let hung_up = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = std::sync::Arc::clone(&hung_up);
+    *h.provider.script.lock().unwrap() = script(move |_, _, events, _| {
+        let signal = std::sync::Arc::clone(&signal);
         Box::pin(async move {
             drop(events);
+            signal.notify_one();
             std::future::pending().await
         })
     });
     let thread = h.thread().await;
     prompt(&h, &thread, LOCAL, "go").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    hung_up.notified().await;
     h.req(Request::StopTurn {
         thread_id: thread.clone(),
     })

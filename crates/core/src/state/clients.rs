@@ -1,4 +1,4 @@
-use super::{Asking, Refusals, Views};
+use super::{Asking, Refusals, Serial, Views};
 use crate::util::Guard;
 use chrono::{DateTime, TimeDelta, Utc};
 use mirno_contracts::{
@@ -40,9 +40,9 @@ pub(crate) struct Clients {
     pub gateway: Arc<Gateway>,
     pub limits: Pairing,
     /// Changes to the list run one at a time.
-    pub lock: tokio::sync::Mutex<()>,
+    changing: tokio::sync::Mutex<()>,
     /// Held while a person is asked whether to pair a program.
-    pub asking: tokio::sync::Mutex<()>,
+    pairing: tokio::sync::Mutex<()>,
     paired: Mutex<BTreeMap<ClientId, Paired>>,
     sessions: Mutex<HashMap<ClientSessionId, Arc<PairedSession>>>,
     refusals: Mutex<HashMap<ClientId, Refusals>>,
@@ -55,13 +55,28 @@ impl Clients {
         Self {
             gateway,
             limits,
-            lock: tokio::sync::Mutex::default(),
-            asking: tokio::sync::Mutex::default(),
+            changing: tokio::sync::Mutex::default(),
+            pairing: tokio::sync::Mutex::default(),
             paired: Mutex::default(),
             sessions: Mutex::default(),
             refusals: Mutex::default(),
             openings: Mutex::default(),
         }
+    }
+
+    /// Waits until no other change of the list is running.
+    pub(crate) async fn change_list(&self) -> Serial<'_> {
+        Serial::wait_for(&self.changing).await
+    }
+
+    /// Starts asking a person whether to pair a program. Busy while another question is open.
+    pub(crate) fn begin_pairing(&self) -> Result<Serial<'_>, ServiceError> {
+        Serial::try_take(&self.pairing).ok_or_else(|| {
+            ServiceError::new(
+                ErrorCode::Busy,
+                "Answer the open question about pairing first.",
+            )
+        })
     }
 
     pub(crate) fn add(&self, record: ClientRecord, standing: Option<Standing>) {
@@ -97,17 +112,25 @@ impl Clients {
         self.openings.guard().remove(id);
     }
 
-    /// Remembers what a person answered to a program. A yes ends what earlier noes stood for.
-    pub(crate) fn answered(&self, request: &AccessRequest, allowed: bool, now: DateTime<Utc>) {
+    /// Remembers how a question to a program ended. A yes ends what earlier noes stood for.
+    pub(crate) fn answered(
+        &self,
+        request: &AccessRequest,
+        no: Option<ServiceError>,
+        now: DateTime<Utc>,
+    ) {
         let Some(client_id) = request.actor.client_id() else {
             return;
         };
         let mut refusals = self.refusals.guard();
-        if allowed {
-            refusals.remove(client_id);
-        } else {
-            let of_client = refusals.entry(client_id.clone()).or_default();
-            of_client.add(request, now, &self.limits);
+        match no {
+            None => {
+                refusals.remove(client_id);
+            }
+            Some(told) => {
+                let of_client = refusals.entry(client_id.clone()).or_default();
+                of_client.add(request, told, now, &self.limits);
+            }
         }
     }
 

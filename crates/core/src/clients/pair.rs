@@ -4,7 +4,6 @@ use super::session::Door;
 use crate::{
     PairingPrompt, Service,
     audit::{Audit, AuditKind, Outcome},
-    setup::Rules,
     util::{internal, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
@@ -84,11 +83,11 @@ impl Service {
         project: &ProjectId,
         name: &str,
     ) -> Result<(String, Project), ServiceError> {
-        let rules = Rules {
-            limits: &self.setup.limits,
-        };
         let limits = &self.clients.limits;
-        let name = rules.name("program name", name, limits.name_max_chars)?;
+        let name = self
+            .setup
+            .rules()
+            .name("program name", name, limits.name_max_chars)?;
         let clients = self.clients.list();
         if clients.len() >= limits.clients_max {
             return Err(invalid(format!(
@@ -120,12 +119,7 @@ impl Service {
     ) -> Result<PairedClient, ServiceError> {
         let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
         self.clients.gateway.link().map_err(unavailable)?;
-        let Ok(_asking) = self.clients.asking.try_lock() else {
-            return Err(ServiceError::new(
-                ErrorCode::Busy,
-                "Answer the open question about pairing first.",
-            ));
-        };
+        let _asking = self.clients.begin_pairing()?;
         let (name, project) = self.check_pairing(&project, &name).await?;
         let prompt = PairingPrompt {
             project_name: project.name.clone(),
@@ -156,7 +150,7 @@ impl Service {
     ) -> Result<PairedClient, ServiceError> {
         let unavailable = |reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason);
         let link = self.clients.gateway.link().map_err(unavailable)?;
-        let _serial = self.clients.lock.lock().await;
+        let _serial = self.clients.change_list().await;
         self.ensure_open()?;
         let key = Key::generate();
         let client = ClientRecord {
@@ -193,7 +187,7 @@ impl Service {
         if let Some(standing) = self.clients.take_standing(&id) {
             standing.end().await;
         }
-        let _serial = self.clients.lock.lock().await;
+        let _serial = self.clients.change_list().await;
         if self.clients.get(&id).is_none() {
             return Err(not_found("program"));
         }

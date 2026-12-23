@@ -8,9 +8,6 @@ use std::{
 };
 use tokio::sync::mpsc;
 
-/// How many events a window may fall behind before senders wait for it.
-const EVENT_BUFFER: usize = 1024;
-
 struct Subscriber {
     id: u64,
     tx: mpsc::Sender<ServiceEvent>,
@@ -22,19 +19,22 @@ pub(crate) struct Hub {
     subscribers: Mutex<Vec<Subscriber>>,
     /// Longest a slow window can hold up an event before it is dropped from the list.
     send_timeout: Duration,
+    /// How many events a window may fall behind before senders wait for it.
+    buffer: usize,
 }
 
 impl Hub {
-    pub(crate) fn new(send_timeout: Duration) -> Self {
+    pub(crate) fn new(send_timeout: Duration, buffer: usize) -> Self {
         Self {
             next_id: AtomicU64::new(1),
             subscribers: Mutex::new(Vec::new()),
             send_timeout,
+            buffer,
         }
     }
 
     pub(crate) fn subscribe(&self) -> mpsc::Receiver<ServiceEvent> {
-        let (tx, rx) = mpsc::channel(EVENT_BUFFER);
+        let (tx, rx) = mpsc::channel(self.buffer);
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         self.lock().push(Subscriber { id, tx });
         rx

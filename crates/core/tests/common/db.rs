@@ -18,7 +18,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, watch};
 
 #[derive(Clone)]
 pub enum Behavior {
@@ -43,6 +43,10 @@ pub struct FakeDb {
     /// Reading the table definitions fails with this.
     pub catalog_failure: Mutex<Option<DriverError>>,
     pub executed: Mutex<Vec<String>>,
+    /// How many statements have started. `wait_executed` waits on it.
+    started: watch::Sender<usize>,
+    /// Each statement when it started and when it ended, in the order that happened.
+    pub log: Mutex<Vec<String>>,
     pub scopes: Mutex<Vec<mirno_drivers::ReadScope>>,
     pub connects: AtomicUsize,
     /// Sessions that are open right now.
@@ -64,6 +68,8 @@ impl FakeDb {
             catalog: Mutex::new(default_catalog()),
             catalog_failure: Mutex::new(None),
             executed: Mutex::new(Vec::new()),
+            started: watch::channel(0).0,
+            log: Mutex::new(Vec::new()),
             scopes: Mutex::new(Vec::new()),
             connects: AtomicUsize::new(0),
             open: AtomicUsize::new(0),
@@ -81,6 +87,17 @@ impl FakeDb {
     }
     pub fn executed(&self) -> Vec<String> {
         self.executed.lock().unwrap().clone()
+    }
+    /// Waits until this many statements have started, which is when one that hangs is running.
+    pub async fn wait_executed(&self, count: usize) {
+        let mut started = self.started.subscribe();
+        tokio::time::timeout(Duration::from_secs(10), started.wait_for(|n| *n >= count))
+            .await
+            .expect("the statement never started")
+            .expect("the database is gone");
+    }
+    pub fn log(&self) -> Vec<String> {
+        self.log.lock().unwrap().clone()
     }
 }
 
@@ -179,6 +196,22 @@ impl CancelNotify {
     }
 }
 
+/// Notes that a statement ended, however it ended.
+struct LogEnd {
+    db: Arc<FakeDb>,
+    sql: String,
+}
+
+impl Drop for LogEnd {
+    fn drop(&mut self) {
+        self.db
+            .log
+            .lock()
+            .unwrap()
+            .push(format!("end {}", self.sql));
+    }
+}
+
 fn stopped() -> DriverError {
     DriverError::new(ErrorCode::Cancelled, "Stopped.")
 }
@@ -225,6 +258,16 @@ impl Session for FakeSession {
     ) -> Result<QueryStats, DriverError> {
         self.db.executed.lock().unwrap().push(query.sql.clone());
         self.db.scopes.lock().unwrap().push(query.scope.clone());
+        self.db.started.send_modify(|n| *n += 1);
+        self.db
+            .log
+            .lock()
+            .unwrap()
+            .push(format!("start {}", query.sql));
+        let _ended = LogEnd {
+            db: Arc::clone(&self.db),
+            sql: query.sql.clone(),
+        };
         let behavior = (self.db.behavior.lock().unwrap())(&query.sql);
         let started = std::time::Instant::now();
         match behavior {

@@ -467,3 +467,20 @@ fn messages_do_not_echo_odd_names() {
         error.message
     );
 }
+
+#[test]
+fn a_grant_is_in_force_between_its_start_and_its_end_unless_revoked() {
+    let live = grant(agent("thr_1"));
+    assert!(mirno_policy::grant_in_force(&live, now()));
+    let mut revoked = live.clone();
+    revoked.revoked_at = Some(stamp(Duration::minutes(-5)));
+    let mut expired = live.clone();
+    expired.expires_at = stamp(Duration::seconds(-1));
+    let mut ahead = live.clone();
+    ahead.created_at = stamp(Duration::seconds(1));
+    let mut unreadable = live;
+    unreadable.expires_at = "soon".into();
+    for grant in [revoked, expired, ahead, unreadable] {
+        assert!(!mirno_policy::grant_in_force(&grant, now()));
+    }
+}

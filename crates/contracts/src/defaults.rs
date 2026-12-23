@@ -174,6 +174,14 @@ pub struct Limits {
     /// Longest title or measure of a chart.
     pub chart_text_max_chars: usize,
     pub sessions: SessionLimits,
+    /// Events a window may fall behind by before senders wait for it.
+    pub events_per_window_max: usize,
+    /// Events an agent's program may have sent that the service has not taken yet.
+    pub provider_events_max: usize,
+    /// What a stored page of rows weighs beyond its cells.
+    pub result_page_overhead_bytes: usize,
+    /// What each row of a stored page weighs beyond its cells.
+    pub result_row_overhead_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -206,6 +214,8 @@ pub struct SessionLimits {
     pub consoles_max: usize,
     /// An agent session older than this is replaced, so the account's rights are checked again.
     pub agent_max_age_ms: u64,
+    /// Idle tab sessions are looked at at least this often, however short the idle time is.
+    pub sweep_min_ms: u64,
 }
 
 /// Limits and fixed words for adding, checking and saving connections. Both the service and the

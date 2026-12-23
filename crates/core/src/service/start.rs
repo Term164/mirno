@@ -4,7 +4,7 @@ use super::{DATABASE_FILE, config_fingerprint, record_for, user_fingerprint};
 use crate::{
     ConnectionSeed, Service, ServiceConfig, ServiceOptions,
     events::Hub,
-    results::ResultStore,
+    results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
     setup::SetupState,
     state::{
@@ -22,10 +22,10 @@ use mirno_store::{
 use std::{
     collections::HashSet,
     path::Path,
-    sync::{Arc, Mutex, atomic::AtomicBool},
+    sync::{Arc, atomic::AtomicBool},
     time::Duration,
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 
 async fn open_store(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Store, ServiceError> {
     std::fs::create_dir_all(data_dir).map_err(|e| internal("data directory", &e))?;
@@ -97,16 +97,14 @@ impl Service {
             .map_err(store_error)?
             .into_iter()
             .collect();
-        let setup_state = SetupState {
-            config: setup,
-            host_keys: options.host_keys,
-            lock: tokio::sync::Mutex::new(()),
-            checks: Arc::new(Semaphore::new(options.setup.max_concurrent_checks.max(1))),
-            limits: options.setup,
-            removed: Mutex::new(removed),
-            data_dir: std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
+        let setup_state = SetupState::new(
+            setup,
+            options.host_keys,
+            options.setup,
+            removed,
+            std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
             sample_ids,
-        };
+        );
         let (busy, _) = watch::channel(0usize);
         let service = Arc::new(Self {
             store,
@@ -114,13 +112,18 @@ impl Service {
             agent_clock,
             project_order,
             grant_deadlines: GrantDeadlines::default(),
-            hub: Hub::new(Duration::from_millis(
-                options.limits.batch.acknowledge_timeout_ms,
-            )),
+            hub: Hub::new(
+                Duration::from_millis(options.limits.batch.acknowledge_timeout_ms),
+                options.limits.events_per_window_max,
+            ),
             results: ResultStore::new(
                 options.limits.result_store_bytes,
                 options.pairing.result_store_bytes,
                 options.limits.result_handles_max,
+                Overhead {
+                    page: options.limits.result_page_overhead_bytes,
+                    row: options.limits.result_row_overhead_bytes,
+                },
             ),
             limits: options.limits,
             grants: options.grants,
@@ -256,7 +259,9 @@ impl Service {
     /// service.
     fn watch_unused_sessions(self: &Arc<Self>) {
         let service = Arc::downgrade(self);
-        let pause = Duration::from_millis((self.limits.sessions.console_idle_ms / 2).max(100));
+        let pause = Duration::from_millis(
+            (self.limits.sessions.console_idle_ms / 2).max(self.limits.sessions.sweep_min_ms),
+        );
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(pause).await;

@@ -150,7 +150,7 @@ async fn exactly_one_terminal_event_when_cancelled() {
     h.db(LOCAL).set_behavior(|_| Behavior::Hang);
     let artifact = h.artifact(LOCAL).await;
     let (query, _) = h.run(&artifact.id, "select id from events").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    h.db(LOCAL).wait_executed(1).await;
     h.req(Request::CancelQuery {
         query_id: query.clone(),
     })
@@ -304,8 +304,7 @@ async fn nobody_listening_cancels_and_audits_once() {
         artifact
     };
     drop(rx);
-    tokio::time::sleep(Duration::from_millis(900)).await;
-    let events = service.audit_events().await.unwrap();
+    let events = audit_until(&service, "query").await;
     let queries: Vec<_> = events.iter().filter(|e| e.kind == "query").collect();
     assert_eq!(queries.len(), 1, "{events:?}");
     assert!(queries[0].outcome.starts_with("cancelled"), "{queries:?}");
@@ -318,7 +317,7 @@ async fn shutdown_ends_a_running_query_with_one_terminal_event() {
     h.db(LOCAL).set_behavior(|_| Behavior::Hang);
     let artifact = h.artifact(LOCAL).await;
     let (query, _) = h.run(&artifact.id, "select id from events").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    h.db(LOCAL).wait_executed(1).await;
     h.service.shutdown().await;
     let seen = watch_query(&mut h.rx, Some(&h.session), &query, true).await;
     assert!(matches!(seen.terminals[0], QueryEvent::Cancelled { .. }));

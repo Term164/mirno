@@ -1,19 +1,18 @@
 //! What the store keeps about a connection, and the fingerprint that shows when it changed.
 
 use super::POLICY_VERSION;
-use crate::ConnectionSeed;
+use crate::{ConnectionSeed, restricted::RestrictedColumns};
 use mirno_store::ConnectionRecord;
 
 pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
-    let mut restricted: Vec<(String, String)> = seed
-        .restricted_columns
-        .iter()
-        .map(|(t, c)| (t.to_lowercase(), c.to_lowercase()))
-        .collect();
-    restricted.sort();
     format!(
-        "{:?}|{:?}|{:?}|{:?}|{:?}|{restricted:?}",
-        seed.endpoint, seed.environment, seed.dialect, seed.database, seed.schema,
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{}",
+        seed.endpoint,
+        seed.environment,
+        seed.dialect,
+        seed.database,
+        seed.schema,
+        RestrictedColumns::new(&seed.restricted_columns).fingerprint_part(),
     )
 }
 

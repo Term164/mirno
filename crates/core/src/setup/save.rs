@@ -236,7 +236,7 @@ impl Service {
         request_id: &str,
         save: SaveDraft,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let limits = &self.setup.limits;
         let valid = validate_draft(&save.draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;
@@ -377,11 +377,5 @@ impl Service {
                 Err(store_error(error))
             }
         }
-    }
-
-    /// Waits for a native confirmation, for as long as an access request may wait.
-    pub(crate) async fn confirm(&self, answer: impl std::future::Future<Output = bool>) -> bool {
-        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        tokio::time::timeout(wait, answer).await.unwrap_or(false)
     }
 }

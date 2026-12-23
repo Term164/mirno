@@ -21,6 +21,13 @@ fn label(ids: &[GrantId]) -> String {
     format!("grant:{}", ids.join("+"))
 }
 
+/// The two clocks at one instant. The wall clock can be set back, the monotonic one cannot.
+#[derive(Clone, Copy)]
+struct Moment {
+    wall: DateTime<Utc>,
+    monotonic: tokio::time::Instant,
+}
+
 /// Why a grant ends before its time.
 #[derive(Clone, Copy)]
 pub(crate) enum Ended<'a> {
@@ -37,21 +44,29 @@ impl Service {
         self.evaluate(wanted, &grants)
     }
 
+    /// The grants on this connection that are in force now.
     async fn connection_grants(&self, rt: &ConnRuntime) -> Result<Vec<Grant>, ServiceError> {
         let connection = rt.id().clone();
-        let grants = self.db(move |db| db.unrevoked_grants(&connection)).await?;
-        Ok(self.harden(grants))
+        let mut grants = self.db(move |db| db.unrevoked_grants(&connection)).await?;
+        let moment = self.moment();
+        grants.retain(|grant| self.is_live(grant, rt.revision(), moment));
+        Ok(grants)
     }
 
-    /// A grant ends when either clock says so. One without a monotonic deadline is from an earlier
-    /// run or unknown, and counts as ended.
-    fn harden(&self, mut grants: Vec<Grant>) -> Vec<Grant> {
-        for grant in &mut grants {
-            if self.grant_deadlines.has_ended(&grant.id) {
-                grant.expires_at = stamp(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
-            }
+    fn moment(&self) -> Moment {
+        Moment {
+            wall: self.clock.now(),
+            monotonic: tokio::time::Instant::now(),
         }
-        grants
+    }
+
+    /// Whether a grant still allows work on this revision. This is the one rule: every check
+    /// asks it. A grant ends when either clock says so, and one without a monotonic deadline is
+    /// from an earlier run or unknown, and counts as ended.
+    fn is_live(&self, grant: &Grant, revision: u32, at: Moment) -> bool {
+        grant.revision == revision
+            && !self.grant_deadlines.has_ended(&grant.id, at.monotonic)
+            && mirno_policy::grant_in_force(grant, at.wall)
     }
 
     /// Each action must be covered, for every table and column, by one grant on its own.
@@ -202,20 +217,11 @@ impl Service {
         ids: &[GrantId],
         revision: u32,
     ) -> Result<(), ServiceError> {
-        let now = self.clock.now();
+        let at = self.moment();
         for id in ids {
             let key = id.clone();
             let grant = self.db(move |db| db.get_grant(&key)).await?;
-            let live = grant
-                .map(|g| self.harden(vec![g]))
-                .as_ref()
-                .and_then(|g| g.first())
-                .is_some_and(|g| {
-                    g.revoked_at.is_none()
-                        && g.revision == revision
-                        && DateTime::parse_from_rfc3339(&g.expires_at).is_ok_and(|t| t > now)
-                });
-            if !live {
+            if !grant.is_some_and(|g| self.is_live(&g, revision, at)) {
                 return Err(ServiceError::new(
                     ErrorCode::PermissionDenied,
                     "Access to this result ended. Ask again to see it.",

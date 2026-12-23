@@ -32,7 +32,16 @@
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
     "chartTextMaxChars": 200,
-    "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
+    "sessions": {
+      "consoleIdleMs": 600000,
+      "consolesMax": 8,
+      "agentMaxAgeMs": 900000,
+      "sweepMinMs": 100
+    },
+    "eventsPerWindowMax": 1024,
+    "providerEventsMax": 64,
+    "resultPageOverheadBytes": 64,
+    "resultRowOverheadBytes": 24
   },
   "simulator": { "chunkDelayMs": 40 },
   "memoryService": {

@@ -1,4 +1,4 @@
-use super::Asking;
+use super::{Asking, Serial};
 use crate::util::Guard;
 use mirno_contracts::{Actor, ErrorCode, MessageId, MessagePart, ServiceError, ThreadId, TurnId};
 use std::{
@@ -17,7 +17,7 @@ pub(crate) struct TurnCtx {
     pub asking: Asking,
     pub draft: Draft,
     /// Held while the draft is read and stored.
-    pub storing: tokio::sync::Mutex<()>,
+    storing: tokio::sync::Mutex<()>,
 }
 
 /// The message as far as it is written. Every change has a number, so whoever reads it in the
@@ -41,6 +41,29 @@ impl Draft {
 }
 
 impl TurnCtx {
+    pub(crate) fn new(
+        turn_id: TurnId,
+        thread_id: ThreadId,
+        message_id: MessageId,
+        provider_id: String,
+    ) -> Self {
+        Self {
+            turn_id,
+            thread_id,
+            message_id,
+            provider_id,
+            asking: Asking::default(),
+            draft: Draft::default(),
+            storing: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// Waits until no other write of this message is running, so an older one never lands over a
+    /// newer one.
+    pub(crate) async fn store_in_order(&self) -> Serial<'_> {
+        Serial::wait_for(&self.storing).await
+    }
+
     /// Who acts in this turn.
     pub(crate) fn actor(&self) -> Actor {
         Actor::Agent {
