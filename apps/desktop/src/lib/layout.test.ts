@@ -1,3 +1,4 @@
+import { defaults } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { clampSaved, computeLayout, defaultLayout, maxPaneWidth, resizePane } from "./layout";
 
@@ -76,5 +77,26 @@ describe("layout ranges", () => {
       max: defaults.layout.agentMaxPx,
     });
     expect(SPLIT_RANGE.max).toBe(defaults.layout.editorSplitMax);
+  });
+});
+
+describe("an injected config", () => {
+  const narrow = {
+    ...defaults.layout,
+    railMinPx: 100,
+    railMaxPx: 150,
+    agentMinPx: 120,
+    agentMaxPx: 200,
+  };
+
+  it("sets the pane ranges as well as the widths", () => {
+    const clamped = clampSaved({ ...saved, railPx: 900, agentPx: 10 }, narrow);
+    expect(clamped).toMatchObject({ railPx: 150, agentPx: 120 });
+  });
+
+  it("limits a resize to the range of that config", () => {
+    const current = computeLayout(1440, saved, narrow);
+    expect(resizePane(saved, "rail", 400, 1440, current, narrow).railPx).toBe(150);
+    expect(resizePane(saved, "rail", 10, 1440, current, narrow).railPx).toBe(100);
   });
 });

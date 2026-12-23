@@ -69,7 +69,7 @@
         <p class="meta">
           {selected.kind}{selected.approximateRows !== null
             ? ` · about ${formatCount(selected.approximateRows)} rows`
-            : ""} · indexed {relativeTime(catalog.indexedAt, app.now)}
+            : ""} · indexed {relativeTime(catalog.indexedAt, app.clock.now)}
           <button
             type="button"
             class="m-btn small refresh"

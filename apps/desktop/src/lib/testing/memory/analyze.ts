@@ -57,7 +57,7 @@ export function analyze(sql: string): StatementSpan[] {
       continue;
     }
     if (ch === ";") {
-      flush(k + 1);
+      flush(k);
       continue;
     }
     if (/\s/.test(ch)) continue;

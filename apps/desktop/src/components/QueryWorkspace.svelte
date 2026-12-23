@@ -77,7 +77,7 @@
             'a removed connection'}"
           focus={tab.focus}
           keys={commands.editorKeys}
-          running={tab.running}
+          running={tab.busy}
           onChange={(text) => tab.setSql(text)}
           onSelection={(from, to, head) => {
             tab.selectionFrom = from;

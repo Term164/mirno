@@ -13,7 +13,7 @@
   const elapsed = $derived.by(() => {
     if (!result) return null;
     if (result.status === "running") {
-      void app.now;
+      void app.clock.now;
       return formatDuration(Math.max(0, performance.now() - result.startedAtMs));
     }
     return null;

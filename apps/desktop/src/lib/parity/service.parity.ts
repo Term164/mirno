@@ -53,6 +53,9 @@ async function startMemory(): Promise<Side> {
   return { name: "memory", send: (request) => transport.send(request), events, close: () => {} };
 }
 
+const messageOf = (answer: { error: unknown }): string =>
+  (answer.error as { message?: string }).message ?? "";
+
 type Answer = { kind: "ok"; response: Response } | { kind: "error"; code: string; error: unknown };
 
 function answerOf(outcome: Outcome): Answer {
@@ -119,7 +122,11 @@ function compare(step: string): Difference[] {
     ];
   }
   if (mine.kind === "error" && theirs.kind === "error") {
-    return differences(shapeOf({ code: mine.code }), shapeOf({ code: theirs.code }));
+    const found = differences(shapeOf({ code: mine.code }), shapeOf({ code: theirs.code }));
+    // What a refusal says is part of the answer, so the words must agree too.
+    return mine.code === theirs.code && messageOf(mine) !== messageOf(theirs)
+      ? [...found, { path: "$.message", memory: messageOf(mine), service: messageOf(theirs) }]
+      : found;
   }
   if (mine.kind === "ok" && theirs.kind === "ok") {
     const found = differences(shapeOf(mine.response), shapeOf(theirs.response));
@@ -129,7 +136,22 @@ function compare(step: string): Difference[] {
           shapeOf([...new Set(memory.eventKinds.get(step) ?? [])].sort()),
           shapeOf([...new Set(service.eventKinds.get(step) ?? [])].sort()),
         );
-    return [...found, ...events.map((d) => ({ ...d, path: `events${d.path.slice(1)}` }))];
+    const exact = STEPS.find((candidate) => candidate.name === step)?.exact;
+    const values =
+      exact && JSON.stringify(exact(mine.response)) !== JSON.stringify(exact(theirs.response))
+        ? [
+            {
+              path: "$.exact",
+              memory: JSON.stringify(exact(mine.response)),
+              service: JSON.stringify(exact(theirs.response)),
+            },
+          ]
+        : [];
+    return [
+      ...found,
+      ...values,
+      ...events.map((d) => ({ ...d, path: `events${d.path.slice(1)}` })),
+    ];
   }
   return [];
 }

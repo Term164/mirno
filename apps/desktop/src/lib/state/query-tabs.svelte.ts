@@ -214,6 +214,7 @@ export class QueryTabs {
       announcer.say(`Copied to ${name}. The copy has not been run.`);
       return copy;
     } catch (error) {
+      // The person is looking at this tab, so the failure shows where a run's error shows.
       tab.runError = toServiceError(error);
       return null;
     }
@@ -243,31 +244,21 @@ export class QueryTabs {
 
   /* ---------- closing ---------- */
 
-  /** The last edit is saved first. When that fails the tab stays, and closing it again drops the edit. */
+  /** Closes a tab once it agrees. A query tab also lets go of its artifact and stops its run. */
   async closeTab(id: string): Promise<void> {
     const workspace = this.#host.homeOf(id);
     const tab = workspace?.tabs.find(id);
     if (!workspace || !tab) return;
-    if (tab.kind !== "query") {
-      workspace.tabs.close(id);
+    const outcome = await tab.requestClose();
+    if (outcome === "ignored") return;
+    if (outcome === "kept") {
+      // The reason is shown with the tab, so the tab has to be the one in front.
+      workspace.tabs.activeId = id;
       return;
     }
-    const first = tab.advanceClose("request");
-    if (first === "ignore") return;
-    if (first === "save") {
-      try {
-        await tab.editor.flush();
-      } catch (error) {
-        tab.advanceClose("failed");
-        // The reason is shown with the tab, so the tab has to be the one in front.
-        workspace.tabs.activeId = id;
-        this.#explainRefusal(tab, error, "Close the tab again to drop the last change.");
-        return;
-      }
-      tab.advanceClose("saved");
-    }
-    workspace.closedTabs.add(tab.artifactId);
     workspace.tabs.close(id);
+    if (tab.kind !== "query") return;
+    workspace.closedTabs.add(tab.artifactId);
     this.#release(tab);
     const running = tab.advanceRun({ kind: "close" });
     if (running) void this.#runner.cancelQuery(running);
@@ -289,8 +280,7 @@ export class QueryTabs {
     tabs.forEach((tab, index) => {
       const outcome = saved[index];
       if (outcome?.status !== "rejected" || tab.closeState === "refused") return;
-      tab.advanceClose("failed");
-      this.#explainRefusal(tab, outcome.reason, "Close the window again to drop the last change.");
+      tab.refuseClose(outcome.reason, "Close the window again to drop the last change.");
       const home = this.#host.homeOf(tab.id);
       if (shown || !home) return;
       shown = true;
@@ -298,15 +288,6 @@ export class QueryTabs {
       this.#host.showWorkspace(home);
     });
     return !shown;
-  }
-
-  /** Keeps a tab whose last change could not be stored, and says how to drop that change. */
-  #explainRefusal(tab: QueryTab, reason: unknown, how: string): void {
-    tab.editor.saveError = {
-      code: "INTERNAL",
-      message: `${toServiceError(reason).message} ${how}`,
-    };
-    announcer.say(tab.editor.saveError.message, "assertive");
   }
 
   /** Stops everything that works for a tab that leaves the screen. */

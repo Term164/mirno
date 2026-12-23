@@ -22,7 +22,9 @@ describe("a kind from a newer service", () => {
     );
     await app.start();
     expect(() => app.handle({ kind: "future" } as unknown as ServiceEvent)).not.toThrow();
-    expect(() => app.threads.handleAgent({ kind: "future", threadId: "t" } as never)).not.toThrow();
+    expect(() =>
+      app.threads.conversations.handleAgent({ kind: "future", threadId: "t" } as never),
+    ).not.toThrow();
     expect(() =>
       new Conversation("t", () => null).apply({ kind: "future" } as never),
     ).not.toThrow();

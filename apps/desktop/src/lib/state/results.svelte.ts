@@ -1,6 +1,7 @@
 import {
   MirnoError,
   assertNever,
+  toServiceError,
   type ArtifactId,
   type MirnoClient,
   type QueryEvent,
@@ -12,6 +13,7 @@ import {
   type Target,
 } from "@mirno/contracts";
 import { PagedRows } from "@mirno/views";
+import type { Ticket } from "./latest";
 
 export type ResultStatus = "loading" | "running" | "ready" | "cancelled" | "failed" | "expired";
 
@@ -29,22 +31,34 @@ export class ResultSet {
   target: Target | null = null;
   startedAtMs = performance.now();
 
-  /** Streaming order is kept by chaining page fetches. */
-  chain: Promise<void> = Promise.resolve();
-  /** Events that arrived before the query announced itself. */
-  buffer: QueryEvent[] = [];
-  started = false;
-  /** Terminal state recorded and waiting for the page chain to drain. */
-  closing = false;
-  /** Rows were passed over because no tab showed them. The service still has them. */
-  skipped = false;
-  /** Nothing more will arrive for this run. */
-  ended = false;
-
   get running(): boolean {
     return this.status === "running";
   }
 }
+
+/**
+ * How far a run has come. `waiting` has seen no `started` yet. `closing` has its last event, and the
+ * page fetches before it are still draining. `done` will change nothing any more.
+ */
+type RunPhase = "waiting" | "streaming" | "closing" | "done";
+
+/** What the event protocol keeps for one run. The view of the run is its `ResultSet`. */
+class RunFeed {
+  phase: RunPhase = "waiting";
+  /** Streaming order is kept by chaining page fetches. */
+  chain: Promise<void> = Promise.resolve();
+  /** Events that arrived before the query announced itself. */
+  buffer: QueryEvent[] = [];
+  /** Rows were passed over because no tab showed them. The service still has them. */
+  skipped = false;
+
+  /** The last event came, or the run was lost. */
+  get closed(): boolean {
+    return this.phase === "closing" || this.phase === "done";
+  }
+}
+
+const ROWS_NOT_LOADED = "Rows could not be loaded.";
 
 export interface RunBinding {
   artifactId: ArtifactId | null;
@@ -56,6 +70,8 @@ export type RunListener = (
   queryId: QueryId,
   binding: RunBinding,
   kind: "started" | "finished" | "cancelled" | "failed" | "expired",
+  /** Rows were passed over because no tab showed them. The service still has them. */
+  skipped: boolean,
 ) => void;
 
 /**
@@ -67,6 +83,7 @@ export type RunListener = (
 export class QueryRuns {
   readonly #client: MirnoClient;
   readonly #runs = new Map<QueryId, ResultSet>();
+  readonly #feeds = new Map<QueryId, RunFeed>();
   readonly #bindings = new Map<QueryId, RunBinding>();
   readonly #listener: RunListener;
   readonly #shown: (binding: RunBinding) => boolean;
@@ -83,6 +100,7 @@ export class QueryRuns {
     if (!run) {
       run = new ResultSet();
       this.#runs.set(queryId, run);
+      this.#feeds.set(queryId, new RunFeed());
       this.#bindings.set(queryId, { artifactId: null, version: null });
     }
     return run;
@@ -106,66 +124,67 @@ export class QueryRuns {
   /** Ends a run whose events were missed. Whatever still arrives for it changes nothing. */
   lose(queryId: QueryId, error: ServiceError): void {
     const run = this.#runs.get(queryId);
-    if (!run || run.closing) return;
-    run.closing = true;
+    const feed = this.#feeds.get(queryId);
+    if (!run || !feed || feed.closed) return;
+    feed.phase = "done";
     run.status = "failed";
     run.error = error;
-    run.ended = true;
     this.#release(queryId);
-  }
-
-  /** How many runs are still being followed. */
-  get held(): number {
-    return this.#runs.size;
   }
 
   /** Lets go of a run that has ended and has a place. From then on its tab alone keeps the rows. */
   #release(queryId: QueryId): void {
-    if (!this.#runs.get(queryId)?.ended) return;
+    if (this.#feeds.get(queryId)?.phase !== "done") return;
     const { artifactId, version } = this.binding(queryId);
     if (artifactId === null || version === null) return;
     this.#runs.delete(queryId);
+    this.#feeds.delete(queryId);
     this.#bindings.delete(queryId);
+  }
+
+  #listen(run: ResultSet, feed: RunFeed, queryId: QueryId, kind: Parameters<RunListener>[3]): void {
+    this.#listener(run, queryId, this.binding(queryId), kind, feed.skipped);
   }
 
   handle(event: QueryEvent): void {
     const run = this.obtain(event.queryId);
+    const feed = this.#feeds.get(event.queryId)!;
     if (event.kind === "started") {
-      this.#start(run, event);
+      this.#start(run, feed, event);
       return;
     }
-    if (!run.started) {
+    if (feed.phase === "waiting") {
       // A query can fail or be cancelled before it ever starts. Anything else waits for `started`.
-      if (event.kind === "failed" || event.kind === "cancelled") this.#terminal(run, event);
-      else run.buffer.push(event);
+      if (event.kind === "failed" || event.kind === "cancelled") this.#terminal(run, feed, event);
+      else feed.buffer.push(event);
       return;
     }
-    this.#apply(run, event);
+    this.#apply(run, feed, event);
   }
 
-  #start(run: ResultSet, event: Extract<QueryEvent, { kind: "started" }>): void {
-    if (run.started) return;
-    run.started = true;
+  #start(run: ResultSet, feed: RunFeed, event: Extract<QueryEvent, { kind: "started" }>): void {
+    if (feed.phase !== "waiting") return;
+    feed.phase = "streaming";
     run.columns = event.columns;
     run.resultId = event.resultId;
     run.target = event.target;
     run.status = "running";
     this.bind(event.queryId, { artifactId: event.artifactId, version: event.version });
-    this.#listener(run, event.queryId, this.binding(event.queryId), "started");
-    const queued = run.buffer;
-    run.buffer = [];
-    for (const next of queued) this.#apply(run, next);
+    this.#listen(run, feed, event.queryId, "started");
+    const queued = feed.buffer;
+    feed.buffer = [];
+    for (const next of queued) this.#apply(run, feed, next);
   }
 
-  #apply(run: ResultSet, event: QueryEvent): void {
+  #apply(run: ResultSet, feed: RunFeed, event: QueryEvent): void {
     switch (event.kind) {
       case "batch":
-        this.#consume(run, event);
+        this.#consume(run, feed, event);
         break;
       case "finished":
       case "cancelled":
       case "failed":
-        this.#terminal(run, event);
+        this.#terminal(run, feed, event);
         break;
       case "started":
         break;
@@ -174,17 +193,17 @@ export class QueryRuns {
     }
   }
 
-  #consume(run: ResultSet, event: Extract<QueryEvent, { kind: "batch" }>): void {
-    run.chain = run.chain.then(async () => {
+  #consume(run: ResultSet, feed: RunFeed, event: Extract<QueryEvent, { kind: "batch" }>): void {
+    feed.chain = feed.chain.then(async () => {
       if (run.status === "expired" || run.status === "failed") return;
       const resultId = run.resultId;
       if (!resultId) return;
       // One missing page makes the rest useless here, so a skipped run stays skipped.
-      if (!run.skipped && !this.#shown(this.binding(event.queryId))) {
-        run.skipped = true;
+      if (!feed.skipped && !this.#shown(this.binding(event.queryId))) {
+        feed.skipped = true;
         run.rows.clear();
       }
-      if (!run.skipped) {
+      if (!feed.skipped) {
         try {
           const response = await this.#client.request({
             kind: "getPage",
@@ -193,7 +212,7 @@ export class QueryRuns {
           });
           run.rows.addPage(response.page);
         } catch (error) {
-          this.#expireOrFail(run, event.queryId, error);
+          this.#expireOrFail(run, feed, event.queryId, error);
           return;
         }
       }
@@ -209,34 +228,32 @@ export class QueryRuns {
           !(error instanceof MirnoError) ||
           !["RESULT_EXPIRED", "NOT_FOUND", "CANCELLED"].includes(error.detail.code)
         ) {
-          this.#expireOrFail(run, event.queryId, error);
+          this.#expireOrFail(run, feed, event.queryId, error);
         }
       }
     });
   }
 
-  #expireOrFail(run: ResultSet, queryId: QueryId, error: unknown): void {
-    const detail: ServiceError =
-      error instanceof MirnoError
-        ? error.detail
-        : { code: "INTERNAL", message: "Rows could not be loaded." };
+  #expireOrFail(run: ResultSet, feed: RunFeed, queryId: QueryId, error: unknown): void {
+    const detail = toServiceError(error, ROWS_NOT_LOADED);
     if (detail.code === "RESULT_EXPIRED") {
       run.status = "expired";
       run.error = detail;
-      this.#listener(run, queryId, this.binding(queryId), "expired");
+      this.#listen(run, feed, queryId, "expired");
       return;
     }
     run.status = "failed";
     run.error = detail;
-    this.#listener(run, queryId, this.binding(queryId), "failed");
+    this.#listen(run, feed, queryId, "failed");
   }
 
   #terminal(
     run: ResultSet,
+    feed: RunFeed,
     event: Extract<QueryEvent, { kind: "finished" | "cancelled" | "failed" }>,
   ): void {
-    if (run.closing) return;
-    run.closing = true;
+    if (feed.closed) return;
+    feed.phase = "closing";
     const queryId = event.queryId;
     const settle = (): void => {
       if (run.status === "expired" || (run.status === "failed" && event.kind !== "failed")) return;
@@ -245,20 +262,20 @@ export class QueryRuns {
         run.columns = event.summary.columns.length > 0 ? event.summary.columns : run.columns;
         run.rows.setTotal(event.summary.rows);
         run.status = "ready";
-        this.#listener(run, queryId, this.binding(queryId), "finished");
+        this.#listen(run, feed, queryId, "finished");
       } else if (event.kind === "cancelled") {
         run.status = "cancelled";
         run.cancelConfirmed = event.confirmed;
-        this.#listener(run, queryId, this.binding(queryId), "cancelled");
+        this.#listen(run, feed, queryId, "cancelled");
       } else {
         run.status = "failed";
         run.error = event.error;
-        this.#listener(run, queryId, this.binding(queryId), "failed");
+        this.#listen(run, feed, queryId, "failed");
       }
     };
-    run.chain = run.chain.then(() => {
+    feed.chain = feed.chain.then(() => {
       settle();
-      run.ended = true;
+      feed.phase = "done";
       this.#release(queryId);
     });
   }
@@ -269,7 +286,7 @@ export async function loadStoredResult(
   client: MirnoClient,
   summary: ResultSummary,
   into: ResultSet,
-  signal: { cancelled: boolean },
+  wanted: Ticket,
 ): Promise<void> {
   into.columns = summary.columns;
   into.summary = summary;
@@ -279,7 +296,7 @@ export async function loadStoredResult(
   into.rows.setTotal(summary.rows);
   try {
     for (let sequence = 0; sequence < summary.pages; sequence += 1) {
-      if (signal.cancelled) return;
+      if (!wanted()) return;
       const response = await client.request({
         kind: "getPage",
         resultId: summary.resultId,
@@ -289,10 +306,7 @@ export async function loadStoredResult(
     }
     into.status = "ready";
   } catch (error) {
-    const detail: ServiceError =
-      error instanceof MirnoError
-        ? error.detail
-        : { code: "INTERNAL", message: "Rows could not be loaded." };
+    const detail = toServiceError(error, ROWS_NOT_LOADED);
     into.error = detail;
     into.status = detail.code === "RESULT_EXPIRED" ? "expired" : "failed";
   }

@@ -27,6 +27,19 @@ function write(key: string, value: string): void {
   }
 }
 
+/** Writes a value, or forgets the key when there is none. */
+function store(key: string, value: string | null): void {
+  if (value !== null) {
+    write(key, value);
+    return;
+  }
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable. Preferences then last for this session only.
+  }
+}
+
 export function parseLayout(raw: string | null): SavedLayout {
   const fallback = defaultLayout();
   if (!raw) return fallback;
@@ -91,8 +104,8 @@ class Preferences {
   setProvider(provider: string | null, model: string | null): void {
     this.provider = provider;
     this.model = model;
-    if (provider) write(KEYS.provider, provider);
-    if (model) write(KEYS.model, model);
+    store(KEYS.provider, provider);
+    store(KEYS.model, model);
   }
 }
 

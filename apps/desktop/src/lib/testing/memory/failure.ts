@@ -7,6 +7,10 @@ export class Failure extends Error {
   }
 }
 
+/** The refusal for something that is not there, worded the way the service words it. */
+export const notFound = (what: string): Failure =>
+  new Failure({ code: "NOT_FOUND", message: `That ${what} does not exist.` });
+
 export const failureOutcome = (code: ServiceError["code"], message: string): Outcome => ({
   kind: "error",
   error: { code, message },

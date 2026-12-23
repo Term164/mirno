@@ -16,7 +16,7 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
       calls.push([name, ...args.map(String)].join(" "));
     };
   const context: CommandContext = {
-    activeQuery: tab ? ({ running: false, ...tab } as QueryTab) : null,
+    activeQuery: tab ? ({ busy: false, ...tab } as QueryTab) : null,
     connectionName: () => connection.name,
     runBlockReason: () => null,
     run: (_tab, scope) => note("run")(scope),
@@ -92,7 +92,7 @@ describe("the command list", () => {
 
   it("can stop only what runs", () => {
     expect(buildCommands(fake().context).cancelQuery.disabled).toBe("Nothing is running.");
-    expect(buildCommands(fake({}, { running: true }).context).cancelQuery.disabled).toBeUndefined();
+    expect(buildCommands(fake({}, { busy: true }).context).cancelQuery.disabled).toBeUndefined();
   });
 
   it("leaves the palette itself out of the palette", () => {
@@ -129,13 +129,13 @@ describe("window shortcuts", () => {
 
   describe("Escape", () => {
     it("closes a pane shown over the work first", () => {
-      const { context, calls } = fake({ closeOverlay: () => true }, { running: true });
+      const { context, calls } = fake({ closeOverlay: () => true }, { busy: true });
       expect(handleWindowKey(buildCommands(context), pressShortcut("cancelQuery"))).toBe(true);
       expect(calls).toEqual([]);
     });
 
     it("leaves the key to an open dialog or menu", () => {
-      const { context, calls } = fake({ modalOpen: () => true }, { running: true });
+      const { context, calls } = fake({ modalOpen: () => true }, { busy: true });
       const event = pressShortcut("cancelQuery");
       expect(handleWindowKey(buildCommands(context), event)).toBe(false);
       expect(event.defaultPrevented).toBe(false);
@@ -143,7 +143,7 @@ describe("window shortcuts", () => {
     });
 
     it("stops a running query", () => {
-      const { context, calls } = fake({}, { running: true });
+      const { context, calls } = fake({}, { busy: true });
       const event = pressShortcut("cancelQuery");
       expect(handleWindowKey(buildCommands(context), event)).toBe(true);
       expect(event.defaultPrevented).toBe(true);
@@ -155,7 +155,7 @@ describe("window shortcuts", () => {
       expect(handleWindowKey(buildCommands(context), pressShortcut("cancelQuery"))).toBe(false);
       const taken = pressShortcut("cancelQuery");
       taken.preventDefault();
-      const running = fake({}, { running: true });
+      const running = fake({}, { busy: true });
       expect(handleWindowKey(buildCommands(running.context), taken)).toBe(false);
       expect(calls).toEqual([]);
       expect(running.calls).toEqual([]);
@@ -173,8 +173,8 @@ describe("editor keys", () => {
   });
 
   it("runs on the tab in front when the key is pressed, not the one it was built for", async () => {
-    const first = fake({}, { running: false });
-    const second = fake({}, { running: false });
+    const first = fake({}, { busy: false });
+    const second = fake({}, { busy: false });
     let current = buildCommands(first.context);
     const keys = editorKeys(() => current);
     current = buildCommands(second.context);

@@ -7,9 +7,9 @@
 
   const setup = useSetup();
   const on = $derived(setup.values.ssh);
-  const pinned = $derived(setup.pinnedKey);
+  const pinned = $derived(setup.pins.key);
   const removesPassphrase = $derived(
-    setup.values.sshAuth === "agent" && setup.secretStates.sshPassphrase !== "notSet",
+    setup.values.sshAuth === "agent" && setup.secrets.states.sshPassphrase !== "notSet",
   );
 </script>
 
@@ -124,7 +124,7 @@
       <span class="label" id="hostkey-label">Pinned host key</span>
       {#if pinned}
         <p class="s-mono" aria-labelledby="hostkey-label">{pinned}</p>
-      {:else if setup.pinnedKeyDropped}
+      {:else if setup.pins.dropped}
         <p class="muted">
           The host or port changed, so the pinned key no longer applies. Check the connection to see
           the key again.

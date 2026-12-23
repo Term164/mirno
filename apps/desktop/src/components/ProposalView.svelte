@@ -30,7 +30,7 @@
   });
   const secondsRemaining = $derived.by(() => {
     if (state?.kind !== "previewed") return null;
-    return secondsUntil(state.expiresAt, app.now);
+    return secondsUntil(state.expiresAt, app.clock.now);
   });
   const notice = $derived(proposalNotice(state, connection?.name ?? ""));
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));

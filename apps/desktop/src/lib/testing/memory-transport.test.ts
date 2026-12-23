@@ -1,5 +1,6 @@
-import type { Request, ServiceEvent } from "@mirno/contracts";
+import type { Proposal, Receipt, Request, ServiceEvent } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { settle } from "./wait";
 import { analyze, createMemoryTransport } from "./memory-transport";
 import { fixture } from "./fixtures";
 import {
@@ -47,6 +48,50 @@ describe("the in-memory service", () => {
     const spans = analyze("SELECT ?, ?; DELETE FROM t");
     expect(spans.map((s) => s.classification.kind)).toEqual(["read", "write"]);
     expect(spans[0]?.classification).toEqual({ kind: "read", parameters: 2 });
+    // A span ends before its semicolon, like the service's.
+    expect(spans.map((s) => [s.start, s.end])).toEqual([
+      [0, 11],
+      [13, 26],
+    ]);
+  });
+
+  it("lists proposals, receipts and saved queries of the asked project only", async () => {
+    const seed = fixture("fresh").seed;
+    const own = seed.projects[0]!.id;
+    const target = (projectId: string) => ({
+      ...seed.saved![0]!.target,
+      projectId,
+    });
+    seed.saved = [
+      { ...seed.saved![0]!, id: "sav_own", target: target(own) },
+      { ...seed.saved![0]!, id: "sav_other", target: target("prj_other") },
+    ];
+    seed.proposals = [
+      { id: "prp_own", target: target(own) },
+      { id: "prp_other", target: target("prj_other") },
+    ] as unknown as Proposal[];
+    seed.receipts = [
+      { id: "rec_own", target: target(own) },
+      { id: "rec_other", target: target("prj_other") },
+    ] as unknown as Receipt[];
+    const transport = createMemoryTransport(seed);
+    const ask = async (request: Request) => {
+      const outcome = await transport.send(request);
+      if (outcome.kind !== "ok") throw new Error("the request failed");
+      return outcome.response;
+    };
+    const saved = await ask({ kind: "listSavedQueries", projectId: own });
+    const proposals = await ask({ kind: "listProposals", projectId: own });
+    const receipts = await ask({ kind: "listReceipts", projectId: own });
+    expect(saved.kind === "listSavedQueries" && saved.savedQueries.map((q) => q.id)).toEqual([
+      "sav_own",
+    ]);
+    expect(proposals.kind === "listProposals" && proposals.proposals.map((p) => p.id)).toEqual([
+      "prp_own",
+    ]);
+    expect(receipts.kind === "listReceipts" && receipts.receipts.map((r) => r.id)).toEqual([
+      "rec_own",
+    ]);
   });
 
   async function started() {
@@ -66,8 +111,6 @@ describe("the in-memory service", () => {
     return { transport, events, artifactId: created.response.artifact.id };
   }
 
-  const nextTick = () => new Promise((resolve) => setTimeout(resolve, 20));
-
   it("accepts a run on a disconnected connection and fails it with an event", async () => {
     const { transport, events, artifactId } = await started();
     await transport.send({ kind: "disconnect", connectionId: "con_lumen_local" });
@@ -78,7 +121,7 @@ describe("the in-memory service", () => {
       params: [],
     });
     expect(outcome.kind).toBe("ok");
-    await nextTick();
+    await settle();
     const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
     expect(failed).toMatchObject({ event: { error: { code: "DISCONNECTED" } } });
   });
@@ -92,7 +135,7 @@ describe("the in-memory service", () => {
       params: [],
     });
     expect(outcome.kind).toBe("ok");
-    await nextTick();
+    await settle();
     const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
     expect(failed).toMatchObject({ event: { error: { code: "DATABASE_ERROR" } } });
   });

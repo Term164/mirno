@@ -85,14 +85,14 @@
   async function newThread(): Promise<void> {
     showAgent();
     ui.railView = "threads";
-    await app.threads.newThread();
+    await app.threads.list.create();
     ui.composerFocus.request();
   }
 
   function attachCurrent(): void {
     const tab = app.tabs.activeQuery;
     if (!tab) return;
-    app.threads.attach(tab.artifactId);
+    app.threads.composer.attach(tab.artifactId);
     showAgent();
     ui.composerFocus.request();
     announcer.say(`Attached ${tab.title} to the message. Nothing has been sent.`);

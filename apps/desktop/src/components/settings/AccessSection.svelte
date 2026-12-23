@@ -5,7 +5,7 @@
 
   const app = useApp();
 
-  const split = $derived(splitGrants(app.access.grants, app.now));
+  const split = $derived(splitGrants(app.access.grants, app.clock.now));
 
   function connectionName(id: string): string {
     return app.connection(id)?.name ?? "Removed connection";

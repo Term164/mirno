@@ -129,5 +129,6 @@ export type { ViewRequest } from "./generated/ViewRequest";
 export type { ViewTarget } from "./generated/ViewTarget";
 export type { ViewTicket } from "./generated/ViewTicket";
 export * from "./client";
+export * from "./vocabulary";
 export { defaults, type ShortcutName } from "./defaults";
 export * from "./exhaustive";

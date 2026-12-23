@@ -25,14 +25,14 @@
   <button
     type="button"
     class="m-btn"
-    disabled={app.providersRefreshing}
-    onclick={() => void app.refreshProviders()}
+    disabled={app.providers.refreshing}
+    onclick={() => void app.providers.refresh()}
   >
-    {app.providersRefreshing ? "Checking" : "Check again"}
+    {app.providers.refreshing ? "Checking" : "Check again"}
   </button>
 </div>
 <ul>
-  {#each app.providers as provider (provider.id)}
+  {#each app.providers.list as provider (provider.id)}
     {const program = $derived(provider.program)}
     {const obstacle = $derived(providerObstacle(provider.status))}
     <li>
@@ -90,7 +90,7 @@
     </li>
   {/each}
 </ul>
-{#if app.providers.length === 0}
+{#if app.providers.list.length === 0}
   <StateNotice tone="neutral" title="No providers were found" />
 {/if}
 

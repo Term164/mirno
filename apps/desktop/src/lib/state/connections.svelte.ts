@@ -1,34 +1,14 @@
-import type {
-  Catalog,
-  Connection,
-  ConnectionId,
-  Environment,
-  ProjectId,
-  ServiceError,
-} from "@mirno/contracts";
-import { toServiceError } from "@mirno/contracts";
+import type { Catalog, Connection, ConnectionId, ProjectId, ServiceError } from "@mirno/contracts";
+import { ENVIRONMENT_RANK, toServiceError } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import type { StateHost } from "./host";
+import { LatestByKey } from "./latest";
 import { upsertById } from "./workspace.svelte";
 
 export interface CatalogState {
   status: "loading" | "ready" | "error";
   catalog: Catalog | null;
   error: ServiceError | null;
-}
-
-/** From the safest target to the most serious. */
-const ENVIRONMENT_ORDER: readonly Environment[] = [
-  "local",
-  "sandbox",
-  "productionDump",
-  "production",
-  "unclassified",
-];
-
-function environmentRank(environment: Environment): number {
-  const index = ENVIRONMENT_ORDER.indexOf(environment);
-  return index < 0 ? ENVIRONMENT_ORDER.length : index;
 }
 
 /** A project's connections from the safest target to the most serious, then in the service's order. */
@@ -41,7 +21,7 @@ export function connectionsOf(
     .map((connection, order) => ({ connection, order }))
     .sort(
       (a, b) =>
-        environmentRank(a.connection.environment) - environmentRank(b.connection.environment) ||
+        ENVIRONMENT_RANK[a.connection.environment] - ENVIRONMENT_RANK[b.connection.environment] ||
         a.order - b.order,
     )
     .map((entry) => entry.connection);
@@ -52,6 +32,7 @@ export class ConnectionsState {
   readonly #host: Pick<StateHost, "client" | "report">;
   list = $state.raw<Connection[]>([]);
   readonly catalogs = new SvelteMap<ConnectionId, CatalogState>();
+  readonly #reads = new LatestByKey<ConnectionId>();
 
   constructor(host: Pick<StateHost, "client" | "report">) {
     this.#host = host;
@@ -73,7 +54,7 @@ export class ConnectionsState {
     const before = this.get(connection.id);
     this.list = upsertById(this.list, connection);
     const fresh = before === null || before.revision !== connection.revision;
-    if (before && before.revision !== connection.revision) this.catalogs.delete(connection.id);
+    if (before && before.revision !== connection.revision) this.#forget(connection.id);
     return { fresh };
   }
 
@@ -81,7 +62,7 @@ export class ConnectionsState {
   removed(id: ConnectionId): Connection | null {
     const gone = this.get(id);
     this.list = this.list.filter((c) => c.id !== id);
-    this.catalogs.delete(id);
+    this.#forget(id);
     return gone;
   }
 
@@ -104,10 +85,15 @@ export class ConnectionsState {
     }
   }
 
+  /**
+   * Reads the table definitions of a connection. A refresh starts a new read, and the answer to an
+   * older one, or to one for a connection that changed or went away, is dropped.
+   */
   async loadCatalog(connectionId: ConnectionId, refresh = false): Promise<void> {
     const existing = this.catalogs.get(connectionId);
-    if (existing?.status === "loading") return;
+    if (existing?.status === "loading" && !refresh) return;
     if (existing?.status === "ready" && !refresh) return;
+    const current = this.#reads.begin(connectionId);
     this.catalogs.set(connectionId, {
       status: "loading",
       catalog: existing?.catalog ?? null,
@@ -119,13 +105,20 @@ export class ConnectionsState {
         connectionId,
         refresh,
       });
+      if (!current()) return;
       this.catalogs.set(connectionId, { status: "ready", catalog: response.catalog, error: null });
     } catch (error) {
+      if (!current()) return;
       this.catalogs.set(connectionId, {
         status: "error",
         catalog: existing?.catalog ?? null,
         error: toServiceError(error),
       });
     }
+  }
+
+  #forget(connectionId: ConnectionId): void {
+    this.#reads.invalidate(connectionId);
+    this.catalogs.delete(connectionId);
   }
 }

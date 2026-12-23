@@ -19,7 +19,7 @@ import {
   type Target,
   type ThreadSummary,
 } from "@mirno/contracts";
-import { Failure } from "./failure";
+import { Failure, notFound } from "./failure";
 
 /** Knobs that make timing deterministic in tests and visible in the gallery. */
 export interface MemoryOptions {
@@ -134,7 +134,7 @@ export class MemoryState {
 
   artifactOf(id: string): Artifact {
     const found = this.artifacts.get(id);
-    if (!found) throw new Failure({ code: "NOT_FOUND", message: "That tab no longer exists." });
+    if (!found) throw notFound("tab");
     return found;
   }
 

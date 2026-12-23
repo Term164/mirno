@@ -22,8 +22,8 @@ async function setup(confirmChoice: "allow" | "cancel" = "allow") {
   const production = app.projectConnections.find((c) => c.environment === "production")!;
   await app.setDefaultConnection(production.id);
   await app.queries.newQueryTab();
-  app.threads.composerText = "Which country gained the most signups last week?";
-  await app.threads.send();
+  app.threads.composer.text = "Which country gained the most signups last week?";
+  await app.threads.composer.send();
   await vi.waitFor(() => expect(app.access.cards.some((c) => c.decision === "pending")).toBe(true));
   return { app, request: app.access.cards[0]!.request };
 }

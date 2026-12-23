@@ -1,6 +1,7 @@
 import type { SummaryDraft, ThreadId } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import type { StateHost } from "./host";
+import { LatestByKey } from "./latest";
 
 type SummariesHost = Pick<StateHost, "client" | "report">;
 
@@ -31,7 +32,7 @@ export class SummariesState {
   readonly #host: SummariesHost;
   readonly #offers = new SvelteMap<string, SummaryOffer>();
   /** Only the answer to the newest request about an agent in a thread counts. */
-  readonly #requests = new Map<string, number>();
+  readonly #requests = new LatestByKey<string>();
 
   constructor(host: SummariesHost) {
     this.#host = host;
@@ -44,19 +45,18 @@ export class SummariesState {
   /** Asks what the agent has missed. */
   async look(threadId: ThreadId, providerId: string): Promise<void> {
     const key = keyOf(threadId, providerId);
-    const request = (this.#requests.get(key) ?? 0) + 1;
-    this.#requests.set(key, request);
+    const current = this.#requests.begin(key);
     try {
       const { draft } = await this.#host.client.request({
         kind: "draftSummary",
         threadId,
         providerId,
       });
-      if (this.#requests.get(key) !== request) return;
+      if (!current()) return;
       if (!draft) this.#offers.delete(key);
       else this.#offers.set(key, renewed(this.#offers.get(key), draft));
     } catch (error) {
-      if (this.#requests.get(key) === request) this.#host.report(error);
+      if (current()) this.#host.report(error, "agent");
     }
   }
 
@@ -87,7 +87,7 @@ export class SummariesState {
   /** The agent got the message, so there is nothing to offer until it misses more. */
   sent(threadId: ThreadId, providerId: string): void {
     const key = keyOf(threadId, providerId);
-    this.#requests.set(key, (this.#requests.get(key) ?? 0) + 1);
+    this.#requests.invalidate(key);
     this.#offers.delete(key);
   }
 }

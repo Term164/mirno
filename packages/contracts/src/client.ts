@@ -4,6 +4,9 @@ import type { Request } from "./generated/Request";
 import type { Response } from "./generated/Response";
 import type { ServiceError } from "./generated/ServiceError";
 import type { ServiceEvent } from "./generated/ServiceEvent";
+import type { SetupOutcome } from "./generated/SetupOutcome";
+import type { SetupRequest } from "./generated/SetupRequest";
+import type { SetupResponse } from "./generated/SetupResponse";
 
 export const PROTOCOL_VERSION = 1;
 
@@ -17,6 +20,49 @@ export interface Transport {
   send(request: Request): Promise<Outcome>;
   /** Resolves once the service has accepted the subscription. Returns an unsubscribe function. */
   subscribe(listener: (event: ServiceEvent) => void): Promise<() => void>;
+}
+
+export type SetupRequestKind = SetupRequest["kind"];
+export type SetupRequestOf<K extends SetupRequestKind> = Extract<SetupRequest, { kind: K }>;
+export type SetupResponseOf<K extends SetupRequestKind> = Extract<SetupResponse, { kind: K }>;
+
+/**
+ * Carries setup envelopes to the service. It has no ordinary request, no subscription and no
+ * events, and the main window's transport has no setup request. The two never share a type.
+ */
+export interface SetupTransport {
+  send(request: SetupRequest): Promise<SetupOutcome>;
+  /** Present when the link can drop, so the window can say so and recover. */
+  onLink?(listener: (connected: boolean) => void): () => void;
+  /** Ends the link. */
+  close?(): void;
+}
+
+/** The envelope every surface puts around a request: the protocol, a fresh id and the request. */
+export function envelopeOf<R>(request: R): { protocol: number; requestId: string; request: R } {
+  return { protocol: PROTOCOL_VERSION, requestId: crypto.randomUUID(), request };
+}
+
+type Answered<Response> =
+  { kind: "ok"; response: Response } | { kind: "error"; error: ServiceError };
+
+/**
+ * Sends a request and returns the answer to it. An error outcome, or an answer to another kind
+ * of request, throws a `MirnoError`.
+ */
+export async function requestOf<
+  Request extends { kind: string },
+  Response extends { kind: string },
+>(send: (request: Request) => Promise<Answered<Response>>, request: Request): Promise<Response> {
+  const outcome = await send(request);
+  if (outcome.kind === "error") throw new MirnoError(outcome.error);
+  if (outcome.response.kind !== request.kind) {
+    throw new MirnoError({
+      code: "INTERNAL",
+      message: `The service answered ${request.kind} with ${outcome.response.kind}.`,
+    });
+  }
+  return outcome.response;
 }
 
 export class MirnoError extends Error {
@@ -37,15 +83,8 @@ export class MirnoClient {
   }
 
   async request<K extends RequestKind>(request: RequestOf<K>): Promise<ResponseOf<K>> {
-    const outcome = await this.#transport.send(request);
-    if (outcome.kind === "error") throw new MirnoError(outcome.error);
-    if (outcome.response.kind !== request.kind) {
-      throw new MirnoError({
-        code: "INTERNAL",
-        message: `The service answered ${request.kind} with ${outcome.response.kind}.`,
-      });
-    }
-    return outcome.response as ResponseOf<K>;
+    const response = await requestOf((r) => this.#transport.send(r), request as Request);
+    return response as ResponseOf<K>;
   }
 
   subscribe(listener: (event: ServiceEvent) => void): Promise<() => void> {

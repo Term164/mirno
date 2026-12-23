@@ -6,6 +6,10 @@ export interface LayoutConfig {
   centerMinPx: number;
   collapseAgentBelowPx: number;
   collapseRailBelowPx: number;
+  railMinPx: number;
+  railMaxPx: number;
+  agentMinPx: number;
+  agentMaxPx: number;
 }
 
 export const layoutConfig: LayoutConfig = defaults.layout;
@@ -59,11 +63,19 @@ export interface ComputedLayout {
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
-export function clampSaved(saved: SavedLayout): SavedLayout {
+function rangeOf(which: "rail" | "agent", config: LayoutConfig): { min: number; max: number } {
+  return which === "rail"
+    ? { min: config.railMinPx, max: config.railMaxPx }
+    : { min: config.agentMinPx, max: config.agentMaxPx };
+}
+
+export function clampSaved(saved: SavedLayout, config: LayoutConfig = layoutConfig): SavedLayout {
+  const rail = rangeOf("rail", config);
+  const agent = rangeOf("agent", config);
   return {
     ...saved,
-    railPx: clamp(Math.round(saved.railPx), RAIL_RANGE.min, RAIL_RANGE.max),
-    agentPx: clamp(Math.round(saved.agentPx), AGENT_RANGE.min, AGENT_RANGE.max),
+    railPx: clamp(Math.round(saved.railPx), rail.min, rail.max),
+    agentPx: clamp(Math.round(saved.agentPx), agent.min, agent.max),
     editorSplit: clamp(saved.editorSplit, SPLIT_RANGE.min, SPLIT_RANGE.max),
   };
 }
@@ -78,7 +90,7 @@ export function computeLayout(
   saved: SavedLayout,
   config: LayoutConfig = layoutConfig,
 ): ComputedLayout {
-  const sizes = clampSaved(saved);
+  const sizes = clampSaved(saved, config);
   const wantsRail = saved.railOpen ?? width >= config.collapseRailBelowPx;
   const wantsAgent = saved.agentOpen ?? width >= config.collapseAgentBelowPx;
 
@@ -100,11 +112,11 @@ export function computeLayout(
   let centerPx = width - railPx - agentPx;
   // Shrink the agent first, then the rail, to protect the centre.
   if (centerPx < config.centerMinPx && agentDocked) {
-    agentPx = Math.max(AGENT_RANGE.min, agentPx - (config.centerMinPx - centerPx));
+    agentPx = Math.max(config.agentMinPx, agentPx - (config.centerMinPx - centerPx));
     centerPx = width - railPx - agentPx;
   }
   if (centerPx < config.centerMinPx && railDocked) {
-    railPx = Math.max(RAIL_RANGE.min, railPx - (config.centerMinPx - centerPx));
+    railPx = Math.max(config.railMinPx, railPx - (config.centerMinPx - centerPx));
     centerPx = width - railPx - agentPx;
   }
   return { railPx, agentPx, railDocked, agentDocked, centerPx };
@@ -118,7 +130,7 @@ export function maxPaneWidth(
   config: LayoutConfig = layoutConfig,
 ): number {
   const other = which === "rail" ? current.agentPx : current.railPx;
-  const range = which === "rail" ? RAIL_RANGE : AGENT_RANGE;
+  const range = rangeOf(which, config);
   return clamp(width - other - config.centerMinPx, range.min, range.max);
 }
 
@@ -130,7 +142,7 @@ export function resizePane(
   current: ComputedLayout,
   config: LayoutConfig = layoutConfig,
 ): SavedLayout {
-  const range = which === "rail" ? RAIL_RANGE : AGENT_RANGE;
+  const range = rangeOf(which, config);
   const limit = Math.min(range.max, maxPaneWidth(which, width, current, config));
   const value = clamp(Math.round(next), range.min, Math.max(range.min, limit));
   return which === "rail" ? { ...saved, railPx: value } : { ...saved, agentPx: value };
