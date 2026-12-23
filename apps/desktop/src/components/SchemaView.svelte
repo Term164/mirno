@@ -3,7 +3,9 @@
   import { StateNotice, formatCount, inert } from "@mirno/views";
   import { useApp } from "../context";
   import { relativeTime } from "../lib/dates";
-  import { previewQuery } from "../lib/sql";
+  import { openPreview } from "../lib/preview-tab";
+  import { tableKey } from "../lib/sql";
+  import CatalogError from "./CatalogError.svelte";
   import type { SchemaTab } from "../lib/state/tabs.svelte";
 
   interface Props {
@@ -17,9 +19,7 @@
   const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const catalog = $derived(cat?.catalog ?? null);
   const selected = $derived(
-    catalog?.tables.find((t) => `${t.schema}.${t.name}` === tab.selectedTable) ??
-      catalog?.tables[0] ??
-      null,
+    catalog?.tables.find((t) => tableKey(t) === tab.selectedTable) ?? catalog?.tables[0] ?? null,
   );
 
   $effect(() => {
@@ -32,15 +32,15 @@
   <aside class="list" aria-label="Tables">
     {#if catalog}
       <ul>
-        {#each catalog.tables as table (`${table.schema}.${table.name}`)}
+        {#each catalog.tables as table (tableKey(table))}
           <li>
             <button
               type="button"
               aria-current={selected === table ? "true" : undefined}
               class={selected === table ? "active" : undefined}
-              onclick={() => (tab.selectedTable = `${table.schema}.${table.name}`)}
+              onclick={() => (tab.selectedTable = tableKey(table))}
             >
-              {inert(`${table.schema}.${table.name}`)}
+              {inert(tableKey(table))}
               <span class="kind">{table.kind}</span>
             </button>
           </li>
@@ -53,17 +53,9 @@
     {#if cat?.status === "loading" && !catalog}
       <p role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
-      <StateNotice
-        tone="review"
-        title="The schema could not be read"
-        body={cat.error?.message}
-        live="status"
-        actions={[
-          {
-            label: "Try again",
-            onclick: () => void app.connections.loadCatalog(tab.connectionId, true),
-          },
-        ]}
+      <CatalogError
+        message={cat.error?.message}
+        onRetry={() => void app.connections.loadCatalog(tab.connectionId, true)}
       />
     {:else if !catalog || !selected}
       <StateNotice
@@ -73,7 +65,7 @@
       />
     {:else}
       <header>
-        <h2>{inert(`${selected.schema}.${selected.name}`)}</h2>
+        <h2>{inert(tableKey(selected))}</h2>
         <p class="meta">
           {selected.kind}{selected.approximateRows !== null
             ? ` · about ${formatCount(selected.approximateRows)} rows`
@@ -96,12 +88,7 @@
           <button
             type="button"
             class="m-btn small open"
-            onclick={() =>
-              void app.queries.newQueryTab({
-                connectionId: connection.id,
-                sql: previewQuery(connection.dialect, selected.schema, selected.name),
-                title: selected.name,
-              })}
+            onclick={() => void openPreview(app, connection, selected)}
           >
             New query on {inert(selected.name)}
           </button>

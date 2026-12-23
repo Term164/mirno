@@ -11,12 +11,14 @@
     TableProperties,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
-  import { StateNotice, TargetBadge, inert } from "@mirno/views";
+  import { TargetBadge, inert } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { buildTree, firstSchemaId, treeKey, type TreeNode } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
-  import { previewQuery } from "../lib/sql";
+  import { openPreview } from "../lib/preview-tab";
+  import { tableKey } from "../lib/sql";
+  import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
@@ -74,19 +76,14 @@
 
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
-      void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`);
+      void app.queries.openSchema(connection.id, tableKey(node.table));
     } else if (node.expandable) {
       toggle(node.id);
     }
   }
 
   async function query(table: CatalogTable): Promise<void> {
-    if (!connection) return;
-    await app.queries.newQueryTab({
-      connectionId: connection.id,
-      sql: previewQuery(connection.dialect, table.schema, table.name),
-      title: table.name,
-    });
+    if (connection) await openPreview(app, connection, table);
   }
 </script>
 
@@ -175,18 +172,10 @@
     {#if cat?.status === "loading" && !catalog}
       <p class="empty" role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
-      <StateNotice
-        tone="review"
-        title="The schema could not be read"
-        body={cat.error?.message}
-        live="status"
+      <CatalogError
+        message={cat.error?.message}
         compact
-        actions={[
-          {
-            label: "Try again",
-            onclick: () => connection && void app.connections.loadCatalog(connection.id, true),
-          },
-        ]}
+        onRetry={() => connection && void app.connections.loadCatalog(connection.id, true)}
       />
     {/if}
 
@@ -217,7 +206,7 @@
             ondblclick={() =>
               node.table &&
               connection &&
-              void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`)}
+              void app.queries.openSchema(connection.id, tableKey(node.table))}
           >
             <span class="twisty" aria-hidden="true">
               {#if node.expandable}{#if open.has(node.id)}<ChevronDown
