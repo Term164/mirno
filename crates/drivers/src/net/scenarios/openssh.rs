@@ -43,6 +43,10 @@ async fn echo(
 #[tokio::test]
 #[ignore = "needs OpenSSH's sshd"]
 async fn openssh_shows_the_key_we_pin_and_forwards_with_a_key_file() {
+    if !Sshd::installed() {
+        eprintln!("skipped: OpenSSH's sshd is not installed");
+        return;
+    }
     let echo_server = EchoServer::start().await;
     let sshd = Sshd::start(echo_server.address.port()).await;
 
@@ -101,6 +105,10 @@ async fn openssh_shows_the_key_we_pin_and_forwards_with_a_key_file() {
 #[tokio::test]
 #[ignore = "needs OpenSSH's sshd"]
 async fn openssh_accepts_rsa_keys_signed_with_sha2_and_keys_from_an_agent() {
+    if !Sshd::installed() {
+        eprintln!("skipped: OpenSSH's sshd is not installed");
+        return;
+    }
     let echo_server = EchoServer::start().await;
     let sshd = Sshd::start(echo_server.address.port()).await;
     let pin = keys::fingerprint_by_tool(&sshd.dir.path().join("host0.pub"));

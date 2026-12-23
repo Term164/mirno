@@ -25,6 +25,12 @@ pub(in crate::net) struct Sshd {
 }
 
 impl Sshd {
+    /// Whether OpenSSH's server is installed. A test that needs it skips with a message when it
+    /// is not, so a machine without it is not told that a database server failed.
+    pub(in crate::net) fn installed() -> bool {
+        std::path::Path::new(SSHD).exists()
+    }
+
     /// Starts a server that lets the current user log in with a fresh key and forward to
     /// `forward_port` on loopback.
     pub(in crate::net) async fn start(forward_port: u16) -> Self {
