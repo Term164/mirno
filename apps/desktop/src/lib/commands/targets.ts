@@ -50,11 +50,11 @@ export function paletteTargets(app: AppState): Target[] {
       });
     }
   }
-  for (const thread of app.threads.list.slice(0, defaults.palette.threadsListed)) {
+  for (const thread of app.threads.threadList.items.slice(0, defaults.palette.threadsListed)) {
     list.push({
       id: `thread:${thread.id}`,
       label: `Open thread: ${thread.title}`,
-      run: () => app.threads.open(thread.id),
+      run: () => app.threads.store.open(thread.id),
     });
   }
   return list;

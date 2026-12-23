@@ -192,7 +192,7 @@
 
     {#if catalog}
       <p class="fresh">
-        Indexed {relativeTime(catalog.indexedAt, app.now)}{cat?.status === "loading"
+        Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
           ? " · refreshing"
           : ""}
       </p>

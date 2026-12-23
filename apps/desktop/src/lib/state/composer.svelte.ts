@@ -7,7 +7,7 @@ import type { Workspace } from "./workspace.svelte";
 
 type ComposerHost = Pick<
   StateHost,
-  "client" | "workspace" | "report" | "selectedProvider" | "selectedModel" | "promptConnection"
+  "client" | "workspace" | "report" | "providers" | "promptConnection"
 >;
 
 /** The message the person is writing, the tabs that go along, and starting and stopping a turn. */
@@ -51,7 +51,7 @@ export class Composer {
   async send(): Promise<void> {
     const text = this.text.trim();
     if (text === "" || this.sending) return;
-    const provider = this.#host.selectedProvider;
+    const provider = this.#host.providers.selected;
     const connection = this.#host.promptConnection;
     if (!provider || provider.status.kind !== "ready") {
       this.error = {
@@ -87,7 +87,7 @@ export class Composer {
         threadId,
         connectionId: connection.id,
         providerId: provider.id,
-        model: this.#host.selectedModel,
+        model: this.#host.providers.model,
         text,
         summary: this.summaries.offer(threadId, provider.id)?.text ?? null,
         attachments,

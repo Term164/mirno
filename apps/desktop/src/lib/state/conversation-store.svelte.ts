@@ -6,7 +6,7 @@ import type { StateHost } from "./host";
 
 type StoreHost = Pick<
   StateHost,
-  "client" | "workspace" | "report" | "provider" | "access" | "queries"
+  "client" | "workspace" | "report" | "providers" | "access" | "queries"
 >;
 
 /** The conversation of every thread this window has seen, and where the agent's events go. */
@@ -26,7 +26,10 @@ export class ConversationStore {
   conversation(threadId: ThreadId): Conversation {
     let conversation = this.conversations.get(threadId);
     if (!conversation) {
-      conversation = new Conversation(threadId, (id) => this.#host.provider(id)?.name ?? null);
+      conversation = new Conversation(
+        threadId,
+        (id) => this.#host.providers.find(id)?.name ?? null,
+      );
       this.conversations.set(threadId, conversation);
     }
     return conversation;

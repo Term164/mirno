@@ -20,7 +20,7 @@
     { id: "about", label: "About" },
   ];
 
-  const split = $derived(splitGrants(app.access.grants, app.now));
+  const split = $derived(splitGrants(app.access.grants, app.clock.now));
   const active = $derived(split.active);
   const past = $derived(split.past);
 

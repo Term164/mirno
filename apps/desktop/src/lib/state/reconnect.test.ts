@@ -5,9 +5,9 @@ import { until } from "../testing/wait";
 describe("after the link to the service came back", () => {
   it("loads the open conversations again and ends a turn that is over", async () => {
     const { app, transport } = await open("investigation");
-    const thread = app.threads.list[0]!;
-    await app.threads.open(thread.id);
-    const conversation = app.threads.conversations.get(thread.id)!;
+    const thread = app.threads.threadList.items[0]!;
+    await app.threads.store.open(thread.id);
+    const conversation = app.threads.store.conversations.get(thread.id)!;
     const stored = transport.service.messages.get(thread.id)!;
     const missed = { ...stored[0]!, id: "msg_missed", role: "agent" as const };
     conversation.apply({

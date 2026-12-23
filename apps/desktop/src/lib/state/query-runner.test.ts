@@ -83,8 +83,8 @@ describe("running queries", () => {
 
 describe("agent results", () => {
   const ask = async (app: AppState) => {
-    app.threads.composerText = "Which country gained the most signups last week?";
-    await app.threads.send();
+    app.threads.composer.text = "Which country gained the most signups last week?";
+    await app.threads.composer.send();
   };
 
   it("opens the first result by itself when no tab is open, on its chart", async () => {

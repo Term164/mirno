@@ -47,10 +47,10 @@ describe("setup events", () => {
     const id = tab.connectionId;
     await app.queries.openSchema(id);
     expect(app.tabs.tabs.some((t) => t.kind === "schema" && t.connectionId === id)).toBe(true);
-    app.threads.attach(tab.artifactId);
+    app.threads.composer.attach(tab.artifactId);
     transport.service.emit({ kind: "connectionRemoved", connectionId: id });
     expect(app.tabs.tabs.some((t) => t.kind === "schema" && t.connectionId === id)).toBe(false);
-    expect(app.threads.attachments).not.toContain(tab.artifactId);
+    expect(app.threads.composer.attachments).not.toContain(tab.artifactId);
   });
 
   it("sends openSetup and then shows the window; a blocked tab is reported", async () => {

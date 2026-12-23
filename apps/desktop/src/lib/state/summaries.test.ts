@@ -6,17 +6,19 @@ import { until } from "../testing/wait";
 describe("a summary for an agent that takes over", () => {
   async function takeOver() {
     const { app, transport } = await open("investigation");
-    const thread = app.threads.list.find((t) => transport.service.messages.get(t.id)?.length)!;
-    await app.threads.open(thread.id);
+    const thread = app.threads.threadList.items.find(
+      (t) => transport.service.messages.get(t.id)?.length,
+    )!;
+    await app.threads.store.open(thread.id);
     prefs.setProvider("claude-code", null);
-    const { summaries } = app.threads;
+    const { summaries } = app.threads.composer;
     await summaries.look(thread.id, "claude-code");
     const send = async (text: string) => {
       const prompts = gate(transport, "sendPrompt");
-      app.threads.composerText = text;
-      await app.threads.send();
+      app.threads.composer.text = text;
+      await app.threads.composer.send();
       await until(
-        () => app.threads.conversation(thread.id).messages.at(-1)?.outcome === "completed",
+        () => app.threads.store.conversation(thread.id).messages.at(-1)?.outcome === "completed",
       );
       return prompts.seen.at(-1);
     };
@@ -41,7 +43,9 @@ describe("a summary for an agent that takes over", () => {
     expect(offer()?.text).toBe("Only this.");
     expect(await send("Go on")).toMatchObject({ summary: "Only this." });
     expect(offer()).toBeNull();
-    const asked = app.threads.conversation(thread.id).messages.findLast((m) => m.role === "user");
+    const asked = app.threads.store
+      .conversation(thread.id)
+      .messages.findLast((m) => m.role === "user");
     expect(asked?.parts.map((p) => p.kind)).toEqual(["summary", "text"]);
     await summaries.look(thread.id, "claude-code");
     expect(offer()).toBeNull();
@@ -53,8 +57,8 @@ describe("a summary for an agent that takes over", () => {
     summaries.review(thread.id, "claude-code");
     const prompts = gate(transport, "sendPrompt");
     prompts.fail(lost);
-    app.threads.composerText = "Go on";
-    await app.threads.send();
+    app.threads.composer.text = "Go on";
+    await app.threads.composer.send();
     expect(offer()?.text).toBe(offer()?.draft.text);
     summaries.leaveOut(thread.id, "claude-code");
     expect(offer()?.text).toBeNull();
@@ -82,9 +86,9 @@ describe("a summary for an agent that takes over", () => {
   it("shows a failed look beside the composer, not in the project pane", async () => {
     const { app, transport } = await takeOver();
     gate(transport, "draftSummary").fail(lost);
-    const thread = app.threads.list[0]!;
-    await app.threads.summaries.look(thread.id, "claude-code");
-    expect(app.threads.composerError?.message).toBe(lost.message);
+    const thread = app.threads.threadList.items[0]!;
+    await app.threads.composer.summaries.look(thread.id, "claude-code");
+    expect(app.threads.composer.error?.message).toBe(lost.message);
     expect(app.railError).toBeNull();
   });
 });

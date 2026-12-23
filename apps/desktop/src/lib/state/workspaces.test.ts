@@ -49,8 +49,8 @@ describe("tabs and projects", () => {
     newThreads.close();
     threads.close();
     const tab = app.queries.newQueryTab({ sql: "SELECT 'first'" });
-    const thread = app.threads.newThread();
-    const search = app.threads.refresh();
+    const thread = app.threads.threadList.create();
+    const search = app.threads.threadList.refresh();
     await until(() => created.seen.length + newThreads.seen.length + threads.seen.length === 3);
     const moved = app.selectProject(other.id);
     await until(() => threads.seen.length === 2);
@@ -59,26 +59,26 @@ describe("tabs and projects", () => {
     await Promise.all([tab, thread, moved]);
     expect(app.projectId).toBe(other.id);
     expect(app.tabs.find((await tab)!.id)).toBeUndefined();
-    expect(app.threads.list.every((t) => t.projectId === other.id)).toBe(true);
-    expect(app.threads.activeId).toBeNull();
+    expect(app.threads.threadList.items.every((t) => t.projectId === other.id)).toBe(true);
+    expect(app.threads.threadList.activeId).toBeNull();
     threads.open();
     await app.selectProject(first);
     expect(app.tabs.find((await tab)!.id)).toBeDefined();
-    expect(app.threads.activeId).toBe((await thread)!.id);
+    expect(app.threads.threadList.activeId).toBe((await thread)!.id);
   });
 
   it("puts a slow list of threads into its own project, and only the newest one", async () => {
     const { app, transport } = await open("investigation");
     const other = secondProject(app, transport);
     const first = app.workspace;
-    const all = app.threads.list.length;
+    const all = app.threads.threadList.items.length;
     expect(all).toBeGreaterThan(0);
     const threads = gate(transport, "listThreads");
     threads.close();
-    const everything = app.threads.refresh();
+    const everything = app.threads.threadList.refresh();
     await until(() => threads.seen.length === 1);
-    app.threads.search = "nothing has this title";
-    const search = app.threads.refresh();
+    app.threads.threadList.search = "nothing has this title";
+    const search = app.threads.threadList.refresh();
     await until(() => threads.seen.length === 2);
     const moved = app.selectProject(other.id);
     await until(() => threads.seen.length === 3);
@@ -86,21 +86,21 @@ describe("tabs and projects", () => {
     await threads.release(1);
     await threads.release(0);
     await Promise.all([everything, search, moved]);
-    expect(app.threads.list).toEqual([]);
+    expect(app.threads.threadList.items).toEqual([]);
     expect(first.threads).toEqual([]);
   });
 
   it("opens the results of a thread in the thread's project", async () => {
     const { app, transport } = await open("investigation");
     const other = secondProject(app, transport);
-    const thread = app.threads.list.find((t) =>
+    const thread = app.threads.threadList.items.find((t) =>
       [...transport.service.artifacts.values()].some((a) => a.threadId === t.id),
     )!;
     for (const tab of app.tabs.queryTabs()) await app.queries.closeTab(tab.id);
-    app.threads.conversations.delete(thread.id);
+    app.threads.store.conversations.delete(thread.id);
     const artifacts = gate(transport, "getArtifact");
     artifacts.close();
-    const opening = app.threads.open(thread.id);
+    const opening = app.threads.store.open(thread.id);
     await until(() => artifacts.seen.length === 1);
     await app.selectProject(other.id);
     artifacts.open();
@@ -144,25 +144,25 @@ describe("tabs and projects", () => {
     const { app, transport } = await open("investigation");
     const other = secondProject(app, transport);
     expect(app.access.grants.length + app.queries.saved.length).toBeGreaterThan(0);
-    app.threads.attach(app.tabs.activeQuery!.artifactId);
+    app.threads.composer.attach(app.tabs.activeQuery!.artifactId);
     gate(transport, "listGrants").fail(lost);
     gate(transport, "listSavedQueries").fail(lost);
     await app.selectProject(other.id);
     expect(app.access.grants).toEqual([]);
     expect(app.queries.saved).toEqual([]);
-    expect(app.threads.attachments).toEqual([]);
+    expect(app.threads.composer.attachments).toEqual([]);
     expect(app.loadError?.message).toBe(lost.message);
   });
 
   it("leaves a thread that does not match the search out of the list", async () => {
     const { app } = await open("investigation");
-    app.threads.search = "nothing has this title";
-    await app.threads.refresh();
-    expect(app.threads.list).toHaveLength(0);
+    app.threads.threadList.search = "nothing has this title";
+    await app.threads.threadList.refresh();
+    expect(app.threads.threadList.items).toHaveLength(0);
     const thread = { id: "thr_new", projectId: app.projectId!, title: "Another", pinned: false };
     app.handle({ kind: "thread", thread: { ...thread, updatedAt: new Date().toISOString() } });
     await settle();
-    expect(app.threads.list).toHaveLength(0);
+    expect(app.threads.threadList.items).toHaveLength(0);
   });
 
   it("ignores tabs and grants of other projects", async () => {

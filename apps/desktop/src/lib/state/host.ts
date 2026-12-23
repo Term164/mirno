@@ -1,15 +1,9 @@
-import type {
-  Connection,
-  ConnectionId,
-  MirnoClient,
-  Project,
-  ProjectId,
-  Provider,
-} from "@mirno/contracts";
+import type { Connection, ConnectionId, MirnoClient, Project, ProjectId } from "@mirno/contracts";
 import type { AccessState } from "./access.svelte";
 import type { Ticket } from "./latest";
 import type { ConnectionsState } from "./connections.svelte";
 import type { ProgramsState } from "./programs.svelte";
+import type { ProvidersState } from "./providers.svelte";
 import type { ProposalsState } from "./proposals.svelte";
 import type { QueryRunner } from "./query-runner.svelte";
 import type { QueryTabs } from "./query-tabs.svelte";
@@ -42,9 +36,7 @@ export interface StateHost {
   readonly project: Project | null;
   readonly projectConnections: Connection[];
   connection(id: ConnectionId | null | undefined): Connection | null;
-  provider(id: string | null): Provider | null;
-  readonly selectedProvider: Provider | null;
-  readonly selectedModel: string | null;
+  readonly providers: ProvidersState;
   /** The connection a prompt would read from. */
   readonly promptConnection: Connection | null;
   readonly linkUp: boolean;

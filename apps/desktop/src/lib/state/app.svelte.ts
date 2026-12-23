@@ -54,7 +54,7 @@ export class AppState implements StateHost {
   /** Problem from an action in the project pane, such as renaming a thread, shown inline. */
   railError = $state.raw<ServiceError | null>(null);
 
-  readonly providerState: ProvidersState;
+  readonly providers: ProvidersState;
   readonly clock = new Clock();
   readonly registry: WorkspaceRegistry;
   readonly connections: ConnectionsState;
@@ -78,13 +78,11 @@ export class AppState implements StateHost {
   constructor(client: MirnoClient) {
     this.client = client;
     this.registry = new WorkspaceRegistry((id) => this.connection(id)?.projectId);
-    this.providerState = new ProvidersState(this);
+    this.providers = new ProvidersState(this);
     this.connections = new ConnectionsState(this);
     this.access = new AccessState(this);
     this.programs = new ProgramsState(this);
-    this.agentPrograms = new AgentProgramsState(this, (provider) =>
-      this.providerState.patch(provider),
-    );
+    this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));
     this.proposals = new ProposalsState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
@@ -140,7 +138,7 @@ export class AppState implements StateHost {
         this.railError = detail;
         return;
       case "agent":
-        this.threads.composerError = detail;
+        this.threads.composer.error = detail;
         return;
       default:
         assertNever(place, "error place");
@@ -213,33 +211,6 @@ export class AppState implements StateHost {
     }
   }
 
-  /* ---------- providers ---------- */
-
-  get providers(): Provider[] {
-    return this.providerState.list;
-  }
-
-  get providersRefreshing(): boolean {
-    return this.providerState.refreshing;
-  }
-
-  provider(id: string | null): Provider | null {
-    return this.providerState.find(id);
-  }
-
-  /** Provider and model the composer will use. */
-  get selectedProvider(): Provider | null {
-    return this.providerState.selected;
-  }
-
-  get selectedModel(): string | null {
-    return this.providerState.model;
-  }
-
-  refreshProviders(): Promise<void> {
-    return this.providerState.refresh();
-  }
-
   /**
    * The connection a prompt would read from: the visible tab's, else the project default. A
    * proposal does not count. Looking at a change is no reason to ask about its target.
@@ -263,7 +234,7 @@ export class AppState implements StateHost {
       this.contentStorage = boot.contentStorage;
       this.projects = boot.projects;
       this.connections.list = boot.connections;
-      this.providerState.list = boot.providers;
+      this.providers.list = boot.providers;
       const known = this.projects.some((p) => p.id === this.projectId);
       const projectId = known ? this.projectId : (this.projects[0]?.id ?? null);
       if (projectId) this.workspace = this.workspaceFor(projectId);
@@ -283,15 +254,6 @@ export class AppState implements StateHost {
         ? { code: "APP_NOT_RUNNING", message: error.message }
         : toServiceError(error);
     this.phase = "failed";
-  }
-
-  /** Wall clock for countdowns and relative times. Tests may replace it. */
-  get now(): number {
-    return this.clock.now;
-  }
-
-  set now(value: number) {
-    this.clock.now = value;
   }
 
   dispose(): void {
@@ -326,7 +288,7 @@ export class AppState implements StateHost {
       const boot = await this.client.request({ kind: "bootstrap" });
       this.projects = boot.projects;
       this.connections.list = boot.connections;
-      this.providerState.list = boot.providers;
+      this.providers.list = boot.providers;
       this.access.programsAsk(boot.accessRequests);
       void this.programs.reload();
       // Text that could not be stored while the link was down is stored now.
@@ -334,7 +296,7 @@ export class AppState implements StateHost {
       const settled = this.runner.settleAfterLostLink(this.queries.all());
       const [, conversationFailure] = await Promise.all([
         this.projectId ? this.#load(this.workspace, { connect: true }) : undefined,
-        this.threads.reloadOpen(),
+        this.threads.store.reloadOpen(),
       ]);
       if (conversationFailure) this.workspace.loadError = toServiceError(conversationFailure);
       await Promise.all([saved, settled]);
@@ -353,7 +315,7 @@ export class AppState implements StateHost {
       this.queries.load(workspace, stillWanted),
       this.access.load(workspace, stillWanted),
       this.proposals.load(workspace, stillWanted),
-      this.threads.load(workspace, stillWanted),
+      this.threads.threadList.load(workspace, stillWanted),
     ]);
     if (!stillWanted()) return;
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
@@ -377,7 +339,7 @@ export class AppState implements StateHost {
         this.runner.runs.handle(event.event);
         break;
       case "agent":
-        this.threads.handleAgent(event.event);
+        this.threads.store.handleAgent(event.event);
         break;
       case "connection":
         this.#connectionChanged(event.connection);
@@ -386,7 +348,7 @@ export class AppState implements StateHost {
         this.projects = upsertById(this.projects, event.project);
         break;
       case "providers":
-        this.providerState.list = event.providers;
+        this.providers.list = event.providers;
         break;
       case "connectionRemoved":
         this.#connectionRemoved(event.connectionId);
@@ -398,7 +360,7 @@ export class AppState implements StateHost {
         this.#artifactRequested(event.artifact);
         break;
       case "thread":
-        this.threads.changed(event.thread);
+        this.threads.threadList.changed(event.thread);
         break;
       case "grant":
         this.access.grantChanged(event.grant);
@@ -455,7 +417,7 @@ export class AppState implements StateHost {
     if (!gone) return;
     for (const workspace of this.registry.all()) {
       const cannotRun = this.queries.connectionRemoved(workspace, gone);
-      this.threads.dropAttachments(workspace, cannotRun);
+      this.threads.composer.dropAttachments(workspace, cannotRun);
     }
     this.access.connectionRemoved(id, gone.name);
     announcer.say(

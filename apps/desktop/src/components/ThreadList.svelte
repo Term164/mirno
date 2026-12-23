@@ -14,24 +14,24 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const pinned = $derived(
-    app.threads.list
+    app.threads.threadList.items
       .filter((t) => t.pinned)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
   );
   const groups = $derived(
     groupByDate(
-      app.threads.list.filter((t) => !t.pinned),
-      app.now,
+      app.threads.threadList.items.filter((t) => !t.pinned),
+      app.clock.now,
     ),
   );
 
   function onSearch(): void {
     clearTimeout(timer);
-    timer = setTimeout(() => void app.threads.refresh(), defaults.threads.searchDelayMs);
+    timer = setTimeout(() => void app.threads.threadList.refresh(), defaults.threads.searchDelayMs);
   }
 
   function open(thread: ThreadSummary): void {
-    void app.threads.open(thread.id);
+    void app.threads.store.open(thread.id);
   }
 
   function startRename(thread: ThreadSummary): void {
@@ -43,7 +43,7 @@
   async function commitRename(thread: ThreadSummary): Promise<void> {
     const title = draftTitle;
     renaming = null;
-    await app.threads.rename(thread.id, title);
+    await app.threads.threadList.rename(thread.id, title);
   }
 </script>
 
@@ -54,13 +54,13 @@
       type="search"
       placeholder="Search threads"
       aria-label="Search threads"
-      bind:value={app.threads.search}
+      bind:value={app.threads.threadList.search}
       oninput={onSearch}
     />
   </label>
 
   {#snippet row(thread: ThreadSummary)}
-    <li class={["item", thread.id === app.threads.activeId && "selected"]}>
+    <li class={["item", thread.id === app.threads.threadList.activeId && "selected"]}>
       {#if renaming === thread.id}
         <input
           id="rename-{thread.id}"
@@ -82,7 +82,7 @@
           <button
             type="button"
             class="m-btn small danger"
-            onclick={() => ((deleting = null), void app.threads.delete(thread.id))}
+            onclick={() => ((deleting = null), void app.threads.threadList.delete(thread.id))}
           >
             Delete
           </button>
@@ -92,7 +92,7 @@
         <button
           type="button"
           class="title"
-          aria-current={thread.id === app.threads.activeId ? "true" : undefined}
+          aria-current={thread.id === app.threads.threadList.activeId ? "true" : undefined}
           title={thread.title}
           onclick={() => open(thread)}
         >
@@ -112,7 +112,7 @@
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 class="mirno-menu-item"
-                onSelect={() => void app.threads.pin(thread.id, !thread.pinned)}
+                onSelect={() => void app.threads.threadList.pin(thread.id, !thread.pinned)}
               >
                 {#if thread.pinned}<PinOff size={14} aria-hidden="true" /> Unpin{:else}<Pin
                     size={14}
@@ -129,9 +129,9 @@
     </li>
   {/snippet}
 
-  {#if app.threads.list.length === 0}
+  {#if app.threads.threadList.items.length === 0}
     <p class="empty">
-      {app.threads.search.trim()
+      {app.threads.threadList.search.trim()
         ? "No threads match this search."
         : "No threads yet. Ask a question in the agent pane, or just write SQL."}
     </p>

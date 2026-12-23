@@ -25,7 +25,7 @@
 
   async function openSource(): Promise<void> {
     const threadId = tab.artifact.threadId;
-    if (threadId) await app.threads.open(threadId);
+    if (threadId) await app.threads.store.open(threadId);
   }
 </script>
 

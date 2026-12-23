@@ -8,8 +8,8 @@ describe("access requests", () => {
     const production = app.projectConnections.find((c) => c.environment === "production")!;
     await app.setDefaultConnection(production.id);
     await app.queries.newQueryTab();
-    app.threads.composerText = "Which country gained the most signups last week?";
-    await app.threads.send();
+    app.threads.composer.text = "Which country gained the most signups last week?";
+    await app.threads.composer.send();
     await until(() => app.access.cards.some((c) => c.decision === "pending"));
     return { app, transport, card: () => app.access.cards[0]! };
   }
@@ -31,8 +31,8 @@ describe("access requests", () => {
     const production = app.projectConnections.find((c) => c.environment === "production")!;
     await app.setDefaultConnection(production.id);
     await app.queries.newQueryTab();
-    app.threads.composerText = "signups last week";
-    await app.threads.send();
+    app.threads.composer.text = "signups last week";
+    await app.threads.composer.send();
     await until(() => app.access.cards.some((c) => c.decision === "pending"));
     const card = () => app.access.cards[0]!;
     await app.access.resolve(card().request.id, true, []);
