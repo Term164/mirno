@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use mirno_agents::ToolHost;
 use mirno_contracts::*;
-use mirno_link::{Client, ConnectError, Ticket};
+use mirno_link::{Client, ConnectError, KeyFile};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -65,7 +65,7 @@ fn ticket_of(client: &PairedClient) -> PathBuf {
 }
 
 async fn connect(ticket: &Path) -> Result<Arc<Client>, ConnectError> {
-    let ticket = Ticket::read(ticket).unwrap();
+    let ticket = KeyFile::read(ticket).unwrap();
     Client::connect(&ticket.socket, ticket.key.expose(), defaults())
         .await
         .map(Arc::new)
@@ -156,7 +156,7 @@ async fn pairing_waits_for_a_person_and_keeps_the_key_in_one_private_file() {
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&ticket), 0o600);
     assert_eq!(mode(ticket.parent().unwrap()), 0o700);
-    let key = Ticket::read(&ticket).unwrap().key;
+    let key = KeyFile::read(&ticket).unwrap().key;
     assert!(!format!("{key:?}").contains(key.expose()));
 
     // Neither the window nor any other file gets it.
@@ -586,7 +586,7 @@ async fn removing_a_program_ends_its_queries_questions_and_connections_at_once()
     let mut h = Harness::new().await;
     let client = pair(&h, "Editor").await;
     let ticket = ticket_of(&client);
-    let key = Ticket::read(&ticket).unwrap();
+    let key = KeyFile::read(&ticket).unwrap();
     let (busy, asking) = (
         connect(&ticket).await.unwrap(),
         connect(&ticket).await.unwrap(),
@@ -928,7 +928,7 @@ async fn a_removal_that_could_not_be_stored_still_takes_the_key_away() {
     let h = Harness::new().await;
     let client = pair(&h, "Editor").await;
     let ticket = ticket_of(&client);
-    let key = Ticket::read(&ticket).unwrap();
+    let key = KeyFile::read(&ticket).unwrap();
     let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
     raw.execute_batch("ALTER TABLE clients RENAME TO away")
         .unwrap();

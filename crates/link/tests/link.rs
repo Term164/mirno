@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use mirno_contracts::{
     ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, ViewPage, ViewRequest, defaults,
 };
-use mirno_link::{Client, ConnectError, Guest, Key, LinkServer, Pass, Ticket, ToolHost};
+use mirno_link::{Client, ConnectError, Guest, Key, KeyFile, LinkServer, Pass, ToolHost};
 use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
@@ -600,20 +600,20 @@ async fn a_key_file_is_private_and_goes_with_its_program() {
     let dir = tempfile::tempdir().unwrap();
     let server = start(dir.path()).await;
     let key = Key::generate();
-    server.write_ticket("cli_1", &key).unwrap();
-    server.write_ticket("cli_2", &key).unwrap();
-    let path = server.ticket_path("cli_1");
+    server.write_key_file("cli_1", &key).unwrap();
+    server.write_key_file("cli_2", &key).unwrap();
+    let path = server.key_file_path("cli_1");
     let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
-    assert!(Ticket::read(&path).unwrap().key == key);
+    assert!(KeyFile::read(&path).unwrap().key == key);
     assert!(
-        server.write_ticket("cli_1", &key).is_err(),
+        server.write_key_file("cli_1", &key).is_err(),
         "never replaced"
     );
-    server.sweep_tickets(&["cli_1"]);
-    assert!(path.exists() && !server.ticket_path("cli_2").exists());
-    server.remove_ticket("cli_1").unwrap();
-    server.remove_ticket("cli_1").unwrap();
+    server.sweep_key_files(&["cli_1"]);
+    assert!(path.exists() && !server.key_file_path("cli_2").exists());
+    server.remove_key_file("cli_1").unwrap();
+    server.remove_key_file("cli_1").unwrap();
     assert!(!path.exists());
 }
 
@@ -627,6 +627,6 @@ async fn only_a_small_plain_file_is_read_as_a_key_file() {
     let made = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(made.unwrap().success());
     for path in [dir.path(), &large, &pipe] {
-        assert!(Ticket::read(path).is_err(), "{}", path.display());
+        assert!(KeyFile::read(path).is_err(), "{}", path.display());
     }
 }

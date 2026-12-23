@@ -22,13 +22,13 @@ impl Service {
         let link = self.clients.gateway.link().ok();
         if let Some(link) = link {
             let ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
-            link.sweep_tickets(&ids);
+            link.sweep_key_files(&ids);
         }
         for record in records {
             // Without its key file a program was being removed. It is listed, so the person can
             // finish that, and a copy of the key opens nothing.
             let standing = link
-                .filter(|link| link.ticket_path(record.id.as_str()).is_file())
+                .filter(|link| link.key_file_path(record.id.as_str()).is_file())
                 .map(|link| self.let_in(link, &record));
             self.clients.add(record, standing);
         }
@@ -49,7 +49,7 @@ impl Service {
     pub(crate) fn client_view(&self, client: &ClientRecord) -> PairedClient {
         let gateway = &self.clients.gateway;
         let start = gateway.link().ok().and_then(|link| {
-            let ticket = link.ticket_path(client.id.as_str());
+            let ticket = link.key_file_path(client.id.as_str());
             Some(ClientStart {
                 program: gateway.tool_server().to_str()?.to_owned(),
                 arguments: vec![PAIRING_ARGUMENT.to_owned(), ticket.to_str()?.to_owned()],
@@ -166,11 +166,11 @@ impl Service {
             key_digest: key.digest().as_str().to_owned(),
             created_at: stamp(self.clock.now()),
         };
-        link.write_ticket(client.id.as_str(), &key)
+        link.write_key_file(client.id.as_str(), &key)
             .map_err(|error| internal("key file", &error))?;
         let stored = client.clone();
         if let Err(error) = self.db(move |db| db.insert_client(&stored)).await {
-            if let Err(error) = link.remove_ticket(client.id.as_str()) {
+            if let Err(error) = link.remove_key_file(client.id.as_str()) {
                 tracing::warn!(%error, "a key file is left behind until the next start");
             }
             return Err(error);
@@ -199,7 +199,7 @@ impl Service {
         }
         // The key goes before the record. If the record then stays, the next start lets nobody in with it.
         if let Ok(link) = self.clients.gateway.link()
-            && let Err(error) = link.remove_ticket(id.as_str())
+            && let Err(error) = link.remove_key_file(id.as_str())
         {
             tracing::warn!(%error, "the key file of a removed program could not be deleted");
         }

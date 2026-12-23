@@ -1,4 +1,4 @@
-mod tickets;
+mod key_files;
 
 /// Listening is done on a private socket, which only some systems have.
 #[cfg_attr(unix, path = "server/unix.rs")]
@@ -117,7 +117,7 @@ pub struct LinkServer {
     keys: Keys,
     socket: PathBuf,
     /// The key files of paired programs.
-    tickets: PathBuf,
+    key_files: PathBuf,
     sessions_per_client: usize,
     sessions: Arc<Semaphore>,
     listening: tokio::task::JoinHandle<()>,

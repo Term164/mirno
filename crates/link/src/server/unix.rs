@@ -70,8 +70,8 @@ pub(super) async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Li
     let limits = defaults.link.clone();
     let folder = data_dir.join(&limits.folder);
     private_folder(&folder)?;
-    let tickets = folder.join(&defaults.pairing.folder);
-    private_folder(&tickets)?;
+    let key_files = folder.join(&defaults.pairing.folder);
+    private_folder(&key_files)?;
     let socket = folder.join(&limits.socket);
     clear_stale(&socket).await?;
     let listener = UnixListener::bind(&socket)?;
@@ -81,7 +81,7 @@ pub(super) async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Li
     Ok(LinkServer {
         keys,
         socket,
-        tickets,
+        key_files,
         sessions_per_client: defaults.pairing.sessions_per_client_max,
         sessions: Arc::new(Semaphore::new(defaults.pairing.sessions_max)),
         listening,

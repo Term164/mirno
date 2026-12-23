@@ -9,7 +9,7 @@ use std::{
 
 /// Where Mirno listens and the key to get in. Has no `Serialize` or `Debug` of its own, so the key
 /// is written in one place only.
-pub struct Ticket {
+pub struct KeyFile {
     pub socket: PathBuf,
     pub key: Key,
 }
@@ -24,7 +24,7 @@ struct Written {
 /// Far more than a path and a key take.
 const FILE_BYTES_MAX: u64 = 16 * 1024;
 
-impl Ticket {
+impl KeyFile {
     /// # Errors
     /// Returns an error when there is no such file or it is not a key file of Mirno.
     pub fn read(path: &Path) -> io::Result<Self> {

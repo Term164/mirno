@@ -23,7 +23,10 @@ use std::{
     time::Duration,
 };
 use stream::{Heard, server, tool_prefix};
-use tokio::sync::{mpsc, watch};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 pub struct ClaudeCode {
     surroundings: Arc<Surroundings>,
@@ -160,14 +163,18 @@ impl ClaudeCode {
     }
 }
 
-/// The next line. A session has to show what it can do within a set time. After that it may be
-/// waiting for a person, who can stop it.
-async fn next_line(running: &mut Running, gate: &Gate) -> Result<Option<String>, ServiceError> {
+/// The next line. A session has to show what it can do before `deadline`, which counts from the
+/// start of the whole session, as it does for every agent. After that it may be waiting for a
+/// person, who can stop it.
+async fn next_line(
+    running: &mut Running,
+    gate: &Gate,
+    deadline: Instant,
+) -> Result<Option<String>, ServiceError> {
     let heard = if gate.is_trusted() {
         running.hear().await
     } else {
-        let limit = Duration::from_millis(defaults().agents.start_timeout_ms);
-        tokio::time::timeout(limit, running.hear())
+        tokio::time::timeout_at(deadline, running.hear())
             .await
             .map_err(|_| failed("Claude Code did not start in time."))?
     };
@@ -192,8 +199,9 @@ async fn converse(
         "parent_tool_use_id": null,
     });
     running.say(&question.to_string()).await.map_err(broken)?;
+    let deadline = Instant::now() + Duration::from_millis(defaults().agents.start_timeout_ms);
     let mut speech = Speech::default();
-    while let Some(line) = next_line(running, gate).await? {
+    while let Some(line) = next_line(running, gate, deadline).await? {
         let text = match stream::read(&line) {
             Heard::Ready => {
                 gate.trust();

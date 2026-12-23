@@ -16,17 +16,17 @@
 mod client;
 mod gateway;
 mod key;
+mod key_file;
 mod limited;
 mod server;
-mod ticket;
 mod wire;
 
 pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
+pub use key_file::KeyFile;
 pub use limited::{Limited, Place};
 pub use server::{LinkServer, Pass, Standing};
-pub use ticket::Ticket;
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ViewPage, ViewRequest};

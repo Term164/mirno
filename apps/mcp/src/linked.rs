@@ -7,7 +7,7 @@
 use crate::{source::Source, view};
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, defaults, tool_definitions};
-use mirno_link::{Client, ConnectError, KEY_VARIABLE, SOCKET_VARIABLE, Ticket};
+use mirno_link::{Client, ConnectError, KEY_VARIABLE, KeyFile, SOCKET_VARIABLE};
 use serde_json::{Map, Value};
 use std::{
     io,
@@ -52,7 +52,7 @@ async fn connect(socket: &Path, key: &str) -> Result<Arc<Client>, ServiceError> 
 }
 
 async fn connect_with(ticket: &Path) -> Result<Arc<Client>, ServiceError> {
-    let ticket = Ticket::read(ticket).map_err(|error| {
+    let ticket = KeyFile::read(ticket).map_err(|error| {
         tracing::warn!(kind = %error.kind(), "the key file cannot be read");
         match error.kind() {
             io::ErrorKind::NotFound => unpaired(),
