@@ -123,7 +123,10 @@ export const artifactHandlers = {
       },
     };
   },
-  listSavedQueries: (service) => ({ kind: "listSavedQueries", savedQueries: service.saved }),
+  listSavedQueries: (service, request) => ({
+    kind: "listSavedQueries",
+    savedQueries: service.saved.filter((s) => s.target.projectId === request.projectId),
+  }),
   saveQuery: (service, request) => {
     const artifact = service.artifactOf(request.artifactId);
     const savedQuery: SavedQuery = {

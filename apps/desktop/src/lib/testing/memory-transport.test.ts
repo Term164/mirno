@@ -1,4 +1,4 @@
-import type { Request, ServiceEvent } from "@mirno/contracts";
+import type { Proposal, Receipt, Request, ServiceEvent } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { analyze, createMemoryTransport } from "./memory-transport";
 import { fixture } from "./fixtures";
@@ -47,6 +47,45 @@ describe("the in-memory service", () => {
     const spans = analyze("SELECT ?, ?; DELETE FROM t");
     expect(spans.map((s) => s.classification.kind)).toEqual(["read", "write"]);
     expect(spans[0]?.classification).toEqual({ kind: "read", parameters: 2 });
+  });
+
+  it("lists proposals, receipts and saved queries of the asked project only", async () => {
+    const seed = fixture("fresh").seed;
+    const own = seed.projects[0]!.id;
+    const target = (projectId: string) => ({
+      ...seed.saved![0]!.target,
+      projectId,
+    });
+    seed.saved = [
+      { ...seed.saved![0]!, id: "sav_own", target: target(own) },
+      { ...seed.saved![0]!, id: "sav_other", target: target("prj_other") },
+    ];
+    seed.proposals = [
+      { id: "prp_own", target: target(own) },
+      { id: "prp_other", target: target("prj_other") },
+    ] as unknown as Proposal[];
+    seed.receipts = [
+      { id: "rec_own", target: target(own) },
+      { id: "rec_other", target: target("prj_other") },
+    ] as unknown as Receipt[];
+    const transport = createMemoryTransport(seed);
+    const ask = async (request: Request) => {
+      const outcome = await transport.send(request);
+      if (outcome.kind !== "ok") throw new Error("the request failed");
+      return outcome.response;
+    };
+    const saved = await ask({ kind: "listSavedQueries", projectId: own });
+    const proposals = await ask({ kind: "listProposals", projectId: own });
+    const receipts = await ask({ kind: "listReceipts", projectId: own });
+    expect(saved.kind === "listSavedQueries" && saved.savedQueries.map((q) => q.id)).toEqual([
+      "sav_own",
+    ]);
+    expect(proposals.kind === "listProposals" && proposals.proposals.map((p) => p.id)).toEqual([
+      "prp_own",
+    ]);
+    expect(receipts.kind === "listReceipts" && receipts.receipts.map((r) => r.id)).toEqual([
+      "rec_own",
+    ]);
   });
 
   async function started() {
