@@ -664,6 +664,13 @@ pub(crate) fn approved_names(dialect: Dialect) -> Vec<&'static str> {
     all
 }
 
+/// Names approved as a table function in `FROM`, in sorted order.
+pub(crate) fn table_names(dialect: Dialect) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = sets(dialect).table.iter().copied().collect();
+    all.sort_unstable();
+    all
+}
+
 /// Approved names that the dialect's grammar reads, so no function of that name is built in.
 pub(crate) fn grammar_names(dialect: Dialect) -> &'static [&'static str] {
     match dialect {

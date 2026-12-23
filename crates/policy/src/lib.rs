@@ -15,6 +15,7 @@ mod names;
 mod prepare;
 mod read;
 mod scan;
+mod sqlite_engine;
 mod walk;
 
 pub use environment::EnvironmentRules;
@@ -73,6 +74,33 @@ pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, Servi
 #[must_use]
 pub fn approved_functions(dialect: Dialect) -> Vec<&'static str> {
     functions::approved_names(dialect)
+}
+
+/// Approved table functions of the dialect, in sorted order. The engine reports a read of each as
+/// if it were a table.
+#[must_use]
+pub fn approved_table_functions(dialect: Dialect) -> Vec<&'static str> {
+    functions::table_names(dialect)
+}
+
+/// Every function name the SQLite driver's authorizer allows, in sorted order. It is what
+/// [`approved_functions`] holds, less [`sqlite_policy_only_functions`], plus
+/// [`sqlite_engine_only_functions`].
+#[must_use]
+pub fn sqlite_engine_functions() -> Vec<&'static str> {
+    sqlite_engine::engine_names()
+}
+
+/// SQLite names the policy approves and the authorizer refuses.
+#[must_use]
+pub fn sqlite_policy_only_functions() -> &'static [&'static str] {
+    sqlite_engine::POLICY_ONLY
+}
+
+/// SQLite names the authorizer allows and the policy does not approve.
+#[must_use]
+pub fn sqlite_engine_only_functions() -> &'static [&'static str] {
+    sqlite_engine::ENGINE_ONLY
 }
 
 /// Approved names that the engine's grammar reads, so the engine has no function of that name.
