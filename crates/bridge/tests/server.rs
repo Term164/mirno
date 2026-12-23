@@ -38,6 +38,7 @@ impl Bridge {
             FixtureConfirmation::new(true),
             Dialect::Sqlite,
             mirno_fixtures::Servers::from_env().ok(),
+            None,
         )
         .unwrap();
         let service = Service::start(config).await.unwrap();
@@ -264,6 +265,7 @@ async fn refuses_a_weak_token() {
         dir.path(),
         FixtureConfirmation::new(false),
         Dialect::Sqlite,
+        None,
         None,
     )
     .unwrap();

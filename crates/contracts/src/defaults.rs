@@ -16,6 +16,21 @@ pub struct Defaults {
     pub setup: Setup,
     pub windows: Windows,
     pub layout: Layout,
+    pub bridge: Bridge,
+}
+
+/// The development bridge, which serves the app in a browser against synthetic data.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bridge {
+    pub message_max_bytes: usize,
+    pub connections_max: usize,
+    pub in_flight_per_connection_max: usize,
+    pub hello_timeout_ms: u64,
+    /// Answers that wait for a slow browser, per connection.
+    pub outbound_queue: usize,
+    /// A shorter token is refused, so a weak one cannot be configured.
+    pub token_min_chars: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]

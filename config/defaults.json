@@ -162,6 +162,14 @@
   },
   "windows": { "closeAnswerMs": 5000 },
   "devServer": { "webPort": 5177 },
+  "bridge": {
+    "messageMaxBytes": 1048576,
+    "connectionsMax": 4,
+    "inFlightPerConnectionMax": 64,
+    "helloTimeoutMs": 5000,
+    "outboundQueue": 256,
+    "tokenMinChars": 32
+  },
   "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
   "setupWindow": {
     "formMaxPx": 640,
