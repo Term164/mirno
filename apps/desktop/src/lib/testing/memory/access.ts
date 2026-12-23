@@ -1,3 +1,4 @@
+import { isGrantActive } from "../../rules/grants";
 import {
   defaults,
   type AccessRequest,
@@ -27,9 +28,7 @@ export class AccessDesk {
 
   hasGrant(connectionId: string): boolean {
     const now = Date.now();
-    return this.#state.grants.some(
-      (g) => g.connectionId === connectionId && !g.revokedAt && Date.parse(g.expiresAt) > now,
-    );
+    return this.#state.grants.some((g) => g.connectionId === connectionId && isGrantActive(g, now));
   }
 
   /** Local and sandbox targets are open to agents. Everything else needs a grant. */
