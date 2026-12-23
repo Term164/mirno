@@ -36,12 +36,6 @@ export function reviewHeading(plan: ChangePlan, environmentLabel: string): strin
   return `${verb} ${pluralRows(plan.rows.length)} in ${plan.table.name} on ${environmentLabel}?`;
 }
 
-export function approveLabel(plan: ChangePlan): string {
-  const verb = changeVerb(plan.sql).toLowerCase();
-  const count = plan.rows.length;
-  return `Approve ${count} ${count === 1 ? verb : `${verb}s`} once`;
-}
-
 const WORDS = [
   "zero",
   "one",

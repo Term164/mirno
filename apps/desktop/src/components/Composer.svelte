@@ -4,7 +4,6 @@
   import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { prefs } from "../lib/prefs.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
@@ -137,9 +136,7 @@
       {reason}
     </p>{/if}
   <p class="hint">
-    Reads run on {target?.name ?? "no connection"}. {prefs.provider === null && provider
-      ? ""
-      : ""}Enter sends, Shift+Enter adds a line.
+    Reads run on {target?.name ?? "no connection"}. Enter sends, Shift+Enter adds a line.
   </p>
 </div>
 
@@ -182,7 +179,7 @@
     align-items: center;
     gap: 4px;
     padding: 0 4px 0 8px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     border: 1px solid var(--mirno-edge);
     border-radius: 12px;
     background: var(--mirno-canvas);
@@ -192,8 +189,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--mirno-hit);
+    height: var(--mirno-hit);
     border: 0;
     border-radius: 50%;
     background: none;

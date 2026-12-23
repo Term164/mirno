@@ -1,15 +1,16 @@
 <script lang="ts">
   import { X } from "@lucide/svelte";
-  import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
+  import { roving } from "@mirno/views";
   import { Dialog } from "bits-ui";
-  import { splitGrants } from "../lib/rules/grants";
-  import { useApp, useUi } from "../context";
-  import { prefs } from "../lib/prefs.svelte";
+  import ModalDialog from "./ModalDialog.svelte";
+  import { useUi } from "../context";
+  import AboutSection from "./settings/AboutSection.svelte";
+  import AccessSection from "./settings/AccessSection.svelte";
+  import AppearanceSection from "./settings/AppearanceSection.svelte";
   import ProgramsSection from "./settings/ProgramsSection.svelte";
   import ProvidersSection from "./settings/ProvidersSection.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
-  const app = useApp();
   const ui = useUi();
 
   const sections: { id: SettingsSection; label: string }[] = [
@@ -19,184 +20,64 @@
     { id: "programs", label: "Programs" },
     { id: "about", label: "About" },
   ];
-
-  const split = $derived(splitGrants(app.access.grants, app.now));
-  const active = $derived(split.active);
-  const past = $derived(split.past);
-
-  function connectionName(id: string): string {
-    return app.connection(id)?.name ?? "Removed connection";
-  }
-
-  function onNav(event: KeyboardEvent, index: number): void {
-    const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    const target = sections[(next + sections.length) % sections.length];
-    if (target) {
-      ui.settingsSection = target.id;
-      queueMicrotask(() => document.getElementById(`settings-nav-${target.id}`)?.focus());
-    }
-  }
 </script>
 
-<Dialog.Root bind:open={ui.settingsOpen}>
-  <Dialog.Portal>
-    <Dialog.Overlay class="mirno-overlay" />
-    <Dialog.Content class="settings-dialog" aria-describedby={undefined}>
-      <header>
-        <Dialog.Title class="title">Settings</Dialog.Title>
-        <Dialog.Close class="close" aria-label="Close settings">
-          <X size={16} aria-hidden="true" />
-        </Dialog.Close>
-      </header>
-      <div class="body">
-        <nav aria-label="Settings sections">
-          {#each sections as section, index (section.id)}
-            <button
-              id="settings-nav-{section.id}"
-              type="button"
-              aria-current={ui.settingsSection === section.id ? "page" : undefined}
-              class={ui.settingsSection === section.id ? "active" : undefined}
-              onclick={() => (ui.settingsSection = section.id)}
-              onkeydown={(e) => onNav(e, index)}
-            >
-              {section.label}
-            </button>
-          {/each}
-        </nav>
+<ModalDialog bind:open={ui.settingsOpen} class="settings-dialog" described={false}>
+  <header>
+    <Dialog.Title class="title">Settings</Dialog.Title>
+    <Dialog.Close class="close" aria-label="Close settings">
+      <X size={16} aria-hidden="true" />
+    </Dialog.Close>
+  </header>
+  <div class="body">
+    <nav
+      aria-label="Settings sections"
+      {@attach roving({
+        orientation: "vertical",
+        wrap: true,
+        selector: "button",
+        onMove: (index) => {
+          const target = sections[index];
+          if (target) ui.settingsSection = target.id;
+        },
+      })}
+    >
+      {#each sections as section (section.id)}
+        <button
+          id="settings-nav-{section.id}"
+          type="button"
+          aria-current={ui.settingsSection === section.id ? "page" : undefined}
+          class={ui.settingsSection === section.id ? "active" : undefined}
+          onclick={() => (ui.settingsSection = section.id)}
+        >
+          {section.label}
+        </button>
+      {/each}
+    </nav>
 
-        <div class="panel">
-          {#if ui.settingsSection === "appearance"}
-            <fieldset>
-              <legend>Theme</legend>
-              {#each [["system", "Match system"], ["light", "Light"], ["dark", "Dark"]] as const as [value, label] (value)}
-                <label>
-                  <input
-                    type="radio"
-                    name="theme"
-                    {value}
-                    checked={prefs.theme === value}
-                    onchange={() => prefs.setTheme(value)}
-                  />
-                  {label}
-                </label>
-              {/each}
-            </fieldset>
-            <fieldset>
-              <legend>Density</legend>
-              {#each [["compact", "Compact"], ["comfortable", "Comfortable"]] as const as [value, label] (value)}
-                <label>
-                  <input
-                    type="radio"
-                    name="density"
-                    {value}
-                    checked={prefs.density === value}
-                    onchange={() => prefs.setDensity(value)}
-                  />
-                  {label}
-                </label>
-              {/each}
-            </fieldset>
-          {:else if ui.settingsSection === "access"}
-            <h3>Active grants</h3>
-            {#if active.length === 0}
-              <p class="muted">
-                No agent or program can read anything right now. Access is asked for when one needs
-                it.
-              </p>
-            {/if}
-            <ul class="grants">
-              {#each active as grant (grant.id)}
-                <li>
-                  <div>
-                    <strong>{connectionName(grant.connectionId)}</strong>
-                    <span class="muted">
-                      · {grant.actor.kind === "agent"
-                        ? "agent"
-                        : grant.actor.kind === "externalClient"
-                          ? grant.actor.name
-                          : "you"}
-                    </span>
-                    <p class="detail">
-                      {grant.tables.length === 0
-                        ? "Every table the restricted reader sees"
-                        : grant.tables.map((t) => `${t.schema}.${t.name}`).join(", ")}
-                      · {grant.actions.join(", ")}
-                      {#if grant.deniedColumns.length > 0}
-                        · hidden columns: {grant.deniedColumns.join(", ")}{/if}
-                    </p>
-                    <p class="detail">Expires {formatUtc(grant.expiresAt)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    class="m-btn"
-                    onclick={() => void app.access.revokeGrant(grant.id)}
-                    aria-label="Revoke access to {connectionName(grant.connectionId)}"
-                  >
-                    Revoke
-                  </button>
-                </li>
-              {/each}
-            </ul>
-            {#if past.length > 0}
-              <h3>Ended</h3>
-              <ul class="grants past">
-                {#each past as grant (grant.id)}
-                  <li>
-                    <div>
-                      {connectionName(grant.connectionId)}
-                      <span class="muted">
-                        · {grant.revokedAt
-                          ? `revoked ${formatUtc(grant.revokedAt)}`
-                          : `expired ${formatUtc(grant.expiresAt)}`}
-                      </span>
-                    </div>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          {:else if ui.settingsSection === "providers"}
-            <ProvidersSection />
-          {:else if ui.settingsSection === "programs"}
-            <ProgramsSection />
-          {:else}
-            <dl class="about">
-              <dt>Version</dt>
-              <dd>{app.appVersion || "unknown"}</dd>
-              <dt>Project</dt>
-              <dd>{app.project?.name ?? "none"}</dd>
-              <dt>Connections</dt>
-              <dd>
-                {#each app.projectConnections as c (c.id)}<div>
-                    {c.name} · {environmentLabel(c.environment)} · {c.dialect}
-                  </div>{/each}
-              </dd>
-              <dt>Licence</dt>
-              <dd>Source under MIT. Official binaries are free for personal use.</dd>
-            </dl>
-          {/if}
-        </div>
-      </div>
-    </Dialog.Content>
-  </Dialog.Portal>
-</Dialog.Root>
+    <div class="panel">
+      {#if ui.settingsSection === "appearance"}
+        <AppearanceSection />
+      {:else if ui.settingsSection === "access"}
+        <AccessSection />
+      {:else if ui.settingsSection === "providers"}
+        <ProvidersSection />
+      {:else if ui.settingsSection === "programs"}
+        <ProgramsSection />
+      {:else}
+        <AboutSection />
+      {/if}
+    </div>
+  </div>
+</ModalDialog>
 
 <style>
   :global(.settings-dialog) {
-    position: fixed;
-    z-index: 61;
-    top: 10vh;
-    left: 50%;
-    width: min(720px, calc(100vw - 32px));
+    --modal-width: 720px;
+    --modal-top: 10vh;
     max-height: 78vh;
     display: flex;
     flex-direction: column;
-    transform: translateX(-50%);
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-surface);
-    box-shadow: var(--mirno-shadow-float);
   }
   header {
     display: flex;
@@ -213,8 +94,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;
@@ -237,7 +118,7 @@
     border-right: 1px solid var(--mirno-rule);
   }
   nav button {
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     border-radius: var(--mirno-radius-control);
@@ -261,69 +142,5 @@
     display: grid;
     gap: 12px;
     align-content: start;
-  }
-  fieldset {
-    display: grid;
-    gap: 4px;
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  legend {
-    padding: 0;
-    font-weight: 700;
-    margin-bottom: 4px;
-  }
-  label {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 24px;
-  }
-  h3 {
-    font-size: var(--mirno-text-chat);
-  }
-  .muted,
-  .detail {
-    margin: 0;
-    color: var(--mirno-muted);
-  }
-  .detail {
-    font-size: var(--mirno-text-meta);
-    overflow-wrap: anywhere;
-  }
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-    display: grid;
-    gap: 8px;
-  }
-  .grants li {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 8px 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-  }
-  .grants.past li {
-    border-style: dashed;
-  }
-  .m-btn {
-    align-self: start;
-  }
-  .about {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 6px 16px;
-    margin: 0;
-  }
-  .about dt {
-    color: var(--mirno-muted);
-    font-weight: 600;
-  }
-  .about dd {
-    margin: 0;
   }
 </style>

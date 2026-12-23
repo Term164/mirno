@@ -1,9 +1,11 @@
 import type { Cell, ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { inert } from "../src/format/inert";
 import {
   alignmentFor,
   copyText,
   displayCell,
+  isMonoColumn,
   formatBytes,
   signedNumber,
   tsvField,
@@ -12,10 +14,12 @@ import {
 import {
   boundsOf,
   buildView,
+  compareCells,
   compareDecimalStrings,
   moveFocus,
   nextSort,
   prettyJson,
+  rowMatches,
   selectionToTsv,
 } from "../src/grid/model";
 import { GeneratedRows } from "../src/grid/rows.svelte";
@@ -122,6 +126,12 @@ describe("sorting and filtering", () => {
     expect(compareDecimalStrings("0.0000000000000000011", "0.000000000000000001")).toBe(1);
     expect(compareDecimalStrings("10", "9")).toBe(1);
     expect(compareDecimalStrings("-10", "-9")).toBe(-1);
+  });
+
+  it("orders text by its exact value, not by the escapes drawn for control characters", () => {
+    // The collator skips the bell, so "a<bell>c" sorts after "ab". Its drawn form would sort before.
+    expect(compareCells(text("ab"), text("a\u0007c"))).toBeLessThan(0);
+    expect(rowMatches([text("a\u0007c")], { text: "a\u0007c", col: null })).toBe(true);
   });
 
   it("cycles ascending, descending, off", () => {
@@ -243,5 +253,34 @@ describe("copy and spreadsheet formulas", () => {
       },
     );
     expect(result.text).toBe('\t""');
+  });
+});
+
+describe("text from a database", () => {
+  it("shows control and bidirectional characters as escapes", () => {
+    expect(inert("a\u202eb")).toBe("a\\u{202e}b");
+    expect(inert("tab\there")).toBe("tab\there");
+    expect(inert("bell\u0007")).toBe("bell\\u{7}");
+    expect(inert("<script>x</script>")).toBe("<script>x</script>");
+    expect(inert("\u{1f30a} Žiga 日本語")).toBe("\u{1f30a} Žiga 日本語");
+  });
+
+  it("is escaped in the displayed text of a cell and left exact for copying", () => {
+    const spoof: Cell = { t: "text", v: "ok\u202egpj.exe", truncated: false, bytes: 12 };
+    expect(displayCell(spoof).text).toBe("ok\\u{202e}gpj.exe");
+    expect(copyText(spoof).text).toBe("ok\u202egpj.exe");
+    expect(displayCell({ t: "json", v: '["\u202e"]' }).text).toBe('["\\u{202e}"]');
+    expect(displayCell({ t: "unsupported", type: "x\u202ey" }).text).toBe(
+      "unsupported x\\u{202e}y",
+    );
+  });
+});
+
+describe("monospace columns", () => {
+  it("sets identifiers and code-like types in the monospace face", () => {
+    expect(isMonoColumn(col("a", "uuid"))).toBe(true);
+    expect(isMonoColumn(col("a", "timestamp"))).toBe(true);
+    expect(isMonoColumn(col("a", "int", "account_id"))).toBe(true);
+    expect(isMonoColumn(col("a", "text", "country"))).toBe(false);
   });
 });

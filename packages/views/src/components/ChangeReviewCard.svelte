@@ -8,9 +8,9 @@
   } from "@mirno/contracts";
   import { onMount } from "svelte";
   import { displayCell } from "../format/cell";
+  import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
   import {
-    approveLabel,
     recoverySentence,
     reviewCell,
     reviewColumns,
@@ -33,11 +33,9 @@
     recovery: RecoveryCoverage;
     /** Seconds until the preview expires. Null when unknown. */
     secondsRemaining: number | null;
-    expired?: boolean;
     review: ReviewMode;
     cancelLabel?: string;
     onCancel: () => void;
-    onRefresh?: () => void;
   }
 
   let {
@@ -49,11 +47,9 @@
     plan,
     recovery,
     secondsRemaining,
-    expired = false,
     review,
     cancelLabel = "Cancel",
     onCancel,
-    onRefresh,
   }: Props = $props();
 
   let cancelButton: HTMLButtonElement;
@@ -73,7 +69,9 @@
     <span class="env">{envText}</span><span aria-hidden="true">/</span><span>
       {projectName}
     </span><span aria-hidden="true">/</span>
-    <span>{plan.table.schema}</span><span aria-hidden="true">/</span><span>{plan.table.name}</span>
+    <span>{inert(plan.table.schema)}</span><span aria-hidden="true">/</span><span>
+      {inert(plan.table.name)}
+    </span>
   </p>
   <h2 id="review-heading">{heading}</h2>
   <div class="subline">
@@ -96,7 +94,7 @@
           <tbody>
             {#each plan.bindings as binding, index (index)}
               <tr>
-                <th scope="row">{binding.column}</th>
+                <th scope="row">{inert(binding.column)}</th>
                 {const shown = $derived(displayCell(binding.value))}
                 <td>
                   {shown.text}{#if shown.truncated && shown.description}<span class="cut">
@@ -116,7 +114,7 @@
       <thead>
         <tr>
           {#each columns as column (column.id)}
-            <th scope="col">{column.header}</th>
+            <th scope="col">{inert(column.header)}</th>
           {/each}
         </tr>
       </thead>
@@ -148,55 +146,27 @@
 
   <p class="recovery">{recoverySentence(recovery)}</p>
 
-  {#if expired}
-    <StateNotice
-      tone="review"
-      title="This preview expired. Fetch current values before approving."
-      live="status"
-      compact
-      actions={onRefresh ? [{ label: "Refresh preview", onclick: onRefresh }] : []}
-    />
-  {:else if secondsRemaining !== null}
+  {#if secondsRemaining !== null}
     <p class="expiry" role="timer" aria-live="off">
       Preview expires in {formatCountdown(secondsRemaining)}
     </p>
   {/if}
 
-  {#if review.mode === "inspect"}
-    <p class="inspect-note">
-      Approval happens only in the Mirno review window. Nothing here can approve this change.
-    </p>
-  {/if}
+  <p class="inspect-note">
+    Approval happens only in the Mirno review window. Nothing here can approve this change.
+  </p>
 
   <div class="actions">
     <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
       {cancelLabel}
     </button>
     <span class="spacer"></span>
-    {#if review.mode === "approve"}
-      {#if review.onTestOnDump}
-        <button
-          type="button"
-          class="btn secondary"
-          disabled={!review.canTestOnDump}
-          title={review.canTestOnDump ? undefined : review.testOnDumpReason}
-          onclick={review.onTestOnDump}
-        >
-          Test on dump
-        </button>
-      {/if}
-      <button type="button" class="btn final" disabled={expired} onclick={review.onApprove}>
-        {approveLabel(plan)}
-      </button>
-    {:else if review.onOpenReview}
-      <button type="button" class="btn final" disabled={expired} onclick={review.onOpenReview}>
+    {#if review.onOpenReview}
+      <button type="button" class="btn final" onclick={review.onOpenReview}>
         Open review window
       </button>
     {/if}
   </div>
-  {#if review.mode === "approve" && review.onTestOnDump && !review.canTestOnDump && review.testOnDumpReason}
-    <p class="reason">Test on dump is unavailable. {review.testOnDumpReason}</p>
-  {/if}
 </section>
 
 <style>
@@ -356,11 +326,6 @@
     margin: 0 0 var(--mirno-space-2);
     color: var(--mirno-muted);
   }
-  .reason {
-    margin: var(--mirno-space-2) 0 0;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
   .actions {
     display: flex;
     align-items: center;
@@ -391,11 +356,6 @@
   .cancel {
     background: var(--mirno-selected);
     color: var(--mirno-accent);
-  }
-  .secondary {
-    background: var(--mirno-header-fill);
-    color: var(--mirno-ink);
-    border-color: var(--mirno-rule);
   }
   .final {
     background: var(--tone);

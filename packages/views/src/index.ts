@@ -13,9 +13,7 @@ export type { NoticeAction, NoticeTone } from "./components/notice";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
 export * from "./plain";
-export { formatDuration, formatUtc, formatCountdown } from "./format/time";
 export {
-  approveLabel,
   changeVerb,
   recoverySentence,
   reviewHeading,

@@ -194,7 +194,7 @@
   select {
     flex: 0 1 auto;
     min-width: 0;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 4px;
     text-overflow: ellipsis;
     border: 1px solid transparent;
@@ -223,7 +223,7 @@
     box-sizing: border-box;
   }
   .status.online {
-    color: var(--mirno-success, var(--mirno-accent));
+    color: var(--mirno-success);
   }
   .status.online .dot {
     background: currentColor;
@@ -237,7 +237,7 @@
   }
   .disclosure.leaves {
     color: var(--mirno-ink);
-    background: var(--mirno-review-wash, var(--mirno-header-fill));
+    background: var(--mirno-review-wash);
   }
   .messages {
     /* Hidden text in a message scrolls with it. */

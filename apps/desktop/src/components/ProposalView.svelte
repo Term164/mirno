@@ -7,6 +7,8 @@
     TargetBadge,
     formatUtc,
   } from "@mirno/views";
+  import { actorLabel } from "../lib/rules/grants";
+  import { proposalNotice } from "../lib/rules/proposal-state";
   import { secondsUntil } from "../lib/rules/preview";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
@@ -30,8 +32,15 @@
     if (state?.kind !== "previewed") return null;
     return secondsUntil(state.expiresAt, app.now);
   });
+  const notice = $derived(proposalNotice(state, connection?.name ?? ""));
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
 </script>
+
+{#snippet status()}
+  {#if notice}
+    <StateNotice tone={notice.tone} title={notice.title} body={notice.body} live={notice.live} />
+  {/if}
+{/snippet}
 
 <div class="proposal">
   {#if !proposal || !connection}
@@ -45,19 +54,14 @@
       <h2>{proposal.title}</h2>
       <p class="intent">{proposal.intent}</p>
       <p class="meta">
-        Proposed by {proposal.actor.kind === "agent" ? "an agent" : "you"} on {connection.name} · {formatUtc(
+        Proposed by {actorLabel(proposal.actor)} on {connection.name} · {formatUtc(
           proposal.createdAt,
         )}
       </p>
     </header>
 
     {#if state?.kind === "draft"}
-      <StateNotice
-        tone="info"
-        title="Draft. No changes have been made."
-        body="This change has not been previewed yet. Review is not available until Mirno has checked it against {connection.name} and shown exactly which rows would change."
-        live="status"
-      />
+      {@render status()}
       <h3>Proposed SQL</h3>
       <SqlView
         sql={proposal.proposedSql}
@@ -78,45 +82,8 @@
         cancelLabel="Discard"
         onCancel={() => void app.proposals.discard(proposal.id)}
       />
-    {:else if state?.kind === "expired"}
-      <StateNotice
-        tone="review"
-        title="The preview expired"
-        body="Nothing was changed. A new preview is needed before anyone can review this."
-        live="status"
-      />
-    {:else if state?.kind === "ineligible"}
-      <StateNotice
-        tone="review"
-        title="This cannot be reviewed"
-        body={state.reason}
-        live="status"
-      />
-    {:else if state?.kind === "discarded"}
-      <StateNotice tone="neutral" title="Discarded. No changes were made." live="status" />
-    {:else if state?.kind === "executing"}
-      <StateNotice
-        tone="info"
-        title="Applying the change"
-        body="This window cannot cancel it. The result appears here when the database answers."
-        live="status"
-      />
-    {:else if state?.kind === "conflict"}
-      <StateNotice
-        tone="review"
-        title="The data changed since the preview"
-        body="{state.summary} Nothing was changed. {state.rows.length} {state.rows.length === 1
-          ? 'row differs'
-          : 'rows differ'}."
-        live="status"
-      />
-    {:else if state?.kind === "failed"}
-      <StateNotice
-        tone="production"
-        title="The change failed"
-        body={state.error.message}
-        live="alert"
-      />
+    {:else if state?.kind !== "outcomeUnknown"}
+      {@render status()}
     {/if}
 
     {#if (state?.kind === "committed" || state?.kind === "outcomeUnknown") && receipt}
@@ -127,12 +94,7 @@
         connectionName={connection.name}
       />
     {:else if state?.kind === "outcomeUnknown"}
-      <StateNotice
-        tone="review"
-        title="The outcome is not known"
-        body="The database connection was lost while applying this change. Check the database before trying again."
-        live="status"
-      />
+      {@render status()}
     {/if}
 
     {#if state?.kind !== "discarded" && state?.kind !== "committed" && others.length > 0}

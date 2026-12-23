@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Archive, FlaskConical, Laptop, Lock, ShieldQuestionMark } from "@lucide/svelte";
   import type { Environment, Permission } from "@mirno/contracts";
-  import { environmentLabel, presentTarget } from "../format/target";
+  import { presentTarget, repeatsEnvironment } from "../format/target";
+  import TargetIcon from "./TargetIcon.svelte";
 
   interface Props {
     environment: Environment;
@@ -26,9 +26,7 @@
   const presentation = $derived(presentTarget({ environment, permission, snapshotAt }));
   /** A name that only repeats the environment adds nothing, so it is left out. */
   const showNameNow = $derived(
-    showName &&
-      name !== undefined &&
-      name.trim().toLowerCase() !== environmentLabel(environment).toLowerCase(),
+    showName && name !== undefined && !repeatsEnvironment(environment, name),
   );
   const tooltip = $derived(name ? `${name} · ${presentation.text}` : presentation.text);
 </script>
@@ -39,19 +37,7 @@
   data-environment={environment}
   title={tooltip}
 >
-  <span class="icon" aria-hidden="true">
-    {#if environment === "local"}
-      <Laptop size={16} />
-    {:else if environment === "sandbox"}
-      <FlaskConical size={16} />
-    {:else if environment === "productionDump"}
-      <Archive size={16} />
-    {:else if environment === "production"}
-      <Lock size={16} />
-    {:else}
-      <ShieldQuestionMark size={16} />
-    {/if}
-  </span>
+  <TargetIcon {environment} />
   {#if showNameNow && name}
     <span class="name">{name}</span>
     <span class="sep" aria-hidden="true">/</span>
@@ -93,9 +79,6 @@
     border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
     border-radius: var(--mirno-radius-control);
     background: color-mix(in srgb, var(--tone) 8%, var(--mirno-surface));
-  }
-  .icon {
-    display: inline-flex;
   }
   .name {
     color: var(--mirno-ink);

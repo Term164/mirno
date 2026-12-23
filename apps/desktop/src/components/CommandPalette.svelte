@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Dialog } from "bits-ui";
+  import ModalDialog from "./ModalDialog.svelte";
   import { nextIndex } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
@@ -66,69 +67,50 @@
   }
 </script>
 
-<Dialog.Root bind:open={ui.paletteOpen}>
-  <Dialog.Portal>
-    <Dialog.Overlay class="mirno-overlay" />
-    <Dialog.Content class="palette" aria-label="Command palette">
-      <Dialog.Title class="mirno-sr-only">Command palette</Dialog.Title>
-      <Dialog.Description class="mirno-sr-only">
-        Type to filter commands. Arrow keys choose, Enter runs.
-      </Dialog.Description>
-      <input
-        class="q"
-        role="combobox"
-        aria-expanded="true"
-        aria-controls="palette-list"
-        aria-activedescendant={filtered[active] ? `cmd-${filtered[active]?.id}` : undefined}
-        aria-label="Search commands"
-        placeholder="Type a command"
-        bind:value={query}
-        onkeydown={onKey}
-      />
-      <ul id="palette-list" role="listbox" aria-label="Commands">
-        {#each filtered as command, index (command.id)}
-          <li
-            id="cmd-{command.id}"
-            role="option"
-            aria-selected={index === active}
-            aria-disabled={command.disabled ? "true" : undefined}
-            class={index === active ? "active" : undefined}
-            onpointermove={() => (active = index)}
-            onclick={() => void execute(command)}
-            onkeydown={() => undefined}
-          >
-            <span>{command.label}</span>
-            {#if command.disabled}<span class="hint">
-                {command.disabled}
-              </span>{:else if command.hint}<span class="hint">{command.hint}</span>{/if}
-          </li>
-        {/each}
-        {#if filtered.length === 0}<li class="none" role="option" aria-selected="false">
-            No command matches.
-          </li>{/if}
-      </ul>
-    </Dialog.Content>
-  </Dialog.Portal>
-</Dialog.Root>
+<ModalDialog bind:open={ui.paletteOpen} class="palette" label="Command palette">
+  <Dialog.Title class="mirno-sr-only">Command palette</Dialog.Title>
+  <Dialog.Description class="mirno-sr-only">
+    Type to filter commands. Arrow keys choose, Enter runs.
+  </Dialog.Description>
+  <input
+    class="q"
+    role="combobox"
+    aria-expanded="true"
+    aria-controls="palette-list"
+    aria-activedescendant={filtered[active] ? `cmd-${filtered[active]?.id}` : undefined}
+    aria-label="Search commands"
+    placeholder="Type a command"
+    bind:value={query}
+    onkeydown={onKey}
+  />
+  <ul id="palette-list" role="listbox" aria-label="Commands">
+    {#each filtered as command, index (command.id)}
+      <li
+        id="cmd-{command.id}"
+        role="option"
+        aria-selected={index === active}
+        aria-disabled={command.disabled ? "true" : undefined}
+        class={index === active ? "active" : undefined}
+        onpointermove={() => (active = index)}
+        onclick={() => void execute(command)}
+        onkeydown={() => undefined}
+      >
+        <span>{command.label}</span>
+        {#if command.disabled}<span class="hint">
+            {command.disabled}
+          </span>{:else if command.hint}<span class="hint">{command.hint}</span>{/if}
+      </li>
+    {/each}
+    {#if filtered.length === 0}<li class="none" role="option" aria-selected="false">
+        No command matches.
+      </li>{/if}
+  </ul>
+</ModalDialog>
 
 <style>
-  :global(.mirno-overlay) {
-    position: fixed;
-    inset: 0;
-    z-index: 60;
-    background: rgb(0 0 0 / 0.3);
-  }
   :global(.palette) {
-    position: fixed;
-    z-index: 61;
-    top: 12vh;
-    left: 50%;
-    width: min(560px, calc(100vw - 32px));
-    transform: translateX(-50%);
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-surface);
-    box-shadow: var(--mirno-shadow-float);
+    --modal-width: 560px;
+    --modal-top: 12vh;
     overflow: hidden;
   }
   .q {
@@ -153,7 +135,7 @@
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     align-items: center;
     padding: 0 12px;
     border-radius: var(--mirno-radius-control);

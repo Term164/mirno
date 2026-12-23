@@ -2,6 +2,7 @@ import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { buildChartModel } from "../src/chart/model";
 import { lineEndLabels, niceBounds } from "../src/chart/option";
+import { seriesStyle } from "../src/chart/style";
 
 const columns: ResultColumn[] = [
   { id: "c", name: "country", type: "text", databaseType: "text" },
@@ -249,5 +250,13 @@ describe("line end labels", () => {
 
   it("prints only the value for a single line", () => {
     expect(lineEndLabels(model([[1, 4]]), false).get(0)).toBe("4");
+  });
+});
+
+describe("series style", () => {
+  it("tells the first six lines apart and repeats after that", () => {
+    const keys = Array.from({ length: 6 }, (_, i) => JSON.stringify(seriesStyle(i)));
+    expect(new Set(keys).size).toBe(6);
+    expect(seriesStyle(6)).toEqual(seriesStyle(0));
   });
 });

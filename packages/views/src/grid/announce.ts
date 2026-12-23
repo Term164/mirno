@@ -20,6 +20,13 @@ export function filterAnnouncement(text: string, matched: number, loaded: number
   return `Filter matched ${formatCount(matched)} of ${formatCount(loaded)} loaded rows.`;
 }
 
+export const SELECT_CELLS_FIRST = "Select cells first.";
+export const COPY_REFUSED = "The browser did not allow copying.";
+
+export function selectedAllAnnouncement(rowCount: number): string {
+  return `Selected all ${formatCount(rowCount)} rows.`;
+}
+
 export function copyAnnouncement(
   result: Pick<CopyResult, "rows" | "cols" | "incomplete" | "formulaRisk">,
   options: { headers: boolean; spreadsheet: boolean },

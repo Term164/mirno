@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ChartModel } from "@mirno/views/plain";
-  import { inert } from "../format";
+  import { inert } from "@mirno/views/plain";
 
   let { model }: { model: ChartModel } = $props();
 
@@ -80,7 +80,7 @@
     grid-template-columns: minmax(48px, 30%) minmax(0, 1fr) auto;
     align-items: center;
     gap: var(--mirno-space-2);
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
   }

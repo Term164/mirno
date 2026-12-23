@@ -1,4 +1,5 @@
 import { unknownKind, type Cell, type ColumnType, type ResultColumn } from "@mirno/contracts";
+import { inert } from "./inert";
 
 export type CellKind =
   | "null"
@@ -48,8 +49,13 @@ const UNKNOWN_DISPLAY: CellDisplay = {
   description: "This window does not know this type of value",
 };
 
-/** Describes a cell for the grid. Numbers keep every digit the database sent. */
-export function displayCell(cell: Cell): CellDisplay {
+/**
+ * Describes a cell for the grid. Numbers keep every digit the database sent. Text is escaped with
+ * `inert` unless `escape` is false.
+ */
+export function displayCell(cell: Cell, options: { escape?: boolean } = {}): CellDisplay {
+  // Ordering and filtering compare the exact value. Only drawn text is escaped.
+  const safe = options.escape === false ? (text: string) => text : inert;
   const kind = cell.t;
   switch (kind) {
     case "null":
@@ -65,7 +71,7 @@ export function displayCell(cell: Cell): CellDisplay {
         return { text: '""', kind: "empty", truncated: false, description: "Empty string" };
       }
       return {
-        text: cell.v.replace(NEWLINES, " ↵ "),
+        text: safe(cell.v.replace(NEWLINES, " ↵ ")),
         kind: "text",
         truncated: cell.truncated,
         description: cell.truncated
@@ -74,7 +80,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "json":
       return {
-        text: cell.v.replace(NEWLINES, " "),
+        text: safe(cell.v.replace(NEWLINES, " ")),
         kind: "json",
         truncated: false,
         description: "JSON",
@@ -100,7 +106,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "unsupported":
       return {
-        text: `unsupported ${cell.type}`,
+        text: safe(`unsupported ${cell.type}`),
         kind: "unsupported",
         truncated: false,
         description: "The driver cannot show this type",
@@ -116,6 +122,21 @@ const IDENTIFIER_NAME = /(^|[_\s-])(id|uuid|guid|key|code|ref|sku|slug)$/i;
 export function isIdentifierColumn(column: ResultColumn, forced: readonly string[] = []): boolean {
   if (forced.includes(column.id)) return true;
   return IDENTIFIER_NAME.test(column.name) || /^(pk|id)\d*$/i.test(column.name);
+}
+
+/** Identifiers and values that read as code are set in the monospace face. */
+export function isMonoColumn(column: ResultColumn): boolean {
+  switch (column.type) {
+    case "uuid":
+    case "json":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "bytes":
+      return true;
+    default:
+      return isIdentifierColumn(column);
+  }
 }
 
 export function isNumericType(type: ColumnType): boolean {

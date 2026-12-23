@@ -54,7 +54,7 @@
     align-items: center;
     gap: 6px;
     max-width: 100%;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     padding: 0;
     border: 0;
     background: none;
