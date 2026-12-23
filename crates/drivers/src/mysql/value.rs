@@ -5,6 +5,7 @@
 //! holds a 2 shows the 2.
 
 use crate::DriverError;
+use crate::cells::{self, NotUtf8};
 use mirno_contracts::{Cell, ColumnType, ErrorCode};
 use mysql_async::{
     Column, Value,
@@ -145,39 +146,6 @@ pub(crate) fn type_name(column: &Column) -> String {
     }
 }
 
-/// Shortest text that parses back to the same value.
-fn float_text(value: f64) -> String {
-    if value.is_nan() {
-        "NaN".to_owned()
-    } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-    } else {
-        format!("{value:?}")
-    }
-}
-
-fn float32_text(value: f32) -> String {
-    if value.is_finite() {
-        format!("{value:?}")
-    } else {
-        float_text(f64::from(value))
-    }
-}
-
-/// Keeps at most `max` bytes without splitting a character. Invalid UTF-8 becomes U+FFFD.
-fn preview(bytes: &[u8], max: usize) -> (String, bool) {
-    let truncated = bytes.len() > max;
-    let slice = &bytes[..bytes.len().min(max)];
-    match std::str::from_utf8(slice) {
-        Ok(text) => (text.to_owned(), truncated),
-        Err(error) if truncated && error.error_len().is_none() => {
-            let valid = &slice[..error.valid_up_to()];
-            (String::from_utf8_lossy(valid).into_owned(), true)
-        }
-        Err(_) => (String::from_utf8_lossy(slice).into_owned(), truncated),
-    }
-}
-
 /// Fraction digits for a time value: as many as the column declares, or as many as the value
 /// needs when the server does not say (an expression).
 fn fraction(micros: u32, decimals: u8) -> String {
@@ -241,9 +209,11 @@ pub(crate) fn to_cell(column: &Column, value: &Value, preview_bytes: usize) -> C
         Value::NULL => Cell::Null,
         Value::Int(_) | Value::UInt(_) => int_cell(column, value),
         Value::Float(v) => Cell::Float {
-            v: float32_text(*v),
+            v: cells::single_text(*v),
         },
-        Value::Double(v) => Cell::Float { v: float_text(*v) },
+        Value::Double(v) => Cell::Float {
+            v: cells::float_text(*v),
+        },
         Value::Date(year, month, day, hour, minute, second, micros) => {
             if matches!(kind, MYSQL_TYPE_DATE | MYSQL_TYPE_NEWDATE) {
                 return Cell::Date {
@@ -300,12 +270,7 @@ fn text_cell(bytes: &[u8], preview_bytes: usize, json: bool) -> Cell {
     {
         return Cell::Json { v: text.to_owned() };
     }
-    let (v, truncated) = preview(bytes, preview_bytes);
-    Cell::Text {
-        v,
-        truncated,
-        bytes: bytes.len() as u64,
-    }
+    cells::text_cell(bytes, preview_bytes, NotUtf8::Replace)
 }
 
 /// Converts a bound cell. Binary values carry no bytes in the contract and cannot be bound.

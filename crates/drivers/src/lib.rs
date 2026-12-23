@@ -2,6 +2,7 @@
 
 mod batching;
 mod binding;
+mod cells;
 mod endpoint;
 mod error;
 mod limits;
