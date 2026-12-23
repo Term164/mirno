@@ -1,6 +1,7 @@
 //! Database access. Only the service holds sessions; nothing here decides policy.
 
 mod batching;
+mod binding;
 mod endpoint;
 mod error;
 mod limits;

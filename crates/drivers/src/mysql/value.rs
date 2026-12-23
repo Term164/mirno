@@ -350,9 +350,7 @@ pub(crate) fn to_param(cell: &Cell) -> Result<Value, DriverError> {
         | Cell::Timestamp { v, .. }
         | Cell::Uuid { v } => Value::Bytes(v.clone().into_bytes()),
         Cell::Bytes { .. } | Cell::Unsupported { .. } => {
-            return Err(invalid(
-                "That kind of value cannot be bound to a placeholder.",
-            ));
+            return Err(crate::binding::unbindable());
         }
     })
 }

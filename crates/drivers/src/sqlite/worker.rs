@@ -476,7 +476,7 @@ impl Ctx {
                 "Only statements that read and return rows are allowed on this connection.",
             ));
         }
-        check_placeholders(&statement, &query.params)?;
+        crate::binding::check_arity(statement.parameter_count(), &query.params)?;
         self.bind(&mut statement, &query.params)?;
         let types: Vec<ColumnType> = statement
             .columns()
@@ -584,27 +584,6 @@ impl Ctx {
     }
 }
 
-/// Every placeholder needs exactly one value.
-fn check_placeholders(
-    statement: &rusqlite::Statement<'_>,
-    params: &[QueryParam],
-) -> Result<(), DriverError> {
-    let wanted = statement.parameter_count();
-    if params.len() < wanted || params.iter().take(wanted).any(|p| p.value.is_none()) {
-        return Err(DriverError::new(
-            ErrorCode::MissingBinding,
-            "Every placeholder needs a value before the query can run.",
-        ));
-    }
-    if params.len() > wanted {
-        return Err(DriverError::new(
-            ErrorCode::InvalidRequest,
-            "More values were given than the statement has placeholders.",
-        ));
-    }
-    Ok(())
-}
-
 fn result_columns(statement: &rusqlite::Statement<'_>, types: &[ColumnType]) -> Vec<ResultColumn> {
     statement
         .columns()
@@ -681,9 +660,7 @@ fn to_value(cell: &Cell) -> Result<Value, DriverError> {
         | Cell::Timestamp { v, .. }
         | Cell::Uuid { v } => Value::Text(v.clone()),
         Cell::Bytes { .. } | Cell::Unsupported { .. } => {
-            return Err(invalid(
-                "That kind of value cannot be bound to a placeholder.",
-            ));
+            return Err(crate::binding::unbindable());
         }
     })
 }

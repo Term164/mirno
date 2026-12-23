@@ -410,18 +410,7 @@ impl Worker {
         params: &[QueryParam],
     ) -> Result<Params, DriverError> {
         let wanted = usize::from(statement.num_params());
-        if params.len() < wanted || params.iter().take(wanted).any(|p| p.value.is_none()) {
-            return Err(DriverError::new(
-                ErrorCode::MissingBinding,
-                "Every placeholder needs a value before the query can run.",
-            ));
-        }
-        if params.len() > wanted {
-            return Err(DriverError::new(
-                ErrorCode::InvalidRequest,
-                "More values were given than the statement has placeholders.",
-            ));
-        }
+        crate::binding::check_arity(wanted, params)?;
         if wanted == 0 {
             return Ok(Params::Empty);
         }
