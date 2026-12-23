@@ -63,14 +63,10 @@ The models are the ones Codex lists. The first one is its own choice.
 
 ```sh
 pnpm dev:web --live-agents   # the app in a browser, on sample data
-pnpm test:agents             # scripted stand-ins for both agents
 pnpm dev:web --live-agents --program-file /path/to/program   # what the file dialog answers; a browser has none
-pnpm test:agents:codex       # the Codex installed here, with a script as its model; no account, no usage
-pnpm test:agents:views       # the Claude Code and Codex installed here as paired programs with views; no account, no usage
-pnpm test:agents:live        # the real Claude Code; uses your sign-in and counts towards your usage
 ```
 
-`pnpm test:agents:codex` gives Codex a profile with instructions, a trusted hook, a tool server and a notifier in it. It first shows that all four work in a session that is not isolated. Then it shows that none reaches a session of Mirno, and that nothing of the conversation is in the profile afterwards. Run it after an update of Codex.
+The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agents:codex` gives Codex a profile with instructions, a trusted hook, a tool server and a notifier in it. It first shows that all four work in a session that is not isolated. Then it shows that none reaches a session of Mirno, and that nothing of the conversation is in the profile afterwards. Run it after an update of Codex.
 
 ## Limits
 

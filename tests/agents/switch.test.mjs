@@ -3,13 +3,15 @@
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
-import { App, build, defaults, script } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
+import { App, script } from "./harness.mjs";
 import { OPEN, newThread, read } from "./scenarios.mjs";
 
 const { claudeCode, codex } = defaults.agents;
 let app;
 before(async () => {
-  app = await App.start(build(), async (bin) => {
+  app = await App.start(buildTools().bridge, async (bin) => {
     await script("fake-claude.mjs", claudeCode.program)(bin);
     await script("fake-codex.mjs", codex.program)(bin);
   });

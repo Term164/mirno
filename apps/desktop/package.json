@@ -12,28 +12,28 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/autocomplete": "catalog:",
     "@codemirror/commands": "6.11.2",
-    "@codemirror/lang-sql": "6.10.0",
-    "@codemirror/language": "6.13.1",
-    "@codemirror/state": "6.7.6",
-    "@codemirror/view": "6.44.3",
-    "@lucide/svelte": "1.94.0",
+    "@codemirror/lang-sql": "catalog:",
+    "@codemirror/language": "catalog:",
+    "@codemirror/state": "catalog:",
+    "@codemirror/view": "catalog:",
+    "@lucide/svelte": "catalog:",
     "@mirno/contracts": "workspace:*",
     "@mirno/views": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "bits-ui": "2.24.3"
   },
   "devDependencies": {
-    "@sveltejs/ts-content-mapper": "0.2.1",
-    "@sveltejs/vite-plugin-svelte": "7.3.3",
+    "@sveltejs/ts-content-mapper": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
     "@vitest/browser-playwright": "5.1.2",
-    "playwright": "1.66.1",
-    "svelte": "5.63.0",
-    "svelte-check": "4.8.1",
-    "typescript": "7.1.2",
-    "vite": "8.4.5",
-    "vitest": "5.1.2",
+    "playwright": "catalog:",
+    "svelte": "catalog:",
+    "svelte-check": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vitest": "catalog:",
     "vitest-browser-svelte": "3.1.0"
   }
 }

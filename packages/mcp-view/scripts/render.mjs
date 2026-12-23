@@ -12,8 +12,9 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
-import { App, build } from "../../../tests/agents/harness.mjs";
-import { McpProcess, UI_URI, binaryPath } from "../../../tests/mcp/harness.mjs";
+import { buildTools } from "../../../scripts/lib/tools.mjs";
+import { App } from "../../../tests/agents/harness.mjs";
+import { McpProcess, UI_URI } from "../../../tests/mcp/harness.mjs";
 import { openView } from "../../../tests/mcp/host/host.mjs";
 
 const outArg = process.argv.indexOf("--out");
@@ -22,7 +23,8 @@ await mkdir(outDir, { recursive: true });
 
 // ---- get the HTML and the results from the server ----------------------------------------------
 
-const server = new McpProcess(binaryPath(), ["--demo"]);
+const tools = buildTools();
+const server = new McpProcess(tools.mcp, ["--demo"]);
 await server.initialize();
 const html = (await server.request("resources/read", { uri: UI_URI })).result.contents[0].text;
 const handles = ["sample_signup_change", "sample_weekly_signups", "sample_accounts"];
@@ -33,7 +35,7 @@ for (const resultId of handles) {
 const tableResult = (
   await server.callTool("show_result", { resultId: "sample_signup_change", view: "table" })
 ).result;
-const errorServer = new McpProcess(binaryPath());
+const errorServer = new McpProcess(tools.mcp);
 await errorServer.initialize();
 const errorResult = (await errorServer.callTool("show_result", { resultId: "x" })).result;
 await errorServer.close();
@@ -264,7 +266,7 @@ await server.close();
 
 // ---- a paired program, with the real service and a database ----------------------------------
 
-const app = await App.start(build());
+const app = await App.start(tools.bridge);
 try {
   const { client } = await app.request({
     kind: "pairClient",

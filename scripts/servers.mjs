@@ -10,22 +10,16 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { failAs, root, serverFiles, serversFile } from "./lib/project.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const FILES = join(root, ".mirno", "servers");
-const DESCRIPTION = join(FILES, "servers.json");
 const COMPOSE = join(root, "tests", "servers", "compose.yaml");
 const ENGINES = { postgres: 5432, mysql: 3306 };
 
-function fail(message) {
-  process.stderr.write(`servers: ${message}\n`);
-  process.exit(1);
-}
+const fail = failAs("servers");
 
 function describe() {
-  return existsSync(DESCRIPTION) ? JSON.parse(readFileSync(DESCRIPTION, "utf8")) : null;
+  return existsSync(serversFile) ? JSON.parse(readFileSync(serversFile, "utf8")) : null;
 }
 
 function compose(args, options = {}) {
@@ -36,7 +30,7 @@ function compose(args, options = {}) {
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
     env: {
       ...process.env,
-      MIRNO_SERVER_FILES: FILES,
+      MIRNO_SERVER_FILES: serverFiles,
       MIRNO_PG_PASSWORD: servers?.postgres.admin.password ?? "unused",
       MIRNO_MYSQL_PASSWORD: servers?.mysql.admin.password ?? "unused",
     },
@@ -65,7 +59,7 @@ function isRunning() {
 
 function down() {
   if (compose(["down", "--volumes", "--timeout", "2"]).status !== 0) fail("could not stop them");
-  rmSync(FILES, { recursive: true, force: true });
+  rmSync(serverFiles, { recursive: true, force: true });
 }
 
 function up() {
@@ -76,7 +70,7 @@ function up() {
   down();
   const written = spawnSync(
     "cargo",
-    ["run", "--quiet", "-p", "mirno-fixtures", "--", "servers", FILES],
+    ["run", "--quiet", "-p", "mirno-fixtures", "--", "servers", serverFiles],
     { cwd: root, stdio: ["ignore", "ignore", "inherit"] },
   );
   if (written.status !== 0) fail("the fixture files could not be written");
@@ -88,7 +82,7 @@ function up() {
   if (!ports) fail("the servers have no published port");
   const servers = describe();
   for (const engine of Object.keys(ENGINES)) servers[engine].port = ports[engine];
-  writeFileSync(DESCRIPTION, `${JSON.stringify(servers, null, 2)}\n`);
+  writeFileSync(serversFile, `${JSON.stringify(servers, null, 2)}\n`);
   process.stderr.write(
     `servers: PostgreSQL on localhost:${ports.postgres}, MySQL on localhost:${ports.mysql}\n`,
   );
@@ -103,7 +97,7 @@ function test(extra) {
   const result = spawnSync("cargo", ["test", ...cargo, "--", "--ignored", ...harness], {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, MIRNO_SERVERS: DESCRIPTION },
+    env: { ...process.env, MIRNO_SERVERS: serversFile },
   });
   process.exit(result.status ?? 1);
 }

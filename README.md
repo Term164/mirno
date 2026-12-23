@@ -24,7 +24,7 @@ Early development. There are no downloads. It starts with synthetic sample data.
 
 ## Try it from source
 
-You need Rust 1.95, Node 22 or later and pnpm 11.
+You need `rustup`, Node 22 or later and pnpm 11.
 
 ```bash
 pnpm install

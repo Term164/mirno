@@ -12,6 +12,6 @@
     "check": "tsc --noEmit -p . && node scripts/check-exports.mjs"
   },
   "devDependencies": {
-    "typescript": "7.1.2"
+    "typescript": "catalog:"
   }
 }

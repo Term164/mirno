@@ -17,6 +17,7 @@ Read `docs/spec/README.md` first. The brief governs safety; the design language 
 ## Commands
 
 - `pnpm install`, then `pnpm dev:web` for the app in a browser against synthetic data, or `pnpm dev:desktop` for the native shell.
-- `pnpm check`, `pnpm test`, `pnpm lint:rust`, `pnpm test:rust`, `pnpm format:check`.
+- `pnpm verify` runs every check that has to pass before a merge. `CONTRIBUTING.md` says what each one covers. `pnpm verify web`, `rust` or `tools` runs a part.
+- `pnpm verify servers` after a change to a driver or to the SQL check. It needs Docker.
 - `pnpm test:agents` after a change to agents, their tools or access, and `pnpm test:agents:codex` after a change to Codex. `pnpm test:agents:views` after a change to views or paired programs. None of them uses an account. `pnpm test:agents:live` uses the real Claude Code and the person's usage, so ask first.
 - `pnpm test:parity` after a change to how the service answers. It compares the real service with the in-memory one in `apps/desktop/src/lib/testing`.

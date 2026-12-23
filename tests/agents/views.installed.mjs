@@ -9,14 +9,15 @@
 // model. Run it after an update of either program.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createInterface } from "node:readline";
 import { after, before, it } from "node:test";
+import { JsonLines } from "../lib/json-lines.mjs";
 import { PAGE_META_KEY, TICKET_META_KEY, UI_EXTENSION, UI_MIME, UI_URI } from "../mcp/harness.mjs";
-import { App, build, defaults } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
+import { App } from "./harness.mjs";
 import { AppServer, installed } from "./installed.mjs";
 import { startMessagesModel, startModel } from "./local-model.mjs";
 
@@ -28,7 +29,7 @@ const ROW = "ROW-42";
 
 let app;
 before(async () => {
-  app = await App.start(build());
+  app = await App.start(buildTools().bridge);
 });
 after(() => app?.stop());
 
@@ -41,8 +42,7 @@ const notes = (folder, name) =>
 /** Claude Code as an app runs it. */
 class Claude {
   static id = "claudeCode";
-  #child;
-  #waiting = new Map();
+  #program;
   #messages = [];
   #requests = 0;
   #finished;
@@ -51,7 +51,9 @@ class Claude {
     const self = new Claude();
     self.model = await startMessagesModel(folder);
     const servers = { [SERVER]: { command: start.program, args: start.arguments } };
-    self.#child = spawn(
+    let finish;
+    self.#finished = new Promise((done) => (finish = done));
+    self.#program = new JsonLines(
       program,
       [
         ...["-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json"],
@@ -69,33 +71,24 @@ class Claude {
           DISABLE_AUTOUPDATER: "1",
           ENABLE_TOOL_SEARCH: "false",
         },
-        stdio: ["pipe", "pipe", "ignore"],
+        idOf: ({ type, response }) =>
+          type === "control_response" ? response.request_id : undefined,
+        onOther: (message) => {
+          self.#messages.push(message);
+          if (message.type === "result") finish(message);
+        },
       },
     );
-    let finish;
-    self.#finished = new Promise((done) => (finish = done));
-    createInterface({ input: self.#child.stdout }).on("line", (line) => {
-      const message = JSON.parse(line);
-      self.#messages.push(message);
-      if (message.type === "result") finish(message);
-      if (message.type === "control_response")
-        self.#waiting.get(message.response.request_id)?.(message.response);
-    });
     await self.#control({ subtype: "initialize" });
     await self.#connected();
     return self;
   }
 
-  #send(message) {
-    this.#child.stdin.write(`${JSON.stringify(message)}\n`);
-  }
-
   async #control(request) {
     this.#requests += 1;
     const request_id = `test-${this.#requests}`;
-    const answer = new Promise((done) => this.#waiting.set(request_id, done));
-    this.#send({ type: "control_request", request_id, request });
-    const { subtype, response, error } = await answer;
+    const message = { type: "control_request", request_id, request };
+    const { subtype, response, error } = (await this.#program.ask(request_id, message)).response;
     assert.equal(subtype, "success", error);
     return response;
   }
@@ -125,16 +118,18 @@ class Claude {
   async letModelCall(tool, args) {
     const steps = [{ call: `mcp__${SERVER}__${tool}`, arguments: args }];
     const content = JSON.stringify(steps);
-    this.#send({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
+    this.#program.send({
+      type: "user",
+      message: { role: "user", content },
+      parent_tool_use_id: null,
+    });
     const { is_error } = await this.#finished;
     assert.equal(is_error, false);
     return this.#messages.find((message) => message.tool_use_result)?.tool_use_result;
   }
 
   async close() {
-    const left = new Promise((done) => this.#child.once("exit", done));
-    this.#child.stdin.end();
-    await left;
+    await this.#program.close();
     this.model.stop();
   }
 }

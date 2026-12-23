@@ -1,7 +1,8 @@
 // Claude Code against the real service. A script stands in for Claude Code. The bridge, the private
 // link and `mirno-mcp` are real.
 
-import { defaults, script } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
+import { script } from "./harness.mjs";
 import { describeAgent } from "./scenarios.mjs";
 
 describeAgent(defaults.agents.claudeCode, {

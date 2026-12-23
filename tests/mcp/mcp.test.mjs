@@ -11,15 +11,15 @@ import {
   TICKET_META_KEY,
   UI_MIME,
   UI_URI,
-  binaryPath,
   strings,
 } from "./harness.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
 
 let binary;
 const running = [];
 
 before(() => {
-  binary = binaryPath();
+  binary = buildTools().mcp;
 });
 
 after(async () => {
@@ -343,9 +343,9 @@ describe("malformed input", () => {
 
   it("survives garbage on the wire", async () => {
     const { process } = await start();
-    process.sendRaw("this is not json");
-    process.sendRaw('{"jsonrpc":"2.0","id":99,"method":');
-    process.sendRaw("[]");
+    process.write("this is not json");
+    process.write('{"jsonrpc":"2.0","id":99,"method":');
+    process.write("[]");
     const ping = await process.request("ping");
     assert.deepEqual(ping.result, {});
     const tools = await process.request("tools/list");
@@ -358,8 +358,8 @@ describe("process behaviour", () => {
     const { process } = await start({ args: ["--demo"], ui: true });
     await process.request("tools/list");
     await shown(process, { resultId: "sample_accounts" });
-    assert.ok(process.stdoutLines.length >= 3);
-    for (const line of process.stdoutLines) {
+    assert.ok(process.lines.length >= 3);
+    for (const line of process.lines) {
       const message = JSON.parse(line);
       assert.equal(message.jsonrpc, "2.0");
     }
