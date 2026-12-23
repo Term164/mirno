@@ -1,6 +1,9 @@
 mod tickets;
-#[cfg(unix)]
-mod unix;
+
+/// Listening is done on a private socket, which only some systems have.
+#[cfg_attr(unix, path = "server/unix.rs")]
+#[cfg_attr(not(unix), path = "server/none.rs")]
+mod platform;
 
 use crate::{Guest, Key, KeyDigest, ToolHost};
 use mirno_contracts::Defaults;
@@ -117,7 +120,6 @@ pub struct LinkServer {
     tickets: PathBuf,
     sessions_per_client: usize,
     sessions: Arc<Semaphore>,
-    #[cfg(unix)]
     listening: tokio::task::JoinHandle<()>,
 }
 
@@ -128,18 +130,7 @@ impl LinkServer {
     /// Returns an error when the folder or the socket cannot be made private, when another Mirno
     /// already listens there, and on systems where a private socket is not supported yet.
     pub async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Self> {
-        #[cfg(unix)]
-        {
-            unix::start(data_dir, defaults).await
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = (data_dir, defaults);
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a private link is not available on this system yet",
-            ))
-        }
+        platform::start(data_dir, defaults).await
     }
 
     /// Makes a key for `host`. It opens one connection, for the program named with
@@ -174,11 +165,8 @@ impl LinkServer {
 
 impl Drop for LinkServer {
     fn drop(&mut self) {
-        #[cfg(unix)]
-        {
-            self.listening.abort();
-            let _ = std::fs::remove_file(&self.socket);
-        }
+        self.listening.abort();
+        let _ = std::fs::remove_file(&self.socket);
     }
 }
 

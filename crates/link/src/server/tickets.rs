@@ -18,19 +18,11 @@ impl LinkServer {
     /// # Errors
     /// Returns an error when the file is there already or cannot be written.
     pub fn write_ticket(&self, id: &str, key: &Key) -> io::Result<()> {
-        #[cfg(unix)]
-        {
-            crate::Ticket {
-                socket: self.socket.clone(),
-                key: key.clone(),
-            }
-            .write(&self.ticket_path(id))
+        crate::Ticket {
+            socket: self.socket.clone(),
+            key: key.clone(),
         }
-        #[cfg(not(unix))]
-        {
-            let _ = (id, key);
-            Err(io::ErrorKind::Unsupported.into())
-        }
+        .write(&self.ticket_path(id))
     }
 
     /// Deletes every key file but those of `paired`. One can be left when Mirno was ended while it

@@ -1,6 +1,6 @@
 use super::{Admission, Holder, Keys, LinkServer};
 use crate::{
-    KeyDigest, ToolHost,
+    KeyDigest, Limited, ToolHost,
     wire::{FromClient, FromServer, LINK_VERSION, read, write},
 };
 use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall, ViewRequest, defaults::Link};
@@ -325,24 +325,20 @@ impl Asked {
 struct Calls {
     host: Arc<dyn ToolHost>,
     writer: Arc<Mutex<OwnedWriteHalf>>,
-    places: Arc<Semaphore>,
     running: JoinSet<()>,
     /// Drops the call when it is sent. An answer that is being written is still finished, because
     /// half a line would end the link.
     cancel: HashMap<u64, oneshot::Sender<()>>,
-    waiting_max: usize,
     most: usize,
 }
 
 impl Calls {
     fn new(host: Arc<dyn ToolHost>, writer: OwnedWriteHalf, limits: &Link) -> Self {
         Self {
-            host,
+            host: Arc::new(Limited::new(host, limits)),
             writer: Arc::new(Mutex::new(writer)),
-            places: Arc::new(Semaphore::new(limits.calls_per_connection_max)),
             running: JoinSet::new(),
             cancel: HashMap::new(),
-            waiting_max: limits.calls_waiting_max,
             most: limits.message_max_bytes,
         }
     }
@@ -351,8 +347,8 @@ impl Calls {
     async fn take(&mut self, reader: &mut BufReader<OwnedReadHalf>) -> io::Result<()> {
         while let Some(message) = read::<FromClient>(reader, self.most).await? {
             match message {
-                FromClient::Call { id, call } => self.start(id, Asked::Call(call)).await?,
-                FromClient::View { id, request } => self.start(id, Asked::View(request)).await?,
+                FromClient::Call { id, call } => self.start(id, Asked::Call(call))?,
+                FromClient::View { id, request } => self.start(id, Asked::View(request))?,
                 FromClient::Cancel { id } => {
                     if let Some(cancel) = self.cancel.remove(&id) {
                         let _ = cancel.send(());
@@ -369,33 +365,17 @@ impl Calls {
         Ok(())
     }
 
-    async fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
+    fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
         while self.running.try_join_next().is_some() {}
         self.cancel.retain(|_, cancel| !cancel.is_closed());
-        if self.running.len() >= self.waiting_max {
-            let error = ServiceError::new(
-                ErrorCode::Busy,
-                "Too many calls are open at once. Wait for one to finish.",
-            );
-            return write(
-                &mut *self.writer.lock().await,
-                &FromServer::Failed { id, error },
-                self.most,
-            )
-            .await;
-        }
         let (host, writer) = (Arc::clone(&self.host), Arc::clone(&self.writer));
-        let (places, most) = (Arc::clone(&self.places), self.most);
+        let most = self.most;
         let (cancel, cancelled) = oneshot::channel();
         self.cancel.insert(id, cancel);
         self.running.spawn(async move {
-            let answered = async {
-                let _place = places.acquire_owned().await;
-                asked.answer(host.as_ref(), id).await
-            };
             let answer = tokio::select! {
                 Ok(()) = cancelled => return,
-                answer = answered => answer,
+                answer = asked.answer(host.as_ref(), id) => answer,
             };
             if let Err(error) = deliver(&mut *writer.lock().await, id, &answer, most).await {
                 tracing::debug!(%error, "an answer could not be delivered");

@@ -16,6 +16,7 @@
 mod client;
 mod gateway;
 mod key;
+mod limited;
 mod server;
 mod ticket;
 mod wire;
@@ -23,6 +24,7 @@ mod wire;
 pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
+pub use limited::Limited;
 pub use server::{LinkServer, Pass, Standing};
 pub use ticket::Ticket;
 
