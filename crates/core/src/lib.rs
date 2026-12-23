@@ -27,9 +27,9 @@ mod util;
 pub use changes::ReviewSession;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{
-    AccessPrompt, ChangePrompt, ConnectionSeed, Connector, DriverConnector, ForgetPrompt,
-    LoweringPrompt, PairingPrompt, RemovalPrompt, ServiceConfig, ServiceOptions, SettlePrompt,
-    TrustedConfirmation,
+    AccessPrompt, ChangeLogin, ChangePrompt, ConnectionSeed, Connector, DriverConnector,
+    ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, ServiceConfig, ServiceOptions,
+    SettlePrompt, TrustedConfirmation,
 };
 pub use mirno_link::Gateway;
 pub use mirno_store::{

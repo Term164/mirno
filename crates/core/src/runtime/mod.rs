@@ -14,11 +14,11 @@ use crate::{
 };
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
-    DraftEndpoint, ErrorCode, NextAction, SecretStates, ServiceError, Target,
+    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, Target,
 };
-use mirno_drivers::{Session, SessionRole};
+use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
-use mirno_store::{ConnectionRecord, SecretHome};
+use mirno_store::{ConnectionRecord, EachSecret, SecretHome};
 use std::{
     collections::HashMap,
     sync::{
@@ -42,9 +42,8 @@ pub(crate) struct UserMeta {
     pub endpoint: DraftEndpoint,
     /// Moves when credentials change or a different database is accepted.
     pub epoch: u32,
-    pub secrets: SecretStates,
-    pub password_home: SecretHome,
-    pub ssh_passphrase_home: SecretHome,
+    pub secrets: EachSecret<SecretState>,
+    pub homes: EachSecret<SecretHome>,
 }
 
 pub(crate) struct ConnRuntime {
@@ -263,7 +262,7 @@ impl ConnRuntime {
     /// A readable error when a password or passphrase the person configured is not available,
     /// for example a session-only secret after a restart.
     pub(crate) fn missing_secret(&self) -> Option<ServiceError> {
-        use mirno_contracts::SecretState::{Missing, Unavailable};
+        use SecretState::{Missing, Unavailable};
         let user = self.user.as_ref()?;
         let (what, state) = if matches!(user.secrets.password, Missing | Unavailable) {
             ("password", user.secrets.password)
@@ -287,6 +286,35 @@ impl ConnRuntime {
             ServiceError::new(ErrorCode::ConnectionFailed, message)
                 .with_action(NextAction::OpenConnectionSettings),
         )
+    }
+
+    /// Where an approved change is written and with which account. On a server that is never the
+    /// account that reads. The error says why this connection only reads.
+    pub(crate) fn change_access(&self) -> Result<(Endpoint, Credentials), &'static str> {
+        let endpoint = &self.seed.endpoint;
+        if matches!(endpoint, Endpoint::Sqlite { .. }) {
+            return Ok((endpoint.clone(), Credentials::default()));
+        }
+        let Some(login) = &self.seed.change_login else {
+            return Err(
+                "This connection only reads. To change data, add an account for changes in the connection settings.",
+            );
+        };
+        match self.user.as_ref().map(|user| user.secrets.change_password) {
+            Some(SecretState::Missing) => Err(
+                "The password of the account for changes is not stored. Enter it again in the connection settings.",
+            ),
+            Some(SecretState::Unavailable) => Err(
+                "The credential store could not be read, so the password of the account for changes is not available. Unlock it, then save this connection again.",
+            ),
+            _ => Ok((
+                endpoint.for_user(&login.user),
+                Credentials {
+                    password: login.password.clone(),
+                    ssh_passphrase: self.seed.credentials.ssh_passphrase.clone(),
+                },
+            )),
+        }
     }
 
     pub(crate) fn cached_catalog(&self) -> Option<Catalog> {

@@ -33,6 +33,7 @@ async fn start_with(
                 path: fixtures::path_for(dir, &c),
             },
             credentials: Credentials::default(),
+            change_login: None,
             endpoint_label: c.file_name.clone(),
             database: c.database.clone(),
             schema: c.schema.clone(),
@@ -329,6 +330,17 @@ impl mirno_core::Connector for Spy {
     ) -> Result<Box<dyn mirno_drivers::ChangeWriter>, mirno_drivers::DriverError> {
         mirno_core::DriverConnector
             .open_writer(endpoint, credentials, expected, set, limits)
+            .await
+    }
+
+    async fn check_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &mirno_drivers::ServerIdentity,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_core::DriverConnector
+            .check_writer(endpoint, credentials, expected)
             .await
     }
 

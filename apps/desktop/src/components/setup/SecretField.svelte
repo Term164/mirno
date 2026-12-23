@@ -1,8 +1,8 @@
 <script lang="ts">
   import { CircleAlert, Info } from "@lucide/svelte";
-  import type { SecretKind } from "../../lib/setup/form";
+  import { secretName, type SecretKind } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
-  import { secretName, secretStateText } from "../../lib/setup/text";
+  import { secretStateText } from "../../lib/setup/text";
 
   interface Props {
     id: string;

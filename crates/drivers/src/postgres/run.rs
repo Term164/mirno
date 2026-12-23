@@ -12,6 +12,7 @@ use super::{
     limits,
     link::Sup,
     params::{self, Raw, RawParam},
+    session::mismatch,
     value::{self, Decoded},
 };
 use crate::batching::{Batcher, result_column};
@@ -36,21 +37,53 @@ pub(super) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||
      pg_catalog.pg_backend_pid(), pg_catalog.current_database()::text \
      FROM pg_catalog.pg_control_system() s, pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) a";
 
-/// A schema name as an identifier.
+/// How the fingerprint of a server that only replays another one ends.
+pub(super) const STANDBY: &str = ":standby";
+
+/// A name as an identifier.
 pub(super) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// How long the server waits before it ends a statement, a wait for a lock and an idle transaction.
+#[derive(Clone, Copy)]
+pub(super) struct Waits {
+    pub statement: Duration,
+    pub lock: Duration,
+    pub idle: Duration,
+}
+
+impl Waits {
+    fn of_read(timeout: Duration) -> Self {
+        Self {
+            statement: timeout,
+            lock: timeout.min(Duration::from_millis(limits::LOCK_TIMEOUT_MS)),
+            idle: timeout + Duration::from_millis(limits::IDLE_TRANSACTION_GRACE_MS),
+        }
+    }
+}
+
+/// The backend that answered [`setup_sql`], as its fingerprint and process id.
+pub(super) fn answered_by(messages: &[SimpleQueryMessage]) -> Option<(&str, i32)> {
+    messages.iter().find_map(|message| match message {
+        SimpleQueryMessage::Row(row) => Some((row.get(0)?, row.get(1)?.parse().ok()?)),
+        _ => None,
+    })
+}
+
 /// The settings every transaction starts with. Set inside the transaction, so nothing a pooler
 /// or an earlier statement left behind applies.
-fn setup_sql(schema: &str, timeout: Duration) -> String {
-    let millis = timeout.as_millis().max(1);
-    let idle = millis + u128::from(limits::IDLE_TRANSACTION_GRACE_MS);
-    let lock = millis.min(u128::from(limits::LOCK_TIMEOUT_MS));
+pub(super) fn setup_sql(schema: &str, waits: Waits) -> String {
+    let millis = |wait: Duration| wait.as_millis().max(1);
+    let (statement, lock, idle) = (
+        millis(waits.statement),
+        millis(waits.lock),
+        millis(waits.idle),
+    );
     format!(
         "SET LOCAL search_path = pg_catalog, {}, pg_temp; \
          SET LOCAL standard_conforming_strings = on; \
-         SET LOCAL statement_timeout = {millis}; \
+         SET LOCAL statement_timeout = {statement}; \
          SET LOCAL lock_timeout = {lock}; \
          SET LOCAL idle_in_transaction_session_timeout = {idle}; \
          SET LOCAL TimeZone = 'UTC'; \
@@ -59,6 +92,7 @@ fn setup_sql(schema: &str, timeout: Duration) -> String {
          SET LOCAL IntervalStyle = 'iso_8601'; \
          SET LOCAL bytea_output = 'hex'; \
          SET LOCAL lc_monetary = 'C'; \
+         SET LOCAL extra_float_digits = 1; \
          {IDENTITY_SQL}",
         quote_ident(schema)
     )
@@ -95,7 +129,7 @@ impl Check {
 
 impl Env<'_> {
     /// Starts the read-only transaction and applies the session rules.
-    async fn open<'c>(
+    pub(super) async fn open<'c>(
         &self,
         client: &'c mut Client,
         snapshot: bool,
@@ -107,29 +141,19 @@ impl Env<'_> {
         let tx = self.sup.run(builder.start()).await?;
         let messages = self
             .sup
-            .run(tx.simple_query(&setup_sql(self.schema, self.timeout)))
+            .run(tx.simple_query(&setup_sql(self.schema, Waits::of_read(self.timeout))))
             .await?;
-        let found = messages.iter().find_map(|message| match message {
-            SimpleQueryMessage::Row(row) => Some((
-                row.get(0).map(str::to_owned),
-                row.get(1).and_then(|pid| pid.parse::<i32>().ok()),
-            )),
-            _ => None,
-        });
         // The lock list is read for `self.pid`, so the backend that runs this transaction must be
         // that one. Behind a pooler, or after a reconnect, it may not be.
-        match found {
-            Some((Some(fingerprint), Some(pid)))
-                if fingerprint == self.expected && pid == self.pid => {}
-            _ => {
-                return Err(DriverError::new(
-                    ErrorCode::IdentityMismatch,
-                    "The server behind this connection is not the one that was configured.",
-                )
-                .session_lost());
-            }
+        if answered_by(&messages) != Some((self.expected, self.pid)) {
+            return Err(mismatch());
         }
         Ok(tx)
+    }
+
+    /// As [`Self::check`], for a caller that does not try again.
+    pub(super) async fn confirm_scope(&self) -> Result<(), DriverError> {
+        self.check().await.map_err(Check::into_error)
     }
 
     /// Compares what the statement has locked with the scope.
@@ -205,15 +229,18 @@ async fn prepare(env: &Env<'_>, tx: &Transaction<'_>, sql: &str) -> Result<State
 /// The driver library looks a type up in the catalogs the first time it meets it, and takes locks
 /// of its own doing so. When only catalogs were refused and the statement uses such a type, the
 /// types are cached by now and the whole sequence is tried once more without that noise.
-async fn checked<T>(
+///
+/// With `snapshot`, everything `work` reads later comes from the state the statement saw.
+pub(super) async fn checked<T>(
     env: &Env<'_>,
     client: &mut Client,
+    snapshot: bool,
     sql: &str,
     given: &[QueryParam],
     work: impl AsyncFnOnce(&Transaction<'_>, &Statement, &[params::TextParam]) -> Result<T, DriverError>,
 ) -> Result<T, DriverError> {
     for attempt in 0..2 {
-        let tx = env.open(client, false).await?;
+        let tx = env.open(client, snapshot).await?;
         let statement = prepare(env, &tx, sql).await?;
         let bound = params::bind(statement.params().len(), given)?;
         match env.check().await {
@@ -237,6 +264,7 @@ pub(super) async fn query(
     checked(
         env,
         client,
+        false,
         &query.sql,
         &query.params,
         async |tx, statement, bound| stream(env, tx, statement, bound, query, started).await,
@@ -361,7 +389,7 @@ async fn stream(
 ) -> Result<QueryStats, DriverError> {
     let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
     let portal = env.sup.run(tx.bind(statement, &refs)).await?;
-    env.check().await.map_err(Check::into_error)?;
+    env.confirm_scope().await?;
 
     let types: Vec<Type> = statement
         .columns()
@@ -426,7 +454,7 @@ async fn stream(
         drop(rows);
         truncated = taken.truncated;
         // The rows leave the driver only after the server's lock list has been compared again.
-        env.check().await.map_err(Check::into_error)?;
+        env.confirm_scope().await?;
         for rows in taken.batches {
             env.sup.deliver(DriverEvent::Rows(rows)).await?;
         }
@@ -453,18 +481,18 @@ pub(super) async fn explain(
     sql: &str,
     given: &[QueryParam],
 ) -> Result<Plan, DriverError> {
-    checked(env, client, sql, given, async |tx, inner, bound| {
+    checked(env, client, false, sql, given, async |tx, inner, bound| {
         let wrapped = env
             .sup
             .run(tx.prepare_typed(&format!("EXPLAIN (FORMAT JSON) {sql}"), inner.params()))
             .await?;
-        env.check().await.map_err(Check::into_error)?;
+        env.confirm_scope().await?;
         let refs: Vec<&(dyn ToSql + Sync)> =
             bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
         let portal = env.sup.run(tx.bind(&wrapped, &refs)).await?;
-        env.check().await.map_err(Check::into_error)?;
+        env.confirm_scope().await?;
         let rows = env.sup.run(tx.query_portal(&portal, 2)).await?;
-        env.check().await.map_err(Check::into_error)?;
+        env.confirm_scope().await?;
         let [row] = rows.as_slice() else {
             return Err(unexpected());
         };
@@ -540,6 +568,7 @@ mod server_tests {
                 deadline: Instant::now() + Duration::from_secs(10),
                 sink: None,
                 checked: false,
+                own_text: false,
             },
             inspector: None,
             inspector_failed: &flag,

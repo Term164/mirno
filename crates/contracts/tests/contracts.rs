@@ -179,12 +179,14 @@ fn no_response_or_event_can_carry_a_secret() {
     assert_only_secret_states::<SetupResponse>("SetupResponse");
     assert_only_secret_states::<SetupResponseEnvelope>("SetupResponseEnvelope");
     assert_only_secret_states::<ReviewResponseEnvelope>("ReviewResponseEnvelope");
-    // The check is not vacuous: the setup request really does carry both secrets.
+    // The check is not vacuous: the setup request really does carry every secret.
     let names: Vec<String> = secret_properties::<SetupRequest>()
         .into_iter()
         .map(|(name, _)| name)
         .collect();
-    assert!(names.contains(&"password".to_owned()) && names.contains(&"sshPassphrase".to_owned()));
+    for secret in ["password", "changePassword", "sshPassphrase"] {
+        assert!(names.iter().any(|name| name == secret), "{secret}");
+    }
     // And the states the setup response does carry are the ones the check accepts.
     assert!(
         secret_properties::<SetupResponse>()
@@ -274,6 +276,9 @@ fn debug_output_never_shows_a_secret() {
         secrets: DraftSecrets {
             password: SecretChange::Set {
                 value: SecretText::new("SENTINEL-PASSWORD"),
+            },
+            change_password: SecretChange::Set {
+                value: SecretText::new("SENTINEL-CHANGE-PASSWORD"),
             },
             ssh_passphrase: SecretChange::Set {
                 value: SecretText::new("SENTINEL-PASSPHRASE"),

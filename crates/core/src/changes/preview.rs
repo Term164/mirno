@@ -163,7 +163,8 @@ impl Service {
         // A session of its own, so that none of what it learns is left in one that is reused.
         let _place = rt.place(SessionRole::Console).await?;
         let mut session = self.open_db_session(rt, SessionRole::Console).await?;
-        if let Some(reason) = session.capabilities().transactional_writes.reason() {
+        let capabilities = self.with_changes(rt, session.capabilities());
+        if let Some(reason) = capabilities.transactional_writes.reason() {
             return Ok(ineligible(reason));
         }
         match &proposal.reverts {

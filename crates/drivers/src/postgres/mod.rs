@@ -4,8 +4,12 @@
 //! the transaction, and is always rolled back. For an agent the server's own lock list says which
 //! tables the statement used, and rows leave the driver only after it has been compared with the
 //! scope. See `docs/server-engines.md` for the design.
+//!
+//! The one exception is `change::writer`, which writes one approved change with an account of its own.
 
+mod account;
 mod catalog;
+mod change;
 mod code_paths;
 mod error;
 mod explain;
@@ -13,11 +17,11 @@ mod inspect;
 mod limits;
 mod link;
 mod params;
-mod reader;
 mod run;
 mod session;
 mod shadow;
 mod transport;
 mod value;
 
+pub(crate) use change::{check_writer, open_writer};
 pub(crate) use session::connect;

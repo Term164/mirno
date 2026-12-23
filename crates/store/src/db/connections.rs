@@ -1,7 +1,9 @@
 //! Connections: the record every one has, and the configuration of those people add.
 
 use super::{Db, json, label, unjson, unlabel};
-use crate::{ConnectionRecord, ConnectionUpsert, SecretHome, StoreError, UserConnectionRecord};
+use crate::{
+    ConnectionRecord, ConnectionUpsert, EachSecret, SecretHome, StoreError, UserConnectionRecord,
+};
 use mirno_contracts::{ConnectionId, ProjectId};
 use rusqlite::{OptionalExtension, Row, named_params, params};
 use std::sync::LazyLock;
@@ -114,16 +116,18 @@ impl Db<'_> {
     /// `connections` row must exist.
     pub fn put_user_connection(&self, record: &UserConnectionRecord) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, passphrase_home)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO user_connections (id, endpoint_json, epoch, password_home, change_password_home, passphrase_home)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT(id) DO UPDATE SET endpoint_json = excluded.endpoint_json, epoch = excluded.epoch,
-                password_home = excluded.password_home, passphrase_home = excluded.passphrase_home",
+                password_home = excluded.password_home, change_password_home = excluded.change_password_home,
+                passphrase_home = excluded.passphrase_home",
             params![
                 record.id.as_str(),
                 json(&record.endpoint)?,
                 record.epoch,
-                home_label(record.password),
-                home_label(record.ssh_passphrase),
+                home_label(record.homes.password),
+                home_label(record.homes.change_password),
+                home_label(record.homes.ssh_passphrase),
             ],
         )?;
         Ok(())
@@ -270,15 +274,18 @@ fn home_from(text: &str) -> Result<SecretHome, StoreError> {
     }
 }
 
-const USER_SELECT: &str = "SELECT user_connections.id AS id, endpoint_json, epoch, password_home, passphrase_home
-    FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
+const USER_SELECT: &str = "SELECT user_connections.id AS id, endpoint_json, epoch, password_home,
+    change_password_home, passphrase_home FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
 
 fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
     Ok(UserConnectionRecord {
         id: ConnectionId::from(r.get::<_, String>("id")?),
         endpoint: unjson(&r.get::<_, String>("endpoint_json")?)?,
         epoch: r.get("epoch")?,
-        password: home_from(&r.get::<_, String>("password_home")?)?,
-        ssh_passphrase: home_from(&r.get::<_, String>("passphrase_home")?)?,
+        homes: EachSecret {
+            password: home_from(&r.get::<_, String>("password_home")?)?,
+            change_password: home_from(&r.get::<_, String>("change_password_home")?)?,
+            ssh_passphrase: home_from(&r.get::<_, String>("passphrase_home")?)?,
+        },
     })
 }

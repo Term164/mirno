@@ -27,6 +27,7 @@ import { ProjectEditor } from "./projects.svelte";
 import { SecretFields } from "./secrets.svelte";
 import { checkedNote, checkSummary } from "./text";
 import {
+  SECRET_KINDS,
   blankValues,
   fieldInUse,
   fromDraft,
@@ -34,8 +35,7 @@ import {
   newRestrictedRow,
   portAfterEngineChange,
   toDraft,
-  usesPassphrase,
-  usesPassword,
+  usesSecret,
   validateSecrets,
   validateValues,
   type FieldErrors,
@@ -69,6 +69,13 @@ function cloneValues(values: FormValues): FormValues {
   return { ...values, restricted: values.restricted.map((row) => ({ ...row })) };
 }
 
+/** The secret that the service wants again, by the error it answers with. */
+const REFUSED_SECRET: Partial<Record<ServiceError["code"], SecretKind>> = {
+  PASSWORD_NEEDED: "password",
+  CHANGE_PASSWORD_NEEDED: "changePassword",
+  PASSPHRASE_NEEDED: "sshPassphrase",
+};
+
 const FILE_FIELD: Record<FilePurpose, string> = {
   sqliteFile: "sqlitePath",
   caFile: "caFile",
@@ -79,7 +86,7 @@ const FILE_FIELD: Record<FilePurpose, string> = {
  * Everything the setup window shows. All service traffic goes through `client`, which can send
  * setup requests and nothing else.
  *
- * Secret text lives in `password` and `passphrase` and in the field that edits it. It goes only
+ * Secret text lives in `secrets` and in the field that edits it. It goes only
  * into a check or a save request and is dropped after a successful save, after a removal and
  * when the window closes.
  */
@@ -133,6 +140,8 @@ export class SetupState {
   readonly focusResults = new FocusSignal();
 
   #stopLink: (() => void) | null = null;
+  /** The fields left since the pointer went down, or null while it is up. */
+  #leftWhilePressed: string[] | null = null;
 
   constructor(client: SetupClient, target: SetupTarget) {
     this.client = client;
@@ -243,7 +252,7 @@ export class SetupState {
     );
     return {
       ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
-      ...validateSecrets(this.values, this.secrets.password, this.secrets.passphrase, this.limits),
+      ...validateSecrets(this.values, this.secrets.inputs, this.limits),
       ...inUse,
     };
   });
@@ -256,8 +265,23 @@ export class SetupState {
     return this.errors[field] ?? null;
   }
 
+  /**
+   * The person left a field, so its problem may show. A message moves what is below it. While the
+   * pointer is down that would lose the click that is being made, so it waits for `released`.
+   */
   touch(field: string): void {
-    if (!this.touched[field]) this.touched[field] = true;
+    if (this.#leftWhilePressed) this.#leftWhilePressed.push(field);
+    else if (!this.touched[field]) this.touched[field] = true;
+  }
+
+  pressed(): void {
+    this.#leftWhilePressed ??= [];
+  }
+
+  released(): void {
+    const left = this.#leftWhilePressed ?? [];
+    this.#leftWhilePressed = null;
+    for (const field of left) this.touch(field);
   }
 
   clearProblem(field: string): void {
@@ -272,8 +296,7 @@ export class SetupState {
     return JSON.stringify([
       draft.endpoint,
       draft.restrictedColumns,
-      usesPassword(this.values) ? this.secrets.edits("password") : 0,
-      usesPassphrase(this.values) ? this.secrets.edits("sshPassphrase") : 0,
+      SECRET_KINDS.map((kind) => (usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0)),
     ]);
   });
 
@@ -428,12 +451,7 @@ export class SetupState {
    * work that out itself: the answer lands beside the secret, which then asks for a new one.
    */
   #secretRefused(detail: ServiceError): boolean {
-    const kind: SecretKind | null =
-      detail.code === "PASSWORD_NEEDED"
-        ? "password"
-        : detail.code === "PASSPHRASE_NEEDED"
-          ? "sshPassphrase"
-          : null;
+    const kind = REFUSED_SECRET[detail.code];
     if (!kind) return false;
     this.fieldProblems = { ...this.fieldProblems, [kind]: detail.message };
     this.touched[kind] = true;
@@ -446,8 +464,11 @@ export class SetupState {
 
   /** The service decides again at every attempt, so an earlier refusal never lingers. */
   #forgetSecretProblems(): void {
-    const { password: _p, sshPassphrase: _s, ...rest } = this.fieldProblems;
-    this.fieldProblems = rest;
+    this.fieldProblems = Object.fromEntries(
+      Object.entries(this.fieldProblems).filter(
+        ([field]) => !SECRET_KINDS.some((kind) => kind === field),
+      ),
+    );
   }
 
   async check(): Promise<void> {

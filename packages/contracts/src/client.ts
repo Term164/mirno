@@ -141,6 +141,7 @@ const ERROR_CODES: Record<ErrorCode, true> = {
   CONFLICT: true,
   NAME_TAKEN: true,
   PASSWORD_NEEDED: true,
+  CHANGE_PASSWORD_NEEDED: true,
   PASSPHRASE_NEEDED: true,
   OUTCOME_UNKNOWN: true,
   PROVIDER_UNAVAILABLE: true,

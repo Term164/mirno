@@ -2,7 +2,7 @@
 
 use super::{
     denied,
-    secrets::{ResolvedSecrets, resolve_secrets},
+    secrets::{SecretPlan, resolve_secrets, states_view},
     validate::{
         ValidDraft, endpoint_changed, require_pinned_host_key, to_endpoint, transport_problem,
         validate_draft,
@@ -73,8 +73,9 @@ fn seed_from(
     valid: &ValidDraft,
     id: &ConnectionId,
     project: &ProjectId,
-    plan: &ResolvedSecrets,
+    plan: &SecretPlan,
 ) -> ConnectionSeed {
+    let (credentials, change_login) = plan.logins(&valid.endpoint);
     ConnectionSeed {
         connection_id: id.clone(),
         project_id: project.clone(),
@@ -82,7 +83,8 @@ fn seed_from(
         environment: valid.environment,
         dialect: valid.dialect(),
         endpoint: to_endpoint(&valid.endpoint),
-        credentials: plan.credentials(),
+        credentials,
+        change_login,
         endpoint_label: valid.label(),
         database: valid.database(),
         schema: valid.schema(),
@@ -292,8 +294,7 @@ impl Service {
             endpoint: valid.endpoint.clone(),
             epoch,
             secrets: plan.states(),
-            password_home: plan.password.home,
-            ssh_passphrase_home: plan.ssh_passphrase.home,
+            homes: plan.homes(),
         };
         let outcome = match (valid.connection_id.is_some(), upsert.revision_bumped) {
             (false, _) => Outcome::ConnectionCreated,
@@ -323,7 +324,7 @@ impl Service {
         }
         Ok(SetupResponse::SaveDraft {
             connection: rt.view(),
-            secrets: plan.states(),
+            secrets: states_view(&plan.states()),
             revision_changed,
             identity: identity.finding(),
         })
@@ -335,7 +336,7 @@ impl Service {
         seed: &ConnectionSeed,
         valid: &ValidDraft,
         epoch: u32,
-        plan: &ResolvedSecrets,
+        plan: &SecretPlan,
         identity: &IdentityChange,
         set_default: bool,
     ) -> Result<ConnectionUpsert, ServiceError> {
@@ -345,8 +346,7 @@ impl Service {
             id: id.clone(),
             endpoint: valid.endpoint.clone(),
             epoch,
-            password: plan.password.home,
-            ssh_passphrase: plan.ssh_passphrase.home,
+            homes: plan.homes(),
         };
         let (keep, accepted) = (identity.is_kept, identity.accepted.clone());
         let undo = self.write_secrets(&id, plan).await?;

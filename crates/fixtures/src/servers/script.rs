@@ -1,19 +1,22 @@
 //! The script a fresh server runs once, written from the logical dataset.
 
-use super::Login;
+use super::{FixtureServer, Login};
 use crate::ACTIVITY_CONNECTION;
 use crate::connections::{FixtureConnection, connections};
 use crate::dataset::{Dataset, harbor::Harbor, lumen, lumen::Lumen};
 use crate::sqlite::ACTIVITY_SAMPLE_ROWS;
 use chrono::{DateTime, Utc};
 use mirno_contracts::Dialect;
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::fmt::Write as _;
 
 const ROWS_PER_INSERT: usize = 200;
+/// The columns of `accounts` that are not restricted.
+const OPEN_ACCOUNT_COLUMNS: &str =
+    "id, email, display_name, country, status, is_test, created_at, deleted_at";
 
 /// Builds the script a fresh server runs once, before it accepts network connections.
 #[must_use]
-pub fn init_script(dialect: Dialect, readers: &BTreeMap<String, Login>) -> String {
+pub fn init_script(dialect: Dialect, server: &FixtureServer) -> String {
     let mut out = String::new();
     if dialect == Dialect::Mysql {
         // Strings below are standard SQL, so a backslash is an ordinary character.
@@ -23,9 +26,10 @@ pub fn init_script(dialect: Dialect, readers: &BTreeMap<String, Login>) -> Strin
         out.push_str("\\set ON_ERROR_STOP on\nSET client_encoding = 'UTF8';\n");
     }
     for connection in connections() {
-        let (Some(dataset), Some(reader)) =
-            (connection.dataset(), readers.get(&connection.database))
-        else {
+        let (Some(dataset), Some(reader)) = (
+            connection.dataset(),
+            server.readers.get(&connection.database),
+        ) else {
             continue;
         };
         let mut writer = Writer {
@@ -41,7 +45,11 @@ pub fn init_script(dialect: Dialect, readers: &BTreeMap<String, Login>) -> Strin
         if connection.id.as_str() == ACTIVITY_CONNECTION {
             writer.activity_samples();
         }
-        writer.reader(&connection, reader);
+        writer.account(&connection, reader, "SELECT");
+        if let Some(login) = server.writers.get(&connection.database) {
+            writer.account(&connection, login, "SELECT, UPDATE");
+        }
+        writer.analyze(&connection);
     }
     out
 }
@@ -461,11 +469,9 @@ FROM {source};"
         ));
     }
 
-    /// Creates the reader: every table except the restricted columns, and nothing else.
-    fn reader(&mut self, connection: &FixtureConnection, login: &Login) {
-        let (database, schema) = (&connection.database, self.schema.clone());
-        let Login { user, password } = login;
-        let tables = match connection.dataset() {
+    /// The tables every account may use in full.
+    fn open_tables(connection: &FixtureConnection) -> Vec<&'static str> {
+        match connection.dataset() {
             Some(Dataset::Lumen(_)) => {
                 let mut tables = vec![
                     "events",
@@ -482,14 +488,43 @@ FROM {source};"
             }
             Some(Dataset::Harbor(_)) => vec!["vessels", "berths", "port_calls"],
             None => Vec::new(),
-        };
-        let accounts = connection
+        }
+    }
+
+    /// Whether the connection has the `accounts` table, which holds the restricted column.
+    fn has_accounts(connection: &FixtureConnection) -> bool {
+        connection
             .restricted_columns
             .iter()
             .any(|(table, _)| table == "accounts")
-            .then_some(
-                "SELECT (id, email, display_name, country, status, is_test, created_at, deleted_at)",
-            );
+    }
+
+    fn analyze(&mut self, connection: &FixtureConnection) {
+        if self.postgres() {
+            self.line("ANALYZE;");
+            return;
+        }
+        if Self::has_accounts(connection) {
+            self.line("ANALYZE TABLE accounts;");
+        }
+        for table in Self::open_tables(connection) {
+            self.line(&format!("ANALYZE TABLE {table};"));
+        }
+    }
+
+    /// Creates an account with `rights` on every table except the restricted columns, and nothing
+    /// else.
+    fn account(&mut self, connection: &FixtureConnection, login: &Login, rights: &str) {
+        let (database, schema) = (&connection.database, self.schema.clone());
+        let Login { user, password } = login;
+        let tables = Self::open_tables(connection);
+        let accounts = Self::has_accounts(connection).then(|| {
+            rights
+                .split(", ")
+                .map(|right| format!("{right} ({OPEN_ACCOUNT_COLUMNS})"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
         if self.postgres() {
             self.line(&format!(
                 "CREATE ROLE {user} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;\n\
@@ -500,9 +535,8 @@ FROM {source};"
                 self.line(&format!("GRANT {privilege} ON accounts TO {user};"));
             }
             for table in tables {
-                self.line(&format!("GRANT SELECT ON {table} TO {user};"));
+                self.line(&format!("GRANT {rights} ON {table} TO {user};"));
             }
-            self.line("ANALYZE;");
         } else {
             self.line(&format!(
                 "CREATE USER {user}@'%' IDENTIFIED BY {} REQUIRE SSL;\n\
@@ -511,11 +545,9 @@ FROM {source};"
             ));
             if let Some(privilege) = accounts {
                 self.line(&format!("GRANT {privilege} ON accounts TO {user}@'%';"));
-                self.line("ANALYZE TABLE accounts;");
             }
             for table in tables {
-                self.line(&format!("GRANT SELECT ON {table} TO {user}@'%';"));
-                self.line(&format!("ANALYZE TABLE {table};"));
+                self.line(&format!("GRANT {rights} ON {table} TO {user}@'%';"));
             }
         }
     }

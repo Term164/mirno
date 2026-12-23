@@ -6,7 +6,7 @@ The SQL check in `crates/policy` runs first on every engine, but nothing below r
 
 ## Who may connect
 
-Each connection uses one database account. People may use any account: every statement still runs in a read-only transaction.
+Each connection reads with one database account. On PostgreSQL it can have a second one that is used only to make an approved change, see [changing data](changes.md). People may read with any account: every statement still runs in a read-only transaction.
 
 An agent session opens only when the account is a **verified reader**. The driver asks the server what the account can do and refuses anything it does not recognise. The capability `safeReads` is then disabled with the reason, such as "This account can change data".
 

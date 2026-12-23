@@ -283,6 +283,8 @@ pub struct Setup {
     pub postgres_reserved_prefix: String,
     /// The account the script creates. Never the one that was checked, which exists already.
     pub script_user: String,
+    /// The account for changes that the other script creates.
+    pub script_change_user: String,
     /// Written into the account script where the password belongs. Not valid SQL, so the script
     /// fails until the administrator replaces it.
     pub script_password_placeholder: String,

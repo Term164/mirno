@@ -2,10 +2,10 @@
 
 use super::super::catalog::SCHEMA;
 use super::quoted;
+use crate::change::hex;
 use mirno_contracts::TableRef;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-use std::fmt::Write;
 
 /// Why a table or a column cannot take part. A sentence for people.
 pub(super) struct Unfit(pub String);
@@ -280,13 +280,6 @@ impl Chosen {
     pub(super) fn positions(&self) -> &[usize] {
         &self.0
     }
-}
-
-pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 #[cfg(test)]

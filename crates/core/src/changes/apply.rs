@@ -107,11 +107,17 @@ impl Service {
         let failed = |error| ProposalState::Failed { error };
         let rt = &preview.rt;
         rt.accepts_writes().map_err(failed)?;
+        let (endpoint, credentials) = rt.change_access().map_err(|reason| {
+            failed(
+                ServiceError::new(ErrorCode::CapabilityDisabled, reason)
+                    .with_action(NextAction::OpenConnectionSettings),
+            )
+        })?;
         let opened = self
             .connector
             .open_writer(
-                &rt.seed.endpoint,
-                &rt.seed.credentials,
+                &endpoint,
+                &credentials,
                 &preview.identity,
                 preview.set.clone(),
                 self.write_limits(),

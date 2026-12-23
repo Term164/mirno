@@ -6,6 +6,7 @@
     differsOnlyInSpaces,
     reviewCell,
     reviewColumns,
+    showsNoDifference,
     type ValueWords,
   } from "../format/review";
 
@@ -19,6 +20,7 @@
   let { rows, words, label }: Props = $props();
 
   const columns = $derived(reviewColumns(rows, words));
+  const firstAfter = $derived(columns.find((column) => column.role === "after"));
 </script>
 
 <table class="rows" aria-label={label}>
@@ -44,6 +46,10 @@
                 class="cut"
               >
                 Only spaces differ
+              </span>{/if}{#if words.same && column === firstAfter && showsNoDifference(row)}<span
+                class="cut"
+              >
+                {words.same}
               </span>{/if}
           </td>
         {/each}

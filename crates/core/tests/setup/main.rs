@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 
 mod access_script;
+mod change_account;
 mod changes;
 mod check;
 #[path = "../common/mod.rs"]

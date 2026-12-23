@@ -13,7 +13,7 @@ Mirno will be an open-source desktop database client for developers and their ag
 
 ## Status
 
-Early development. There are no downloads. It starts with synthetic sample data. You can add SQLite, PostgreSQL and MySQL connections. On SQLite it can update rows after you reviewed and approved them, and [undo that](docs/changes.md) for seven days. On PostgreSQL and MySQL it only reads. On macOS it can ask the Claude Code or Codex you have installed, and other programs can be [paired](docs/programs.md) with it. [`PROGRESS.md`](PROGRESS.md) lists what works, what was tested and what is still missing.
+Early development. There are no downloads. It starts with synthetic sample data. You can add SQLite, PostgreSQL and MySQL connections. On SQLite and PostgreSQL it can update rows after you reviewed and approved them, and [undo that](docs/changes.md) for seven days. On MySQL it only reads. On macOS it can ask the Claude Code or Codex you have installed, and other programs can be [paired](docs/programs.md) with it. [`PROGRESS.md`](PROGRESS.md) lists what works, what was tested and what is still missing.
 
 |           | Planned for v0.1                                                          |
 | --------- | ------------------------------------------------------------------------- |

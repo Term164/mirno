@@ -187,6 +187,8 @@ pub(super) struct Sup<'a> {
     pub(super) sink: Option<&'a mpsc::Sender<DriverEvent>>,
     /// Errors are cut down to what cannot carry a value.
     pub(super) checked: bool,
+    /// The driver wrote the text of the statements, so a position in it says nothing to anyone.
+    pub(super) own_text: bool,
 }
 
 impl Sup<'_> {
@@ -199,6 +201,7 @@ impl Sup<'_> {
             stop: self.shared.stop(),
             overdue: Instant::now() + OVERDUE_SLACK >= self.deadline,
             checked: self.checked,
+            own_text: self.own_text,
             oversize: self.shared.oversize.load(Ordering::SeqCst),
         }
     }

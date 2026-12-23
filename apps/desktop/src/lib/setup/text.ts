@@ -6,7 +6,7 @@ import {
   type SecretState,
   type StepStatus,
 } from "@mirno/contracts";
-import type { SecretKind } from "./form";
+import { secretName, type SecretKind } from "./form";
 
 const STEP_LABELS: Record<CheckStepKind, string> = {
   file: "SQLite file",
@@ -20,6 +20,7 @@ const STEP_LABELS: Record<CheckStepKind, string> = {
   catalog: "Table definitions",
   identity: "Database identity",
   agentAccess: "Agent access",
+  changeAccount: "Account for changes",
 };
 
 export function stepLabel(step: CheckStepKind): string {
@@ -38,15 +39,6 @@ export function statusLabel(status: StepStatus): string {
   return STATUS_LABELS[status];
 }
 
-const SECRET_NAMES: Record<SecretKind, string> = {
-  password: "password",
-  sshPassphrase: "key passphrase",
-};
-
-export function secretName(kind: SecretKind): string {
-  return SECRET_NAMES[kind];
-}
-
 /** Says whether a secret is held. It never has a value to show. */
 export function secretStateText(kind: SecretKind, state: SecretState): string {
   const name = secretName(kind);
@@ -58,7 +50,9 @@ export function secretStateText(kind: SecretKind, state: SecretState): string {
     case "sessionOnly":
       return `A ${name} is held in memory until Mirno quits.`;
     case "missing":
-      return `No ${name} is held for this server, user and route. This connection cannot log in until you enter it again.`;
+      return `No ${name} is held for this server, user and route. ${
+        kind === "changePassword" ? "Changes are off" : "This connection cannot log in"
+      } until you enter it again.`;
     case "unavailable":
       return `Mirno could not read the credential store, for example because it is locked. The ${name} may be fine. Unlock the store and try again.`;
     default:

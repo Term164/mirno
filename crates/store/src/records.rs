@@ -1,3 +1,4 @@
+use crate::EachSecret;
 use mirno_contracts::{
     Actor, ClientId, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId,
 };
@@ -57,8 +58,9 @@ pub struct AuditEvent {
 }
 
 /// Where a secret is kept. The value is never recorded here.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SecretHome {
+    #[default]
     None,
     /// In the operating system's credential store.
     Keychain,
@@ -74,6 +76,5 @@ pub struct UserConnectionRecord {
     /// Moves when credentials change or the person accepts a different database. Part of the
     /// configuration fingerprint, so any move starts a new revision.
     pub epoch: u32,
-    pub password: SecretHome,
-    pub ssh_passphrase: SecretHome,
+    pub homes: EachSecret<SecretHome>,
 }

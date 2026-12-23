@@ -80,6 +80,7 @@ async fn no_log_line_holds_a_secret() {
                 database: "app".into(),
                 schema: None,
                 user: "reader".into(),
+                change_user: None,
                 tls: DraftTls::Verify { ca_file: None },
                 ssh: None,
             },
@@ -90,6 +91,7 @@ async fn no_log_line_holds_a_secret() {
         password: SecretChange::Set {
             value: SecretText::new(SENTINEL),
         },
+        change_password: SecretChange::Keep,
         ssh_passphrase: SecretChange::Keep,
     };
     // Check, a failing check, save, a refused save with the store down, and a restart.

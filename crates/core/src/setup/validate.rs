@@ -310,6 +310,20 @@ fn validate_server(
     let port = Rules::port("port", server.port)?;
     let database = rules.namespace("database", &server.database, dialect)?;
     let user = rules.user("user name", &server.user)?;
+    let change_user = match server.change_user.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(_) if dialect == Dialect::Mysql => {
+            return Err(invalid(
+                "Mirno does not change data on MySQL yet. Leave the account for changes empty.",
+            ));
+        }
+        Some(other) if other == user => {
+            return Err(invalid(
+                "The account for changes must be another one than the account that reads.",
+            ));
+        }
+        Some(other) => Some(rules.user("user name for changes", other)?),
+    };
     let schema = match (&server.schema, dialect) {
         (Some(schema), Dialect::Postgres) if !schema.trim().is_empty() => {
             Some(rules.namespace("schema", schema, dialect)?)
@@ -343,6 +357,7 @@ fn validate_server(
         database,
         schema,
         user,
+        change_user,
         tls,
         ssh,
     })

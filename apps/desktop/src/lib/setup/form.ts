@@ -39,6 +39,8 @@ export interface FormValues {
   database: string;
   schema: string;
   user: string;
+  /** The account that makes approved changes. Empty for a connection that only reads. */
+  changeUser: string;
   tls: TlsChoice;
   caFile: string;
   ssh: boolean;
@@ -104,6 +106,7 @@ export function blankValues(): FormValues {
         database: "",
         schema: null,
         user: "",
+        changeUser: null,
         tls: { kind: "verify", caFile: null },
         ssh: null,
       },
@@ -126,6 +129,7 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
     database: "",
     schema: "",
     user: "",
+    changeUser: "",
     tls: "verify",
     caFile: "",
     ssh: false,
@@ -148,6 +152,7 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
   values.database = server.database;
   values.schema = server.schema ?? "";
   values.user = server.user;
+  values.changeUser = server.changeUser ?? "";
   if (server.tls.kind === "verify") {
     values.tls = "verify";
     values.caFile = server.tls.caFile ?? "";
@@ -182,6 +187,7 @@ function serverOf(values: FormValues): DraftServer {
     schema:
       values.engine === "postgres" && trimmed(values.schema) !== "" ? trimmed(values.schema) : null,
     user: trimmed(values.user),
+    changeUser: usesChangePassword(values) ? trimmed(values.changeUser) : null,
     tls:
       values.tls === "loopbackOnly"
         ? { kind: "loopbackOnly" }
@@ -228,7 +234,28 @@ export function toDraft(values: FormValues): ConnectionDraft {
 
 /* ---------- secrets ---------- */
 
-export type SecretKind = "password" | "sshPassphrase";
+export const SECRET_KINDS = ["password", "changePassword", "sshPassphrase"] as const;
+export type SecretKind = (typeof SECRET_KINDS)[number];
+/** One thing for each secret. */
+export type EachSecret<T> = Record<SecretKind, T>;
+
+export function eachSecret<T>(make: (kind: SecretKind) => T): EachSecret<T> {
+  return {
+    password: make("password"),
+    changePassword: make("changePassword"),
+    sshPassphrase: make("sshPassphrase"),
+  };
+}
+
+const SECRET_NAMES: EachSecret<string> = {
+  password: "password",
+  changePassword: "password for changes",
+  sshPassphrase: "key passphrase",
+};
+
+export function secretName(kind: SecretKind): string {
+  return SECRET_NAMES[kind];
+}
 
 export interface SecretInput {
   change: "keep" | "clear" | "set";
@@ -256,28 +283,44 @@ export function usesPassword(values: FormValues): boolean {
   return values.engine !== "sqlite";
 }
 
+/** Only PostgreSQL connections change data through an account of its own so far. */
+export function takesChangeAccount(values: FormValues): boolean {
+  return values.engine === "postgres";
+}
+
+export function usesChangePassword(values: FormValues): boolean {
+  return takesChangeAccount(values) && values.changeUser.trim() !== "";
+}
+
 export function usesPassphrase(values: FormValues): boolean {
   return values.engine !== "sqlite" && values.ssh && values.sshAuth === "keyFile";
 }
 
+export function usesSecret(values: FormValues, kind: SecretKind): boolean {
+  switch (kind) {
+    case "password":
+      return usesPassword(values);
+    case "changePassword":
+      return usesChangePassword(values);
+    case "sshPassphrase":
+      return usesPassphrase(values);
+  }
+}
+
 /**
- * The two changes for a request. A secret the connection no longer takes is cleared when one is
+ * The changes for a request. A secret the connection no longer takes is cleared when one is
  * held, so switching to SQLite or to the SSH agent does not leave an unused secret behind.
  */
 export function secretChanges(
   values: FormValues,
-  password: SecretInput,
-  passphrase: SecretInput,
+  inputs: EachSecret<SecretInput>,
   states: SecretStates,
-): { password: SecretChange; sshPassphrase: SecretChange } {
+): EachSecret<SecretChange> {
   const leaving = (state: SecretState): SecretChange =>
     state === "notSet" ? { kind: "keep" } : { kind: "clear" };
-  return {
-    password: usesPassword(values) ? secretChangeOf(password) : leaving(states.password),
-    sshPassphrase: usesPassphrase(values)
-      ? secretChangeOf(passphrase)
-      : leaving(states.sshPassphrase),
-  };
+  return eachSecret((kind) =>
+    usesSecret(values, kind) ? secretChangeOf(inputs[kind]) : leaving(states[kind]),
+  );
 }
 
 /**
@@ -293,9 +336,9 @@ export function fieldInUse(values: FormValues, field: string): boolean {
     case "sshKeyPath":
       return values.engine !== "sqlite" && values.ssh && values.sshAuth === "keyFile";
     case "password":
-      return usesPassword(values);
+    case "changePassword":
     case "sshPassphrase":
-      return usesPassphrase(values);
+      return usesSecret(values, field);
     default:
       return true;
   }
@@ -406,6 +449,17 @@ export function validateValues(
       put("schema", namespaceProblem("the schema", values.schema, values.engine, limits, false));
     }
     put("user", textProblem("the user name", values.user, limits.userMaxChars, { required: true }));
+    if (takesChangeAccount(values)) {
+      const user = values.changeUser.trim();
+      put(
+        "changeUser",
+        user !== "" && user === values.user.trim()
+          ? "Use another account than the one that reads."
+          : textProblem("the user name", values.changeUser, limits.userMaxChars, {
+              required: false,
+            }),
+      );
+    }
     if (values.tls === "verify") {
       put("caFile", pathProblem("the certificate file", values.caFile, limits.pathMaxChars, false));
     } else if (!isLoopbackHost(values.host)) {
@@ -455,21 +509,20 @@ export function validateValues(
 /** Errors for a typed secret. The message never repeats the text. */
 export function validateSecrets(
   values: FormValues,
-  password: SecretInput,
-  passphrase: SecretInput,
+  inputs: EachSecret<SecretInput>,
   limits: SetupLimits,
 ): FieldErrors {
   const errors: FieldErrors = {};
-  const check = (field: string, label: string, input: SecretInput, used: boolean) => {
-    if (!used || input.change !== "set") return;
+  for (const field of SECRET_KINDS) {
+    const input = inputs[field];
+    if (!usesSecret(values, field) || input.change !== "set") continue;
+    const label = secretName(field);
     if (input.text === "") errors[field] = `Enter the ${label}, or choose another option.`;
     else if ([...input.text].length > limits.entryMaxChars)
       errors[field] = `The ${label} can have at most ${limits.entryMaxChars} characters.`;
     else if (input.text.includes("\0"))
       errors[field] = `The ${label} has a character that cannot be stored.`;
-  };
-  check("password", "password", password, usesPassword(values));
-  check("sshPassphrase", "key passphrase", passphrase, usesPassphrase(values));
+  }
   return errors;
 }
 

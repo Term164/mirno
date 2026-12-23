@@ -29,7 +29,7 @@ describe("errors", () => {
     await state.save();
     expect(state.saveError?.message).toBe("It was not saved.");
     expect(state.values.name).toBe("Billing");
-    expect(state.secrets.password).toEqual({ change: "set", text: SECRET });
+    expect(state.secrets.inputs.password).toEqual({ change: "set", text: SECRET });
     await state.save();
     expect(state.saved).not.toBeNull();
   });
@@ -189,6 +189,19 @@ describe("projects", () => {
   });
 });
 
+describe("leaving a field", () => {
+  it("shows its problem at once, or when the pointer that left it is up", async () => {
+    const { state } = await open();
+    state.touch("host");
+    expect(state.problem("host")).not.toBeNull();
+    state.pressed();
+    state.touch("name");
+    expect(state.problem("name")).toBeNull();
+    state.released();
+    expect(state.problem("name")).not.toBeNull();
+  });
+});
+
 describe("closing", () => {
   it("lets a clean window close and asks before dropping input", async () => {
     const { state } = await open();
@@ -205,9 +218,9 @@ describe("closing", () => {
     state.typeSecret("password", SECRET);
     expect(state.requestClose()).toBe(false);
     state.keepEditing();
-    expect(state.secrets.password.text).toBe(SECRET);
+    expect(state.secrets.inputs.password.text).toBe(SECRET);
     state.dispose();
-    expect(state.secrets.password.text).toBe("");
+    expect(state.secrets.inputs.password.text).toBe("");
   });
 
   it("closes without asking after a removal or when nothing is typed", async () => {

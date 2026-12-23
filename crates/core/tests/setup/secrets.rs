@@ -361,6 +361,7 @@ async fn the_passphrase_follows_its_key_and_ssh_login_but_not_the_pinned_host_ke
     let p = project(&h, "Mine").await;
     let secrets = DraftSecrets {
         password: SecretChange::Keep,
+        change_password: SecretChange::Keep,
         ssh_passphrase: SecretChange::Set {
             value: SecretText::new(PASSPHRASE),
         },

@@ -385,13 +385,17 @@ fn user_record(id: &str) -> UserConnectionRecord {
                 database: "app".into(),
                 schema: None,
                 user: "reader".into(),
+                change_user: Some("writer".into()),
                 tls: DraftTls::Verify { ca_file: None },
                 ssh: None,
             },
         },
         epoch: 2,
-        password: SecretHome::Keychain,
-        ssh_passphrase: SecretHome::None,
+        homes: EachSecret {
+            password: SecretHome::Keychain,
+            change_password: SecretHome::Session,
+            ssh_passphrase: SecretHome::None,
+        },
     }
 }
 
@@ -411,7 +415,7 @@ fn a_user_connection_round_trips_and_removal_keeps_history() {
     assert_eq!(listed[0].0.id, ConnectionId::from("con_a"));
     let mut next = user_record("con_a");
     next.epoch = 3;
-    next.password = SecretHome::Session;
+    next.homes.password = SecretHome::Session;
     store.with(|db| db.put_user_connection(&next)).unwrap();
     assert_eq!(
         store
@@ -525,7 +529,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();
@@ -593,6 +597,7 @@ const READABLE: &[&str] = &[
     "audit_events.outcome",
     "user_connections.endpoint_json",
     "user_connections.password_home",
+    "user_connections.change_password_home",
     "user_connections.passphrase_home",
     "clients.name",
     "clients.key_digest",

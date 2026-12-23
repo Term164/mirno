@@ -1,6 +1,6 @@
 //! Whole rows, read by key, and what stands for them.
 
-use super::shape::{Affinity, Shape, hex};
+use super::shape::{Affinity, Shape};
 use crate::{ChangeSet, RowDigest, RowNow, RowState, StoredValue};
 use mirno_contracts::{Cell, ColumnType};
 use rusqlite::{
@@ -15,7 +15,8 @@ pub(super) fn bound(value: &StoredValue) -> Value {
         StoredValue::Null => Value::Null,
         StoredValue::Integer(v) => Value::Integer(*v),
         StoredValue::Real(bits) => Value::Real(f64::from_bits(*bits)),
-        StoredValue::Text(text) => Value::Text(text.clone()),
+        // No SQLite change holds the second kind; its text is what it stands for.
+        StoredValue::Text(text) | StoredValue::Typed { text, .. } => Value::Text(text.clone()),
     }
 }
 
@@ -87,7 +88,7 @@ fn digest<'a>(values: impl Iterator<Item = &'a Value>) -> RowDigest {
             Value::Blob(bytes) => part(4, bytes),
         }
     }
-    RowDigest(hex(&hash.finalize()))
+    RowDigest::finish(hash)
 }
 
 /// Reads rows of one table by key.

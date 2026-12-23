@@ -111,6 +111,14 @@ How it works is in [Changing data](changes.md).
   Why: After a crash Mirno cannot tell whether the commit arrived. Saying so is the only true answer, and trying again could change data twice. (2026-12-23)
 - Checking an unknown outcome shows counts and decides nothing.
   Why: Another program can have written the same values. (2026-12-23)
+- On a server, an approved change is made by a second account that the person adds to the connection. Without one the connection only reads. SQLite has no accounts, so the authorizer of its connection does that work.
+  Why: The account that reads every day should not be able to write. If Mirno has a mistake, the server still refuses. (2026-12-23)
+- The account for changes is checked at every sign-in and may not own or create anything. If it does not fit, checking the connection warns and does not fail.
+  Why: Rights change after setup. Reading does not depend on this account. (2026-12-23)
+- The password for changes is a secret of its own, bound to its own user and server.
+  Why: Then neither password can ever be sent for the other account or to another server. (2026-12-23)
+- The server compares whole rows and sends a digest of each value. Mirno does not fetch the columns that are not changed.
+  Why: The comparison needs to know that a value is the same, not what it is. (2026-12-23)
 - A revert is a proposal with its own preview, approval and receipt.
   Why: It changes data like any other change, so nothing about it may be easier. (2026-12-23)
 - Tables with triggers, generated columns, or references to a changed column are refused, not handled.

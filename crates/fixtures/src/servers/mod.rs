@@ -48,13 +48,15 @@ pub fn write_server_files(dir: &Path) -> io::Result<Servers> {
     "postgres".clone_into(&mut postgres.admin.user);
     let mut mysql = logins();
     "root".clone_into(&mut mysql.admin.user);
+    // Reviewed changes are not on MySQL yet.
+    mysql.writers.clear();
     fs::write(
         dir.join("postgres/init.sql"),
-        init_script(Dialect::Postgres, &postgres.readers),
+        init_script(Dialect::Postgres, &postgres),
     )?;
     fs::write(
         dir.join("mysql/init.sql"),
-        init_script(Dialect::Mysql, &mysql.readers),
+        init_script(Dialect::Mysql, &mysql),
     )?;
     let servers = Servers {
         ca_file: tls.join("ca.pem"),
@@ -76,10 +78,10 @@ mod tests {
 
     #[test]
     fn scripts_are_stable_and_readers_never_get_the_restricted_column() {
-        let readers = logins().readers;
+        let server = logins();
         for dialect in [Dialect::Postgres, Dialect::Mysql] {
-            let script = init_script(dialect, &readers);
-            assert_eq!(script, init_script(dialect, &readers));
+            let script = init_script(dialect, &server);
+            assert_eq!(script, init_script(dialect, &server));
             assert!(script.contains("SENTINEL-INJECTION"));
             let grants: Vec<&str> = script.lines().filter(|l| l.starts_with("GRANT")).collect();
             assert!(!grants.is_empty());
@@ -95,7 +97,9 @@ mod tests {
     #[test]
     fn user_names_fit_the_shortest_limit() {
         // MySQL allows 32 characters.
-        assert!(logins().readers.values().all(|l| l.user.len() <= 32));
+        let server = logins();
+        let mut users = server.readers.values().chain(server.writers.values());
+        assert!(users.all(|l| l.user.len() <= 32));
     }
 
     #[test]

@@ -40,7 +40,7 @@ async fn the_setup_surface_accepts_a_sqlite_file_in_the_data_folder_and_refuses_
         json!({"connectionId": null, "projectId": project, "baseRevision": null, "name": "Local file",
                "environment": "sandbox", "endpoint": endpoint, "restrictedColumns": []})
     };
-    let secrets = json!({"password": {"kind": "keep"}, "sshPassphrase": {"kind": "keep"}});
+    let secrets = json!({"password": {"kind": "keep"}, "changePassword": {"kind": "keep"}, "sshPassphrase": {"kind": "keep"}});
     let check = |endpoint: Value| json!({"kind": "checkDraft", "draft": draft(endpoint), "secrets": secrets});
     let outcome = setup_call(&mut socket, check(json!({"kind": "sqlite", "path": file}))).await;
     assert_eq!(
@@ -60,7 +60,7 @@ async fn the_setup_surface_accepts_a_sqlite_file_in_the_data_folder_and_refuses_
     std::fs::write(&elsewhere, b"").unwrap();
     let server = |host: &str, port: u16, ssh: Value| {
         json!({"kind": "postgres", "server": {"host": host, "port": port, "database": "app", "schema": null,
-            "user": "u", "tls": {"kind": "verify", "caFile": null}, "ssh": ssh}})
+            "user": "u", "changeUser": null, "tls": {"kind": "verify", "caFile": null}, "ssh": ssh}})
     };
     for endpoint in [
         json!({"kind": "sqlite", "path": elsewhere.to_string_lossy()}),

@@ -82,6 +82,7 @@ pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
             path: PathBuf::from(id),
         },
         credentials: Credentials::default(),
+        change_login: None,
         endpoint_label: format!("{id}.db"),
         database: "main".into(),
         schema: None,

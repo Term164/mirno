@@ -1,21 +1,55 @@
 //! The account script people hand to their database administrator.
 //!
-//! Mirno never runs it. It creates a read-only account that satisfies what
-//! `docs/server-engines.md` requires, grants `SELECT` on the chosen schema's tables except the
-//! restricted columns, and uses a placeholder where the password belongs. Every name is quoted
+//! Mirno never runs it. It creates the account that reads or the one for changes, as
+//! `docs/server-engines.md` requires. It grants rights on the chosen schema's tables except the
+//! restricted columns, and it uses a placeholder where the password belongs. Every name is quoted
 //! for its place, so a hostile table or user name cannot add a statement.
 
 use crate::{restricted::RestrictedColumns, util::same_ignoring_case};
 use mirno_contracts::{AccessScript, CatalogTable, Dialect, RelationKind, defaults::Setup};
 
+/// What the new account is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Purpose {
+    Read,
+    Change,
+}
+
+impl Purpose {
+    fn rights(self) -> &'static [&'static str] {
+        match self {
+            Self::Read => &["SELECT"],
+            // Mirno finds and compares the rows it updates with the same account.
+            Self::Change => &["SELECT", "UPDATE"],
+        }
+    }
+
+    /// The rights on whole tables, as a `GRANT` lists them.
+    fn on_tables(self) -> String {
+        self.rights().join(", ")
+    }
+
+    /// The rights on `columns`, which are quoted.
+    fn on_columns(self, columns: &[String]) -> String {
+        let columns = columns.join(", ");
+        let rights: Vec<String> = self
+            .rights()
+            .iter()
+            .map(|right| format!("{right} ({columns})"))
+            .collect();
+        rights.join(", ")
+    }
+}
+
 /// Everything the script depends on.
 pub(crate) struct ScriptInput<'a> {
+    pub purpose: Purpose,
     pub dialect: Dialect,
     pub database: &'a str,
     /// PostgreSQL schema, already resolved to `public` when the person left it empty.
     pub schema: &'a str,
-    /// The account that was checked. The script creates another one.
-    pub checked_user: &'a str,
+    /// The accounts the connection has already. The script creates another one.
+    pub known_users: &'a [&'a str],
     pub restricted: &'a RestrictedColumns,
     /// `None` when the catalog could not be read.
     pub catalog: Option<&'a [CatalogTable]>,
@@ -54,19 +88,35 @@ fn has_restricted_table(input: &ScriptInput<'_>, table: &str) -> bool {
     input.restricted.has_table(table)
 }
 
-/// A name for the new account that differs from the one that was checked.
+/// A name for the new account that differs from the ones the connection has.
 fn script_user(input: &ScriptInput<'_>) -> String {
-    let name = &input.limits.script_user;
-    if same_ignoring_case(name, input.checked_user) {
-        format!("{name}_2")
-    } else {
-        name.clone()
-    }
+    let name = match input.purpose {
+        Purpose::Read => &input.limits.script_user,
+        Purpose::Change => &input.limits.script_change_user,
+    };
+    let is_free = |name: &str| {
+        let mut known = input.known_users.iter();
+        !known.any(|known| same_ignoring_case(name, known))
+    };
+    // One more try than there are names in the way.
+    (2..=input.known_users.len() + 1)
+        .map(|number| format!("{name}_{number}"))
+        .fold(
+            name.clone(),
+            |chosen, next| {
+                if is_free(&chosen) { chosen } else { next }
+            },
+        )
 }
 
 pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     if input.dialect == Dialect::Sqlite {
         return AccessScript::NotNeeded;
+    }
+    if input.dialect == Dialect::Mysql && input.purpose == Purpose::Change {
+        return AccessScript::Unavailable {
+            reason: "Mirno does not change data on MySQL yet.".to_owned(),
+        };
     }
     let tables: Option<Vec<&CatalogTable>> = input.catalog.map(|catalog| {
         catalog
@@ -82,8 +132,12 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     let mut notes = vec![
         "Mirno never runs this script. Give it to your database administrator.".to_owned(),
         format!(
-            "The script creates the account {user}. Replace {} with a strong password, then enter that user and password in Mirno.",
-            input.limits.script_password_placeholder
+            "The script creates the account {user}. Replace {} with a strong password, then enter that user and password in Mirno{}.",
+            input.limits.script_password_placeholder,
+            match input.purpose {
+                Purpose::Read => "",
+                Purpose::Change => " as the account for changes",
+            }
         ),
     ];
     let mut statements: Vec<String> = Vec::new();
@@ -104,7 +158,11 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
             ));
             statements.push(format!("GRANT CONNECT ON DATABASE {database} TO {role};"));
             statements.push(format!("GRANT USAGE ON SCHEMA {schema} TO {role};"));
-            statements.extend(grants.into_iter().map(|g| g.postgres(&schema, &role)));
+            statements.extend(
+                grants
+                    .into_iter()
+                    .map(|g| g.postgres(input.purpose, &schema, &role)),
+            );
             notes.push(
                 "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC."
                     .to_owned(),
@@ -121,11 +179,14 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
                 "CREATE USER {account} IDENTIFIED BY {};",
                 input.limits.script_password_placeholder
             ));
-            statements.extend(
-                grants
-                    .into_iter()
-                    .map(|g| g.mysql(&database, &my_database_pattern(input.database), &account)),
-            );
+            statements.extend(grants.into_iter().map(|g| {
+                g.mysql(
+                    input.purpose,
+                    &database,
+                    &my_database_pattern(input.database),
+                    &account,
+                )
+            }));
             statements.push(format!(
                 "GRANT SELECT ON performance_schema.metadata_locks TO {account};"
             ));
@@ -148,7 +209,7 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     }
 }
 
-/// One `SELECT` grant, before it is written for an engine.
+/// One grant, before it is written for an engine.
 enum Grant {
     /// Every table in the schema or database, present and listed, when nothing is restricted.
     Everything,
@@ -160,46 +221,43 @@ enum Grant {
 }
 
 impl Grant {
-    fn postgres(&self, schema: &str, role: &str) -> String {
-        match self {
-            Self::Everything => format!("GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role};"),
-            Self::Table(table) => {
-                format!(
-                    "GRANT SELECT ON TABLE {schema}.{} TO {role};",
-                    pg_ident(table)
-                )
-            }
-            Self::Columns { table, columns } => format!(
-                "GRANT SELECT ({}) ON TABLE {schema}.{} TO {role};",
-                columns
-                    .iter()
-                    .map(|c| pg_ident(c))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                pg_ident(table)
+    fn postgres(&self, purpose: Purpose, schema: &str, role: &str) -> String {
+        let (rights, on) = match self {
+            Self::Everything => (
+                purpose.on_tables(),
+                format!("ALL TABLES IN SCHEMA {schema}"),
             ),
-        }
+            Self::Table(table) => (
+                purpose.on_tables(),
+                format!("TABLE {schema}.{}", pg_ident(table)),
+            ),
+            Self::Columns { table, columns } => (
+                purpose.on_columns(&columns.iter().map(|c| pg_ident(c)).collect::<Vec<_>>()),
+                format!("TABLE {schema}.{}", pg_ident(table)),
+            ),
+        };
+        format!("GRANT {rights} ON {on} TO {role};")
     }
 
-    fn mysql(&self, database: &str, database_pattern: &str, account: &str) -> String {
-        match self {
-            Self::Everything => format!("GRANT SELECT ON {database_pattern}.* TO {account};"),
-            Self::Table(table) => {
-                format!(
-                    "GRANT SELECT ON {database}.{} TO {account};",
-                    my_ident(table)
-                )
-            }
-            Self::Columns { table, columns } => format!(
-                "GRANT SELECT ({}) ON {database}.{} TO {account};",
-                columns
-                    .iter()
-                    .map(|c| my_ident(c))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                my_ident(table)
+    fn mysql(
+        &self,
+        purpose: Purpose,
+        database: &str,
+        database_pattern: &str,
+        account: &str,
+    ) -> String {
+        let (rights, on) = match self {
+            Self::Everything => (purpose.on_tables(), format!("{database_pattern}.*")),
+            Self::Table(table) => (
+                purpose.on_tables(),
+                format!("{database}.{}", my_ident(table)),
             ),
-        }
+            Self::Columns { table, columns } => (
+                purpose.on_columns(&columns.iter().map(|c| my_ident(c)).collect::<Vec<_>>()),
+                format!("{database}.{}", my_ident(table)),
+            ),
+        };
+        format!("GRANT {rights} ON {on} TO {account};")
     }
 }
 

@@ -55,6 +55,7 @@ pub struct FakeDb {
     pub closed_up_to: AtomicUsize,
     pub tag: String,
     pub safe_reads: Mutex<Capability>,
+    pub writes: Mutex<Capability>,
 }
 
 impl FakeDb {
@@ -76,6 +77,7 @@ impl FakeDb {
             closed_up_to: AtomicUsize::new(0),
             tag: tag.to_owned(),
             safe_reads: Mutex::new(Capability::Available),
+            writes: Mutex::new(Capability::disabled("Not in this build.")),
         })
     }
     pub fn set_behavior(&self, f: impl Fn(&str) -> Behavior + Send + Sync + 'static) {
@@ -222,13 +224,14 @@ impl Session for FakeSession {
         &self.identity
     }
     fn capabilities(&self) -> Capabilities {
+        let writes = self.db.writes.lock().unwrap().clone();
         Capabilities {
             introspection: on(),
             cancellation: on(),
             safe_reads: self.db.safe_reads.lock().unwrap().clone(),
             explain: on(),
-            transactional_writes: Capability::disabled("Not in this build."),
-            recovery: Capability::disabled("Not in this build."),
+            transactional_writes: writes.clone(),
+            recovery: writes,
         }
     }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
@@ -379,6 +382,10 @@ pub struct FakeConnector {
     pub attempts: Mutex<Vec<(String, SessionRole, Option<String>)>>,
     /// Connecting waits for this many milliseconds first.
     pub delay_ms: AtomicUsize,
+    /// Which accounts for changes were looked at: the user and the password.
+    pub change_checks: Mutex<Vec<(String, Option<String>)>>,
+    /// The next looks at an account for changes find this.
+    pub change_refusal: Mutex<Option<DriverError>>,
 }
 
 impl FakeConnector {
@@ -388,6 +395,8 @@ impl FakeConnector {
             failures: Mutex::new(HashMap::new()),
             attempts: Mutex::new(Vec::new()),
             delay_ms: AtomicUsize::new(0),
+            change_checks: Mutex::default(),
+            change_refusal: Mutex::default(),
         })
     }
     pub fn add(&self, key: &str, db: Arc<FakeDb>) {
@@ -446,6 +455,26 @@ impl Connector for FakeConnector {
         _limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, DriverError> {
         panic!("a fake database is never written")
+    }
+
+    async fn check_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        _expected: &ServerIdentity,
+    ) -> Result<(), DriverError> {
+        let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = endpoint else {
+            panic!("a file has no accounts");
+        };
+        self.change_checks.lock().unwrap().push((
+            server.user.clone(),
+            credentials.password.as_ref().map(|p| p.expose().to_owned()),
+        ));
+        self.change_refusal
+            .lock()
+            .unwrap()
+            .clone()
+            .map_or(Ok(()), Err)
     }
 
     async fn finish_interrupted_write(&self, _endpoint: &Endpoint) -> Result<(), DriverError> {

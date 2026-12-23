@@ -156,8 +156,13 @@ impl Service {
     }
 
     /// What a session can do, and whether Mirno itself lets it.
-    pub(crate) fn with_changes(&self, mut found: Capabilities) -> Capabilities {
-        if let Some(reason) = self.changes_off() {
+    pub(crate) fn with_changes(&self, rt: &ConnRuntime, mut found: Capabilities) -> Capabilities {
+        // What the server itself cannot do is the better reason.
+        let without_account = || {
+            let can_write = found.transactional_writes.reason().is_none();
+            can_write.then(|| rt.change_access().err()).flatten()
+        };
+        if let Some(reason) = self.changes_off().or_else(without_account) {
             found.transactional_writes = Capability::disabled(reason);
             found.recovery = Capability::disabled(reason);
         }

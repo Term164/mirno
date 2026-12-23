@@ -143,10 +143,10 @@ describe("what the footer says about the check", () => {
   it("still says so after a save, which takes the typed password out of the form", async () => {
     const { state } = await open();
     fill(state);
-    state.secrets.replace("password", { change: "set", text: "typed" });
+    state.typeSecret("password", "typed");
     await state.check();
     await state.save();
-    expect(state.secrets.password).toEqual({ change: "keep", text: "" });
+    expect(state.secrets.inputs.password).toEqual({ change: "keep", text: "" });
     expect(state.checkNote.text).toBe("These settings were checked. Mirno connected.");
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
@@ -156,7 +156,7 @@ describe("what the footer says about the check", () => {
     const { state } = await open();
     fill(state);
     await state.check();
-    state.secrets.replace("password", { change: "set", text: "typed later" });
+    state.typeSecret("password", "typed later");
     await state.save();
     expect(state.checkNote.checked).toBe(false);
   });

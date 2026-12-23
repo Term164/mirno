@@ -11,4 +11,5 @@ export type CheckStepKind =
   | "connect"
   | "catalog"
   | "identity"
-  | "agentAccess";
+  | "agentAccess"
+  | "changeAccount";
