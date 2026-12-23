@@ -20,7 +20,7 @@ import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
 import { Clock } from "./clock.svelte";
 import { ConnectionsState } from "./connections.svelte";
-import type { StateHost } from "./host";
+import type { ErrorPlace, StateHost } from "./host";
 import { AgentProgramsState } from "./agent-programs.svelte";
 import { ProgramsState } from "./programs.svelte";
 import { ProvidersState } from "./providers.svelte";
@@ -133,8 +133,18 @@ export class AppState implements StateHost {
     return this.link !== "disconnected";
   }
 
-  report(error: unknown): void {
-    this.railError = toServiceError(error);
+  report(error: unknown, place: ErrorPlace = "rail"): void {
+    const detail = toServiceError(error);
+    switch (place) {
+      case "rail":
+        this.railError = detail;
+        return;
+      case "agent":
+        this.threads.composerError = detail;
+        return;
+      default:
+        assertNever(place, "error place");
+    }
   }
 
   /* ---------- projects shown so far ---------- */
@@ -468,10 +478,10 @@ export class AppState implements StateHost {
       return;
     }
     if (!this.setupOpener(address)) {
-      this.railError = {
+      this.report({
         code: "CAPABILITY_DISABLED",
         message: "Your browser blocked the setup tab. Allow pop-ups for this page and try again.",
-      };
+      });
     }
   }
 }

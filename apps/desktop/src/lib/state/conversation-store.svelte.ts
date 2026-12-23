@@ -50,7 +50,7 @@ export class ConversationStore {
         }
       }
     } catch (error) {
-      this.#host.report(error);
+      this.#host.report(error, "agent");
     }
   }
 

@@ -48,8 +48,8 @@ export interface StateHost {
   /** The connection a prompt would read from. */
   readonly promptConnection: Connection | null;
   readonly linkUp: boolean;
-  /** Shows a problem from an action inline in the project pane. */
-  report(error: unknown): void;
+  /** Shows a problem from an action where `place` says. `AppState.report` is the one place that decides. */
+  report(error: unknown, place?: ErrorPlace): void;
   readonly connections: ConnectionsState;
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
@@ -58,6 +58,15 @@ export interface StateHost {
   readonly programs: ProgramsState;
   readonly proposals: ProposalsState;
 }
+
+/**
+ * Where a problem from an action is shown. A new owner picks one on purpose.
+ * - `rail`: inline in the project pane, for actions on projects, connections, threads and grants.
+ * - `agent`: beside the composer, for what happens in the conversation.
+ * Problems that belong to one tab stay with the tab: `QueryTab.runError` for a run, and
+ * `EditorDocument.saveError` for saving text. Setup and program choices keep their own slots.
+ */
+export type ErrorPlace = "rail" | "agent";
 
 /** Called after the answer to a list request came in, to drop an answer that was overtaken. */
 export type StillWanted = Ticket;

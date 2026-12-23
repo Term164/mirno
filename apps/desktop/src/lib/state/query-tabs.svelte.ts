@@ -214,6 +214,7 @@ export class QueryTabs {
       announcer.say(`Copied to ${name}. The copy has not been run.`);
       return copy;
     } catch (error) {
+      // The person is looking at this tab, so the failure shows where a run's error shows.
       tab.runError = toServiceError(error);
       return null;
     }

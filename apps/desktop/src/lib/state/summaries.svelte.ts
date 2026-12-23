@@ -56,7 +56,7 @@ export class SummariesState {
       if (!draft) this.#offers.delete(key);
       else this.#offers.set(key, renewed(this.#offers.get(key), draft));
     } catch (error) {
-      if (current()) this.#host.report(error);
+      if (current()) this.#host.report(error, "agent");
     }
   }
 

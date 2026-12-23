@@ -78,4 +78,13 @@ describe("a summary for an agent that takes over", () => {
     summaries.review(thread.id, "claude-code");
     expect(offer()).toMatchObject({ text: offer()!.draft.text, isBehind: false });
   });
+
+  it("shows a failed look beside the composer, not in the project pane", async () => {
+    const { app, transport } = await takeOver();
+    gate(transport, "draftSummary").fail(lost);
+    const thread = app.threads.list[0]!;
+    await app.threads.summaries.look(thread.id, "claude-code");
+    expect(app.threads.composerError?.message).toBe(lost.message);
+    expect(app.railError).toBeNull();
+  });
 });
