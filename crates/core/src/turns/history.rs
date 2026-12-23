@@ -1,9 +1,12 @@
 //! What an agent is reminded of. The conversation is kept by Mirno, encrypted, and not by the
 //! agent's own program, so each answer starts with what was said before.
 
-use crate::{Service, util::quote};
+use crate::{
+    Service,
+    util::{quote, shorten},
+};
 use mirno_agents::{Said, Speaker};
-use mirno_contracts::{Message, MessagePart, MessageRole, ServiceError, ThreadId};
+use mirno_contracts::{Artifact, Message, MessagePart, MessageRole, ServiceError, ThreadId};
 use std::collections::VecDeque;
 
 /// The words of a message. Tool lines, notices and access cards are for people.
@@ -58,7 +61,8 @@ impl Exchange<'_> {
     }
 }
 
-/// Every question with its answer, oldest first. A question without one has nothing to add.
+/// Every question with its answer, which is always the next message, oldest first. A question
+/// without one has nothing to add.
 pub(super) fn exchanges(messages: &[Message]) -> impl DoubleEndedIterator<Item = Exchange<'_>> {
     messages
         .iter()
@@ -69,23 +73,16 @@ pub(super) fn exchanges(messages: &[Message]) -> impl DoubleEndedIterator<Item =
         .map(|(asked, answered)| Exchange { asked, answered })
 }
 
-fn length(text: &str) -> usize {
-    text.chars().count()
+/// A query behind an answer.
+pub(super) struct Ran {
+    pub title: String,
+    pub artifact: Artifact,
+    /// Which of its versions.
+    pub at: usize,
 }
 
-/// Cuts at a character, and says so within the same length.
-pub(super) fn shorten(text: &mut String, most: usize) {
-    const CUT: &str = " [The rest is left out.]";
-    if text.chars().count() <= most {
-        return;
-    }
-    let kept = most.saturating_sub(CUT.chars().count());
-    *text = text
-        .chars()
-        .take(kept)
-        .chain(CUT.chars())
-        .take(most)
-        .collect();
+pub(super) fn length(text: &str) -> usize {
+    text.chars().count()
 }
 
 fn said(by: Speaker, text: impl Into<String>) -> Said {
@@ -137,7 +134,7 @@ impl Service {
                 // A follow-up is about the latest answer, so of that one at least the start is
                 // kept, and its queries.
                 let left = room.saturating_sub(size + length(&question) + length(&tabs));
-                if is_latest_answer && left > 0 {
+                if is_latest_answer {
                     shorten(&mut answer, left);
                 }
                 is_latest_answer = false;
@@ -166,9 +163,34 @@ impl Service {
         Ok(history.into())
     }
 
-    /// The queries of an answer, so a follow-up can build on them. A tab that is gone is left out.
+    /// The queries of an answer, so a follow-up can build on them.
     async fn tabs_of(&self, message: &Message) -> Vec<String> {
         let mut lines = Vec::new();
+        for Ran {
+            title,
+            artifact,
+            at,
+        } in self.ran_for(message).await
+        {
+            let ran = &artifact.versions[at];
+            let result = ran
+                .result
+                .as_ref()
+                .map_or("none".to_owned(), |r| r.result_id.to_string());
+            lines.push(format!(
+                "[Query {}, tab id {}, connection id {}, result id {result}: {}]",
+                quote(&title),
+                artifact.id,
+                artifact.target.connection_id,
+                quote(&ran.sql)
+            ));
+        }
+        lines
+    }
+
+    /// What ran for an answer. A tab that is gone is left out.
+    pub(super) async fn ran_for(&self, message: &Message) -> Vec<Ran> {
+        let mut found = Vec::new();
         for part in &message.parts {
             let MessagePart::Artifact {
                 artifact_id,
@@ -181,20 +203,15 @@ impl Service {
             let Ok(artifact) = self.load_artifact(artifact_id).await else {
                 continue;
             };
-            if let Some(ran) = artifact.versions.iter().find(|v| v.version == *version) {
-                let result = ran
-                    .result
-                    .as_ref()
-                    .map_or("none".to_owned(), |r| r.result_id.to_string());
-                lines.push(format!(
-                    "[Query {}, tab id {artifact_id}, connection id {}, result id {result}: {}]",
-                    quote(title),
-                    artifact.target.connection_id,
-                    quote(&ran.sql)
-                ));
+            if let Some(at) = artifact.versions.iter().position(|v| v.version == *version) {
+                found.push(Ran {
+                    title: title.clone(),
+                    artifact,
+                    at,
+                });
             }
         }
-        lines
+        found
     }
 }
 

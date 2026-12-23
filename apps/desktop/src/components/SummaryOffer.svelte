@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { defaults, type Provider, type ThreadId } from "@mirno/contracts";
+  import type { Provider, ThreadId } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp } from "../context";
@@ -39,13 +39,13 @@
       tone="neutral"
       compact
       title="{provider.name} has not seen what {listOf(offer.draft.answeredBy)} answered here."
-      body="Send a summary along, or ask without one."
+      body="You can send a summary along. Nothing is sent unless you open it."
       live="status"
       actions={[{ label: "Review summary", onclick: () => void open() }]}
     />
   </div>
 {:else if offer}
-  <section class="summary" aria-label="Summary for {provider.name}">
+  <div class="summary">
     <header>
       <label for="summary-text">Summary for {provider.name}</label>
       <button type="button" class="m-btn" onclick={() => void leaveOut()}>Leave it out</button>
@@ -54,16 +54,24 @@
       id="summary-text"
       bind:this={area}
       rows="7"
-      maxlength={defaults.limits.agentSummaryMaxChars}
       aria-describedby="summary-help"
       value={offer.text}
       oninput={(e) => summaries.write(threadId, provider.id, e.currentTarget.value)}></textarea>
     <p id="summary-help">
       This text goes to {provider.name} with your next message.
       {#if provider.leavesDevice}<strong>It leaves this device.</strong>{/if}
-      Answers are left out, because they can hold values from your data. You can change anything.
+      Answers are left out, but questions, queries and titles can hold values from your data too. Read
+      it, and change what you like.
     </p>
-  </section>
+    {#if offer.isBehind}
+      <p role="status">
+        More was answered since you wrote this.
+        <button type="button" class="m-btn" onclick={() => void open()}>
+          Start from a new draft
+        </button>
+      </p>
+    {/if}
+  </div>
 {/if}
 
 <style>

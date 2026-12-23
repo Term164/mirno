@@ -2,6 +2,8 @@ import { defaults, type Message, type SummaryDraft } from "@mirno/contracts";
 import type { MemoryState } from "./state";
 
 const LEFT_OUT = "Earlier questions are left out.";
+const CUT = " [The rest is left out.]";
+const BETWEEN = "\n\n";
 
 const words = (message: Message): string =>
   message.parts
@@ -10,6 +12,23 @@ const words = (message: Message): string =>
 
 const hasAnswer = (message: Message): boolean =>
   words(message) !== "" || message.parts.some((p) => p.kind === "artifact");
+
+const length = (text: string): number => [...text].length;
+
+function shorten(text: string, most: number): string {
+  return length(text) <= most ? text : [...text].slice(0, most - CUT.length).join("") + CUT;
+}
+
+/** The latest entries that fit. */
+function fit(entries: readonly string[], most: number): string {
+  if (length(entries.join(BETWEEN)) <= most) return entries.join(BETWEEN);
+  if (entries.length === 1) return shorten(entries[0]!, most);
+  let from = 1;
+  const told = () => [LEFT_OUT, ...entries.slice(from)].join(BETWEEN);
+  while (from < entries.length && length(told()) > most) from += 1;
+  if (from < entries.length) return told();
+  return shorten(`${LEFT_OUT}${BETWEEN}${entries.at(-1)!}`, most);
+}
 
 /** What `provider` has not seen of a thread, in the words the service uses. */
 export function draftSummary(
@@ -39,12 +58,11 @@ export function draftSummary(
     missed.push({ author, text: `Question to ${author}: ${words(asked)}${queries.join("")}` });
   });
   if (missed.length === 0) return null;
-  const kept = missed.map((m) => m.text);
-  const whole = kept.length;
-  const text = () => (kept.length < whole ? [LEFT_OUT, ...kept] : kept).join("\n\n");
-  while (kept.length > 1 && text().length > defaults.limits.agentSummaryMaxChars) kept.shift();
   return {
     answeredBy: [...new Set(missed.map((m) => m.author))],
-    text: text().slice(0, defaults.limits.agentSummaryMaxChars),
+    text: fit(
+      missed.map((m) => m.text),
+      defaults.limits.agentSummaryMaxChars,
+    ),
   };
 }

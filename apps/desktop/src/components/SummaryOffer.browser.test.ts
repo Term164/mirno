@@ -19,7 +19,7 @@ afterEach(() => {
   prefs.setProvider("codex", null);
 });
 
-it("offers a summary after a switch, and sends it only once it was opened", async () => {
+it("offers a summary after a switch, and sends the text the person left", async () => {
   const { seed, open } = fixture("investigation");
   const transport = createMemoryTransport(seed, { agentDelayMs: 0, streamDelayMs: 0 });
   const client = new MirnoClient(transport);

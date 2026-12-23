@@ -552,14 +552,23 @@ describe("a summary for an agent that takes over", () => {
     expect(offer()?.text).toBeNull();
   });
 
-  it("has to be opened again when there is more to tell", async () => {
+  it("is opened again when there is more to tell, but what the person wrote stays", async () => {
     const { transport, thread, summaries, offer } = await takeOver();
+    const more = async (id: string) => {
+      const messages = transport.service.messages.get(thread.id)!;
+      const pair = messages.slice(0, 2).map((m) => ({ ...m, id: `${m.id}-${id}` }));
+      transport.service.messages.set(thread.id, [...messages, ...pair]);
+      await summaries.look(thread.id, "claude-code");
+    };
     summaries.review(thread.id, "claude-code");
-    const messages = transport.service.messages.get(thread.id)!;
-    const pair = messages.slice(0, 2).map((m) => ({ ...m, id: `${m.id}-again` }));
-    transport.service.messages.set(thread.id, [...messages, ...pair]);
-    await summaries.look(thread.id, "claude-code");
-    expect(offer()?.text).toBeNull();
+    await more("first");
+    expect(offer()).toMatchObject({ text: null, isBehind: false });
+    summaries.review(thread.id, "claude-code");
+    summaries.write(thread.id, "claude-code", "Mine.");
+    await more("second");
+    expect(offer()).toMatchObject({ text: "Mine.", isBehind: true });
+    summaries.review(thread.id, "claude-code");
+    expect(offer()).toMatchObject({ text: offer()!.draft.text, isBehind: false });
   });
 });
 

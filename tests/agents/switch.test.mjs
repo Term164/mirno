@@ -16,6 +16,10 @@ before(async () => {
 });
 after(() => app?.stop());
 
+/** The question tells the stand-in what to answer. Escaped, only the answer itself has the word. */
+const ANSWER = "SENTINEL-ANSWER";
+const questionOf = (steps) => JSON.stringify(steps).replaceAll(ANSWER, "SENTINEL-\\u0041NSWER");
+
 async function ask(threadId, agent, steps, summary = null) {
   await app.request({
     kind: "sendPrompt",
@@ -23,7 +27,7 @@ async function ask(threadId, agent, steps, summary = null) {
     connectionId: OPEN,
     providerId: agent.id,
     model: null,
-    text: JSON.stringify(steps),
+    text: questionOf(steps),
     summary,
     attachments: [],
   });
@@ -47,18 +51,20 @@ for (const [first, second] of [
     await app.provider(first.id);
     await app.request({ kind: "connect", connectionId: OPEN });
     const thread = await newThread(app);
-    await ask(thread, first, [read(OPEN), { say: "SENTINEL-ANSWER" }]);
+    await ask(thread, first, [read(OPEN), { say: ANSWER }]);
+    const { thread: stored } = await app.request({ kind: "getThread", threadId: thread });
+    assert.ok(JSON.stringify(stored.messages.at(-1)).includes(ANSWER), "it was answered");
     assert.equal(await draft(thread, first), null);
 
     const { answeredBy, text } = await draft(thread, second);
     assert.deepEqual(answeredBy, [first.name]);
     assert.match(text, /select count/);
-    assert.doesNotMatch(text.split("\nQuery ").at(-1), /SENTINEL-ANSWER/);
+    assert.ok(!text.includes(ANSWER), text);
 
     const alone = await ask(thread, second, [{ say: "Yes." }]);
     assert.doesNotMatch(alone, /SENTINEL-ANSWER|select count|"summary"/);
 
-    await ask(thread, first, [{ say: "SENTINEL-ANSWER" }]);
+    await ask(thread, first, [{ say: ANSWER }]);
     const told = await ask(thread, second, [{ say: "Yes." }], 'We "counted" people.');
     assert.ok(told.includes(JSON.stringify({ summary: 'We "counted" people.' })), told);
     assert.doesNotMatch(told, /SENTINEL-ANSWER/);

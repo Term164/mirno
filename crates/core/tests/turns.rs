@@ -959,3 +959,13 @@ async fn a_summary_that_is_too_long_is_refused_and_an_empty_one_is_none() {
     let asked = &thread_of(&h, &thread).await.messages[0];
     assert!(matches!(asked.parts[..], [MessagePart::Text { .. }]));
 }
+
+#[tokio::test]
+async fn a_long_question_is_still_told_when_there_is_no_room_for_its_answer() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let question = "q".repeat(defaults().limits.agent_history_max_chars);
+    told(&mut h, &thread, &question, "Yes.", None).await;
+    let last = told(&mut h, &thread, "two", "ok", None).await;
+    assert_eq!(heard(&last)[0], (Speaker::Person, question.as_str()));
+}

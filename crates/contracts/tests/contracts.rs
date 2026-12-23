@@ -424,3 +424,9 @@ fn only_tools_that_leave_nothing_behind_are_called_read_only() {
         ]
     );
 }
+
+#[test]
+fn a_new_summary_and_the_latest_one_leave_room_for_what_was_said() {
+    let limits = &mirno_contracts::defaults().limits;
+    assert!(limits.agent_summary_max_chars * 2 < limits.agent_history_max_chars);
+}

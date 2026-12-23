@@ -9,9 +9,22 @@ export interface SummaryOffer {
   readonly draft: SummaryDraft;
   /** The text as the person has it now. Null until they open it: then nothing goes along. */
   readonly text: string | null;
+  /** More was answered since they changed the text. */
+  readonly isBehind: boolean;
 }
 
 const keyOf = (threadId: ThreadId, providerId: string): string => `${threadId} ${providerId}`;
+
+/**
+ * An offer with the newest draft. What the person wrote stays. A text they only opened is not what
+ * they would send now, so they open the new one.
+ */
+function renewed(before: SummaryOffer | undefined, draft: SummaryDraft): SummaryOffer {
+  if (!before || before.text === null) return { draft, text: null, isBehind: false };
+  if (before.draft.text === draft.text) return before;
+  const isTheirs = before.text !== before.draft.text;
+  return { draft, text: isTheirs ? before.text : null, isBehind: isTheirs };
+}
 
 /** Summaries for an agent that takes over from another, one for each thread and agent. */
 export class SummariesState {
@@ -28,7 +41,7 @@ export class SummariesState {
     return this.#offers.get(keyOf(threadId, providerId)) ?? null;
   }
 
-  /** Asks what the agent has missed. A text the person works on stays while that is the same. */
+  /** Asks what the agent has missed. */
   async look(threadId: ThreadId, providerId: string): Promise<void> {
     const key = keyOf(threadId, providerId);
     const request = (this.#requests.get(key) ?? 0) + 1;
@@ -41,17 +54,21 @@ export class SummariesState {
       });
       if (this.#requests.get(key) !== request) return;
       if (!draft) this.#offers.delete(key);
-      else if (this.#offers.get(key)?.draft.text !== draft.text)
-        this.#offers.set(key, { draft, text: null });
+      else this.#offers.set(key, renewed(this.#offers.get(key), draft));
     } catch (error) {
       if (this.#requests.get(key) === request) this.#host.report(error);
     }
   }
 
-  /** Opens the draft. From here on the text goes along with the next message. */
+  /** Opens the newest draft. From here on the text goes along with the next message. */
   review(threadId: ThreadId, providerId: string): void {
     const offer = this.offer(threadId, providerId);
-    if (offer) this.write(threadId, providerId, offer.draft.text);
+    if (offer)
+      this.#offers.set(keyOf(threadId, providerId), {
+        ...offer,
+        text: offer.draft.text,
+        isBehind: false,
+      });
   }
 
   write(threadId: ThreadId, providerId: string, text: string): void {
