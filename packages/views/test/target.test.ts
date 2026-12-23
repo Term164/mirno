@@ -1,12 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { presentTarget } from "../src/format/target";
-import {
-  approveLabel,
-  changeVerb,
-  daysInWords,
-  recoverySentence,
-  reviewHeading,
-} from "../src/format/review";
+import { changeVerb, daysInWords, recoverySentence, reviewHeading } from "../src/format/review";
 import type { ChangePlan } from "@mirno/contracts";
 
 describe("target grammar", () => {
@@ -60,10 +54,6 @@ describe("review copy", () => {
   it("words the heading and the final action from the plan", () => {
     expect(changeVerb(plan.sql)).toBe("Update");
     expect(reviewHeading(plan, "Production")).toBe("Update 3 rows in accounts on Production?");
-    expect(approveLabel(plan)).toBe("Approve 3 updates once");
-    expect(approveLabel({ ...plan, rows: [{}] } as unknown as ChangePlan)).toBe(
-      "Approve 1 update once",
-    );
   });
 
   it("states recovery truthfully", () => {

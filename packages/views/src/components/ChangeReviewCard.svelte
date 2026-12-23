@@ -11,7 +11,6 @@
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
   import {
-    approveLabel,
     recoverySentence,
     reviewCell,
     reviewColumns,
@@ -153,41 +152,21 @@
     </p>
   {/if}
 
-  {#if review.mode === "inspect"}
-    <p class="inspect-note">
-      Approval happens only in the Mirno review window. Nothing here can approve this change.
-    </p>
-  {/if}
+  <p class="inspect-note">
+    Approval happens only in the Mirno review window. Nothing here can approve this change.
+  </p>
 
   <div class="actions">
     <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
       {cancelLabel}
     </button>
     <span class="spacer"></span>
-    {#if review.mode === "approve"}
-      {#if review.onTestOnDump}
-        <button
-          type="button"
-          class="btn secondary"
-          disabled={!review.canTestOnDump}
-          title={review.canTestOnDump ? undefined : review.testOnDumpReason}
-          onclick={review.onTestOnDump}
-        >
-          Test on dump
-        </button>
-      {/if}
-      <button type="button" class="btn final" onclick={review.onApprove}>
-        {approveLabel(plan)}
-      </button>
-    {:else if review.onOpenReview}
+    {#if review.onOpenReview}
       <button type="button" class="btn final" onclick={review.onOpenReview}>
         Open review window
       </button>
     {/if}
   </div>
-  {#if review.mode === "approve" && review.onTestOnDump && !review.canTestOnDump && review.testOnDumpReason}
-    <p class="reason">Test on dump is unavailable. {review.testOnDumpReason}</p>
-  {/if}
 </section>
 
 <style>
@@ -347,11 +326,6 @@
     margin: 0 0 var(--mirno-space-2);
     color: var(--mirno-muted);
   }
-  .reason {
-    margin: var(--mirno-space-2) 0 0;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
   .actions {
     display: flex;
     align-items: center;
@@ -382,11 +356,6 @@
   .cancel {
     background: var(--mirno-selected);
     color: var(--mirno-accent);
-  }
-  .secondary {
-    background: var(--mirno-header-fill);
-    color: var(--mirno-ink);
-    border-color: var(--mirno-rule);
   }
   .final {
     background: var(--tone);
