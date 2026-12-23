@@ -65,7 +65,7 @@
     top: 0;
     bottom: var(--status-h, 24px);
     width: 9px;
-    z-index: 20;
+    z-index: var(--mirno-z-handle);
     cursor: col-resize;
     touch-action: none;
   }

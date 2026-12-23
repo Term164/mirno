@@ -124,6 +124,15 @@
   --mirno-radius-card: var(--mirno-radius-panel);
   --mirno-radius-frame: 12px;
   --mirno-hit: 24px;
+  /* What sits over what, from the splitter handles up to the tooltip. */
+  --mirno-z-grip: 5;
+  --mirno-z-handle: 20;
+  --mirno-z-scrim: 30;
+  --mirno-z-drawer: 40;
+  --mirno-z-toast: 50;
+  --mirno-z-float: 60;
+  --mirno-z-modal: 61;
+  --mirno-z-tooltip: 70;
   --mirno-ring: 2px;
   --mirno-row-height: 28px;
   --mirno-shadow-float: 0 8px 24px var(--mirno-shadow-color), 0 1px 3px var(--mirno-shadow-color);

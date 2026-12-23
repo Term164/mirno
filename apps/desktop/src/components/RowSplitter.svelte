@@ -65,7 +65,7 @@
     flex: none;
     height: 9px;
     margin: -4px 0;
-    z-index: 5;
+    z-index: var(--mirno-z-grip);
     cursor: row-resize;
     position: relative;
     touch-action: none;

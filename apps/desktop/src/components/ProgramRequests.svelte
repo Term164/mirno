@@ -20,7 +20,7 @@
     position: absolute;
     right: 16px;
     bottom: 16px;
-    z-index: 50;
+    z-index: var(--mirno-z-toast);
     display: grid;
     gap: 4px;
     width: min(420px, calc(100% - 32px));

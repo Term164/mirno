@@ -228,9 +228,30 @@ p {
   background: var(--mirno-selected);
 }
 
+/* Dialogs from bits-ui render into the body. ModalDialog gives them this look. */
+.mirno-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--mirno-z-float);
+  background: rgb(0 0 0 / 0.3);
+}
+
+.mirno-modal {
+  position: fixed;
+  z-index: var(--mirno-z-modal);
+  top: var(--modal-top);
+  left: 50%;
+  width: min(var(--modal-width), calc(100vw - 32px));
+  transform: translateX(-50%);
+  border: 1px solid var(--mirno-edge);
+  border-radius: var(--mirno-radius-card);
+  background: var(--mirno-surface);
+  box-shadow: var(--mirno-shadow-float);
+}
+
 /* Floating surfaces from bits-ui render into the body. */
 .mirno-menu {
-  z-index: 60;
+  z-index: var(--mirno-z-float);
   min-width: 200px;
   padding: 4px;
   border: 1px solid var(--mirno-rule);
@@ -263,7 +284,7 @@ p {
 }
 
 .mirno-tooltip {
-  z-index: 70;
+  z-index: var(--mirno-z-tooltip);
   max-width: 280px;
   padding: 4px 8px;
   border-radius: var(--mirno-radius-control);

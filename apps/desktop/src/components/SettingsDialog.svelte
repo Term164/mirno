@@ -2,6 +2,7 @@
   import { X } from "@lucide/svelte";
   import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
   import { Dialog } from "bits-ui";
+  import ModalDialog from "./ModalDialog.svelte";
   import { splitGrants } from "../lib/rules/grants";
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
@@ -40,163 +41,149 @@
   }
 </script>
 
-<Dialog.Root bind:open={ui.settingsOpen}>
-  <Dialog.Portal>
-    <Dialog.Overlay class="mirno-overlay" />
-    <Dialog.Content class="settings-dialog" aria-describedby={undefined}>
-      <header>
-        <Dialog.Title class="title">Settings</Dialog.Title>
-        <Dialog.Close class="close" aria-label="Close settings">
-          <X size={16} aria-hidden="true" />
-        </Dialog.Close>
-      </header>
-      <div class="body">
-        <nav aria-label="Settings sections">
-          {#each sections as section, index (section.id)}
-            <button
-              id="settings-nav-{section.id}"
-              type="button"
-              aria-current={ui.settingsSection === section.id ? "page" : undefined}
-              class={ui.settingsSection === section.id ? "active" : undefined}
-              onclick={() => (ui.settingsSection = section.id)}
-              onkeydown={(e) => onNav(e, index)}
-            >
-              {section.label}
-            </button>
-          {/each}
-        </nav>
+<ModalDialog bind:open={ui.settingsOpen} class="settings-dialog" described={false}>
+  <header>
+    <Dialog.Title class="title">Settings</Dialog.Title>
+    <Dialog.Close class="close" aria-label="Close settings">
+      <X size={16} aria-hidden="true" />
+    </Dialog.Close>
+  </header>
+  <div class="body">
+    <nav aria-label="Settings sections">
+      {#each sections as section, index (section.id)}
+        <button
+          id="settings-nav-{section.id}"
+          type="button"
+          aria-current={ui.settingsSection === section.id ? "page" : undefined}
+          class={ui.settingsSection === section.id ? "active" : undefined}
+          onclick={() => (ui.settingsSection = section.id)}
+          onkeydown={(e) => onNav(e, index)}
+        >
+          {section.label}
+        </button>
+      {/each}
+    </nav>
 
-        <div class="panel">
-          {#if ui.settingsSection === "appearance"}
-            <fieldset>
-              <legend>Theme</legend>
-              {#each [["system", "Match system"], ["light", "Light"], ["dark", "Dark"]] as const as [value, label] (value)}
-                <label>
-                  <input
-                    type="radio"
-                    name="theme"
-                    {value}
-                    checked={prefs.theme === value}
-                    onchange={() => prefs.setTheme(value)}
-                  />
-                  {label}
-                </label>
-              {/each}
-            </fieldset>
-            <fieldset>
-              <legend>Density</legend>
-              {#each [["compact", "Compact"], ["comfortable", "Comfortable"]] as const as [value, label] (value)}
-                <label>
-                  <input
-                    type="radio"
-                    name="density"
-                    {value}
-                    checked={prefs.density === value}
-                    onchange={() => prefs.setDensity(value)}
-                  />
-                  {label}
-                </label>
-              {/each}
-            </fieldset>
-          {:else if ui.settingsSection === "access"}
-            <h3>Active grants</h3>
-            {#if active.length === 0}
-              <p class="muted">
-                No agent or program can read anything right now. Access is asked for when one needs
-                it.
-              </p>
-            {/if}
-            <ul class="grants">
-              {#each active as grant (grant.id)}
-                <li>
-                  <div>
-                    <strong>{connectionName(grant.connectionId)}</strong>
-                    <span class="muted">
-                      · {grant.actor.kind === "agent"
-                        ? "agent"
-                        : grant.actor.kind === "externalClient"
-                          ? grant.actor.name
-                          : "you"}
-                    </span>
-                    <p class="detail">
-                      {grant.tables.length === 0
-                        ? "Every table the restricted reader sees"
-                        : grant.tables.map((t) => `${t.schema}.${t.name}`).join(", ")}
-                      · {grant.actions.join(", ")}
-                      {#if grant.deniedColumns.length > 0}
-                        · hidden columns: {grant.deniedColumns.join(", ")}{/if}
-                    </p>
-                    <p class="detail">Expires {formatUtc(grant.expiresAt)}</p>
-                  </div>
-                  <button
-                    type="button"
-                    class="m-btn"
-                    onclick={() => void app.access.revokeGrant(grant.id)}
-                    aria-label="Revoke access to {connectionName(grant.connectionId)}"
-                  >
-                    Revoke
-                  </button>
-                </li>
-              {/each}
-            </ul>
-            {#if past.length > 0}
-              <h3>Ended</h3>
-              <ul class="grants past">
-                {#each past as grant (grant.id)}
-                  <li>
-                    <div>
-                      {connectionName(grant.connectionId)}
-                      <span class="muted">
-                        · {grant.revokedAt
-                          ? `revoked ${formatUtc(grant.revokedAt)}`
-                          : `expired ${formatUtc(grant.expiresAt)}`}
-                      </span>
-                    </div>
-                  </li>
-                {/each}
-              </ul>
-            {/if}
-          {:else if ui.settingsSection === "providers"}
-            <ProvidersSection />
-          {:else if ui.settingsSection === "programs"}
-            <ProgramsSection />
-          {:else}
-            <dl class="about">
-              <dt>Version</dt>
-              <dd>{app.appVersion || "unknown"}</dd>
-              <dt>Project</dt>
-              <dd>{app.project?.name ?? "none"}</dd>
-              <dt>Connections</dt>
-              <dd>
-                {#each app.projectConnections as c (c.id)}<div>
-                    {c.name} · {environmentLabel(c.environment)} · {c.dialect}
-                  </div>{/each}
-              </dd>
-              <dt>Licence</dt>
-              <dd>Source under MIT. Official binaries are free for personal use.</dd>
-            </dl>
-          {/if}
-        </div>
-      </div>
-    </Dialog.Content>
-  </Dialog.Portal>
-</Dialog.Root>
+    <div class="panel">
+      {#if ui.settingsSection === "appearance"}
+        <fieldset>
+          <legend>Theme</legend>
+          {#each [["system", "Match system"], ["light", "Light"], ["dark", "Dark"]] as const as [value, label] (value)}
+            <label>
+              <input
+                type="radio"
+                name="theme"
+                {value}
+                checked={prefs.theme === value}
+                onchange={() => prefs.setTheme(value)}
+              />
+              {label}
+            </label>
+          {/each}
+        </fieldset>
+        <fieldset>
+          <legend>Density</legend>
+          {#each [["compact", "Compact"], ["comfortable", "Comfortable"]] as const as [value, label] (value)}
+            <label>
+              <input
+                type="radio"
+                name="density"
+                {value}
+                checked={prefs.density === value}
+                onchange={() => prefs.setDensity(value)}
+              />
+              {label}
+            </label>
+          {/each}
+        </fieldset>
+      {:else if ui.settingsSection === "access"}
+        <h3>Active grants</h3>
+        {#if active.length === 0}
+          <p class="muted">
+            No agent or program can read anything right now. Access is asked for when one needs it.
+          </p>
+        {/if}
+        <ul class="grants">
+          {#each active as grant (grant.id)}
+            <li>
+              <div>
+                <strong>{connectionName(grant.connectionId)}</strong>
+                <span class="muted">
+                  · {grant.actor.kind === "agent"
+                    ? "agent"
+                    : grant.actor.kind === "externalClient"
+                      ? grant.actor.name
+                      : "you"}
+                </span>
+                <p class="detail">
+                  {grant.tables.length === 0
+                    ? "Every table the restricted reader sees"
+                    : grant.tables.map((t) => `${t.schema}.${t.name}`).join(", ")}
+                  · {grant.actions.join(", ")}
+                  {#if grant.deniedColumns.length > 0}
+                    · hidden columns: {grant.deniedColumns.join(", ")}{/if}
+                </p>
+                <p class="detail">Expires {formatUtc(grant.expiresAt)}</p>
+              </div>
+              <button
+                type="button"
+                class="m-btn"
+                onclick={() => void app.access.revokeGrant(grant.id)}
+                aria-label="Revoke access to {connectionName(grant.connectionId)}"
+              >
+                Revoke
+              </button>
+            </li>
+          {/each}
+        </ul>
+        {#if past.length > 0}
+          <h3>Ended</h3>
+          <ul class="grants past">
+            {#each past as grant (grant.id)}
+              <li>
+                <div>
+                  {connectionName(grant.connectionId)}
+                  <span class="muted">
+                    · {grant.revokedAt
+                      ? `revoked ${formatUtc(grant.revokedAt)}`
+                      : `expired ${formatUtc(grant.expiresAt)}`}
+                  </span>
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      {:else if ui.settingsSection === "providers"}
+        <ProvidersSection />
+      {:else if ui.settingsSection === "programs"}
+        <ProgramsSection />
+      {:else}
+        <dl class="about">
+          <dt>Version</dt>
+          <dd>{app.appVersion || "unknown"}</dd>
+          <dt>Project</dt>
+          <dd>{app.project?.name ?? "none"}</dd>
+          <dt>Connections</dt>
+          <dd>
+            {#each app.projectConnections as c (c.id)}<div>
+                {c.name} · {environmentLabel(c.environment)} · {c.dialect}
+              </div>{/each}
+          </dd>
+          <dt>Licence</dt>
+          <dd>Source under MIT. Official binaries are free for personal use.</dd>
+        </dl>
+      {/if}
+    </div>
+  </div>
+</ModalDialog>
 
 <style>
   :global(.settings-dialog) {
-    position: fixed;
-    z-index: 61;
-    top: 10vh;
-    left: 50%;
-    width: min(720px, calc(100vw - 32px));
+    --modal-width: 720px;
+    --modal-top: 10vh;
     max-height: 78vh;
     display: flex;
     flex-direction: column;
-    transform: translateX(-50%);
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-surface);
-    box-shadow: var(--mirno-shadow-float);
   }
   header {
     display: flex;
