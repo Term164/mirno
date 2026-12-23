@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, X } from "@lucide/svelte";
   import { defaults, type ResultColumn, type TruncationReason } from "@mirno/contracts";
-  import { alignmentFor, displayCell, formatCount, isIdentifierColumn } from "../format/cell";
+  import { alignmentFor, displayCell, formatCount, isMonoColumn } from "../format/cell";
   import { ScannedColumns } from "../format/infer";
   import { inert } from "../format/inert";
   import {
@@ -49,18 +49,7 @@
     return scanned.demoted();
   });
   const aligns = $derived(effective.map((c) => alignmentFor(c)));
-  const mono = $derived(
-    effective.map(
-      (c) =>
-        isIdentifierColumn(c) ||
-        c.type === "uuid" ||
-        c.type === "json" ||
-        c.type === "date" ||
-        c.type === "time" ||
-        c.type === "timestamp" ||
-        c.type === "bytes",
-    ),
-  );
+  const mono = $derived(effective.map((c) => isMonoColumn(c)));
 
   function cellId(r: number, c: number): string {
     return `${uid}-r${r}-c${c}`;

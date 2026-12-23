@@ -5,6 +5,7 @@ import {
   alignmentFor,
   copyText,
   displayCell,
+  isMonoColumn,
   formatBytes,
   signedNumber,
   tsvField,
@@ -272,5 +273,14 @@ describe("text from a database", () => {
     expect(displayCell({ t: "unsupported", type: "x\u202ey" }).text).toBe(
       "unsupported x\\u{202e}y",
     );
+  });
+});
+
+describe("monospace columns", () => {
+  it("sets identifiers and code-like types in the monospace face", () => {
+    expect(isMonoColumn(col("a", "uuid"))).toBe(true);
+    expect(isMonoColumn(col("a", "timestamp"))).toBe(true);
+    expect(isMonoColumn(col("a", "int", "account_id"))).toBe(true);
+    expect(isMonoColumn(col("a", "text", "country"))).toBe(false);
   });
 });

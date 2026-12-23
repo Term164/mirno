@@ -124,6 +124,21 @@ export function isIdentifierColumn(column: ResultColumn, forced: readonly string
   return IDENTIFIER_NAME.test(column.name) || /^(pk|id)\d*$/i.test(column.name);
 }
 
+/** Identifiers and values that read as code are set in the monospace face. */
+export function isMonoColumn(column: ResultColumn): boolean {
+  switch (column.type) {
+    case "uuid":
+    case "json":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "bytes":
+      return true;
+    default:
+      return isIdentifierColumn(column);
+  }
+}
+
 export function isNumericType(type: ColumnType): boolean {
   return type === "int" || type === "decimal" || type === "float";
 }
