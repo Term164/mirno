@@ -1,7 +1,7 @@
 //! Numbers that mean the same in every engine.
 //!
 //! A number that differs between engines on purpose stays with its engine, with the reason next
-//! to it: `postgres/limits.rs`, `mysql/guard.rs` and `sqlite/guard.rs`. The network layer keeps
+//! to it: `postgres/limits.rs`, `mysql/engine.rs` and `sqlite/guard.rs`. The network layer keeps
 //! its own in `net/limits.rs`.
 
 /// Whole connection setup to a server: transport, TLS, login and the first questions.

@@ -22,6 +22,8 @@ async fn a_virtual_table_that_cannot_report_columns_is_listed_without_them() {
          PRAGMA writable_schema = ON;
          INSERT INTO sqlite_schema VALUES ('table', 'lost', 'lost', 0,
            'CREATE VIRTUAL TABLE lost USING no_such_module(a)');
+         INSERT INTO sqlite_schema VALUES ('table', 'broken', 'broken', 0,
+           'CREATE VIRTUAL TABLE broken USING rtree(id)');
          CREATE TABLE plain (a INTEGER);",
     );
     let mut session = open(&path).await;
@@ -39,5 +41,6 @@ async fn a_virtual_table_that_cannot_report_columns_is_listed_without_them() {
     };
     assert_eq!(columns("tree"), 0);
     assert_eq!(columns("lost"), 0);
+    assert_eq!(columns("broken"), 0);
     assert_eq!(columns("plain"), 1);
 }

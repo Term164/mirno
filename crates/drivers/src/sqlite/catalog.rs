@@ -106,20 +106,21 @@ fn columns_of(
     }
 }
 
-/// Connecting a virtual table can make its module try to write (an R-tree repairs its root node),
-/// which the authorizer refuses. A table made by a module this build lacks fails to connect. Those
-/// are the two ways a module is unable to report columns.
+/// Whether a virtual table's module is what failed. Its table is then listed without columns, so
+/// one broken table does not hide the rest. A module can try to write when it connects (an R-tree
+/// repairs its root node), which the authorizer refuses. A module that is missing, or that does
+/// not accept its own declaration, answers with a plain error, and one that finds its data damaged
+/// with a code of its own.
 fn module_cannot_say(error: &rusqlite::Error) -> bool {
-    match error {
-        rusqlite::Error::SqliteFailure(failure, message) => match failure.code {
-            rusqlite::ErrorCode::AuthorizationForStatementDenied => true,
-            rusqlite::ErrorCode::Unknown => message
-                .as_deref()
-                .is_some_and(|text| text.starts_with("no such module")),
-            _ => false,
-        },
-        _ => false,
-    }
+    let rusqlite::Error::SqliteFailure(failure, _) = error else {
+        return false;
+    };
+    matches!(
+        failure.extended_code.get(),
+        rusqlite::ffi::SQLITE_AUTH
+            | rusqlite::ffi::SQLITE_ERROR
+            | rusqlite::ffi::SQLITE_CORRUPT_VTAB
+    )
 }
 
 fn approximate_rows(db: &Connection) -> rusqlite::Result<HashMap<String, u64>> {
@@ -269,24 +270,22 @@ mod tests {
     }
 
     #[test]
-    fn only_the_two_module_failures_mean_no_columns() {
-        assert!(module_cannot_say(&failure(
+    fn only_a_failure_of_the_module_means_no_columns() {
+        for code in [
             ffi::SQLITE_AUTH,
-            Some("not authorized")
-        )));
-        assert!(module_cannot_say(&failure(
             ffi::SQLITE_ERROR,
-            Some("no such module: spellfix1")
-        )));
-        assert!(!module_cannot_say(&failure(
-            ffi::SQLITE_ERROR,
-            Some("no such table: x")
-        )));
-        assert!(!module_cannot_say(&failure(
+            ffi::SQLITE_CORRUPT_VTAB,
+        ] {
+            assert!(module_cannot_say(&failure(code, None)), "{code}");
+        }
+        for code in [
             ffi::SQLITE_INTERRUPT,
-            Some("interrupted")
-        )));
-        assert!(!module_cannot_say(&failure(ffi::SQLITE_BUSY, None)));
+            ffi::SQLITE_BUSY,
+            ffi::SQLITE_CORRUPT,
+            ffi::SQLITE_IOERR,
+        ] {
+            assert!(!module_cannot_say(&failure(code, None)), "{code}");
+        }
         assert!(!module_cannot_say(&rusqlite::Error::QueryReturnedNoRows));
     }
 
