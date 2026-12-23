@@ -115,7 +115,7 @@
     font-size: var(--mirno-text-meta);
   }
   .user summary {
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     cursor: pointer;
   }
   .agent {
@@ -129,7 +129,7 @@
     align-items: center;
     gap: 6px;
     justify-self: start;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     padding: 0;
     border: 0;
     background: none;

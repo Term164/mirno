@@ -299,7 +299,7 @@
   }
   .rebuild summary {
     cursor: pointer;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     color: var(--mirno-accent);
     font-weight: 600;
   }

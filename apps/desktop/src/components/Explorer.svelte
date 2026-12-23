@@ -268,7 +268,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     min-width: 0;
     padding: 0 8px;
     border: 1px solid var(--mirno-edge);
@@ -345,8 +345,8 @@
   }
   .query {
     display: none;
-    width: 24px;
-    height: 24px;
+    width: var(--mirno-hit);
+    height: var(--mirno-hit);
     align-items: center;
     justify-content: center;
     border: 0;

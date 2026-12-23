@@ -142,7 +142,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
   }
   .prompt,
   .error {

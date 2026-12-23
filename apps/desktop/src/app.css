@@ -2,7 +2,7 @@
 @layer base, controls;
 @import "@mirno/views/fonts.css";
 @import "@mirno/views/theme.css";
-@import "./controls.css";
+@import "@mirno/views/controls.css";
 
 /*
  * The reset the window relied on. It sits in a layer so that every rule written anywhere else
@@ -245,7 +245,7 @@ p {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 28px;
+  min-height: var(--mirno-row-height);
   padding: 0 8px;
   border-radius: var(--mirno-radius-control);
   cursor: pointer;

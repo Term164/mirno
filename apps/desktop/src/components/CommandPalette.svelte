@@ -153,7 +153,7 @@
     display: flex;
     justify-content: space-between;
     gap: 12px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     align-items: center;
     padding: 0 12px;
     border-radius: var(--mirno-radius-control);

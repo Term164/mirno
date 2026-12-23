@@ -142,7 +142,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-control);
@@ -179,7 +179,7 @@
   .item {
     display: flex;
     align-items: center;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     border-radius: var(--mirno-radius-control);
     position: relative;
   }
@@ -199,7 +199,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     background: none;
@@ -215,8 +215,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     flex: none;
     border: 0;
     border-radius: var(--mirno-radius-control);

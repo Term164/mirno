@@ -160,7 +160,7 @@
     border-bottom: 1px solid var(--mirno-rule);
   }
   .tab {
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     border-bottom: 2px solid transparent;
@@ -194,7 +194,7 @@
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     border-radius: var(--mirno-radius-control);

@@ -191,8 +191,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--mirno-hit);
+    height: var(--mirno-hit);
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;

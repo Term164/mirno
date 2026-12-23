@@ -213,8 +213,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;
@@ -237,7 +237,7 @@
     border-right: 1px solid var(--mirno-rule);
   }
   nav button {
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     border-radius: var(--mirno-radius-control);
@@ -278,7 +278,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
   }
   h3 {
     font-size: var(--mirno-text-chat);

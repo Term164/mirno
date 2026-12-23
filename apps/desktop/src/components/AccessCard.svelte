@@ -185,7 +185,7 @@
     background: var(--mirno-surface);
   }
   .card[data-decision="allowed"] {
-    border-left-color: var(--mirno-success, var(--mirno-accent));
+    border-left-color: var(--mirno-success);
   }
   .card[data-decision="denied"],
   .card[data-decision="expired"] {
@@ -254,7 +254,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
   }

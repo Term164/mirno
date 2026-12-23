@@ -132,7 +132,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     margin-left: -8px;
     border: 0;
@@ -147,7 +147,7 @@
     background: var(--mirno-hover);
   }
   :global(.newtabs-btn) {
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     padding: 0 8px;
     margin-left: -8px;
     border: 0;

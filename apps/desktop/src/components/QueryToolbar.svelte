@@ -187,7 +187,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 1px solid transparent;
     border-radius: var(--mirno-radius-control);

@@ -113,8 +113,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;

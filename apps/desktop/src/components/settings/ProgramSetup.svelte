@@ -69,7 +69,7 @@
 
 <style>
   summary {
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     font-size: var(--mirno-text-meta);
     font-weight: 600;
     cursor: pointer;

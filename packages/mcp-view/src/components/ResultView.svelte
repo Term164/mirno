@@ -185,7 +185,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--mirno-space-1);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 2px var(--mirno-space-3);
     border: 0;
     background: transparent;
@@ -236,7 +236,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--mirno-space-1);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 2px var(--mirno-space-3);
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-control);
@@ -267,7 +267,7 @@
   summary {
     cursor: pointer;
     padding: 2px var(--mirno-space-3);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     display: flex;
     align-items: center;
     font-size: var(--mirno-text-ui);

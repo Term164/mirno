@@ -16,6 +16,7 @@
       "default": "./src/light.ts"
     },
     "./theme.css": "./src/theme/tokens.css",
+    "./controls.css": "./src/theme/controls.css",
     "./fonts.css": "./src/theme/fonts.css"
   },
   "sideEffects": [

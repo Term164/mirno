@@ -197,7 +197,7 @@
     justify-content: space-between;
     gap: 8px;
     width: 100%;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     align-items: center;
     padding: 0 8px;
     border: 0;
