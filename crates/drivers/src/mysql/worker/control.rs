@@ -1,6 +1,6 @@
 use super::JobFlags;
 use crate::mysql::{
-    account,
+    account::{self, QuestionError},
     catalog::{self, Listed},
     errors::ends_connection,
     grants::{Rights, Violation},
@@ -16,7 +16,22 @@ use std::{
 };
 
 pub(super) type ControlWork<'c, T> =
-    std::pin::Pin<Box<dyn Future<Output = mysql_async::Result<T>> + Send + 'c>>;
+    std::pin::Pin<Box<dyn Future<Output = Result<T, QuestionError>> + Send + 'c>>;
+
+/// Why a question to the control connection went unanswered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::mysql) enum ControlError {
+    /// A connection could not be opened.
+    Unreachable,
+    /// A new connection reached another server than the one this session was made for.
+    WrongServer,
+    /// The server did not answer in time.
+    TimedOut,
+    /// The server answered with an error, or the connection broke.
+    Failed,
+    /// The control connection did not hold the roles of the connection it asks about.
+    RolesDiffer,
+}
 
 pub(super) struct Control {
     pub(super) conn: Conn,
@@ -98,14 +113,14 @@ impl Shared {
 
     pub(super) async fn kill(&self, conn_id: u32) -> bool {
         self.on_control(move |conn| {
-            Box::pin(async move { conn.query_drop(format!("KILL QUERY {conn_id}")).await })
+            Box::pin(async move { Ok(conn.query_drop(format!("KILL QUERY {conn_id}")).await?) })
         })
         .await
-        .is_some()
+        .is_ok()
     }
 
-    /// Runs `work` on the control connection, opening it again once if it is gone. `None` when the
-    /// work could not be done in time. The control connection is in autocommit and holds nothing
+    /// Runs `work` on the control connection, opening it again once if it is gone. An error says
+    /// why the work could not be done. The control connection is in autocommit and holds nothing
     /// between calls, and the connection that is judged never sees these statements.
     ///
     /// The connection is taken out of its slot while the work runs and goes back only after a
@@ -113,24 +128,27 @@ impl Shared {
     /// with the connection closed, and the next call opens a new one. A connection that was left
     /// in the middle of an exchange is never used again, so a read cannot be answered with the
     /// result of an earlier one.
-    pub(super) async fn on_control<T, F>(&self, work: F) -> Option<T>
+    pub(super) async fn on_control<T, F>(&self, work: F) -> Result<T, ControlError>
     where
         F: for<'c> Fn(&'c mut Conn) -> ControlWork<'c, T>,
     {
         let mut slot = self.control.lock().await;
+        let mut last = ControlError::Failed;
         for _ in 0..2 {
             let mut control = match slot.take() {
                 Some(control) => control,
                 None => {
                     let (mut conn, route) = crate::mysql::open(&self.server, &self.credentials)
                         .await
-                        .ok()?;
+                        .map_err(|_| ControlError::Unreachable)?;
                     // A new connection can land on another server, behind a balancer or after a
                     // failover. What it says about locks and rights would be about that one.
-                    let same = account::server_uuid(&mut conn).await.ok()?;
+                    let same = account::server_uuid(&mut conn)
+                        .await
+                        .map_err(|_| ControlError::Failed)?;
                     if same != self.expected_uuid {
                         let _ = conn.disconnect().await;
-                        return None;
+                        return Err(ControlError::WrongServer);
                     }
                     Control {
                         conn,
@@ -143,33 +161,43 @@ impl Shared {
                 work(&mut control.conn),
             )
             .await;
-            match attempt {
+            let cause = match attempt {
                 Ok(Ok(value)) => {
                     *slot = Some(control);
-                    return Some(value);
+                    return Ok(value);
                 }
                 // The server answered with an error: the connection is fine, the work is not. Unless
                 // the error is the end of the connection, as when it was killed while it was idle.
-                Ok(Err(mysql_async::Error::Server(failure))) if !ends_connection(failure.code) => {
+                Ok(Err(QuestionError::Server(mysql_async::Error::Server(failure))))
+                    if !ends_connection(failure.code) =>
+                {
                     *slot = Some(control);
-                    return None;
+                    return Err(ControlError::Failed);
                 }
-                // Anything else leaves the connection in an unknown state. It is dropped here.
-                _ => drop(control),
-            }
+                Ok(Err(QuestionError::RolesDiffer)) => ControlError::RolesDiffer,
+                Ok(Err(QuestionError::Server(_))) => ControlError::Failed,
+                Err(_) => ControlError::TimedOut,
+            };
+            // Anything else leaves the connection in an unknown state. It is dropped here.
+            drop(control);
+            last = cause;
         }
-        None
+        Err(last)
     }
 
     /// The locks held by connection `id`. The control connection takes the roles of that
     /// connection first, because what it may read depends on them.
-    pub(super) async fn read_locks(&self, id: u32, roles: &str) -> Option<Vec<LockRow>> {
+    pub(super) async fn read_locks(
+        &self,
+        id: u32,
+        roles: &str,
+    ) -> Result<Vec<LockRow>, ControlError> {
         let roles = roles.to_owned();
         self.on_control(move |conn| {
             let roles = roles.clone();
             Box::pin(async move {
                 account::use_roles(conn, &roles).await?;
-                account::read_locks(conn, id).await
+                Ok(account::read_locks(conn, id).await?)
             })
         })
         .await
@@ -180,19 +208,20 @@ impl Shared {
     pub(super) async fn read_rights(
         &self,
         active_roles: &str,
-    ) -> Option<(Rights, Option<Violation>)> {
+    ) -> Result<(Rights, Option<Violation>), ControlError> {
         let active_roles = active_roles.to_owned();
         self.on_control(move |conn| {
             let active_roles = active_roles.clone();
-            Box::pin(async move { account::load_rights(conn, Some(&active_roles)).await })
+            Box::pin(async move { Ok(account::load_rights(conn, Some(&active_roles)).await?) })
         })
         .await
     }
 
     /// How many metadata locks the server has failed to record so far.
-    pub(super) async fn read_lock_loss(&self) -> Option<u64> {
-        self.on_control(|conn| Box::pin(account::read_lock_loss(conn)))
+    pub(super) async fn read_lock_loss(&self) -> Result<u64, ControlError> {
+        self.on_control(|conn| Box::pin(async move { Ok(account::read_lock_loss(conn).await?) }))
             .await?
+            .ok_or(ControlError::Failed)
     }
 
     /// Runs a list query on the control connection. The list is bounded, and a list that was cut
@@ -203,7 +232,7 @@ impl Shared {
         database: &str,
         roles: &str,
         build: F,
-    ) -> Option<Listed<T>>
+    ) -> Result<Listed<T>, ControlError>
     where
         T: Send + 'static,
         F: Fn(&[mysql_async::Row]) -> T + Send + Sync + Copy + 'static,
@@ -230,7 +259,7 @@ impl Shared {
         &self,
         database: &str,
         roles: &str,
-    ) -> Option<Listed<Vec<String>>> {
+    ) -> Result<Listed<Vec<String>>, ControlError> {
         self.read_list(
             "SELECT TABLE_NAME FROM information_schema.TABLES \
              WHERE TABLE_SCHEMA = ? AND TABLE_TYPE = 'VIEW'",
@@ -245,7 +274,7 @@ impl Shared {
         &self,
         database: &str,
         roles: &str,
-    ) -> Option<Listed<Vec<GeneratedColumn>>> {
+    ) -> Result<Listed<Vec<GeneratedColumn>>, ControlError> {
         self.read_list(
             "SELECT TABLE_NAME, COLUMN_NAME, GENERATION_EXPRESSION \
              FROM information_schema.COLUMNS \
@@ -269,7 +298,7 @@ impl Shared {
         &self,
         database: &str,
         roles: &str,
-    ) -> Option<Listed<Vec<ColumnRef>>> {
+    ) -> Result<Listed<Vec<ColumnRef>>, ControlError> {
         self.read_list(
             "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ?",
             database,
