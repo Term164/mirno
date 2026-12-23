@@ -4,6 +4,7 @@ use crate::{
     Service,
     access::Authorization,
     audit::{Audit, AuditKind, Outcome},
+    restricted::RestrictedColumns,
     runtime::ConnRuntime,
     service::WorkGuard,
     util::invalid,
@@ -60,7 +61,7 @@ impl Prepared {
 fn denied_columns(
     default_schema: &str,
     known: &[CatalogTable],
-    restricted: &[(String, String)],
+    restricted: &RestrictedColumns,
     denied_by_grants: &[String],
 ) -> Vec<DeniedColumn> {
     let mut denied: Vec<DeniedColumn> = Vec::new();
@@ -77,7 +78,7 @@ fn denied_columns(
     for column in denied_by_grants {
         deny(None, column);
     }
-    for (table, column) in restricted {
+    for (table, column) in restricted.entries() {
         // A table named without a schema is meant in every schema that shows it, and in the
         // connection's own schema even when it is not shown there.
         deny(
@@ -87,8 +88,10 @@ fn denied_columns(
             }),
             column,
         );
-        let wanted = table.to_lowercase();
-        for found in known.iter().filter(|t| t.name.to_lowercase() == wanted) {
+        for found in known
+            .iter()
+            .filter(|t| RestrictedColumns::same_table(&t.name, table))
+        {
             deny(
                 Some(TableRef {
                     schema: found.schema.clone(),
@@ -208,7 +211,7 @@ impl Service {
             denied_columns: denied_columns(
                 &rt.default_schema(),
                 known,
-                &rt.seed.restricted_columns,
+                &rt.restricted,
                 &auth.denied_columns,
             ),
         }
@@ -251,7 +254,7 @@ mod tests {
             known("archive", "ACCOUNTS"),
             known("core", "events"),
         ];
-        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        let restricted = RestrictedColumns::new(&[("accounts".to_owned(), "ssn".to_owned())]);
         assert_eq!(
             names(&denied_columns("core", &tables, &restricted, &[])),
             [
@@ -264,7 +267,7 @@ mod tests {
 
     #[test]
     fn nothing_is_left_out_when_no_table_is_known() {
-        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        let restricted = RestrictedColumns::new(&[("accounts".to_owned(), "ssn".to_owned())]);
         let grants = ["salary".to_owned(), "a.b".to_owned()];
         assert_eq!(
             names(&denied_columns("core", &[], &restricted, &grants)),

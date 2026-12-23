@@ -3,11 +3,13 @@
 mod catalog;
 mod sessions;
 
+pub(crate) use catalog::Lookup;
 pub(crate) use sessions::Lease;
 use sessions::{Held, Pinned};
 
 use crate::{
     ConnectionSeed,
+    restricted::RestrictedColumns,
     util::{Guard, internal},
 };
 use mirno_contracts::{
@@ -18,7 +20,7 @@ use mirno_drivers::{Session, SessionRole};
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionRecord, SecretHome};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -53,8 +55,7 @@ pub(crate) struct ConnRuntime {
     pub user: Option<UserMeta>,
     pub seed: ConnectionSeed,
     pub record: ConnectionRecord,
-    /// Lower-case `(table, column)` pairs.
-    pub restricted: HashSet<(String, String)>,
+    pub restricted: RestrictedColumns,
     places: Places,
     pub max_idle: usize,
     pub state: Mutex<RtState>,
@@ -120,11 +121,7 @@ impl ConnRuntime {
     }
 
     pub(crate) fn new(seed: ConnectionSeed, record: ConnectionRecord, permits: usize) -> Self {
-        let restricted = seed
-            .restricted_columns
-            .iter()
-            .map(|(t, c)| (t.to_lowercase(), c.to_lowercase()))
-            .collect();
+        let restricted = RestrictedColumns::new(&seed.restricted_columns);
         let expected = record.identity_fingerprint.clone();
         Self {
             name: Mutex::new(seed.name.clone()),

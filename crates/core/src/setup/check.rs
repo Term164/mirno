@@ -2,6 +2,7 @@
 
 use crate::{
     Service,
+    restricted::RestrictedColumns,
     runtime::ConnRuntime,
     setup::{
         script::{ScriptInput, access_script},
@@ -205,7 +206,7 @@ impl Service {
             database: &valid.database(),
             schema: &schema,
             checked_user: &user,
-            restricted: &valid.restricted,
+            restricted: &RestrictedColumns::new(&valid.restricted),
             catalog: progress.catalog.as_deref(),
             limits: &self.setup.limits,
         });

@@ -5,8 +5,7 @@ use super::{Asked, NEW_THREAD_TITLE};
 use crate::{
     Service,
     access::{Coverage, Wanted},
-    restricted::Lookup,
-    runtime::ConnRuntime,
+    runtime::{ConnRuntime, Lookup},
     state::TurnCtx,
     util::{quote, stamp, title_from_prompt, untrusted},
 };
@@ -111,7 +110,7 @@ impl Service {
                     .iter()
                     .flat_map(|summary| &summary.columns)
                     .map(|c| c.name.as_str())
-                    .filter(|name| !self.is_restricted_name(&own, name))
+                    .filter(|name| !own.restricted.has_column_anywhere(name))
                     .collect();
                 if names.is_empty() {
                     "none".to_owned()
@@ -168,10 +167,5 @@ impl Service {
             Ok(coverage) => Ok(matches!(coverage, Coverage::Covered(_))),
             Err(error) => refusal_or(error),
         }
-    }
-
-    fn is_restricted_name(&self, rt: &ConnRuntime, column: &str) -> bool {
-        let column = column.to_lowercase();
-        rt.restricted.iter().any(|(_, c)| *c == column)
     }
 }
