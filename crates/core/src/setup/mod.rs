@@ -20,9 +20,9 @@ pub use host::{
     NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
 };
 
-pub(crate) use validate::{Rules, to_endpoint};
+pub(crate) use validate::to_endpoint;
 
-use crate::{Service, state::Serial, util::invalid};
+use crate::{Service, rules::Rules, state::Serial, util::invalid};
 use mirno_contracts::{
     ConnectionId, ErrorCode, ProjectId, ServiceError, SetupRequest, SetupRequestEnvelope,
     SetupResponse, SetupResponseEnvelope, defaults::Setup,
@@ -73,6 +73,12 @@ impl SetupState {
             removed: Mutex::new(removed),
             data_dir,
             sample_ids,
+        }
+    }
+
+    pub(crate) fn rules(&self) -> Rules<'_> {
+        Rules {
+            limits: &self.limits,
         }
     }
 

@@ -1,6 +1,5 @@
 //! Creating and renaming projects.
 
-use super::validate::Rules;
 use crate::{
     Service,
     util::{invalid, not_found},
@@ -28,10 +27,7 @@ impl Service {
     }
 
     async fn project_name(&self, name: &str) -> Result<String, ServiceError> {
-        let rules = Rules {
-            limits: &self.setup.limits,
-        };
-        rules.name(
+        self.setup.rules().name(
             "project name",
             name,
             self.setup.limits.project_name_max_chars,

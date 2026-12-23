@@ -320,18 +320,14 @@ impl Service {
         if columns.len() > self.grants.denied_columns_max {
             return Err(invalid("Too many columns were listed."));
         }
+        let rules = self.setup.rules();
         let mut out: Vec<String> = Vec::with_capacity(columns.len());
         for column in columns {
-            let ok = !column.is_empty()
-                && column.chars().count() <= self.setup.limits.identifier_max_chars
-                && !column.chars().any(crate::util::is_unsafe_char);
-            if !ok {
-                return Err(invalid(
-                    "A column name contained characters that are not allowed.",
-                ));
-            }
-            if !out.iter().any(|c| c.eq_ignore_ascii_case(column)) {
-                out.push(column.clone());
+            let column = rules
+                .identifier("column name", column)
+                .map_err(|_| invalid("A column name contained characters that are not allowed."))?;
+            if !out.iter().any(|c| c.eq_ignore_ascii_case(&column)) {
+                out.push(column);
             }
         }
         Ok(out)
@@ -399,11 +395,7 @@ impl Service {
             environment,
             denied_columns: denied.clone(),
         };
-        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        // `None` when nobody pressed anything in time. That is not a no.
-        let pressed = tokio::time::timeout(wait, self.confirmation.confirm_access(prompt))
-            .await
-            .ok();
+        let pressed = self.pressed(self.confirmation.confirm_access(prompt)).await;
         let confirmed = pressed == Some(true);
 
         let Some(answer) = self.pending_access.take(id) else {

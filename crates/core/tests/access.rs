@@ -210,7 +210,8 @@ async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_
             request: Request::ResolveAccess {
                 access_request_id: id,
                 allow: true,
-                denied_columns: vec!["email".into(), "first name".into(), "a.b".into()],
+                // Spaces around a name are not part of it, or it would never match a column.
+                denied_columns: vec![" email ".into(), "first name".into(), "a.b".into()],
             },
         };
         session.handle(envelope).await

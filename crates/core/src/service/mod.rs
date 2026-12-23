@@ -1,5 +1,6 @@
 //! The one owner of everything Mirno does. Windows, tools and the bridge all hold this.
 
+mod confirm;
 mod connections;
 mod record;
 mod start;

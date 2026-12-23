@@ -378,10 +378,4 @@ impl Service {
             }
         }
     }
-
-    /// Waits for a native confirmation, for as long as an access request may wait.
-    pub(crate) async fn confirm(&self, answer: impl std::future::Future<Output = bool>) -> bool {
-        let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        tokio::time::timeout(wait, answer).await.unwrap_or(false)
-    }
 }

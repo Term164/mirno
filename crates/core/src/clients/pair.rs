@@ -4,7 +4,6 @@ use super::session::Door;
 use crate::{
     PairingPrompt, Service,
     audit::{Audit, AuditKind, Outcome},
-    setup::Rules,
     util::{internal, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
@@ -84,11 +83,11 @@ impl Service {
         project: &ProjectId,
         name: &str,
     ) -> Result<(String, Project), ServiceError> {
-        let rules = Rules {
-            limits: &self.setup.limits,
-        };
         let limits = &self.clients.limits;
-        let name = rules.name("program name", name, limits.name_max_chars)?;
+        let name = self
+            .setup
+            .rules()
+            .name("program name", name, limits.name_max_chars)?;
         let clients = self.clients.list();
         if clients.len() >= limits.clients_max {
             return Err(invalid(format!(

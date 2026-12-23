@@ -13,6 +13,7 @@ mod query;
 mod requests;
 mod restricted;
 mod results;
+mod rules;
 mod runtime;
 mod service;
 mod setup;
