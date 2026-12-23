@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use common::{ALL, has, read, refusal, star};
 use mirno_contracts::Dialect::{Mysql, Postgres, Sqlite};
@@ -203,25 +203,25 @@ fn operators_that_call_functions_are_reported_and_checked() {
 
 #[test]
 fn many_ctes_are_not_quadratic() {
-    for dialect in ALL {
-        let ctes: String = (0..5_500)
+    let fastest = |dialect, count: usize| {
+        let ctes: String = (0..count)
             .map(|i| format!("c{i} AS (SELECT {i}), "))
             .collect();
-        let uses: String = (0..5_500)
-            .step_by(1)
-            .map(|i| format!("c{i}"))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let uses: Vec<_> = (0..count).map(|i| format!("c{i}")).collect();
+        let uses = uses.join(", ");
         let sql = format!("WITH {ctes}last AS (SELECT 1) SELECT * FROM {uses}");
-        // Each of the 5,500 references used to be compared with every name.
-        let started = Instant::now();
-        let found = read(dialect, &sql);
-        assert!(found.tables.is_empty());
-        assert!(
-            started.elapsed() < Duration::from_millis(400),
-            "{dialect:?}: {:?}",
+        let once = || {
+            let started = Instant::now();
+            assert!(read(dialect, &sql).tables.is_empty());
             started.elapsed()
-        );
+        };
+        (0..3).map(|_| once()).min().expect("three runs")
+    };
+    for dialect in ALL {
+        // Each reference used to be compared with every name, which takes 25 times as long for
+        // five times as many. The comparison holds on a slow machine too.
+        let (few, many) = (fastest(dialect, 1_100), fastest(dialect, 5_500));
+        assert!(many < few * 12, "{dialect:?}: {few:?}, then {many:?}");
     }
 }
 

@@ -219,15 +219,17 @@ async fn files_that_are_not_databases_fail_without_leaking_the_path() {
 #[tokio::test]
 async fn awkward_paths_open_read_only() {
     let dir = tempfile::tempdir().expect("dir");
+    // Windows allows no question mark in a name.
+    let mark = if cfg!(windows) { "!" } else { "?" };
     for name in [
         "with space.sqlite",
-        "q?mark.sqlite",
+        &format!("q{mark}mark.sqlite"),
         "hash#tag.sqlite",
         "50%off.sqlite",
         "名前 é.sqlite",
         "a&b=c;d.sqlite",
     ] {
-        let nested = dir.path().join("sub dir ? # %");
+        let nested = dir.path().join(format!("sub dir {mark} # %"));
         fs::create_dir_all(&nested).expect("mkdir");
         let path = nested.join(name);
         fs::copy(production(), &path).expect("copy");
