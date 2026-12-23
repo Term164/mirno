@@ -4,6 +4,7 @@ use crate::{
     Service,
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
+    runtime::default_schema,
     setup::{
         script::{ScriptInput, access_script},
         secrets::resolve_secrets,
@@ -21,9 +22,6 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
-
-/// The schema PostgreSQL resolves names to when the person names none.
-pub(crate) const POSTGRES_DEFAULT_SCHEMA: &str = "public";
 
 /// Everything a check has learned so far. It outlives the check, so one that runs out of time still
 /// reports the steps it finished.
@@ -188,19 +186,15 @@ impl Service {
 
     fn report_from(&self, valid: &ValidDraft, found: Findings) -> CheckReport {
         let progress = found.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let schema = valid
-            .schema()
-            .unwrap_or_else(|| POSTGRES_DEFAULT_SCHEMA.to_owned());
-        let (schema, user) = match valid.server() {
-            Some(server) => (
-                match valid.dialect() {
-                    mirno_contracts::Dialect::Mysql => server.database.clone(),
-                    _ => schema,
-                },
-                server.user.clone(),
-            ),
-            None => (String::new(), String::new()),
-        };
+        let schema = default_schema(
+            valid.dialect(),
+            valid.schema().as_deref(),
+            &valid.database(),
+        );
+        let user = valid
+            .server()
+            .map(|server| server.user.clone())
+            .unwrap_or_default();
         let access_script = access_script(&ScriptInput {
             dialect: valid.dialect(),
             database: &valid.database(),

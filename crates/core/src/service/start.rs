@@ -4,7 +4,7 @@ use super::{DATABASE_FILE, config_fingerprint, record_for, user_fingerprint};
 use crate::{
     ConnectionSeed, Service, ServiceConfig, ServiceOptions,
     events::Hub,
-    results::ResultStore,
+    results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
     setup::SetupState,
     state::{
@@ -112,13 +112,18 @@ impl Service {
             agent_clock,
             project_order,
             grant_deadlines: GrantDeadlines::default(),
-            hub: Hub::new(Duration::from_millis(
-                options.limits.batch.acknowledge_timeout_ms,
-            )),
+            hub: Hub::new(
+                Duration::from_millis(options.limits.batch.acknowledge_timeout_ms),
+                options.limits.events_per_window_max,
+            ),
             results: ResultStore::new(
                 options.limits.result_store_bytes,
                 options.pairing.result_store_bytes,
                 options.limits.result_handles_max,
+                Overhead {
+                    page: options.limits.result_page_overhead_bytes,
+                    row: options.limits.result_row_overhead_bytes,
+                },
             ),
             limits: options.limits,
             grants: options.grants,
@@ -254,7 +259,9 @@ impl Service {
     /// service.
     fn watch_unused_sessions(self: &Arc<Self>) {
         let service = Arc::downgrade(self);
-        let pause = Duration::from_millis((self.limits.sessions.console_idle_ms / 2).max(100));
+        let pause = Duration::from_millis(
+            (self.limits.sessions.console_idle_ms / 2).max(self.limits.sessions.sweep_min_ms),
+        );
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(pause).await;

@@ -111,6 +111,20 @@ fn not_connected() -> Capabilities {
     }
 }
 
+/// The schema unqualified names resolve to: SQLite always exposes `main`, PostgreSQL falls back to
+/// `public`, and MySQL's schema is its database. Setup and the runtime both ask this.
+pub(crate) fn default_schema(
+    dialect: mirno_contracts::Dialect,
+    schema: Option<&str>,
+    database: &str,
+) -> String {
+    match dialect {
+        mirno_contracts::Dialect::Sqlite => "main".to_owned(),
+        mirno_contracts::Dialect::Postgres => schema.unwrap_or("public").to_owned(),
+        mirno_contracts::Dialect::Mysql => schema.unwrap_or(database).to_owned(),
+    }
+}
+
 impl ConnRuntime {
     /// Waits until a statement in this role may run.
     pub(crate) async fn place(&self, role: SessionRole) -> Result<Place, ServiceError> {
@@ -187,21 +201,13 @@ impl ConnRuntime {
         self.record.revision
     }
 
-    /// The schema unqualified names resolve to. SQLite always exposes `main`.
+    /// The schema unqualified names resolve to.
     pub(crate) fn default_schema(&self) -> String {
-        match self.seed.dialect {
-            mirno_contracts::Dialect::Sqlite => "main".to_owned(),
-            mirno_contracts::Dialect::Postgres => self
-                .seed
-                .schema
-                .clone()
-                .unwrap_or_else(|| "public".to_owned()),
-            mirno_contracts::Dialect::Mysql => self
-                .seed
-                .schema
-                .clone()
-                .unwrap_or_else(|| self.seed.database.clone()),
-        }
+        default_schema(
+            self.seed.dialect,
+            self.seed.schema.as_deref(),
+            &self.seed.database,
+        )
     }
 
     /// Identifier comparison under the dialect's rules.
