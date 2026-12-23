@@ -87,3 +87,35 @@ describe("renaming a tab in the tab strip", () => {
     await expect.element(strip.getByRole("tab", { name: /Kept name/ })).toBeVisible();
   });
 });
+
+describe("moving between tabs with the keyboard", () => {
+  it("moves the focus and the selection with the arrow keys and wraps", async () => {
+    const screen = await mountWindow();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    await screen.getByRole("button", { name: "New SQL tab" }).last().click();
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(2);
+    const tabs = () => strip.getByRole("tab").elements() as HTMLElement[];
+    tabs()[1]?.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.poll(() => document.activeElement).toBe(tabs()[0]);
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{End}");
+    await expect.poll(() => document.activeElement).toBe(tabs()[1]);
+  });
+
+  it("keeps the close buttons out of the tab list", async () => {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    const list = strip.element();
+    const exposed = [...list.querySelectorAll("button")].filter(
+      (button) =>
+        button.getAttribute("role") !== "tab" &&
+        !button.closest("[aria-hidden='true']") &&
+        button.getAttribute("aria-hidden") !== "true",
+    );
+    expect(exposed).toEqual([]);
+  });
+});

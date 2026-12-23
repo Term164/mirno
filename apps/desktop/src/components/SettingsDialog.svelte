@@ -1,6 +1,6 @@
 <script lang="ts">
   import { X } from "@lucide/svelte";
-  import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
+  import { StateNotice, environmentLabel, formatUtc, roving } from "@mirno/views";
   import { Dialog } from "bits-ui";
   import ModalDialog from "./ModalDialog.svelte";
   import { splitGrants } from "../lib/rules/grants";
@@ -28,17 +28,6 @@
   function connectionName(id: string): string {
     return app.connection(id)?.name ?? "Removed connection";
   }
-
-  function onNav(event: KeyboardEvent, index: number): void {
-    const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    const target = sections[(next + sections.length) % sections.length];
-    if (target) {
-      ui.settingsSection = target.id;
-      queueMicrotask(() => document.getElementById(`settings-nav-${target.id}`)?.focus());
-    }
-  }
 </script>
 
 <ModalDialog bind:open={ui.settingsOpen} class="settings-dialog" described={false}>
@@ -50,14 +39,13 @@
   </header>
   <div class="body">
     <nav aria-label="Settings sections">
-      {#each sections as section, index (section.id)}
+      {#each sections as section (section.id)}
         <button
           id="settings-nav-{section.id}"
           type="button"
           aria-current={ui.settingsSection === section.id ? "page" : undefined}
           class={ui.settingsSection === section.id ? "active" : undefined}
           onclick={() => (ui.settingsSection = section.id)}
-          onkeydown={(e) => onNav(e, index)}
         >
           {section.label}
         </button>

@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
-  import { nextIndex } from "@mirno/views";
+  import { roving } from "@mirno/views";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
   import InlineRename from "./InlineRename.svelte";
@@ -24,21 +24,7 @@
   });
 
   function onKey(event: KeyboardEvent, index: number): void {
-    const tabs = app.tabs.tabs;
-    const moved = nextIndex(index, event.key, {
-      count: tabs.length,
-      axis: "horizontal",
-      wrap: true,
-    });
-    if (moved !== null) {
-      event.preventDefault();
-      const target = tabs[moved];
-      if (!target) return;
-      app.tabs.activeId = target.id;
-      queueMicrotask(() => document.getElementById(`tab-${target.id}`)?.focus());
-      return;
-    }
-    const current = tabs[index];
+    const current = app.tabs.tabs[index];
     if (!current) return;
     if (event.key === "Delete") {
       void close(current.id);
@@ -68,7 +54,19 @@
 </script>
 
 <div class="strip" bind:this={strip}>
-  <div class="tabs" role="tablist" aria-label="Open tabs">
+  <div
+    class="tabs"
+    role="tablist"
+    aria-label="Open tabs"
+    {@attach roving({
+      orientation: "horizontal",
+      wrap: true,
+      onMove: (index) => {
+        const target = app.tabs.tabs[index];
+        if (target) app.tabs.activeId = target.id;
+      },
+    })}
+  >
     {#each app.tabs.tabs as tab, index (tab.id)}
       {const active = $derived(tab.id === app.tabs.activeId)}
       <div class={["tab", active && "active"]} data-env={connectionOf(tab)?.environment}>
@@ -100,8 +98,8 @@
           <button
             type="button"
             class="close"
-            aria-label="Close {label(tab)}"
-            title="Close tab"
+            title="Close tab. With the keyboard, press Delete on the tab."
+            aria-hidden="true"
             tabindex="-1"
             onclick={() => void close(tab.id)}
           >

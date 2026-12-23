@@ -1,6 +1,6 @@
 <script lang="ts">
   import { PanelLeftClose, Plus, Settings, X } from "@lucide/svelte";
-  import { Wordmark, StateNotice } from "@mirno/views";
+  import { Wordmark, StateNotice, roving } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { RailView } from "../lib/state/ui.svelte";
@@ -28,18 +28,6 @@
     { id: "explorer", label: "Explorer" },
     { id: "saved", label: "Saved" },
   ];
-
-  function onKey(event: KeyboardEvent, index: number): void {
-    const next =
-      event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1 : null;
-    if (next === null) return;
-    event.preventDefault();
-    const target = views[(next + views.length) % views.length];
-    if (target) {
-      ui.railView = target.id;
-      queueMicrotask(() => document.getElementById(`rail-tab-${target.id}`)?.focus());
-    }
-  }
 </script>
 
 <div class="rail">
@@ -66,8 +54,20 @@
     </button>
   </div>
 
-  <div class="switcher" role="tablist" aria-label="Rail view">
-    {#each views as view, index (view.id)}
+  <div
+    class="switcher"
+    role="tablist"
+    aria-label="Rail view"
+    {@attach roving({
+      orientation: "horizontal",
+      wrap: true,
+      onMove: (index) => {
+        const target = views[index];
+        if (target) ui.railView = target.id;
+      },
+    })}
+  >
+    {#each views as view (view.id)}
       <button
         id="rail-tab-{view.id}"
         type="button"
@@ -77,7 +77,6 @@
         aria-controls="rail-panel"
         tabindex={ui.railView === view.id ? 0 : -1}
         onclick={() => (ui.railView = view.id)}
-        onkeydown={(e) => onKey(e, index)}
       >
         {view.label}
       </button>

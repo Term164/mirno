@@ -1,7 +1,7 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
   import type { ResultView } from "@mirno/contracts";
-  import { formatCount, formatDuration, nextIndex } from "@mirno/views";
+  import { formatCount, formatDuration, roving } from "@mirno/views";
   import type { QueryTab } from "../lib/state/tabs.svelte";
 
   interface Props {
@@ -19,21 +19,6 @@
     { id: "explain", label: "Explain" },
   ];
 
-  function onTabKey(event: KeyboardEvent, index: number): void {
-    const next = nextIndex(index, event.key, {
-      count: views.length,
-      axis: "horizontal",
-      wrap: true,
-    });
-    if (next === null) return;
-    event.preventDefault();
-    const target = views[next];
-    if (target) {
-      tab.chooseView(target.id);
-      queueMicrotask(() => document.getElementById(`view-${tab.id}-${target.id}`)?.focus());
-    }
-  }
-
   const rowsText = $derived.by(() => {
     const summary = result?.summary;
     if (result?.status === "running") return `${formatCount(result.rows.loadedCount)} rows so far`;
@@ -43,8 +28,20 @@
 </script>
 
 <div class="head">
-  <div class="views" role="tablist" aria-label="Result view">
-    {#each views as view, index (view.id)}
+  <div
+    class="views"
+    role="tablist"
+    aria-label="Result view"
+    {@attach roving({
+      orientation: "horizontal",
+      wrap: true,
+      onMove: (index) => {
+        const target = views[index];
+        if (target) tab.chooseView(target.id);
+      },
+    })}
+  >
+    {#each views as view (view.id)}
       <button
         id="view-{tab.id}-{view.id}"
         type="button"
@@ -54,7 +51,6 @@
         aria-controls="view-panel-{tab.id}"
         tabindex={tab.view === view.id ? 0 : -1}
         onclick={() => tab.chooseView(view.id)}
-        onkeydown={(e) => onTabKey(e, index)}
       >
         {view.label}
       </button>
