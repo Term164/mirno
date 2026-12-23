@@ -253,6 +253,20 @@ describe("what a save covers", () => {
   });
 });
 
+describe("the key of a form with a typed secret", () => {
+  it("holds nothing made from the secret and still shows a report out of date after an edit", async () => {
+    const { state } = await open();
+    fill(state);
+    state.typeSecret("password", SECRET);
+    await state.check();
+    expect(state.reportFresh).toBe(true);
+    expect(state.formKey).not.toContain(SECRET);
+    expect(state.formKey).not.toMatch(/\d{8,}/);
+    state.typeSecret("password", `${SECRET}-longer`);
+    expect(state.reportFresh).toBe(false);
+  });
+});
+
 describe("the SSH host key", () => {
   const needsKey: CheckReport = passedReport({
     outcome: "needsHostKey",
