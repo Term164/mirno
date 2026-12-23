@@ -4,7 +4,10 @@ use mirno_contracts::{Dialect, ServiceError};
 use sqlparser::ast::Statement;
 
 use crate::ReadStatement;
-use crate::prepare::{Review, not_read_only, not_understood, on_worker, parse_single, review};
+use crate::prepare::{
+    Review, assignment_refused, explain_refused, locking_refused, not_read_only, not_understood,
+    on_worker, parse_single, review,
+};
 use crate::walk::Walker;
 
 /// Words that start a statement which is known not to be a read.
@@ -83,9 +86,7 @@ const NOT_A_READ: &[&str] = &[
 pub(crate) fn refuse_by_lead(review: &Review) -> Result<(), ServiceError> {
     let lead = review.lead.as_str();
     if lead == "EXPLAIN" {
-        return Err(not_read_only(
-            "EXPLAIN is not accepted here because it has its own command.",
-        ));
+        return Err(explain_refused());
     }
     if NOT_A_READ.contains(&lead) {
         return Err(not_read_only(format!(
@@ -99,14 +100,10 @@ pub(crate) fn refuse_by_lead(review: &Review) -> Result<(), ServiceError> {
 pub(crate) fn precheck(review: &Review) -> Result<(), ServiceError> {
     refuse_by_lead(review)?;
     if review.locks {
-        return Err(not_read_only(
-            "Reads that lock rows (FOR UPDATE, FOR SHARE) are not allowed.",
-        ));
+        return Err(locking_refused());
     }
     if review.assigns {
-        return Err(not_read_only(
-            "Assigning to a variable with := is not a read.",
-        ));
+        return Err(assignment_refused());
     }
     if let Some(keyword) = review.writes_out {
         return Err(not_read_only(format!(

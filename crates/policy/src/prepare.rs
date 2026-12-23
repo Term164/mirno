@@ -44,6 +44,18 @@ pub(crate) fn not_read_only(message: impl Into<String>) -> ServiceError {
     ServiceError::new(ErrorCode::SqlNotReadOnly, message)
 }
 
+pub(crate) fn explain_refused() -> ServiceError {
+    not_read_only("EXPLAIN is not accepted here because it has its own command.")
+}
+
+pub(crate) fn locking_refused() -> ServiceError {
+    not_read_only("Reads that lock rows (FOR UPDATE, FOR SHARE) are not allowed.")
+}
+
+pub(crate) fn assignment_refused() -> ServiceError {
+    not_read_only("Assigning to a variable with := is not a read.")
+}
+
 fn parse_failure(error: &ParserError) -> ServiceError {
     match error {
         ParserError::RecursionLimitExceeded => {

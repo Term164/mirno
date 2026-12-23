@@ -18,7 +18,7 @@ use crate::builders;
 use crate::dialect::{DialectRules, is_catalog_type};
 use crate::functions::{self, Position};
 use crate::names::{echo, ident_name, plain_parts};
-use crate::prepare::{not_read_only, not_understood};
+use crate::prepare::{assignment_refused, locking_refused, not_read_only, not_understood};
 
 /// Keeps first-seen order and drops repeats.
 struct Ordered<T> {
@@ -476,9 +476,7 @@ impl Walker {
 
     fn operator(&mut self, op: &BinaryOperator) -> Flow {
         match op {
-            BinaryOperator::Assignment => stop(not_read_only(
-                "Assigning to a variable with := is not a read.",
-            )),
+            BinaryOperator::Assignment => stop(assignment_refused()),
             BinaryOperator::Custom(_) | BinaryOperator::PGCustomBinaryOperator(_) => {
                 stop(not_understood("Custom operators are not allowed."))
             }
@@ -504,9 +502,7 @@ impl Visitor for Walker {
             .or_else(|| self.scopes.last().cloned().flatten());
 
         if !query.locks.is_empty() {
-            return stop(not_read_only(
-                "Reads that lock rows (FOR UPDATE, FOR SHARE) are not allowed.",
-            ));
+            return stop(locking_refused());
         }
         if query.for_clause.is_some()
             || query.settings.is_some()
