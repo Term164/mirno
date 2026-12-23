@@ -56,6 +56,23 @@ async fn wait_until_running(scratch: &Scratch, needle: &str) -> u64 {
     panic!("{needle} never started");
 }
 
+/// Until `SLEEP` has begun. The driver explains a statement first, and a kill that hits that step
+/// does not stop the one that follows.
+async fn wait_until_asleep(scratch: &Scratch, needle: &str) -> u64 {
+    let asleep = format!(
+        "SELECT ID FROM information_schema.PROCESSLIST \
+         WHERE STATE = 'User sleep' AND INFO LIKE '%{needle}%'"
+    );
+    for _ in 0..100 {
+        let found = scratch.admin_text(&asleep).await;
+        if let Some(id) = found.first().and_then(|row| row[0].clone()) {
+            return id.parse().unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{needle} never slept");
+}
+
 async fn wait_until_gone(scratch: &Scratch, needle: &str) {
     for _ in 0..100 {
         if running(scratch, needle).await.is_empty() {
@@ -293,7 +310,7 @@ async fn a_statement_killed_from_outside_is_an_error_unless_it_is_only_a_sleep()
         .await;
         (session, result)
     });
-    let id = wait_until_running(&scratch, "mirno-ext").await;
+    let id = wait_until_asleep(&scratch, "mirno-ext").await;
     let _ = scratch.admin_text(&format!("KILL QUERY {id}")).await;
     let (mut session, result) = task.await.unwrap();
     assert!(
@@ -307,7 +324,7 @@ async fn a_statement_killed_from_outside_is_an_error_unless_it_is_only_a_sleep()
         let result = run(session.as_mut(), "SELECT SLEEP(5) /* mirno-bare */").await;
         (session, result)
     });
-    let id = wait_until_running(&scratch, "mirno-bare").await;
+    let id = wait_until_asleep(&scratch, "mirno-bare").await;
     let _ = scratch.admin_text(&format!("KILL QUERY {id}")).await;
     let (session, result) = task.await.unwrap();
     assert_eq!(

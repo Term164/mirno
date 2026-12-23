@@ -74,7 +74,7 @@ Run on macOS on 2026-12-23. All passed.
 | `pnpm test:parity`                          | 77 comparisons of the real service with the in-memory one                                  |
 | `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                                                      |
 | `pnpm test:agents`                          | 9 tests of whole answers, with a scripted stand-in for Claude Code, and of paired programs |
-| `pnpm test:agents:live`                     | One conversation with the real Claude Code. Not part of CI                                 |
+| `pnpm test:agents:live`                     | One conversation with the real Claude Code. Uses the person's usage                        |
 | `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source                                                    |
 | `pnpm build:desktop`                        | The macOS app bundle                                                                       |
 
@@ -84,7 +84,7 @@ Run on macOS on 2026-12-23. All passed.
 
 - The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
-- On Windows only the Rust tests have run, in CI. The app itself has not been started there.
+- On Windows only the Rust tests have run, in an earlier CI run. Eight failed because of how the tests were written. They were changed, and that has not been confirmed on Windows. The app itself has not been started there.
 - The native app was last started before it used the Keychain and before its start-up was split. Since then the bundle has only been built.
 - The native window and access dialog have not been seen on screen on any platform. The dialog's text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
@@ -93,4 +93,4 @@ Run on macOS on 2026-12-23. All passed.
 - Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
-- The checks above are from one Mac. CI repeats most of them on macOS and runs the Rust tests on Linux and Windows too.
+- The checks above are from one Mac. CI starts by hand only, because a private repository pays for every minute. The Rust tests passed on Linux before pairing was added, and not since.

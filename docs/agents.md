@@ -26,7 +26,7 @@ What was said before comes from Mirno's encrypted store, up to `limits.agentHist
 
 ```sh
 pnpm dev:web --live-agents   # the app in a browser, on sample data
-pnpm test:agents             # a scripted stand-in for Claude Code, part of CI
+pnpm test:agents             # a scripted stand-in for Claude Code
 pnpm test:agents:live        # the real one; uses your sign-in and counts towards your usage
 ```
 
