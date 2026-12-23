@@ -7,6 +7,7 @@
     reviewCell,
     reviewColumns,
     showsNoDifference,
+    staysAsItIs,
     type ValueWords,
   } from "../format/review";
 
@@ -37,11 +38,21 @@
         {#each columns as column (column.id)}
           {const cell = $derived(reviewCell(row, column))}
           {const shown = $derived(cell ? displayCell(cell) : null)}
-          <td class={[column.role, shown?.kind === "null" && "null", !shown && "gone"]}>
+          {const same = $derived(column.role === "after" && staysAsItIs(row, column.column))}
+          <td
+            class={[
+              column.role,
+              same && "same",
+              shown?.kind === "null" && "null",
+              !shown && "gone",
+            ]}
+          >
             {shown
               ? exact(shown.text)
               : "Row deleted"}{#if shown?.truncated && shown.description}<span class="cut">
                 {shown.description}
+              </span>{/if}{#if same}<span class="mirno-sr-only">
+                (no change)
               </span>{/if}{#if column.role === "after" && differsOnlyInSpaces(row, column.column)}<span
                 class="cut"
               >
@@ -91,6 +102,10 @@
   }
   .after {
     font-weight: 700;
+  }
+  .after.same {
+    font-weight: 400;
+    color: var(--mirno-muted);
   }
   .null,
   .gone {

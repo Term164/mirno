@@ -14,6 +14,8 @@
     canBeEmpty: boolean;
     /** The cell was edited before, so the edit can be undone. */
     edited: boolean;
+    /** It opens upwards, so its field is the lowest part and stays on the cell. */
+    upwards: boolean;
     /** `returnFocus` is false when the person already went somewhere else. */
     onDone: (value: string | null, returnFocus: boolean) => void;
     onUndo: () => void;
@@ -28,6 +30,7 @@
     canBeNull,
     canBeEmpty,
     edited,
+    upwards,
     onDone,
     onUndo,
     onCancel,
@@ -84,7 +87,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
   bind:this={element}
-  class="editor"
+  class={["editor", upwards && "upwards"]}
   role="group"
   aria-label="Edit {inert(column)}, row {row}"
   data-cell-editor
@@ -130,6 +133,13 @@
     background: var(--mirno-surface);
     color: var(--mirno-ink);
     user-select: text;
+  }
+  .editor.upwards {
+    flex-direction: column-reverse;
+  }
+  .editor.upwards .foot {
+    border-top: 0;
+    border-bottom: 1px solid var(--mirno-rule);
   }
   textarea {
     box-sizing: border-box;

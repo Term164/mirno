@@ -78,6 +78,7 @@
     return {
       left: g.gutter + left,
       width,
+      upwards: !below,
       top: below ? `${top}px` : "auto",
       bottom: below ? "auto" : `${g.bodyH - top - rowHeight}px`,
     };
@@ -327,6 +328,7 @@
                     canBeNull={g.editor.canBeNull}
                     canBeEmpty={g.editor.canBeEmpty}
                     edited={g.editor.edited}
+                    upwards={editorPlace.upwards}
                     onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
                     onUndo={() => g.undoEdit()}
                     onCancel={(returnFocus) => g.closeEditor(returnFocus)}
