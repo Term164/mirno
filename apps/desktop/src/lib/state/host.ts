@@ -7,6 +7,7 @@ import type {
   Provider,
 } from "@mirno/contracts";
 import type { AccessState } from "./access.svelte";
+import type { Ticket } from "./latest";
 import type { ConnectionsState } from "./connections.svelte";
 import type { ProgramsState } from "./programs.svelte";
 import type { ProposalsState } from "./proposals.svelte";
@@ -59,4 +60,4 @@ export interface StateHost {
 }
 
 /** Called after the answer to a list request came in, to drop an answer that was overtaken. */
-export type StillWanted = () => boolean;
+export type StillWanted = Ticket;

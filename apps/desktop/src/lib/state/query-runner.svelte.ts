@@ -7,9 +7,10 @@ import {
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { bindingsFor } from "../params";
-import { runBlockReason } from "../rules/run";
+import { runBlock, type RunBlock } from "../rules/run";
 import { chooseStatement, type LocatedStatement } from "../statements";
 import type { StateHost } from "./host";
+import { Latest } from "./latest";
 import { isAbandoned } from "./run-lifecycle";
 import { QueryRuns, ResultSet, loadStoredResult, type RunBinding } from "./results.svelte";
 import type { ExplainState, QueryTab } from "./tabs.svelte";
@@ -29,7 +30,7 @@ interface RunRequest {
 export class QueryRunner {
   readonly #host: RunnerHost;
   readonly runs: QueryRuns;
-  readonly #loadSignals = new WeakMap<ResultSet, { cancelled: boolean }>();
+  readonly #loading = new WeakMap<ResultSet, Latest>();
 
   constructor(host: RunnerHost) {
     this.#host = host;
@@ -44,12 +45,17 @@ export class QueryRunner {
     return this.#host.client;
   }
 
-  blockReason(tab: QueryTab): string | null {
-    return runBlockReason({
+  #block(tab: QueryTab): RunBlock | null {
+    return runBlock({
       connection: this.#host.connection(tab.connectionId),
       removed: tab.removed,
       linkUp: this.#host.linkUp,
     });
+  }
+
+  /** The words for the Run button and the palette. */
+  blockReason(tab: QueryTab): string | null {
+    return this.#block(tab)?.message ?? null;
   }
 
   #isOpen(tab: QueryTab): boolean {
@@ -101,10 +107,10 @@ export class QueryRunner {
     override?: RunRequest,
   ): Promise<void> {
     if (tab.running) return;
-    const blocked = this.blockReason(tab);
+    const blocked = this.#block(tab);
     if (blocked) {
-      tab.runError = { code: "DISCONNECTED", message: blocked, nextAction: "reconnect" };
-      announcer.say(blocked, "assertive");
+      tab.runError = blocked;
+      announcer.say(blocked.message, "assertive");
       return;
     }
     // Set before the first await, so a second press does not start a second run.
@@ -269,8 +275,8 @@ export class QueryRunner {
   ensureResult(tab: QueryTab): void {
     const version = tab.active;
     if (!version || tab.results.has(version.version)) return;
-    const result = new ResultSet();
     if (!version.result) return;
+    const result = new ResultSet();
     if (!version.resultAvailable) {
       result.columns = version.result.columns;
       result.summary = version.result;
@@ -278,17 +284,16 @@ export class QueryRunner {
       tab.results.set(version.version, result);
       return;
     }
-    const signal = { cancelled: false };
-    this.#loadSignals.set(result, signal);
+    const loading = new Latest();
+    this.#loading.set(result, loading);
     tab.results.set(version.version, result);
-    void loadStoredResult(this.#client, version.result, result, signal);
+    void loadStoredResult(this.#client, version.result, result, loading.begin());
   }
 
   /** Stops the page fetches of a tab that leaves the screen. */
   stopLoading(tab: QueryTab): void {
     for (const run of tab.results.values()) {
-      const signal = this.#loadSignals.get(run);
-      if (signal) signal.cancelled = true;
+      this.#loading.get(run)?.invalidate();
     }
   }
 

@@ -181,7 +181,7 @@ export class AppState implements StateHost {
     if (projectId === this.projectId) return;
     this.workspace = this.workspaceFor(projectId);
     // A connection the person disconnected stays that way when they come back.
-    await this.#load(this.workspace, { connect: this.workspace.loads === 0 });
+    await this.#load(this.workspace, { connect: !this.workspace.loads.used });
   }
 
   async setDefaultConnection(connectionId: ConnectionId): Promise<void> {
@@ -341,14 +341,13 @@ export class AppState implements StateHost {
   async #load(workspace: Workspace, options: { connect: boolean }): Promise<void> {
     const { projectId } = workspace;
     if (!projectId) return;
-    const load = ++workspace.loads;
+    const stillWanted = workspace.loads.begin();
     workspace.loadError = null;
-    const stillWanted = (): boolean => load === workspace.loads;
     const results = await Promise.allSettled([
       this.queries.load(workspace, stillWanted),
       this.access.load(workspace, stillWanted),
       this.proposals.load(workspace, stillWanted),
-      this.threads.load(workspace),
+      this.threads.load(workspace, stillWanted),
     ]);
     if (!stillWanted()) return;
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");

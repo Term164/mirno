@@ -12,6 +12,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
 import { Conversation } from "./conversation.svelte";
 import type { StateHost } from "./host";
+import type { Ticket } from "./latest";
 import { SummariesState } from "./summaries.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
@@ -89,16 +90,16 @@ export class ThreadsState {
   /* ---------- the list ---------- */
 
   /** Fetches the list for a project. Only the answer to the newest request is shown. */
-  async load(workspace: Workspace): Promise<void> {
+  async load(workspace: Workspace, wanted: Ticket = () => true): Promise<void> {
     const { projectId } = workspace;
     if (!projectId) return;
-    const load = ++workspace.threadLoads;
+    const current = workspace.threadLoads.begin();
     const response = await this.#host.client.request({
       kind: "listThreads",
       projectId,
       search: workspace.threadSearch.trim() || null,
     });
-    if (load === workspace.threadLoads) workspace.threads = response.threads;
+    if (current() && wanted()) workspace.threads = response.threads;
   }
 
   async refresh(): Promise<void> {

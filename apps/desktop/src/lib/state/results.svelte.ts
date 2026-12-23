@@ -12,6 +12,7 @@ import {
   type Target,
 } from "@mirno/contracts";
 import { PagedRows } from "@mirno/views";
+import type { Ticket } from "./latest";
 
 export type ResultStatus = "loading" | "running" | "ready" | "cancelled" | "failed" | "expired";
 
@@ -269,7 +270,7 @@ export async function loadStoredResult(
   client: MirnoClient,
   summary: ResultSummary,
   into: ResultSet,
-  signal: { cancelled: boolean },
+  wanted: Ticket,
 ): Promise<void> {
   into.columns = summary.columns;
   into.summary = summary;
@@ -279,7 +280,7 @@ export async function loadStoredResult(
   into.rows.setTotal(summary.rows);
   try {
     for (let sequence = 0; sequence < summary.pages; sequence += 1) {
-      if (signal.cancelled) return;
+      if (!wanted()) return;
       const response = await client.request({
         kind: "getPage",
         resultId: summary.resultId,
