@@ -65,18 +65,9 @@ pub struct Service {
     pub(crate) busy: watch::Sender<usize>,
 }
 
-/// Holds the service open until the work it guards has finished.
+/// Holds the service open until the work it guards has finished. See [`Service::begin_work`].
 pub(crate) struct WorkGuard {
     busy: watch::Sender<usize>,
-}
-
-impl WorkGuard {
-    pub(crate) fn new(service: &Service) -> Self {
-        service.busy.send_modify(|n| *n += 1);
-        Self {
-            busy: service.busy.clone(),
-        }
-    }
 }
 
 impl Drop for WorkGuard {
@@ -139,6 +130,27 @@ impl Service {
         }
         self.hub.close_all();
         tracing::info!("service stopped");
+    }
+
+    /// Accepts work that outlives its request, or refuses it because Mirno is closing. The work
+    /// is counted before closing is looked at, so `shutdown` waits for all that was accepted.
+    ///
+    /// Work that can be stopped only later has to look once more when that is so, because
+    /// `shutdown` stops what it knows of once. See [`Self::stop_if_closing`].
+    pub(crate) fn begin_work(&self) -> Result<WorkGuard, ServiceError> {
+        self.busy.send_modify(|n| *n += 1);
+        let guard = WorkGuard {
+            busy: self.busy.clone(),
+        };
+        self.ensure_open()?;
+        Ok(guard)
+    }
+
+    /// Called when a query was registered, for a `shutdown` that began before that.
+    pub(crate) fn stop_if_closing(&self) {
+        if self.closing.load(Ordering::SeqCst) {
+            self.queries.stop_all();
+        }
     }
 
     pub(crate) fn ensure_open(&self) -> Result<(), ServiceError> {

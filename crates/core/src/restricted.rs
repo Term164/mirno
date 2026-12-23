@@ -27,7 +27,7 @@ impl Service {
     /// Looks each named table up in the catalog, after one refresh when it is not found. It
     /// says nothing about why a lookup failed: callers decide what the actor may be told.
     pub(crate) async fn lookup_tables(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         named: &[TableRef],
     ) -> Result<Vec<Lookup>, ServiceError> {
@@ -141,7 +141,7 @@ impl Service {
     /// Refuses before execution when a statement mentions a restricted column, selects every
     /// column of a table that has one, or reads a view whose contents cannot be traced.
     pub(crate) async fn check_restricted(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         tables: &[TableRef],
         columns: &[String],

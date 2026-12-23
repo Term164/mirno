@@ -5,6 +5,7 @@ use crate::{
     access::Authorization,
     audit::{Audit, AuditKind, Outcome},
     runtime::ConnRuntime,
+    service::WorkGuard,
     util::invalid,
 };
 use mirno_contracts::{
@@ -38,6 +39,8 @@ pub(crate) struct Prepared {
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
+    /// The read is work the service waits for, from the first check until this is dropped.
+    _work: WorkGuard,
 }
 
 impl Prepared {
@@ -104,9 +107,11 @@ impl Service {
         self: &Arc<Self>,
         request: ReadRequest<'_>,
     ) -> Result<Prepared, ServiceError> {
+        let work = self.begin_work()?;
         let rt = request.rt;
         match self.check_read(&request).await {
             Ok((auth, tables, names)) => Ok(Prepared {
+                _work: work,
                 target: rt.target(),
                 scope: if matches!(request.actor, Actor::Person) {
                     ReadScope::default()
@@ -142,7 +147,6 @@ impl Service {
         let ReadRequest {
             actor, rt, params, ..
         } = *request;
-        self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
         }

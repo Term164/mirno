@@ -7,7 +7,6 @@ use crate::{
     audit::{Audit, AuditKind, Outcome, millis},
     results::ResultMeta,
     runtime::{Lease, Place},
-    service::WorkGuard,
     state::ActiveQuery,
     util::{Guard, stamp},
 };
@@ -163,11 +162,10 @@ impl Service {
                 acks,
             },
         );
+        self.stop_if_closing();
         let (done_tx, done_rx) = oneshot::channel();
-        let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
         tokio::spawn(async move {
-            let _guard = guard;
             service.supervise(ctx, done_tx).await;
         });
         QueryHandle {

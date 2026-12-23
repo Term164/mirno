@@ -8,7 +8,6 @@ mod summary;
 
 use crate::{
     Service,
-    service::WorkGuard,
     state::{Asking, Draft, TurnCtx},
     util::{invalid, not_found},
 };
@@ -77,7 +76,7 @@ impl Service {
         provider_id: &str,
         asked: Asked,
     ) -> Result<Message, ServiceError> {
-        self.ensure_open()?;
+        let guard = self.begin_work()?;
         let asked = asked.tidy(self.limits.agent_summary_max_chars)?;
         let id = thread_id.clone();
         let thread = self
@@ -113,6 +112,8 @@ impl Service {
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {
+            // The turn can be stopped from here on. Closing may have begun before that.
+            self.ensure_open()?;
             let history = self
                 .history(thread_id, &info.name, asked.summary.as_deref())
                 .await?;
@@ -138,7 +139,6 @@ impl Service {
             context,
             now: self.agent_clock.now(),
         };
-        let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
         let question = user_message.clone();
         tokio::spawn(async move {

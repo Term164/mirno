@@ -40,6 +40,8 @@ pub struct FakeDb {
     pub fingerprint: Mutex<String>,
     pub behavior: Mutex<BehaviorFn>,
     pub catalog: Mutex<Vec<CatalogTable>>,
+    /// Reading the table definitions fails with this.
+    pub catalog_failure: Mutex<Option<DriverError>>,
     pub executed: Mutex<Vec<String>>,
     pub scopes: Mutex<Vec<mirno_drivers::ReadScope>>,
     pub connects: AtomicUsize,
@@ -60,6 +62,7 @@ impl FakeDb {
                 delay: Duration::ZERO,
             })),
             catalog: Mutex::new(default_catalog()),
+            catalog_failure: Mutex::new(None),
             executed: Mutex::new(Vec::new()),
             scopes: Mutex::new(Vec::new()),
             connects: AtomicUsize::new(0),
@@ -275,7 +278,10 @@ impl Session for FakeSession {
         }
     }
     async fn catalog(&mut self, _timeout: Duration) -> Result<Vec<CatalogTable>, DriverError> {
-        Ok(self.db.catalog.lock().unwrap().clone())
+        match self.db.catalog_failure.lock().unwrap().clone() {
+            Some(error) => Err(error),
+            None => Ok(self.db.catalog.lock().unwrap().clone()),
+        }
     }
     async fn explain(
         &mut self,

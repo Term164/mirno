@@ -85,7 +85,7 @@ impl Service {
             return Err(store_error(error));
         }
         self.setup.mark_removed(&id);
-        self.remove_runtime(&id).await?;
+        self.remove_runtime(&id).await;
         self.record_connection(request_id, &rt, Outcome::ConnectionRemoved)
             .await;
         self.hub

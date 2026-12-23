@@ -81,7 +81,7 @@ impl Service {
     /// The line that tells the agent about an attached tab. Everything in it follows the tab's own
     /// connection, not the one the conversation uses now.
     async fn attachment_line(
-        &self,
+        self: &Arc<Self>,
         id: &ArtifactId,
         project: &ProjectId,
         actor: &Actor,
@@ -128,7 +128,7 @@ impl Service {
     /// grants must already cover every table and column the statement reads. Anything Mirno cannot
     /// trace is withheld, and nobody is asked: attaching a tab never widens a grant.
     async fn may_share_columns(
-        &self,
+        self: &Arc<Self>,
         actor: &Actor,
         rt: &Arc<ConnRuntime>,
         sql: &str,

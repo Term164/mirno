@@ -99,6 +99,37 @@ async fn a_removal_that_cannot_be_saved_keeps_the_stored_login() {
 }
 
 #[tokio::test]
+async fn a_stored_removal_is_told_even_when_ending_its_grants_fails() {
+    let mut h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), keep()).await.unwrap();
+    let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
+    raw.busy_timeout(Duration::from_secs(5)).unwrap();
+    raw.execute_batch("ALTER TABLE grants RENAME TO unreachable")
+        .unwrap();
+    while h.rx.try_recv().is_ok() {}
+    call(
+        &h,
+        SetupRequest::RemoveConnection {
+            connection_id: c.id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let mut told = false;
+    while let Ok(event) = h.rx.try_recv() {
+        told |= matches!(event, ServiceEvent::ConnectionRemoved { ref connection_id } if *connection_id == c.id);
+    }
+    assert!(told);
+    let events = h.service.audit_events().await.unwrap();
+    assert!(
+        events.iter().any(|e| e.outcome.contains("removed")),
+        "{events:?}"
+    );
+}
+
+#[tokio::test]
 async fn a_login_that_should_be_gone_is_removed_at_the_next_start() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");

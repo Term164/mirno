@@ -3,6 +3,7 @@ use crate::{
     util::{invalid, not_found},
 };
 use mirno_contracts::{Connection, ConnectionId, Project, ProjectId, Response, ServiceError};
+use std::sync::Arc;
 
 impl Service {
     pub(super) async fn bootstrap(&self) -> Result<Response, ServiceError> {
@@ -26,7 +27,10 @@ impl Service {
         })
     }
 
-    pub(super) async fn connect(&self, id: &ConnectionId) -> Result<Connection, ServiceError> {
+    pub(super) async fn connect(
+        self: &Arc<Self>,
+        id: &ConnectionId,
+    ) -> Result<Connection, ServiceError> {
         let rt = self.runtime(id)?;
         self.connect_runtime(&rt).await?;
         Ok(rt.view())

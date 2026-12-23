@@ -9,38 +9,70 @@ use crate::{
 use mirno_contracts::{
     Catalog, CatalogTable, ConnectionStatus, ErrorCode, NextAction, RelationKind, ServiceError,
 };
-use mirno_drivers::SessionRole;
+use mirno_drivers::{Session, SessionRole};
 use std::{sync::Arc, time::Duration};
 
 impl Service {
-    pub(crate) async fn connect_runtime(&self, rt: &Arc<ConnRuntime>) -> Result<(), ServiceError> {
+    pub(crate) async fn connect_runtime(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+    ) -> Result<(), ServiceError> {
         {
             let mut state = rt.state.guard();
             state.manually_disconnected = false;
             state.status = ConnectionStatus::Connecting;
         }
         self.publish_connection(rt).await;
-        match self.reload_catalog(rt).await {
-            Ok(version) => {
-                rt.state.guard().status = ConnectionStatus::Connected {
-                    server_version: version,
-                };
-                self.publish_connection(rt).await;
-                Ok(())
-            }
-            Err(error) => {
-                rt.state.guard().status = ConnectionStatus::Failed {
-                    error: error.clone(),
-                };
-                self.publish_connection(rt).await;
-                Err(error)
-            }
-        }
+        self.reload_catalog(rt).await
     }
 
-    /// Reads the catalog through the metadata session and returns the server version.
-    async fn reload_catalog(&self, rt: &Arc<ConnRuntime>) -> Result<String, ServiceError> {
-        let mut slot = rt.metadata.lock().await;
+    /// Reads the table definitions and leaves the status that is true afterwards, also when the
+    /// caller gives up on it. A connection that was in use stays connected when the read fails,
+    /// because its queries have sessions of their own.
+    async fn reload_catalog(self: &Arc<Self>, rt: &Arc<ConnRuntime>) -> Result<(), ServiceError> {
+        let (service, rt) = (Arc::clone(self), Arc::clone(rt));
+        tokio::spawn(async move {
+            let mut slot = rt.metadata.lock().await;
+            let before = rt.state.guard().status.clone();
+            let read = service.read_definitions(&rt, &mut slot).await;
+            let result = {
+                let mut state = rt.state.guard();
+                let (status, result) = match read {
+                    Ok((server_version, catalog)) => {
+                        state.catalog = Some(catalog);
+                        (ConnectionStatus::Connected { server_version }, Ok(()))
+                    }
+                    Err(error) => {
+                        tracing::debug!(code = ?error.code, "catalog load failed");
+                        let status = match before {
+                            ConnectionStatus::Connected { .. } => before,
+                            _ => ConnectionStatus::Failed {
+                                error: error.clone(),
+                            },
+                        };
+                        (status, Err(error))
+                    }
+                };
+                // Disconnecting has said so already, and that stays true.
+                if !state.manually_disconnected {
+                    state.status = status;
+                }
+                result
+            };
+            drop(slot);
+            service.publish_connection(&rt).await;
+            result
+        })
+        .await
+        .map_err(|error| internal("catalog task", &error))?
+    }
+
+    /// Asks the metadata session for its server version and the table definitions.
+    async fn read_definitions(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        slot: &mut Option<Box<dyn Session>>,
+    ) -> Result<(String, Catalog), ServiceError> {
         let mut session = match slot.take() {
             Some(mut session) => match session.verify_identity().await {
                 Ok(()) => session,
@@ -67,9 +99,8 @@ impl Service {
             indexed_at: stamp(self.clock.now()),
             tables: self.mark_restricted(rt, tables),
         };
-        rt.state.guard().catalog = Some(catalog);
         *slot = Some(session);
-        Ok(version)
+        Ok((version, catalog))
     }
 
     fn mark_restricted(
@@ -90,25 +121,14 @@ impl Service {
 
     /// The cached catalog, loaded on first use. Metadata work uses its own session.
     pub(crate) async fn catalog(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         refresh: bool,
     ) -> Result<Catalog, ServiceError> {
         if !refresh && let Some(catalog) = rt.cached_catalog() {
             return Ok(catalog);
         }
-        let version = self.reload_catalog(rt).await.inspect_err(|error| {
-            tracing::debug!(code = ?error.code, "catalog load failed");
-        })?;
-        {
-            let mut state = rt.state.guard();
-            if !matches!(state.status, ConnectionStatus::Connected { .. }) {
-                state.status = ConnectionStatus::Connected {
-                    server_version: version,
-                };
-            }
-        }
-        self.publish_connection(rt).await;
+        self.reload_catalog(rt).await?;
         rt.cached_catalog()
             .ok_or_else(|| internal("catalog", &"catalog missing after load"))
     }

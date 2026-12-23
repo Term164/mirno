@@ -4,7 +4,6 @@ use crate::{
     Service,
     audit::{Audit, AuditKind, Outcome},
     query::{AckTracker, CancelReason, Prepared, StopWhenDropped, at, wait_cancel},
-    service::WorkGuard,
     state::ActiveQuery,
     util::internal,
 };
@@ -75,11 +74,10 @@ impl Service {
                 acks: Arc::new(AckTracker::new()),
             },
         );
+        self.stop_if_closing();
         let _given_up = StopWhenDropped::new(self, key.clone());
-        let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
         let planned = tokio::spawn(async move {
-            let _guard = guard;
             let started = Instant::now();
             let result = service.plan_until(stop, &prepared, &sql, params).await;
             service.queries.remove(&key);
