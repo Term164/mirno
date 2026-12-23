@@ -60,6 +60,7 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 **M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Open. SQLite works; the other two engines are next. How it works is in [`docs/changes.md`](docs/changes.md).
 
 - By hand with `pnpm dev:web` on sample data on 2026-12-23: the agent proposed to disable the three test accounts, the review showed the rows, and the change was saved. An edit from outside stopped the revert without writing anything. After current values were fetched, the revert was saved.
+- By hand in the macOS app on 2026-12-23, on sample data: Cancel in the system dialog wrote nothing, an approval saved the three rows, and the revert put the old values back.
 - `crates/core/tests/changes.rs` covers conflicts, one-time approval, expiry, a refused journal, a lost answer, a stop at the commit and a restart, on real SQLite files.
 
 | Part of M4                       | State                                                                                 |
@@ -76,6 +77,7 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
 - On Windows only the Rust tests have run, in an earlier CI run. Eight failed because of how the tests were written. They were changed, and that has not been confirmed on Windows. The app itself has not been started there.
 - A view has not been looked at in T3 Code itself, and the window coming forward for a program has not been seen in the native app.
+- The browser tests run in Chromium. The macOS app draws with WebKit, where layout can differ, and that is only looked at by hand.
 - The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
