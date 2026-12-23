@@ -16,7 +16,7 @@
   import HostKeyCard from "./HostKeyCard.svelte";
 
   const setup = useSetup();
-  const report = $derived(setup.report);
+  const report = $derived(setup.checkSession.report);
   const fresh = $derived(setup.reportFresh);
   const blocker = $derived(setup.checkBlocker);
   const seconds = Math.round(defaults.setup.checkDeadlineMs / 1000);
@@ -54,21 +54,21 @@
       aria-describedby={blocker ? "check-blocker" : undefined}
       onclick={() => void setup.check()}
     >
-      {setup.checking ? "Checking" : "Check connection"}
+      {setup.checkSession.checking ? "Checking" : "Check connection"}
     </button>
-    {#if setup.checking}
+    {#if setup.checkSession.checking}
       <span class="progress" role="status">Connecting. This can take up to {seconds} seconds.</span>
     {:else if blocker}
       <span id="check-blocker" class="progress">{blocker}</span>
     {/if}
   </div>
 
-  {#if setup.checkError}
+  {#if setup.checkSession.error}
     <StateNotice
       tone="production"
       compact
       title="The check could not run"
-      body={setup.checkError.message}
+      body={setup.checkSession.error.message}
       live="alert"
     />
   {/if}
@@ -146,8 +146,8 @@
               <input
                 type="radio"
                 name="different"
-                checked={setup.differentChoice === "use"}
-                onchange={() => (setup.differentChoice = "use")}
+                checked={setup.checkSession.differentChoice === "use"}
+                onchange={() => (setup.checkSession.differentChoice = "use")}
               />
               Use this database for the connection
             </label>
@@ -155,8 +155,8 @@
               <input
                 type="radio"
                 name="different"
-                checked={setup.differentChoice === "decline"}
-                onchange={() => (setup.differentChoice = "decline")}
+                checked={setup.checkSession.differentChoice === "decline"}
+                onchange={() => (setup.checkSession.differentChoice = "decline")}
               />
               Do not use it. I will check the address first.
             </label>

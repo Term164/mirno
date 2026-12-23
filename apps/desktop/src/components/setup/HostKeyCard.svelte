@@ -10,9 +10,9 @@
   let { finding }: Props = $props();
 
   const setup = useSetup();
-  const previous = $derived(setup.changedFrom(finding));
+  const previous = $derived(setup.pins.changedFrom(finding));
   const changed = $derived(previous !== null);
-  const blocked = $derived(changed && !setup.keyChangeConfirmed);
+  const blocked = $derived(changed && !setup.checkSession.keyChangeConfirmed);
 </script>
 
 <section
@@ -66,7 +66,7 @@
 
   {#if changed}
     <label class="s-choice">
-      <input type="checkbox" bind:checked={setup.keyChangeConfirmed} />
+      <input type="checkbox" bind:checked={setup.checkSession.keyChangeConfirmed} />
       The server's administrator confirmed that the key changed.
     </label>
   {/if}

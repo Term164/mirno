@@ -29,7 +29,7 @@ describe("errors", () => {
     await state.save();
     expect(state.saveError?.message).toBe("It was not saved.");
     expect(state.values.name).toBe("Billing");
-    expect(state.password).toEqual({ change: "set", text: SECRET });
+    expect(state.secrets.password).toEqual({ change: "set", text: SECRET });
     await state.save();
     expect(state.saved).not.toBeNull();
   });
@@ -103,7 +103,7 @@ describe("errors", () => {
     fill(state);
     await state.check();
     expect(state.serviceGone).toBe(true);
-    expect(state.checkError?.code).toBe("DISCONNECTED");
+    expect(state.checkSession.error?.code).toBe("DISCONNECTED");
   });
 });
 
@@ -177,15 +177,15 @@ describe("waiting for the host's dialog", () => {
 describe("projects", () => {
   it("creates one, picks it, and shows a clash beside the name", async () => {
     const { state } = await open({}, null);
-    state.beginProject("create");
-    state.projectEditor!.name = "Ops";
-    await state.submitProject();
+    state.projectEditor.begin("create");
+    state.projectEditor.form!.name = "Ops";
+    await state.projectEditor.submit();
     expect(state.values.projectId).toBe("prj_3");
-    state.beginProject("create");
-    state.projectEditor!.name = "Ops";
-    await state.submitProject();
+    state.projectEditor.begin("create");
+    state.projectEditor.form!.name = "Ops";
+    await state.projectEditor.submit();
     expect(state.problem("projectName")).toMatch(/exists/);
-    expect(state.projectEditor).not.toBeNull();
+    expect(state.projectEditor.form).not.toBeNull();
   });
 });
 
@@ -205,9 +205,9 @@ describe("closing", () => {
     state.typeSecret("password", SECRET);
     expect(state.requestClose()).toBe(false);
     state.keepEditing();
-    expect(state.password.text).toBe(SECRET);
+    expect(state.secrets.password.text).toBe(SECRET);
     state.dispose();
-    expect(state.password.text).toBe("");
+    expect(state.secrets.password.text).toBe("");
   });
 
   it("closes without asking after a removal or when nothing is typed", async () => {

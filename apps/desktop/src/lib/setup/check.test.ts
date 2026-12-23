@@ -33,7 +33,7 @@ describe("what a save covers", () => {
     const checking = state.check();
     state.values.database = "changed_while_checking";
     await checking;
-    expect(state.report).not.toBeNull();
+    expect(state.checkSession.report).not.toBeNull();
     expect(state.reportFresh).toBe(false);
     expect(state.freshReport).toBeNull();
     state.values.database = "billing";
@@ -51,9 +51,9 @@ describe("another database answers", () => {
     expect(state.saveBlocker).toMatch(/Choose whether/);
     await state.save();
     expect(sent(transport.requests, "saveDraft")).toHaveLength(0);
-    state.differentChoice = "decline";
+    state.checkSession.differentChoice = "decline";
     expect(state.saveBlocker).toMatch(/chose not/);
-    state.differentChoice = "use";
+    state.checkSession.differentChoice = "use";
     expect(state.saveBlocker).toBeNull();
     await state.save();
     // The save carries what the report named, not a bare yes.
@@ -64,12 +64,12 @@ describe("another database answers", () => {
     const { state, transport } = await open({ reports: [different] });
     fill(state);
     await state.check();
-    state.differentChoice = "use";
+    state.checkSession.differentChoice = "use";
     await state.save();
     expect(state.saved).not.toBeNull();
     expect(state.saveBlocker).toBeNull();
-    expect(state.report).toBeNull();
-    expect(state.differentChoice).toBeNull();
+    expect(state.checkSession.report).toBeNull();
+    expect(state.checkSession.differentChoice).toBeNull();
     state.values.name = "Billing 2";
     await state.save();
     expect(sent(transport.requests, "saveDraft")[1]?.acceptDatabase).toBeNull();
@@ -80,7 +80,7 @@ describe("another database answers", () => {
     fill(state);
     await state.check();
     await state.save();
-    expect(state.report).not.toBeNull();
+    expect(state.checkSession.report).not.toBeNull();
     expect(state.reportFresh).toBe(true);
   });
 
@@ -88,7 +88,7 @@ describe("another database answers", () => {
     const { state, transport } = await open({ reports: [different] });
     fill(state);
     await state.check();
-    state.differentChoice = "use";
+    state.checkSession.differentChoice = "use";
     state.values.database = "other";
     expect(state.reportFresh).toBe(false);
     await state.save();
@@ -143,10 +143,10 @@ describe("what the footer says about the check", () => {
   it("still says so after a save, which takes the typed password out of the form", async () => {
     const { state } = await open();
     fill(state);
-    state.password = { change: "set", text: "typed" };
+    state.secrets.replace("password", { change: "set", text: "typed" });
     await state.check();
     await state.save();
-    expect(state.password).toEqual({ change: "keep", text: "" });
+    expect(state.secrets.password).toEqual({ change: "keep", text: "" });
     expect(state.checkNote.text).toBe("These settings were checked. Mirno connected.");
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
@@ -156,7 +156,7 @@ describe("what the footer says about the check", () => {
     const { state } = await open();
     fill(state);
     await state.check();
-    state.password = { change: "set", text: "typed later" };
+    state.secrets.replace("password", { change: "set", text: "typed later" });
     await state.save();
     expect(state.checkNote.checked).toBe(false);
   });

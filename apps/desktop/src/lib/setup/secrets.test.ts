@@ -25,9 +25,9 @@ describe("secrets in requests", () => {
   it("sets a password for a connection that had none by typing, and returns to keep by emptying", async () => {
     const { state } = await open();
     state.typeSecret("password", "abc");
-    expect(state.password.change).toBe("set");
+    expect(state.secrets.password.change).toBe("set");
     state.typeSecret("password", "");
-    expect(state.password.change).toBe("keep");
+    expect(state.secrets.password.change).toBe("keep");
   });
 
   it("lets the service decide that a stored password no longer fits, and puts its words beside the field", async () => {
@@ -44,13 +44,13 @@ describe("secrets in requests", () => {
     expect(state.saved).toBeNull();
     expect(state.saveError).toBeNull();
     expect(state.problem("password")).toMatch(/Enter the password again/);
-    expect(state.password.change).toBe("set");
+    expect(state.secrets.password.change).toBe("set");
     expect(focusAsked(state.focusProblem)).toBe(true);
     // Typing the password goes on from there, and the old refusal does not block.
     state.typeSecret("password", SECRET);
     expect(state.problem("password")).toBeNull();
     await state.check();
-    expect(state.report).not.toBeNull();
+    expect(state.checkSession.report).not.toBeNull();
   });
 
   it("asks the service again after a refusal, so changing the host back is enough", async () => {
@@ -64,7 +64,7 @@ describe("secrets in requests", () => {
     state.chooseSecretOption("password", "keep");
     await state.check();
     // Still refused: the same answer, not a stale one, and no other check ran in between.
-    expect(state.checkError).toBeNull();
+    expect(state.checkSession.error).toBeNull();
     expect(state.problem("password")).not.toBeNull();
   });
 
@@ -93,8 +93,8 @@ describe("secrets in requests", () => {
     state.typeSecret("password", SECRET);
     await state.save();
     expect(state.saved?.created).toBe(true);
-    expect(state.password).toEqual({ change: "keep", text: "" });
-    expect(state.secretStates.password).toBe("stored");
+    expect(state.secrets.password).toEqual({ change: "keep", text: "" });
+    expect(state.secrets.states.password).toBe("stored");
     expect(sent(transport.requests, "saveDraft")[0]?.secrets.password).toEqual({
       kind: "set",
       value: SECRET,
@@ -109,7 +109,7 @@ describe("secrets in requests", () => {
     first.state.sessionOnly = true;
     await first.state.save();
     expect(sent(first.transport.requests, "saveDraft")[0]?.keepSecretsForSessionOnly).toBe(true);
-    expect(first.state.secretStates.password).toBe("sessionOnly");
+    expect(first.state.secrets.states.password).toBe("sessionOnly");
 
     const second = await open({
       secureStorage: { available: false, reason: "The store is locked." },
@@ -123,7 +123,7 @@ describe("secrets in requests", () => {
     const { state } = await open();
     state.typeSecret("password", SECRET);
     state.dispose();
-    expect(state.password.text).toBe("");
+    expect(state.secrets.password.text).toBe("");
   });
 
   it("keeps text typed while a save was running, because that was not saved", async () => {
@@ -133,7 +133,7 @@ describe("secrets in requests", () => {
     const saving = state.save();
     state.typeSecret("password", `${SECRET}-longer`);
     await saving;
-    expect(state.password.text).toBe(`${SECRET}-longer`);
+    expect(state.secrets.password.text).toBe(`${SECRET}-longer`);
     expect(state.dirty).toBe(true);
   });
 });

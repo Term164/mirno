@@ -41,7 +41,7 @@ describe("the SSH host key", () => {
     expect(sent(transport.requests, "saveDraft")).toHaveLength(0);
     await state.check();
     expect(state.freshReport?.outcome).toBe("needsHostKey");
-    expect(state.pinnedKey).toBe("");
+    expect(state.pins.key).toBe("");
     expect(state.saveBlocker).toMatch(/host key/);
   });
 
@@ -61,21 +61,21 @@ describe("the SSH host key", () => {
     await state.check();
     await state.acceptHostKey();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
-    expect(state.pinnedKey).toBe(FINGERPRINT);
-    state.keyChangeConfirmed = true;
+    expect(state.pins.key).toBe(FINGERPRINT);
+    state.checkSession.keyChangeConfirmed = true;
     await state.acceptHostKey();
-    expect(state.pinnedKey).toBe(OTHER_FINGERPRINT);
+    expect(state.pins.key).toBe(OTHER_FINGERPRINT);
   });
 
   it("keeps the pinned key for its host and port when the host is changed and changed back", async () => {
     const { state, transport } = await ssh([passedReport(), changed], FINGERPRINT);
-    expect(state.pinnedKey).toBe(FINGERPRINT);
+    expect(state.pins.key).toBe(FINGERPRINT);
     state.values.sshHost = "other.example.test";
-    expect(state.pinnedKey).toBe("");
-    expect(state.pinnedKeyDropped).toBe(true);
+    expect(state.pins.key).toBe("");
+    expect(state.pins.dropped).toBe(true);
     state.values.sshHost = "jump.example.test";
-    expect(state.pinnedKey).toBe(FINGERPRINT);
-    expect(state.pinnedKeyDropped).toBe(false);
+    expect(state.pins.key).toBe(FINGERPRINT);
+    expect(state.pins.dropped).toBe(false);
     await state.check();
     const first = sent(transport.requests, "checkDraft")[0]?.draft.endpoint;
     expect(first?.kind === "postgres" && first.server.ssh?.hostKey).toBe(FINGERPRINT);
@@ -86,11 +86,11 @@ describe("the SSH host key", () => {
     state.values.sshHost = "second.example.test";
     await state.check();
     await state.acceptHostKey();
-    expect(state.pinnedKey).toBe(FINGERPRINT);
+    expect(state.pins.key).toBe(FINGERPRINT);
     state.values.sshHost = "jump.example.test";
-    expect(state.pinnedKey).toBe(OTHER_FINGERPRINT);
+    expect(state.pins.key).toBe(OTHER_FINGERPRINT);
     state.values.sshHost = "second.example.test";
-    expect(state.pinnedKey).toBe(FINGERPRINT);
+    expect(state.pins.key).toBe(FINGERPRINT);
   });
 
   it("warns about a changed key even when the service saw no pin, as long as the form knows one", async () => {
@@ -98,7 +98,7 @@ describe("the SSH host key", () => {
     const { state } = await ssh([needsKey], FINGERPRINT);
     await state.check();
     const finding = state.freshReport!.hostKey!;
-    expect(state.changedFrom(finding)).toBe(
+    expect(state.pins.changedFrom(finding)).toBe(
       FINGERPRINT === finding.fingerprint ? null : FINGERPRINT,
     );
   });
@@ -106,9 +106,9 @@ describe("the SSH host key", () => {
   it("takes the service's pinned fingerprint as the warning", async () => {
     const { state } = await ssh([changed], null);
     await state.check();
-    expect(state.changedFrom(state.freshReport!.hostKey!)).toBe(FINGERPRINT);
+    expect(state.pins.changedFrom(state.freshReport!.hostKey!)).toBe(FINGERPRINT);
     await state.acceptHostKey();
-    expect(state.pinnedKey).toBe("");
+    expect(state.pins.key).toBe("");
   });
 
   it("is dirty after a key was accepted", async () => {

@@ -4,7 +4,7 @@
   import Field from "./Field.svelte";
 
   const setup = useSetup();
-  const editor = $derived(setup.projectEditor);
+  const editor = $derived(setup.projectEditor.form);
   const projectError = $derived(setup.problem("project"));
   const nameError = $derived(setup.problem("projectName"));
 
@@ -17,11 +17,11 @@
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter") {
       event.preventDefault();
-      void setup.submitProject();
+      void setup.projectEditor.submit();
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
-      setup.cancelProject();
+      setup.projectEditor.cancel();
     }
   }
 </script>
@@ -36,7 +36,7 @@
           type="button"
           class="m-btn small"
           disabled={editor !== null || setup.project === null}
-          onclick={() => setup.beginProject("rename")}
+          onclick={() => setup.projectEditor.begin("rename")}
         >
           Rename project
         </button>
@@ -71,7 +71,7 @@
           type="button"
           class="m-btn"
           disabled={editor !== null}
-          onclick={() => setup.beginProject("create")}
+          onclick={() => setup.projectEditor.begin("create")}
         >
           New project
         </button>
@@ -79,7 +79,7 @@
           type="button"
           class="m-btn"
           disabled={editor !== null || setup.project === null}
-          onclick={() => setup.beginProject("rename")}
+          onclick={() => setup.projectEditor.begin("rename")}
         >
           Rename
         </button>
@@ -114,7 +114,7 @@
             type="button"
             class="m-btn primary"
             disabled={editor.busy}
-            onclick={() => void setup.submitProject()}
+            onclick={() => void setup.projectEditor.submit()}
           >
             {editor.busy ? "Saving" : editor.mode === "create" ? "Create project" : "Save name"}
           </button>
@@ -122,7 +122,7 @@
             type="button"
             class="m-btn"
             disabled={editor.busy}
-            onclick={() => setup.cancelProject()}
+            onclick={() => setup.projectEditor.cancel()}
           >
             Cancel
           </button>

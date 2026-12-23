@@ -23,7 +23,7 @@ import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
 import { CheckSession } from "./check.svelte";
 import { HostKeyPins } from "./pins.svelte";
-import { ProjectEditor, type ProjectForm } from "./projects.svelte";
+import { ProjectEditor } from "./projects.svelte";
 import { SecretFields } from "./secrets.svelte";
 import { checkedNote, checkSummary } from "./text";
 import {
@@ -111,7 +111,7 @@ export class SetupState {
   /** Errors from a request that concerned one field, such as a file chooser. */
   fieldProblems = $state<Record<string, string>>({});
 
-  readonly projectEdit = new ProjectEditor(this);
+  readonly projectEditor = new ProjectEditor(this);
 
   saving = $state(false);
   removing = $state(false);
@@ -133,58 +133,6 @@ export class SetupState {
   readonly focusResults = new FocusSignal();
 
   #stopLink: (() => void) | null = null;
-
-  get secretStates() {
-    return this.secrets.states;
-  }
-
-  set secretStates(states) {
-    this.secrets.states = states;
-  }
-
-  get password() {
-    return this.secrets.password;
-  }
-
-  set password(input) {
-    this.secrets.replace("password", input);
-  }
-
-  get passphrase() {
-    return this.secrets.passphrase;
-  }
-
-  set passphrase(input) {
-    this.secrets.replace("sshPassphrase", input);
-  }
-
-  get checking(): boolean {
-    return this.checkSession.checking;
-  }
-
-  get report(): CheckReport | null {
-    return this.checkSession.report;
-  }
-
-  get checkError(): ServiceError | null {
-    return this.checkSession.error;
-  }
-
-  get differentChoice() {
-    return this.checkSession.differentChoice;
-  }
-
-  set differentChoice(choice) {
-    this.checkSession.differentChoice = choice;
-  }
-
-  get keyChangeConfirmed(): boolean {
-    return this.checkSession.keyChangeConfirmed;
-  }
-
-  set keyChangeConfirmed(confirmed: boolean) {
-    this.checkSession.keyChangeConfirmed = confirmed;
-  }
 
   constructor(client: SetupClient, target: SetupTarget) {
     this.client = client;
@@ -226,7 +174,7 @@ export class SetupState {
     this.#adopt(values);
     this.phase = "ready";
     if (this.userProjects.length === 0 && values.connectionId === null) {
-      this.projectEdit.begin("create");
+      this.projectEditor.begin("create");
     }
   }
 
@@ -280,21 +228,7 @@ export class SetupState {
     return this.projects.find((project) => project.id === this.values.projectId) ?? null;
   }
 
-  /** The pinned SSH host key for the host and port in the form, or empty when there is none. */
-  get pinnedKey(): string {
-    return this.pins.key;
-  }
-
-  /** True when keys are pinned, but none for the host and port in the form. */
-  get pinnedKeyDropped(): boolean {
-    return this.pins.dropped;
-  }
-
-  changedFrom(finding: HostKeyFinding): string | null {
-    return this.pins.changedFrom(finding);
-  }
-
-  draft = $derived.by(() => toDraft({ ...this.values, sshHostKey: this.pinnedKey }));
+  draft = $derived.by(() => toDraft({ ...this.values, sshHostKey: this.pins.key }));
 
   get lowering(): boolean {
     return this.original !== null && this.editing
@@ -309,7 +243,7 @@ export class SetupState {
     );
     return {
       ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
-      ...validateSecrets(this.values, this.password, this.passphrase, this.limits),
+      ...validateSecrets(this.values, this.secrets.password, this.secrets.passphrase, this.limits),
       ...inUse,
     };
   });
@@ -361,7 +295,7 @@ export class SetupState {
     const fresh = this.freshReport;
     return {
       checked: fresh !== null,
-      text: checkedNote(fresh, this.report !== null),
+      text: checkedNote(fresh, this.checkSession.report !== null),
     };
   }
 
@@ -371,7 +305,7 @@ export class SetupState {
   }
 
   get busy(): boolean {
-    return this.saving || this.removing || this.checking;
+    return this.saving || this.removing || this.checkSession.checking;
   }
 
   /** What stops any step that talks to the service, or null. */
@@ -387,15 +321,15 @@ export class SetupState {
   get saveBlocker(): string | null {
     const step = this.#stepBlocker();
     if (step) return step;
-    if (this.values.engine !== "sqlite" && this.values.ssh && this.pinnedKey === "") {
+    if (this.values.engine !== "sqlite" && this.values.ssh && this.pins.key === "") {
       return "Check the connection and confirm the SSH host key first.";
     }
     const report = this.freshReport;
     if (report?.outcome === "needsHostKey") {
       return "Confirm the SSH host key, or change the host, before saving.";
     }
-    if (report?.identity === "different" && this.differentChoice !== "use") {
-      return this.differentChoice === "decline"
+    if (report?.identity === "different" && this.checkSession.differentChoice !== "use") {
+      return this.checkSession.differentChoice === "decline"
         ? "You chose not to use the other database. Change the address and check again."
         : "Choose whether to use the other database before saving.";
     }
@@ -424,14 +358,6 @@ export class SetupState {
     this.values.restricted = this.values.restricted.filter((row) => row.key !== key);
   }
 
-  secret(kind: SecretKind): SecretInput {
-    return this.secrets.input(kind);
-  }
-
-  secretState(kind: SecretKind): SecretState {
-    return this.secrets.state(kind);
-  }
-
   typeSecret(kind: SecretKind, text: string): void {
     this.clearProblem(kind);
     this.secrets.type(kind, text);
@@ -442,27 +368,7 @@ export class SetupState {
     this.secrets.choose(kind, change);
   }
 
-  dropSecrets(): void {
-    this.secrets.drop();
-  }
-
   /* ---------- projects ---------- */
-
-  get projectEditor(): ProjectForm | null {
-    return this.projectEdit.form;
-  }
-
-  beginProject(mode: "create" | "rename"): void {
-    this.projectEdit.begin(mode);
-  }
-
-  cancelProject(): void {
-    this.projectEdit.cancel();
-  }
-
-  submitProject(): Promise<void> {
-    return this.projectEdit.submit();
-  }
 
   /** Puts a message beside a field without saying it aloud. */
   setProblem(field: string, message: string): void {
@@ -581,7 +487,7 @@ export class SetupState {
   async acceptHostKey(): Promise<void> {
     const finding = this.freshReport?.hostKey;
     if (!finding || this.busy) return;
-    if (this.changedFrom(finding) !== null && !this.keyChangeConfirmed) return;
+    if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
     this.pins.pin(finding.fingerprint);
     this.touched["sshHost"] = true;
     await this.check();
@@ -606,7 +512,7 @@ export class SetupState {
     const fresh = this.freshReport;
     // What the report showed, so only that database is accepted.
     const accepted =
-      fresh?.identity === "different" && this.differentChoice === "use" ? fresh : null;
+      fresh?.identity === "different" && this.checkSession.differentChoice === "use" ? fresh : null;
     // Everything the request carries is taken now. The form stays editable while it runs, and
     // only what was sent counts as saved afterwards.
     const sentValues = cloneValues(this.values);
@@ -648,7 +554,7 @@ export class SetupState {
       // The decision was made for this report and is carried out. Another check says what
       // answers now.
       if (accepted) this.checkSession.clear();
-      this.differentChoice = null;
+      this.checkSession.differentChoice = null;
       announcer.say(`Saved ${connection.name}.`);
     } finally {
       this.saving = false;
@@ -685,7 +591,7 @@ export class SetupState {
         return;
       }
       this.removed = { name: this.values.name.trim() || "The connection" };
-      this.dropSecrets();
+      this.secrets.drop();
       this.#adopt(cloneValues(this.values));
       announcer.say("The connection was removed.");
     } finally {
@@ -696,7 +602,7 @@ export class SetupState {
 
   /** The load that follows a conflict: the form starts again from what is stored now. */
   async reload(): Promise<void> {
-    this.dropSecrets();
+    this.secrets.drop();
     this.checkSession.clear();
     this.saveError = null;
     this.saved = null;
@@ -722,7 +628,7 @@ export class SetupState {
   }
 
   dispose(): void {
-    this.dropSecrets();
+    this.secrets.drop();
     this.#stopLink?.();
     this.#stopLink = null;
   }
