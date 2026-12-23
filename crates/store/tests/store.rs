@@ -278,7 +278,7 @@ fn a_revoked_grant_is_revoked_in_the_columns_and_in_the_record() {
     let open = store
         .with(|db| db.unrevoked_grants(&connection.id))
         .unwrap();
-    assert_eq!(open, [grant.clone()]);
+    assert_eq!(open, std::slice::from_ref(&grant));
     let revoked = store
         .with(|db| db.revoke_grant(&grant.id, "2026-01-01T01:00:00Z"))
         .unwrap();
