@@ -9,7 +9,7 @@ mod proposals;
 mod queries;
 mod threads;
 
-use crate::Service;
+use crate::{Service, turns::Asked};
 use mirno_contracts::{Actor, Request, Response, ServiceError};
 use std::sync::Arc;
 
@@ -90,18 +90,26 @@ impl Service {
                 provider_id,
                 model,
                 text,
+                summary,
                 attachments,
-            } => Response::SendPrompt {
-                message: self
-                    .send_prompt(
-                        &thread_id,
-                        &connection_id,
-                        &provider_id,
-                        model,
-                        &text,
-                        &attachments,
-                    )
-                    .await?,
+            } => {
+                let asked = Asked {
+                    model,
+                    text,
+                    summary,
+                    attachments,
+                };
+                Response::SendPrompt {
+                    message: self
+                        .send_prompt(&thread_id, &connection_id, &provider_id, asked)
+                        .await?,
+                }
+            }
+            Request::DraftSummary {
+                thread_id,
+                provider_id,
+            } => Response::DraftSummary {
+                draft: self.draft_summary(&thread_id, &provider_id).await?,
             },
             Request::StopTurn { thread_id } => {
                 self.stop_turn(&thread_id);

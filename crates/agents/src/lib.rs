@@ -20,6 +20,8 @@ pub enum ProviderEvent {
 pub enum Speaker {
     Person,
     Agent,
+    /// The person, about a part that another agent answered.
+    Summary,
 }
 
 /// Something said earlier in the conversation.
@@ -35,7 +37,8 @@ pub struct Prompt {
     pub model: Option<String>,
     /// Seeds new work. The agent still names a connection on every call.
     pub connection: Connection,
-    /// What this provider and the person said before, oldest first.
+    /// What this provider and the person said before, oldest first, with the summaries the person
+    /// checked of what other providers answered.
     pub history: Vec<Said>,
     /// Reviewed context lines, already filtered for what may leave the device.
     pub context: Vec<String>,

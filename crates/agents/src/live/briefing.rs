@@ -55,6 +55,7 @@ pub(super) fn message(prompt: &Prompt) -> String {
             let speaker = match said.by {
                 Speaker::Person => "person",
                 Speaker::Agent => "you",
+                Speaker::Summary => "summary",
             };
             let _ = writeln!(text, "{}", one_line(speaker, said.text.trim()));
         }

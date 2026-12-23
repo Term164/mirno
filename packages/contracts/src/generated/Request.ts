@@ -66,8 +66,10 @@ export type Request =
       providerId: string;
       model: string | null;
       text: string;
+      summary: string | null;
       attachments: Array<ArtifactId>;
     }
+  | { kind: "draftSummary"; threadId: ThreadId; providerId: string }
   | { kind: "stopTurn"; threadId: ThreadId }
   | {
       kind: "resolveAccess";

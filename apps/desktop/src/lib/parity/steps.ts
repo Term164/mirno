@@ -1,4 +1,10 @@
-import type { ChartSpec, Request, Response, ServiceEvent } from "@mirno/contracts";
+import {
+  defaults,
+  type ChartSpec,
+  type Request,
+  type Response,
+  type ServiceEvent,
+} from "@mirno/contracts";
 
 /** What a run remembers from earlier answers, so later requests can name what was made. */
 export interface Context {
@@ -273,6 +279,7 @@ export const STEPS: Step[] = [
       providerId: c.side === "service" ? "simulator" : "codex",
       model: null,
       text: "How many accounts are there?",
+      summary: null,
       attachments: [],
     }),
     settleMs: SLOW_ENOUGH,
@@ -280,6 +287,27 @@ export const STEPS: Step[] = [
   {
     name: "read the thread that was asked in",
     request: (c) => ({ kind: "getThread", threadId: id(c, "asked") }),
+  },
+  {
+    name: "draft a summary for the agent that answered",
+    request: (c) => ({
+      kind: "draftSummary",
+      threadId: id(c, "asked"),
+      providerId: c.side === "service" ? "simulator" : "codex",
+    }),
+  },
+  {
+    name: "send a summary that is too long",
+    request: (c) => ({
+      kind: "sendPrompt",
+      threadId: id(c, "asked"),
+      connectionId: LOCAL,
+      providerId: c.side === "service" ? "simulator" : "codex",
+      model: null,
+      text: "hi",
+      summary: "x".repeat(defaults.limits.agentSummaryMaxChars + 1),
+      attachments: [],
+    }),
   },
   {
     name: "stop a turn that has ended",
@@ -435,8 +463,21 @@ export const STEPS: Step[] = [
       providerId: "simulator",
       model: null,
       text: "hi",
+      summary: null,
       attachments: [],
     }),
+  },
+  {
+    name: "draft a summary of an unknown thread",
+    request: (c) => ({
+      kind: "draftSummary",
+      threadId: MISSING,
+      providerId: c.side === "service" ? "simulator" : "codex",
+    }),
+  },
+  {
+    name: "draft a summary for an unknown provider",
+    request: (c) => ({ kind: "draftSummary", threadId: id(c, "asked"), providerId: MISSING }),
   },
   {
     name: "stop a turn on an unknown thread",

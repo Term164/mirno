@@ -1,7 +1,7 @@
 //! What happens before an agent starts: both messages are stored, and attached tabs become lines
 //! of context that hold no row values.
 
-use super::NEW_THREAD_TITLE;
+use super::{Asked, NEW_THREAD_TITLE};
 use crate::{
     Service,
     access::{Coverage, Wanted},
@@ -11,8 +11,8 @@ use crate::{
     util::{quote, stamp, title_from_prompt, untrusted},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, ErrorCode, GrantAction, Message, MessageId, MessagePart, MessageRole,
-    ProjectId, ServiceError, TableRef, ThreadSummary,
+    Actor, ArtifactId, ErrorCode, GrantAction, Message, MessageId, MessageRole, ProjectId,
+    ServiceError, TableRef, ThreadSummary,
 };
 use std::sync::Arc;
 
@@ -23,13 +23,12 @@ impl Service {
         thread: &ThreadSummary,
         rt: &Arc<ConnRuntime>,
         author: &str,
-        text: &str,
-        attachments: &[ArtifactId],
+        asked: &Asked,
         turn: &Arc<TurnCtx>,
     ) -> Result<(Message, Vec<String>), ServiceError> {
         let actor = turn.actor();
-        let mut context = Vec::with_capacity(attachments.len());
-        for id in attachments {
+        let mut context = Vec::with_capacity(asked.attachments.len());
+        for id in &asked.attachments {
             context.push(
                 self.attachment_line(id, &rt.seed.project_id, &actor)
                     .await?,
@@ -42,9 +41,7 @@ impl Service {
             role: MessageRole::User,
             author: None,
             target: rt.target(),
-            parts: vec![MessagePart::Text {
-                text: text.to_owned(),
-            }],
+            parts: asked.parts(),
             created_at: now.clone(),
         };
         let agent_message = Message {
@@ -58,7 +55,7 @@ impl Service {
         };
         let (thread_id, title) = (
             thread.id.clone(),
-            title_from_prompt(text, self.limits.thread_title_max_chars),
+            title_from_prompt(&asked.text, self.limits.thread_title_max_chars),
         );
         let (user, agent) = (user_message.clone(), agent_message);
         let default_title = thread.title == NEW_THREAD_TITLE || thread.title.is_empty();

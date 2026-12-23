@@ -48,11 +48,24 @@ contract! {
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum MessagePart {
         Text { text: String },
+        /// What a person let an agent know of a part that another agent answered. They checked it first.
+        Summary { text: String },
         Tool { activity: ToolActivity },
         Artifact { artifact_id: ArtifactId, version: Option<u32>, title: String },
         Proposal { proposal_id: ProposalId, title: String },
         Access { request: AccessRequest, decision: AccessDecision },
         Notice { text: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    /// A proposal for a person to check. Nothing is sent before they do.
+    pub struct SummaryDraft {
+        /// The names of the agents that answered what the chosen one has not seen.
+        pub answered_by: Vec<String>,
+        /// Questions and queries. Answers are left out, because they can hold values from a database.
+        pub text: String,
     }
 }
 

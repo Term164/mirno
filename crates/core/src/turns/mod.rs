@@ -4,6 +4,7 @@ mod history;
 mod parts;
 mod prepare;
 mod run;
+mod summary;
 
 use crate::{
     Service,
@@ -13,13 +14,60 @@ use crate::{
 };
 use mirno_agents::Prompt;
 use mirno_contracts::{
-    ArtifactId, ConnectionId, ErrorCode, Message, MessageId, NextAction, ProviderStatus,
-    ServiceError, ThreadId, TurnId,
+    ArtifactId, ConnectionId, ErrorCode, Message, MessageId, MessagePart, NextAction,
+    ProviderStatus, ServiceError, ThreadId, TurnId,
 };
 use std::sync::Arc;
 
 /// The title until the first prompt gives a better one.
 pub(crate) const NEW_THREAD_TITLE: &str = "New thread";
+
+/// What a person sends to an agent.
+pub(crate) struct Asked {
+    pub model: Option<String>,
+    pub text: String,
+    /// What they let the agent know of a part that another one answered.
+    pub summary: Option<String>,
+    pub attachments: Vec<ArtifactId>,
+}
+
+impl Asked {
+    /// Without the space around it, and only when there is a question.
+    fn tidy(self, summary_max_chars: usize) -> Result<Self, ServiceError> {
+        let text = self.text.trim().to_owned();
+        if text.is_empty() {
+            return Err(invalid("Write a question first."));
+        }
+        let summary = self
+            .summary
+            .map(|summary| summary.trim().to_owned())
+            .filter(|summary| !summary.is_empty());
+        if summary
+            .as_ref()
+            .is_some_and(|summary| summary.chars().count() > summary_max_chars)
+        {
+            return Err(invalid(format!(
+                "The summary is too long. Shorten it to {summary_max_chars} characters."
+            )));
+        }
+        Ok(Self {
+            text,
+            summary,
+            ..self
+        })
+    }
+
+    fn parts(&self) -> Vec<MessagePart> {
+        let summary = self.summary.clone();
+        summary
+            .map(|text| MessagePart::Summary { text })
+            .into_iter()
+            .chain([MessagePart::Text {
+                text: self.text.clone(),
+            }])
+            .collect()
+    }
+}
 
 impl Service {
     pub(crate) async fn send_prompt(
@@ -27,15 +75,10 @@ impl Service {
         thread_id: &ThreadId,
         connection_id: &ConnectionId,
         provider_id: &str,
-        model: Option<String>,
-        text: &str,
-        attachments: &[ArtifactId],
+        asked: Asked,
     ) -> Result<Message, ServiceError> {
         self.ensure_open()?;
-        let text = text.trim();
-        if text.is_empty() {
-            return Err(invalid("Write a question first."));
-        }
+        let asked = asked.tidy(self.limits.agent_summary_max_chars)?;
         let id = thread_id.clone();
         let thread = self
             .db(move |db| db.get_thread(&id))
@@ -70,9 +113,11 @@ impl Service {
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {
-            let history = self.history(thread_id, &info.name).await?;
+            let history = self
+                .history(thread_id, &info.name, asked.summary.as_deref())
+                .await?;
             let (message, context) = self
-                .prepare_turn(&thread, &rt, &info.name, text, attachments, &turn)
+                .prepare_turn(&thread, &rt, &info.name, &asked, &turn)
                 .await?;
             Ok((message, context, history))
         };
@@ -86,8 +131,8 @@ impl Service {
 
         let prompt = Prompt {
             thread_id: thread_id.clone(),
-            text: text.to_owned(),
-            model,
+            text: asked.text,
+            model: asked.model,
             connection: rt.view(),
             history,
             context,

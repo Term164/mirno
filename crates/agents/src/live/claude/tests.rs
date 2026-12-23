@@ -346,6 +346,15 @@ fn what_was_said_stays_on_its_own_line() {
     assert_eq!(said["you"], prompt.history[1].text);
 }
 
+#[test]
+fn a_summary_does_not_look_like_the_words_of_either() {
+    let mut prompt = prompt();
+    prompt.history[0].by = crate::Speaker::Summary;
+    let message = briefing::message(&prompt);
+    assert_eq!(message.lines().nth(1), Some(r#"{"summary":"Hello"}"#));
+    assert!(briefing::instructions(&prompt).contains("`summary`"));
+}
+
 /// A turn that is given up is dropped, not asked.
 #[tokio::test]
 async fn a_dropped_answer_leaves_nothing_running() {

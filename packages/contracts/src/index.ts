@@ -107,6 +107,7 @@ export type { SetupResponse } from "./generated/SetupResponse";
 export type { SetupResponseEnvelope } from "./generated/SetupResponseEnvelope";
 export type { StatementSpan } from "./generated/StatementSpan";
 export type { StepStatus } from "./generated/StepStatus";
+export type { SummaryDraft } from "./generated/SummaryDraft";
 export type { TableRef } from "./generated/TableRef";
 export type { Target } from "./generated/Target";
 export type { Thread } from "./generated/Thread";

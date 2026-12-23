@@ -35,6 +35,18 @@ pub(crate) fn untrusted(body: &str) -> String {
     )
 }
 
+/// Cuts at a character, and says so within the same length. Without room to say so nothing is left.
+pub(crate) fn shorten(text: &mut String, most: usize) {
+    const CUT: &str = " [The rest is left out.]";
+    if text.chars().count() <= most {
+        return;
+    }
+    *text = match most.checked_sub(CUT.chars().count()) {
+        Some(kept) => text.chars().take(kept).chain(CUT.chars()).collect(),
+        None => String::new(),
+    };
+}
+
 pub(crate) fn not_found(what: &str) -> ServiceError {
     ServiceError::new(ErrorCode::NotFound, format!("That {what} does not exist."))
 }

@@ -1,5 +1,6 @@
 import { defaults, type Message, type Thread, type ThreadSummary } from "@mirno/contracts";
 import { Failure } from "../failure";
+import { draftSummary } from "../summary";
 import type { Handlers } from "./types";
 
 const NEW_THREAD_TITLE = "New thread";
@@ -81,13 +82,23 @@ export const threadHandlers = {
     const connection = service.connectionOf(request.connectionId);
     if (service.agent.activeTurn(thread.id))
       throw busy("The agent is still answering. Stop it or wait for it to finish.");
+    const summary = request.summary?.trim();
+    const most = defaults.limits.agentSummaryMaxChars;
+    if (summary && [...summary].length > most)
+      throw new Failure({
+        code: "INVALID_REQUEST",
+        message: `The summary is too long. Shorten it to ${most} characters.`,
+      });
     const message: Message = {
       id: service.id("msg"),
       threadId: thread.id,
       role: "user",
       author: null,
       target: service.targetOf(connection),
-      parts: [{ kind: "text", text: request.text }],
+      parts: [
+        ...(summary ? [{ kind: "summary" as const, text: summary }] : []),
+        { kind: "text", text: request.text },
+      ],
       createdAt: new Date().toISOString(),
     };
     service.messages.set(thread.id, [...(service.messages.get(thread.id) ?? []), message]);
@@ -112,6 +123,16 @@ export const threadHandlers = {
       0,
     );
     return { kind: "sendPrompt", message };
+  },
+  draftSummary: (service, request) => {
+    const provider = service.providers.find((p) => p.id === request.providerId);
+    if (!provider)
+      throw new Failure({ code: "NOT_FOUND", message: "That provider does not exist." });
+    if (!service.threads.some((t) => t.id === request.threadId)) throw missing();
+    return {
+      kind: "draftSummary",
+      draft: draftSummary(service, request.threadId, provider.name),
+    };
   },
   stopTurn: (service, request) => {
     service.agent.stop(request.threadId);

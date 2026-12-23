@@ -45,6 +45,8 @@ pub const PROD: &str = "con_prod";
 pub const OTHER_PROJECT: &str = "prj_other";
 pub const OTHER: &str = "con_other";
 pub const PROVIDER: &str = "script";
+/// Runs the same script as the first one.
+pub const OTHER_PROVIDER: &str = "other-script";
 
 pub struct Harness {
     pub service: Arc<Service>,
@@ -177,7 +179,15 @@ impl Harness {
         let clock = TestClock::new();
         let confirm = TestConfirmation::new(true);
         let provider = Arc::new(ScriptProvider {
-            script: Mutex::new(idle_script()),
+            id: PROVIDER,
+            name: "Script",
+            script: Arc::new(Mutex::new(idle_script())),
+            leaves_device: agent_leaves_device,
+        });
+        let other_provider = Arc::new(ScriptProvider {
+            id: OTHER_PROVIDER,
+            name: "Other script",
+            script: Arc::clone(&provider.script),
             leaves_device: agent_leaves_device,
         });
         // Pairing names this program. No test starts it.
@@ -213,7 +223,7 @@ impl Harness {
                     ..seed(OTHER, Environment::Local, false)
                 },
             ],
-            providers: vec![provider.clone()],
+            providers: vec![provider.clone(), other_provider],
             confirmation: confirm.clone(),
             setup: SetupConfig::new(secrets.clone(), setup_host.clone()),
             gateway: Arc::new(gateway),

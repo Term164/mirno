@@ -16,6 +16,7 @@ import type { Receipt } from "./Receipt";
 import type { ResultPage } from "./ResultPage";
 import type { SavedQuery } from "./SavedQuery";
 import type { StatementSpan } from "./StatementSpan";
+import type { SummaryDraft } from "./SummaryDraft";
 import type { Thread } from "./Thread";
 import type { ThreadSummary } from "./ThreadSummary";
 
@@ -59,6 +60,7 @@ export type Response =
   | { kind: "deleteSavedQuery" }
   | { kind: "listProviders"; providers: Array<Provider> }
   | { kind: "sendPrompt"; message: Message }
+  | { kind: "draftSummary"; draft: SummaryDraft | null }
   | { kind: "stopTurn" }
   | { kind: "resolveAccess"; grant: Grant | null }
   | { kind: "listGrants"; grants: Array<Grant> }

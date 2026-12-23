@@ -640,6 +640,12 @@
             "text": {
               "type": "string"
             },
+            "summary": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "attachments": {
               "type": "array",
               "items": {
@@ -655,6 +661,28 @@
             "providerId",
             "text",
             "attachments"
+          ]
+        },
+        {
+          "description": "What a provider has not seen of a thread, because another one answered it.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftSummary"
+            },
+            "threadId": {
+              "type": "string"
+            },
+            "providerId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "threadId",
+            "providerId"
           ]
         },
         {

@@ -347,7 +347,7 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     createThread getThread updateThread deleteThread listArtifacts getArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
-    saveQuery deleteSavedQuery listProviders sendPrompt stopTurn resolveAccess \
+    saveQuery deleteSavedQuery listProviders sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal \
     openReview listReceipts openSetup";
 
@@ -423,4 +423,10 @@ fn only_tools_that_leave_nothing_behind_are_called_read_only() {
             "explain_query"
         ]
     );
+}
+
+#[test]
+fn a_new_summary_and_the_latest_one_leave_room_for_what_was_said() {
+    let limits = &mirno_contracts::defaults().limits;
+    assert!(limits.agent_summary_max_chars * 2 < limits.agent_history_max_chars);
 }

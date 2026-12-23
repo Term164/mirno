@@ -7,6 +7,7 @@ import type { ToolActivity } from "./ToolActivity";
 
 export type MessagePart =
   | { kind: "text"; text: string }
+  | { kind: "summary"; text: string }
   | { kind: "tool"; activity: ToolActivity }
   | { kind: "artifact"; artifactId: ArtifactId; version: number | null; title: string }
   | { kind: "proposal"; proposalId: ProposalId; title: string }

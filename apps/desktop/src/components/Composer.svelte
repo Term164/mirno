@@ -5,6 +5,7 @@
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
   import { prefs } from "../lib/prefs.svelte";
+  import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
   const ui = useUi();
@@ -70,6 +71,9 @@
           ]
         : []}
     />
+  {/if}
+  {#if conversation?.loaded && !busy && !app.threads.sending && provider && ready}
+    <SummaryOffer threadId={conversation.threadId} {provider} />
   {/if}
   {#if attached.length > 0}
     <ul class="chips" aria-label="Attached context">

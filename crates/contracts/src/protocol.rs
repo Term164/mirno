@@ -3,7 +3,7 @@ use crate::{
     ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId,
     Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId,
     QueryParam, Receipt, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
-    StatementSpan, Thread, ThreadId, ThreadSummary, contract,
+    StatementSpan, SummaryDraft, Thread, ThreadId, ThreadSummary, contract,
 };
 
 contract! {
@@ -59,7 +59,9 @@ contract! {
         DeleteSavedQuery { saved_query_id: SavedQueryId },
 
         ListProviders { refresh: bool },
-        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, attachments: Vec<ArtifactId> },
+        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId> },
+        /// What a provider has not seen of a thread, because another one answered it.
+        DraftSummary { thread_id: ThreadId, provider_id: String },
         StopTurn { thread_id: ThreadId },
         /// Denial takes effect at once. `allow: true` only asks: the service grants nothing until the
         /// host's native confirmation, which this renderer cannot reach, is accepted.
@@ -142,6 +144,7 @@ contract! {
 
         ListProviders { providers: Vec<Provider> },
         SendPrompt { message: Message },
+        DraftSummary { draft: Option<SummaryDraft> },
         StopTurn,
         ResolveAccess { grant: Option<Grant> },
         ListGrants { grants: Vec<Grant> },
