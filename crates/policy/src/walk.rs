@@ -355,12 +355,12 @@ impl Walker {
         }
     }
 
-    fn using_columns(&mut self, constraint: &JoinConstraint) {
+    fn using_columns(&mut self, constraint: &JoinConstraint) -> Flow {
         match constraint {
             JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) => {
                 for name in names {
                     if let Some(ident) = plain_parts(name).and_then(|p| p.last().copied()) {
-                        let _ = self.column(std::slice::from_ref(ident));
+                        self.column(std::slice::from_ref(ident))?;
                     }
                 }
             }
@@ -368,6 +368,7 @@ impl Walker {
             JoinConstraint::Natural => self.star(),
             JoinConstraint::On(_) | JoinConstraint::None => {}
         }
+        ControlFlow::Continue(())
     }
 
     fn joins(&mut self, from: &TableWithJoins) -> Flow {
@@ -390,7 +391,7 @@ impl Walker {
                 | JoinOperator::LeftAnti(c)
                 | JoinOperator::RightAnti(c)
                 | JoinOperator::StraightJoin(c)
-                | JoinOperator::AsOf { constraint: c, .. } => self.using_columns(c),
+                | JoinOperator::AsOf { constraint: c, .. } => self.using_columns(c)?,
                 JoinOperator::CrossApply
                 | JoinOperator::OuterApply
                 | JoinOperator::ArrayJoin
