@@ -31,12 +31,25 @@ MySQL can set a column such as `updated_at` on its own whenever a row changes. T
 
 ## From draft to receipt
 
-1. **Draft.** An agent, a paired program or a person writes an `UPDATE`. It is kept as text and nothing runs.
+1. **Draft.** An agent, a paired program or a person writes an `UPDATE`, or a person [edits cells](#editing-cells-in-a-result) in a result. It is kept as text and nothing runs.
 2. **Preview.** The person opens the review window. The SQL check takes the statement apart. Its conditions and new values are read on a read-only session, as a `SELECT`. What comes back is a change set: the exact key, old values and new values of every row, and a digest of each whole row. The proposed SQL is not used again.
 3. **Approve once.** The review window shows the target, the rows, the old and new values, the recovery and the time left. Its button asks for a system dialog, and only that dialog approves. The service holds the change set in memory under the id of the preview. An approval takes it out, so it works once. After five minutes, or when the connection, its settings or its rules changed, it no longer works.
 4. **Write.** A second connection is opened that can write. It exists for this one change. It locks the file or the rows, checks the identity of the database and the shape of the table again, compares every row with its digest, updates each row by its key, and reads each row back. Any difference undoes all of it.
 5. **Record, then commit.** The way back and a pending receipt are written to Mirno's own encrypted file and forced to disk before the commit. If that fails, the change is rolled back.
 6. **Receipt.** The commit is confirmed, was refused, or its outcome is unknown.
+
+## Editing cells in a result
+
+A person can edit cells of a result with F2 or a double click. The edits stay in the window and are marked there. **Discard edits** drops them, and the database never hears of them. **Propose change** makes one draft of all of them, which goes through the same preview, approval and receipt as any other. Closing the tab or the window with edits is refused once.
+
+The window only says which cell of which result gets which text. The service does the rest:
+
+- It takes the statement that gave the rows apart. The rows must come from one ordinary table, one row of the result for each row of the table. A join, a grouped or combined result and a value that the query works out cannot be edited, and Mirno says so.
+- The result must show the whole primary key. The key says which row is meant, so it cannot be edited itself.
+- It takes the key from the rows it kept, not from the window. When the result is no longer kept, the query has to run again. The edits stay in the window until then.
+- It writes one `UPDATE` with the new values as quoted text. NULL and an empty text are two different edits, each with a button of its own.
+
+A result says at once when its table could not be changed anyway, for example because of a generated column. The rest is found in the review.
 
 ## Undoing
 
@@ -50,12 +63,12 @@ At the next start, a receipt that is still pending becomes unknown. A change tha
 
 ## Who can do what
 
-| Surface             | Can                                                                               | Cannot                                 |
-| ------------------- | --------------------------------------------------------------------------------- | -------------------------------------- |
-| Agents and programs | Draft                                                                             | Preview, approve, see receipts         |
-| Main window         | Draft, discard, open the review, ask for a revert, an outcome check or a deletion | Approve                                |
-| Review window       | Preview, ask for the system dialog                                                | Approve, reach any other part of Mirno |
-| System dialog       | Approve once, settle an unknown outcome, delete a way back                        |                                        |
+| Surface             | Can                                                                                           | Cannot                                 |
+| ------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Agents and programs | Draft                                                                                         | Preview, approve, see receipts         |
+| Main window         | Draft, edit cells, discard, open the review, ask for a revert, an outcome check or a deletion | Approve                                |
+| Review window       | Preview, ask for the system dialog                                                            | Approve, reach any other part of Mirno |
+| System dialog       | Approve once, settle an unknown outcome, delete a way back                                    |                                        |
 
 Changes are off when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
 

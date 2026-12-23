@@ -111,6 +111,12 @@ How it works is in [Changing data](changes.md).
   Why: After a crash Mirno cannot tell whether the commit arrived. Saying so is the only true answer, and trying again could change data twice. (2026-12-23)
 - Checking an unknown outcome shows counts and decides nothing.
   Why: Another program can have written the same values. (2026-12-23)
+- Edited cells become one `UPDATE` that is proposed like any other. The window sends the result, the row, the column and the text, and the service finds the table and the key.
+  Why: A second way to write would need a second review. The window cannot name a table or a key, so it cannot name a wrong one. (2026-12-23)
+- Whether a result can be edited is read from the statement that gave the rows. Anything that is not plainly one table is read-only, with the reason.
+  Why: A database does not always say where a column comes from, and the three do not agree. A wrong guess would change another row than the one a person sees. (2026-12-23)
+- Edited cells are kept in the window only, and closing asks once.
+  Why: They belong to rows that are not kept either. After a restart nobody could say which rows they were for. (2026-12-23)
 - On a server, an approved change is made by a second account that the person adds to the connection. Without one the connection only reads. SQLite has no accounts, so the authorizer of its connection does that work.
   Why: The account that reads every day should not be able to write. If Mirno has a mistake, the server still refuses. (2026-12-23)
 - The account for changes is checked at every sign-in and may not own or create anything. If it does not fit, checking the connection warns and does not fail.
