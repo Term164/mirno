@@ -85,6 +85,7 @@
             role="tab"
             class="label"
             aria-selected={active}
+            aria-keyshortcuts={tab.renamable ? "Delete F2" : "Delete"}
             tabindex={active ? 0 : -1}
             title="{label(tab)} · {tab.typeLabel} · {connectionOf(tab)?.name ?? ''}"
             onclick={() => (app.tabs.activeId = tab.id)}

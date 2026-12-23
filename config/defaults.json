@@ -210,8 +210,7 @@
   },
   "viewWindow": {
     "initializeTimeoutMs": 4000,
-    "clientName": "mirno-result",
-    "clientVersion": "0.1.0"
+    "clientName": "mirno-result"
   },
   "layout": {
     "railPx": 240,

@@ -1,4 +1,4 @@
-// Protocol tests for `mirno-mcp`. Run with: node --test tests/mcp
+// Protocol tests for `mirno-mcp`. Run with: pnpm test:mcp
 //
 // The server is a stdio process, so these tests start the real binary and speak JSON-RPC to it.
 

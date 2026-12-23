@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { version } from "../package.json";
   import { onMount } from "svelte";
   import { HostBridge, type HostContext } from "./bridge";
   import ResultView from "./components/ResultView.svelte";
@@ -28,7 +29,7 @@
     const connected = new HostBridge({
       host: window.parent,
       self: window,
-      appInfo: { name: defaults.viewWindow.clientName, version: defaults.viewWindow.clientVersion },
+      appInfo: { name: defaults.viewWindow.clientName, version },
       initializeTimeoutMs: defaults.viewWindow.initializeTimeoutMs,
       handlers: {
         onHostContext: applyContext,
