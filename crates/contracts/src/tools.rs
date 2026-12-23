@@ -1,7 +1,7 @@
 //! The tools as an agent host is told about them, made from [`ToolCall`] itself. A provider and the
 //! MCP server therefore describe exactly what the service accepts.
 
-use crate::{ErrorCode, ServiceError, ToolCall};
+use crate::{ArtifactId, ConnectionId, ErrorCode, ResultId, ServiceError, ToolCall};
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 
@@ -17,8 +17,48 @@ pub struct ToolDefinition {
     pub read_only: bool,
 }
 
-/// Tools that save something or change what the person has in front.
-const NOT_READ_ONLY: [&str; 3] = ["show_result", "open_workspace", "propose_change"];
+/// One call of each tool, to ask [`ToolCall::is_read_only`] by name. A test keeps it complete.
+fn one_of_each() -> Vec<ToolCall> {
+    let connection_id = ConnectionId::from("con_0");
+    let sql = String::new();
+    vec![
+        ToolCall::ListTargets {},
+        ToolCall::SearchSchema {
+            connection_id: connection_id.clone(),
+            query: String::new(),
+        },
+        ToolCall::DescribeTable {
+            connection_id: connection_id.clone(),
+            schema: None,
+            table: String::new(),
+        },
+        ToolCall::RunReadQuery {
+            connection_id: connection_id.clone(),
+            sql: sql.clone(),
+            params: Vec::new(),
+            title: String::new(),
+            note: None,
+        },
+        ToolCall::ExplainQuery {
+            connection_id: connection_id.clone(),
+            sql: sql.clone(),
+            params: Vec::new(),
+        },
+        ToolCall::ShowResult {
+            result_id: ResultId::from("res_0"),
+            chart: None,
+        },
+        ToolCall::OpenWorkspace {
+            artifact_id: ArtifactId::from("art_0"),
+        },
+        ToolCall::ProposeChange {
+            connection_id,
+            title: String::new(),
+            intent: String::new(),
+            sql,
+        },
+    ]
+}
 
 /// Every tool, in the order of [`ToolCall`].
 #[must_use]
@@ -68,9 +108,13 @@ fn definition(variant: &Value, shared: &Map<String, Value>) -> Option<ToolDefini
         object.insert(DEFINITIONS.to_owned(), Value::Object(used));
     }
     let name = variant["properties"]["tool"]["const"].as_str()?;
+    // A tool that is not in the list is not read-only.
+    let read_only = one_of_each()
+        .iter()
+        .any(|call| call.name() == name && call.is_read_only());
     Some(ToolDefinition {
         name: name.to_owned(),
-        read_only: !NOT_READ_ONLY.contains(&name),
+        read_only,
         description: variant["description"].as_str()?.to_owned(),
         input_schema,
     })
@@ -135,6 +179,13 @@ mod tests {
             }
             assert!(tool.description.ends_with('.'), "{}", tool.name);
         }
+    }
+
+    #[test]
+    fn every_tool_has_a_call_to_ask_about() {
+        let asked: Vec<&str> = one_of_each().iter().map(ToolCall::name).collect();
+        let described: Vec<&str> = tool_definitions().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(asked, described);
     }
 
     #[test]

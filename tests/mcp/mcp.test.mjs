@@ -34,7 +34,10 @@ async function start({ args = [], ...init } = {}) {
 }
 
 const FORBIDDEN =
-  /approve|commit|credential|secret|password|token|grant|elevate|permission|execute|write|run_/i;
+  /approve|commit|credential|secret|password|token|grant|elevate|permission|execute|write/i;
+
+// What changes what a person has in front is not read-only, so a host does not run it unasked.
+const CHANGES_SOMETHING = ["show_result", "open_workspace", "propose_change"];
 
 function cellStrings(rows) {
   return rows.flat().flatMap((cell) => (cell.t === "text" && cell.v.length >= 4 ? [cell.v] : []));
@@ -66,20 +69,30 @@ describe("handshake and listing", () => {
       const { process, info } = await start({ protocolVersion });
       assert.equal(info.protocolVersion, protocolVersion);
       const tools = await process.request("tools/list");
-      assert.equal(tools.result.tools.length, 3);
+      assert.equal(tools.result.tools.length, 9);
     }
   });
 
-  it("lists exactly the three tools and no forbidden ones", async () => {
+  it("lists the tools of the app and none that is forbidden", async () => {
     const { process } = await start({ ui: true });
     const { result } = await process.request("tools/list");
     const names = result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ["list_targets", "read_view", "show_result"]);
+    assert.deepEqual(names, [
+      "describe_table",
+      "explain_query",
+      "list_targets",
+      "open_workspace",
+      "propose_change",
+      "read_view",
+      "run_read_query",
+      "search_schema",
+      "show_result",
+    ]);
     for (const tool of result.tools) {
       assert.equal(FORBIDDEN.test(tool.name), false, tool.name);
       assert.equal(tool.inputSchema.type, "object");
       assert.equal(tool.inputSchema.additionalProperties, false);
-      assert.equal(tool.annotations.readOnlyHint, true);
+      assert.equal(tool.annotations.readOnlyHint, !CHANGES_SOMETHING.includes(tool.name), tool.name);
     }
   });
 
@@ -349,7 +362,7 @@ describe("malformed input", () => {
     const ping = await process.request("ping");
     assert.deepEqual(ping.result, {});
     const tools = await process.request("tools/list");
-    assert.equal(tools.result.tools.length, 3);
+    assert.equal(tools.result.tools.length, 9);
   });
 });
 

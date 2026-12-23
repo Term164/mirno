@@ -4,11 +4,11 @@
 //! connection. A program that a person paired starts this server with the path of its key file.
 //! Either key decides who is calling and what it may see. This side only passes calls on.
 
-use crate::{source::Source, tools::error_result, view};
+use crate::{source::Source, view};
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, defaults, tool_definitions};
 use mirno_link::{Client, ConnectError, KEY_VARIABLE, SOCKET_VARIABLE, Ticket};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -25,6 +25,8 @@ pub struct Linked {
 enum Way {
     /// The key opens one connection, so it is made at the start and never again.
     Started(Result<Arc<Client>, ServiceError>),
+    /// Nothing started this server with a key. Every call says that Mirno is not running.
+    Closed,
     /// Mirno can be opened later than the host, or closed and opened again, so the connection is
     /// made when a call needs one.
     Paired {
@@ -45,10 +47,7 @@ async fn connect(socket: &Path, key: &str) -> Result<Arc<Client>, ServiceError> 
         Ok(client) => Ok(Arc::new(client)),
         Err(ConnectError::Refused(error)) if error.code == ErrorCode::NotPaired => Err(unpaired()),
         Err(ConnectError::Refused(error)) => Err(error),
-        Err(ConnectError::NotRunning) => Err(ServiceError::new(
-            ErrorCode::AppNotRunning,
-            "Mirno is not running. Open Mirno, then try again.",
-        )),
+        Err(ConnectError::NotRunning) => Err(ServiceError::app_not_running()),
     }
 }
 
@@ -67,17 +66,22 @@ async fn connect_with(ticket: &Path) -> Result<Arc<Client>, ServiceError> {
 }
 
 impl Linked {
-    /// `None` when this server was not started by Mirno.
-    pub async fn from_environment() -> Option<Self> {
-        let socket = PathBuf::from(std::env::var_os(SOCKET_VARIABLE)?);
-        let key = std::env::var(KEY_VARIABLE).ok()?;
-        let client = connect(&socket, &key).await;
-        if let Err(error) = &client {
-            tracing::warn!(code = ?error.code, "no link to Mirno");
-        }
-        Some(Self {
-            way: Way::Started(client),
-        })
+    /// The way in for a server that Mirno started, or one that no key was given to.
+    pub async fn from_environment() -> Self {
+        let way = match (
+            std::env::var_os(SOCKET_VARIABLE),
+            std::env::var(KEY_VARIABLE),
+        ) {
+            (Some(socket), Ok(key)) => {
+                let client = connect(&PathBuf::from(socket), &key).await;
+                if let Err(error) = &client {
+                    tracing::warn!(code = ?error.code, "no link to Mirno");
+                }
+                Way::Started(client)
+            }
+            _ => Way::Closed,
+        };
+        Self { way }
     }
 
     /// For a program a person paired. `ticket` is its key file.
@@ -95,6 +99,7 @@ impl Linked {
     /// connection.
     async fn client(&self) -> Result<Arc<Client>, ServiceError> {
         match &self.way {
+            Way::Closed => Err(ServiceError::app_not_running()),
             Way::Started(client) => client.clone(),
             Way::Paired { ticket, client } => {
                 let mut client = client.lock().await;
@@ -128,6 +133,7 @@ impl Linked {
 impl Source for Linked {
     fn instructions(&self) -> &'static str {
         match self.way {
+            Way::Closed => "Mirno tools need the Mirno desktop app. Open Mirno, then try again.",
             Way::Started(_) => "Mirno gives you databases a person chose. Call list_targets first.",
             Way::Paired { .. } => {
                 "Mirno gives you databases a person chose. Call list_targets first. The first read \
@@ -139,30 +145,11 @@ impl Source for Linked {
 
     /// Mirno shows the results of the agents that it starts itself.
     fn has_view(&self) -> bool {
-        matches!(self.way, Way::Paired { .. })
+        matches!(self.way, Way::Paired { .. } | Way::Closed)
     }
 
     fn definitions(&self) -> Vec<Value> {
-        let tools = tool_definitions()
-            .iter()
-            .map(|tool| {
-                json!({
-                    "name": tool.name,
-                    "description": tool.description,
-                    "inputSchema": tool.input_schema,
-                    "annotations": {
-                        "readOnlyHint": tool.read_only,
-                        "destructiveHint": false,
-                        "openWorldHint": false
-                    }
-                })
-            })
-            .collect();
-        if self.has_view() {
-            view::with_view(tools)
-        } else {
-            tools
-        }
+        view::tool_list(tool_definitions(), self.has_view())
     }
 
     async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value> {
@@ -172,7 +159,7 @@ impl Source for Linked {
             return None;
         }
         let answer = self.answer(name, arguments).await;
-        Some(answer.unwrap_or_else(|error| error_result(&error)))
+        Some(answer.unwrap_or_else(|error| view::error_result(&error)))
     }
 }
 
@@ -195,6 +182,28 @@ mod tests {
             assert!(linked.call(name, None).await.is_none(), "{name}");
         }
         assert!(linked.definitions().iter().all(|t| t["_meta"].is_null()));
+    }
+
+    #[tokio::test]
+    async fn closed_every_tool_is_app_not_running_and_the_list_is_the_same() {
+        let closed = Linked { way: Way::Closed };
+        for tool in tool_definitions() {
+            let out = closed.call(&tool.name, None).await.unwrap();
+            let code = &out["structuredContent"]["error"]["code"];
+            // A call that is wrong in itself is refused before the app is asked.
+            assert!(
+                code == "APP_NOT_RUNNING" || code == "INVALID_REQUEST",
+                "{}",
+                tool.name
+            );
+        }
+        let out = closed.call("list_targets", None).await.unwrap();
+        assert_eq!(out["structuredContent"]["error"]["code"], "APP_NOT_RUNNING");
+        let paired = Linked::paired(PathBuf::from("no-such-file.json"));
+        assert_eq!(closed.definitions(), paired.definitions());
+        let show = closed.definitions();
+        let show = show.iter().find(|tool| tool["name"] == "show_result");
+        assert_eq!(show.unwrap()["annotations"]["readOnlyHint"], false);
     }
 
     #[tokio::test]

@@ -78,6 +78,24 @@ impl ServiceError {
             next_action: None,
         }
     }
+    /// For a program outside the app that cannot reach it.
+    #[must_use]
+    pub fn app_not_running() -> Self {
+        Self::new(
+            ErrorCode::AppNotRunning,
+            "Mirno is not running. Open Mirno, then try again.",
+        )
+    }
+
+    /// For a connection that already has as many calls open as it may.
+    #[must_use]
+    pub fn calls_busy() -> Self {
+        Self::new(
+            ErrorCode::Busy,
+            "Too many calls are open at once. Wait for one to finish.",
+        )
+    }
+
     #[must_use]
     pub fn with_action(mut self, action: NextAction) -> Self {
         self.next_action = Some(action);
