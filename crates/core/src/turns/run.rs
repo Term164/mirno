@@ -79,11 +79,11 @@ impl Service {
             tools: self.tool_host(turn.actor()),
             settle,
         });
-        let stop_rx = turn.stop.subscribe();
+        let stop_rx = turn.asking.watch();
         let mut task =
             tokio::spawn(async move { provider.prompt(prompt, host, events_tx, stop_rx).await });
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
-        let mut stop_watch = turn.stop.subscribe();
+        let mut stop_watch = turn.asking.watch();
         let mut abandon_at: Option<tokio::time::Instant> = None;
 
         let mut talking = true;
@@ -119,7 +119,7 @@ impl Service {
 
         // A call that was given up leaves its query behind, and nobody waits for that any more.
         self.queries.stop_for_thread(&turn.thread_id);
-        let (outcome, error) = outcome_of(joined, turn.stopped());
+        let (outcome, error) = outcome_of(joined, turn.asking.stopped());
         while let Ok(event) = events_rx.try_recv() {
             self.take_event(&turn, event).await;
         }

@@ -50,6 +50,7 @@ impl Rig {
             providers: vec![],
             confirmation: Arc::new(FixtureConfirmation::new(true)),
             setup: SetupConfig::new(Arc::new(MemorySecrets::new()), Arc::new(NoSetupHost)),
+            gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
         };
         let service = Service::start(config).await.unwrap();
         let setup = service.open_setup_session();

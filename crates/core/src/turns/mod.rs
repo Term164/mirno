@@ -8,7 +8,7 @@ mod run;
 use crate::{
     Service,
     service::WorkGuard,
-    state::{Draft, TurnCtx},
+    state::{Asking, Draft, TurnCtx},
     util::{invalid, not_found},
 };
 use mirno_agents::Prompt;
@@ -17,7 +17,6 @@ use mirno_contracts::{
     ServiceError, ThreadId, TurnId,
 };
 use std::sync::Arc;
-use tokio::sync::watch;
 
 /// The title until the first prompt gives a better one.
 pub(crate) const NEW_THREAD_TITLE: &str = "New thread";
@@ -60,16 +59,14 @@ impl Service {
 
         let turn_id = TurnId::generate();
         let message_id = MessageId::generate();
-        let (stop, _) = watch::channel(false);
         let turn = Arc::new(TurnCtx {
             turn_id: turn_id.clone(),
             thread_id: thread_id.clone(),
             message_id: message_id.clone(),
             provider_id: provider_id.to_owned(),
-            stop,
+            asking: Asking::default(),
             draft: Draft::default(),
             storing: tokio::sync::Mutex::default(),
-            refusal: tokio::sync::Mutex::default(),
         });
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {
@@ -108,7 +105,7 @@ impl Service {
 
     pub(crate) fn stop_turn(&self, thread: &ThreadId) {
         if let Some(turn) = self.turns.get(thread) {
-            let _ = turn.stop.send(true);
+            turn.asking.stop();
             self.queries.stop_for_thread(thread);
         }
     }

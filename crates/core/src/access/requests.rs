@@ -1,18 +1,23 @@
 //! Asking a person for access, and what comes of the answer.
 
-use super::{Coverage, Wanted};
+use super::{Asker, Coverage, Ended, Wanted};
 use crate::{
     AccessPrompt, Service,
     runtime::ConnRuntime,
     state::{AccessAnswer, Refusal, TurnCtx},
-    util::{invalid, not_found},
+    util::{internal, invalid, not_found},
 };
 use mirno_contracts::{
     AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
     GrantAction, Message, MessagePart, ServiceError, TableRef,
 };
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::oneshot, time::Instant};
+use tokio::{
+    sync::{OwnedMutexGuard, oneshot},
+    time::Instant,
+};
+
+const DENIED: &str = "The person denied access.";
 
 fn describe_tables(tables: &[TableRef]) -> String {
     if tables.is_empty() {
@@ -51,50 +56,85 @@ impl Service {
         actor: &Actor,
         rt: &ConnRuntime,
     ) -> Result<(), ServiceError> {
-        if let Some(thread_id) = actor.thread_id() {
-            let id = thread_id.clone();
-            let thread = self.db(move |db| db.get_thread(&id)).await?;
-            match thread {
-                Some(t) if t.project_id == rt.seed.project_id => {}
-                _ => {
-                    return Err(ServiceError::new(
-                        ErrorCode::PermissionDenied,
-                        format!(
-                            "{} belongs to a different project than this conversation.",
-                            rt.name()
-                        ),
-                    ));
-                }
-            }
+        match self.actor_project(actor).await? {
+            Some(project) if project != rt.seed.project_id => Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                format!("{} belongs to a different project.", rt.name()),
+            )),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
-    /// Asks a person for what is wanted, one question at a time in a turn. An agent can make
+    /// Asks a person for what is wanted, one question at a time for each asker. An agent can make
     /// several calls at once, and one answer often settles all of them.
     pub(super) async fn request_access(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
         purpose: &str,
     ) -> Result<(), ServiceError> {
-        let Some(turn) = self.turn_for(wanted.actor) else {
+        let Some(asker) = self.asker(wanted.actor)? else {
             return self.ask_person(wanted, purpose, None).await;
         };
         let since = Instant::now();
-        let mut refusal = turn.refusal.lock().await;
+        let refusal = Arc::clone(&asker.asking().refusal).lock_owned().await;
         if let Some(refusal) = refusal.as_ref().filter(|r| r.answers(wanted, since)) {
             return Err(refusal.error.clone());
         }
-        if turn.stopped() {
+        if asker.asking().stopped() {
             return Err(ServiceError::new(
                 ErrorCode::Cancelled,
-                "The turn was stopped.",
+                "This was stopped before it was allowed.",
             ));
         }
         if let Coverage::Covered(_) = self.check_grants(wanted).await? {
             return Ok(());
         }
-        let answer = self.ask_person(wanted, purpose, Some(&turn)).await;
+        match asker {
+            Asker::Turn(_) => self.ask_one(wanted, purpose, &asker, refusal).await,
+            Asker::Client(_) => {
+                self.ask_beyond_the_call(wanted, purpose, asker, refusal)
+                    .await
+            }
+        }
+    }
+
+    /// Other hosts give up on a call long before a person has read a question. The question then
+    /// stays open for as long as the program is connected, and the answer counts for its next
+    /// call. There is one at most, because it keeps holding `refusal`.
+    async fn ask_beyond_the_call(
+        self: &Arc<Self>,
+        wanted: Wanted<'_>,
+        purpose: &str,
+        asker: Asker,
+        refusal: OwnedMutexGuard<Option<Refusal>>,
+    ) -> Result<(), ServiceError> {
+        let service = Arc::clone(self);
+        let (actor, rt) = (wanted.actor.clone(), Arc::clone(wanted.rt));
+        let (actions, tables) = (wanted.actions.to_vec(), wanted.tables.to_vec());
+        let (columns, purpose) = (wanted.columns.to_vec(), purpose.to_owned());
+        let asked = tokio::spawn(async move {
+            let wanted = Wanted {
+                actor: &actor,
+                rt: &rt,
+                actions: &actions,
+                tables: &tables,
+                columns: &columns,
+            };
+            service.ask_one(wanted, &purpose, &asker, refusal).await
+        });
+        asked
+            .await
+            .map_err(|error| internal("access question", &error))?
+    }
+
+    async fn ask_one(
+        self: &Arc<Self>,
+        wanted: Wanted<'_>,
+        purpose: &str,
+        asker: &Asker,
+        mut refusal: OwnedMutexGuard<Option<Refusal>>,
+    ) -> Result<(), ServiceError> {
+        let answer = self.ask_person(wanted, purpose, Some(asker)).await;
         *refusal = answer
             .as_ref()
             .err()
@@ -106,8 +146,9 @@ impl Service {
         self: &Arc<Self>,
         wanted: Wanted<'_>,
         purpose: &str,
-        turn: Option<&TurnCtx>,
+        asker: Option<&Asker>,
     ) -> Result<(), ServiceError> {
+        let turn = asker.and_then(Asker::turn);
         let Wanted {
             actor, rt, tables, ..
         } = wanted;
@@ -158,6 +199,9 @@ impl Service {
             return Ok(());
         }
 
+        if let Some(error) = self.clients.refusal(&request, self.clock.now()) {
+            return Err(error);
+        }
         let mut rx = self.pending_access.open(request.clone());
         if let Some(turn) = turn {
             self.push_part(
@@ -178,7 +222,7 @@ impl Service {
         .await;
 
         let wait = Duration::from_secs(self.grants.access_request_timeout_seconds);
-        let mut stop = turn.map(|t| t.stop.subscribe());
+        let mut stop = asker.map(|asker| asker.asking().watch());
         let stopped = async {
             match stop.as_mut() {
                 Some(rx) => {
@@ -194,7 +238,7 @@ impl Service {
                 Err(_) => (Err("The request was withdrawn.".to_owned()), AccessDecision::Denied),
             },
             () = tokio::time::sleep(wait) => self.withdraw(&request.id, &mut rx, AccessDecision::Expired, "No one answered the access request in time.").await,
-            () = stopped => self.withdraw(&request.id, &mut rx, AccessDecision::Denied, "The turn was stopped before access was answered.").await,
+            () = stopped => self.withdraw(&request.id, &mut rx, AccessDecision::Denied, "This was stopped before access was answered.").await,
         };
         if let Some(turn) = turn {
             self.set_access_decision(turn, &request.id, decision).await;
@@ -275,6 +319,21 @@ impl Service {
         Ok(out)
     }
 
+    /// A person said no to a program. That also answers what its other connections ask, as far as
+    /// it is the same. Comes before the program hears of it, so it cannot ask again in between.
+    fn refused(&self, request: &AccessRequest) {
+        let now = self.clock.now();
+        self.clients.answered(request, false, now);
+        for open in self.pending_access.of_clients() {
+            if open.id != request.id
+                && open.actor.client_id() == request.actor.client_id()
+                && self.clients.refusal(&open, now).is_some()
+            {
+                self.pending_access.deny(&open.id, DENIED);
+            }
+        }
+    }
+
     /// The renderer's answer to an access request.
     pub(crate) async fn resolve_access(
         self: &Arc<Self>,
@@ -283,7 +342,10 @@ impl Service {
         denied_columns: &[String],
     ) -> Result<Option<Grant>, ServiceError> {
         if !allow {
-            return if self.pending_access.deny(id, "The person denied access.") {
+            if let Some(request) = self.pending_access.request(id) {
+                self.refused(&request);
+            }
+            return if self.pending_access.deny(id, DENIED) {
                 Ok(None)
             } else {
                 Err(not_found("access request"))
@@ -341,13 +403,24 @@ impl Service {
                 ));
             }
             _ => {
-                let _ = answer.send(AccessAnswer::Denied("The person denied access.".to_owned()));
+                if !confirmed {
+                    self.refused(&request);
+                }
+                let _ = answer.send(AccessAnswer::Denied(DENIED.to_owned()));
                 return Ok(None);
             }
         };
         match self.create_grant(&request, &rt, denied, "confirmed").await {
             Ok(grant) => {
+                self.clients.answered(&request, true, self.clock.now());
                 let _ = answer.send(AccessAnswer::Allowed);
+                if self.client_session(&request.actor).is_err() {
+                    // It left while the grant was made, so nobody else would end it.
+                    return self
+                        .end_grant(grant.id, Ended::WithItsHolder)
+                        .await
+                        .map(Some);
+                }
                 Ok(Some(grant))
             }
             Err(error) => {

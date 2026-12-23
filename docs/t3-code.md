@@ -1,17 +1,18 @@
 # Mirno in T3 Code
 
-Mirno ships a stdio MCP server, `mirno-mcp`, that an agent host can start. This page is about hosts that start it themselves. For agents that Mirno starts, see [`agents.md`](agents.md). For other hosts it is a spike. It proves two things: a host can register the server, and a host that supports MCP Apps can show a Mirno result inline.
+Mirno ships a stdio MCP server, `mirno-mcp`, that an agent host can start. To use real connections from T3 Code or another host, [pair it](programs.md). This page is about the sample data and the inline view, which is a spike. It proves two things: a host can register the server, and a host that supports MCP Apps can show a Mirno result inline.
 
 Status of the live check: **the render inside T3 Code itself is not verified.** T3 Code 0.1.17 is installed on the development machine, but it was not opened for this work. What was tested is described under "What was tested".
 
 ## What the server does
 
-| Mode     | Behaviour                                                                                                                                                                   |
-| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Default  | Every tool answers with an error result, code `APP_NOT_RUNNING`: "Mirno is not running. Open Mirno, then try again." The desktop app cannot be reached from the server yet. |
-| `--demo` | Serves synthetic data from a fictional project called Lumen. Every result is labelled "Sample data". It never reads a real database.                                        |
+| Mode               | Behaviour                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Default            | Every tool answers with an error result, code `APP_NOT_RUNNING`. Without a key the server cannot reach the app.                      |
+| `--demo`           | Serves synthetic data from a fictional project called Lumen. Every result is labelled "Sample data". It never reads a real database. |
+| `--pairing <file>` | The tools of the running app, for a program that was [paired](programs.md). Text only.                                               |
 
-Tools (two, fixed, unless Mirno started it): `list_targets` and `show_result`. There is no tool to approve, commit, read credentials or grant access, and a test checks the list.
+Tools of these two modes (two, fixed): `list_targets` and `show_result`. There is no tool to approve, commit, read credentials or grant access, and a test checks the list.
 
 `show_result` takes a `resultId` and an optional `view` (`table` or `chart`). In demo mode the handles are `sample_signup_change`, `sample_weekly_signups` and `sample_accounts`.
 

@@ -92,8 +92,20 @@
     "socket": "mirno.sock",
     "helloTimeoutMs": 5000,
     "messageMaxBytes": 1048576,
-    "connectionsMax": 32,
-    "callsPerConnectionMax": 8
+    "connectionsMax": 64,
+    "callsPerConnectionMax": 8,
+    "callsWaitingMax": 32
+  },
+  "pairing": {
+    "folder": "clients",
+    "nameMaxChars": 40,
+    "clientsMax": 20,
+    "sessionsMax": 48,
+    "sessionsPerClientMax": 8,
+    "refusalSeconds": 300,
+    "refusalsMax": 3,
+    "draftsMax": 20,
+    "resultStoreBytes": 16777216
   },
   "grants": {
     "defaultTtlSeconds": 3600,

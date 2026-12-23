@@ -1,5 +1,6 @@
 use crate::{
-    AccessRequestId, ClientId, ConnectionId, GrantId, ProjectId, Target, ThreadId, contract,
+    AccessRequestId, ClientId, ClientSessionId, ConnectionId, GrantId, ProjectId, Target, ThreadId,
+    contract,
 };
 
 contract! {
@@ -16,7 +17,9 @@ contract! {
     pub enum Actor {
         Person,
         Agent { provider_id: String, thread_id: ThreadId },
-        ExternalClient { client_id: ClientId, name: String },
+        /// One connection of a paired program. What it was granted, ran or opened belongs to that
+        /// connection and not to the next one.
+        ExternalClient { client_id: ClientId, session_id: ClientSessionId, name: String },
     }
 }
 
@@ -27,6 +30,24 @@ impl Actor {
         match self {
             Self::Agent { thread_id, .. } => Some(thread_id),
             Self::Person | Self::ExternalClient { .. } => None,
+        }
+    }
+
+    /// The paired program, or `None` for anybody else.
+    #[must_use]
+    pub fn client_id(&self) -> Option<&ClientId> {
+        match self {
+            Self::ExternalClient { client_id, .. } => Some(client_id),
+            Self::Person | Self::Agent { .. } => None,
+        }
+    }
+
+    /// The connection a paired program acts in. Nobody else has one.
+    #[must_use]
+    pub fn session_id(&self) -> Option<&ClientSessionId> {
+        match self {
+            Self::ExternalClient { session_id, .. } => Some(session_id),
+            Self::Person | Self::Agent { .. } => None,
         }
     }
 }

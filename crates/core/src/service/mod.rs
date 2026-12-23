@@ -13,7 +13,8 @@ use crate::{
     results::ResultStore,
     setup::SetupState,
     state::{
-        ActiveQueries, Connections, GrantDeadlines, PendingAccess, PrivateValues, Providers, Turns,
+        ActiveQueries, Clients, Connections, GrantDeadlines, PendingAccess, PrivateValues,
+        Providers, Turns,
     },
     util::store_error,
 };
@@ -52,6 +53,7 @@ pub struct Service {
     pub(crate) hub: Hub,
     pub(crate) results: ResultStore,
     pub(crate) connections: Connections,
+    pub(crate) clients: Clients,
     pub(crate) providers: Providers,
     pub(crate) queries: ActiveQueries,
     pub(crate) turns: Turns,
@@ -123,7 +125,11 @@ impl Service {
         self.stop_everything();
         let mut rx = self.busy.subscribe();
         let limit = Duration::from_millis(self.limits.shutdown.work_ms);
-        let _ = tokio::time::timeout(limit, rx.wait_for(|n| *n == 0)).await;
+        let _ = tokio::time::timeout(limit, async {
+            self.close_clients().await;
+            let _ = rx.wait_for(|n| *n == 0).await;
+        })
+        .await;
         self.providers.shutdown().await;
         for rt in self.connections.all() {
             rt.drop_sessions();

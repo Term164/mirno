@@ -11,16 +11,18 @@
 
   const request = $derived(card.request);
   const connection = $derived(app.connection(request.target.connectionId));
-  const catalog = $derived(
-    app.connections.catalogs.get(request.target.connectionId)?.catalog ?? null,
-  );
+  const loaded = $derived(app.connections.catalogs.get(request.target.connectionId));
+  const catalog = $derived(loaded?.catalog ?? null);
 
-  const ACTION_TEXT: Record<GrantAction, string> = {
+  const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
+  const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
+
+  const actionText: Record<GrantAction, string> = $derived({
     readMetadata: "Read table and column definitions",
     runQuery: "Run read-only queries",
-    shareWithProvider: "Send rows to the model provider",
-    showInHost: "Show results in this window",
-  };
+    shareWithProvider: `Send rows to ${program ?? "the model provider"}`,
+    showInHost: `Show results in ${program ?? "this window"}`,
+  });
 
   /** Column names with the tables that have them. A grant hides a name in every table. */
   const columns = $derived.by(() => {
@@ -44,14 +46,12 @@
     else next.add(name);
     denied = next;
   }
-
-  const deniedList = $derived(columns.map((c) => c.name).filter((name) => denied.has(name)));
 </script>
 
 <section class="card" aria-label="Access request" data-decision={card.decision}>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
-    <h3>{request.actor.kind === "agent" ? "An agent" : "A client"} is asking for access</h3>
+    <h3>{program ?? "An agent"} is asking for access</h3>
   </header>
   <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
@@ -65,6 +65,10 @@
   {/if}
 
   <dl>
+    {#if program}
+      <dt>Project</dt>
+      <dd>{project?.name ?? "Unknown"}</dd>
+    {/if}
     <dt>Tables</dt>
     <dd>
       {#if request.tables.length === 0}
@@ -80,12 +84,16 @@
     <dt>Actions</dt>
     <dd>
       <ul>
-        {#each request.actions as action (action)}<li>{ACTION_TEXT[action]}</li>{/each}
+        {#each request.actions as action (action)}<li>{actionText[action]}</li>{/each}
       </ul>
     </dd>
-    <dt>Provider</dt>
+    <dt>{program ? "Program" : "Provider"}</dt>
     <dd>
-      {#if request.leavesDevice}
+      {#if program}
+        <strong>
+          {program}. Rows you allow go to this program. Mirno cannot see where it sends them.
+        </strong>
+      {:else if request.leavesDevice}
         <strong>
           {request.providerName ?? "A remote provider"}. Rows you allow leave this device.
         </strong>
@@ -111,6 +119,21 @@
         {/each}
       </div>
     </fieldset>
+  {:else if pending && !catalog}
+    <!-- Reading them connects to the database, so only the person starts it. -->
+    <p class="load">
+      {#if loaded?.status === "error"}
+        The columns could not be read. {loaded.error?.message ?? ""}
+      {/if}
+      <button
+        type="button"
+        class="m-btn"
+        disabled={loaded?.status === "loading" || card.confirming}
+        onclick={() => void app.connections.loadCatalog(request.target.connectionId)}
+      >
+        {loaded?.status === "loading" ? "Reading columns…" : "Choose columns to hide"}
+      </button>
+    </p>
   {/if}
 
   {#if card.error}<p class="error" role="alert">{card.error.message}</p>{/if}
@@ -131,7 +154,7 @@
         type="button"
         class="m-btn accent"
         disabled={card.confirming}
-        onclick={() => void app.access.resolve(request.id, true, deniedList)}
+        onclick={() => void app.access.resolve(request.id, true, [...denied])}
       >
         Allow…
       </button>
@@ -232,6 +255,9 @@
     min-height: 24px;
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
+  }
+  .load {
+    margin: 0;
   }
   .in {
     color: var(--mirno-muted);

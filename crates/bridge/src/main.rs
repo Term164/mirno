@@ -7,11 +7,12 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use mirno_bridge::bridge_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
 use mirno_contracts::Dialect;
-use mirno_core::Service;
+use mirno_core::{Gateway, Service};
 use mirno_fixtures::Servers;
 use tokio::sync::watch;
 
@@ -140,10 +141,10 @@ async fn run() -> Result<(), String> {
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
+    config.gateway = Arc::new(Gateway::open(&data_dir).await);
     if args.live_agents {
-        config
-            .providers
-            .extend(mirno_agents::live::providers(&data_dir).await);
+        let agents = mirno_agents::live::providers(&data_dir, Arc::clone(&config.gateway));
+        config.providers.extend(agents);
     }
     let service = Service::start(config)
         .await

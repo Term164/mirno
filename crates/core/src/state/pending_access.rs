@@ -43,6 +43,19 @@ impl PendingAccess {
         self.map.guard().get(id).map(|entry| entry.request.clone())
     }
 
+    /// The open requests of paired programs, oldest first. No conversation shows them.
+    pub(crate) fn of_clients(&self) -> Vec<AccessRequest> {
+        let map = self.map.guard();
+        let mut open: Vec<_> = map
+            .values()
+            .map(|entry| &entry.request)
+            .filter(|request| request.actor.session_id().is_some())
+            .cloned()
+            .collect();
+        open.sort_by(|a, b| a.id.cmp(&b.id));
+        open
+    }
+
     /// Marks the request as being confirmed, so it is confirmed once at a time.
     pub(crate) fn begin_prompt(&self, id: &AccessRequestId) -> Result<(), ServiceError> {
         match self.map.guard().get_mut(id) {

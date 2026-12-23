@@ -2801,6 +2801,7 @@ dependencies = [
  "mirno-contracts",
  "mirno-drivers",
  "mirno-fixtures",
+ "mirno-link",
  "mirno-policy",
  "mirno-store",
  "rusqlite",

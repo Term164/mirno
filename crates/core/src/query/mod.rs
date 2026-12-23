@@ -9,8 +9,11 @@ mod run;
 pub(crate) use prepare::{Prepared, ReadRequest};
 pub(crate) use run::{Launch, Terminal};
 
-use crate::util::{Guard, invalid};
-use mirno_contracts::ServiceError;
+use crate::{
+    Service,
+    util::{Guard, invalid},
+};
+use mirno_contracts::{QueryId, ServiceError};
 use std::{
     collections::HashSet,
     sync::{
@@ -35,6 +38,24 @@ pub(crate) enum CancelReason {
     NoListener,
     Stalled,
     Deadline,
+}
+
+/// Stops the query of a call nobody waits for any more. One that has ended is not touched.
+pub(crate) struct StopWhenDropped<'a> {
+    service: &'a Service,
+    query: QueryId,
+}
+
+impl<'a> StopWhenDropped<'a> {
+    pub(crate) fn new(service: &'a Service, query: QueryId) -> Self {
+        Self { service, query }
+    }
+}
+
+impl Drop for StopWhenDropped<'_> {
+    fn drop(&mut self) {
+        self.service.queries.stop(&self.query);
+    }
 }
 
 /// Counts batches sent and acknowledged for one query.

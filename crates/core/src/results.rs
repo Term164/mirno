@@ -30,6 +30,8 @@ struct StoredPage {
     rows: Arc<Vec<Vec<Cell>>>,
     weight: usize,
     tick: u64,
+    /// Read by a paired program.
+    of_program: bool,
 }
 
 #[derive(Default)]
@@ -39,6 +41,8 @@ struct Inner {
     pages: HashMap<(ResultId, u32), StoredPage>,
     lru: BTreeMap<u64, (ResultId, u32)>,
     bytes: usize,
+    /// The part of `bytes` that paired programs read.
+    program_bytes: usize,
     tick: u64,
 }
 
@@ -54,15 +58,18 @@ pub(crate) enum PageLookup {
 /// Bounded in-memory store for raw rows. Least recently used pages go first.
 pub(crate) struct ResultStore {
     budget: usize,
+    /// How much of it paired programs get, so they cannot push out what a person looks at.
+    program_budget: usize,
     /// Result handles kept after their pages are gone, so an evicted page can say "run again".
     handles_max: usize,
     inner: Mutex<Inner>,
 }
 
 impl ResultStore {
-    pub(crate) fn new(budget: usize, handles_max: usize) -> Self {
+    pub(crate) fn new(budget: usize, program_budget: usize, handles_max: usize) -> Self {
         Self {
             budget,
+            program_budget,
             handles_max,
             inner: Mutex::new(Inner::default()),
         }
@@ -95,19 +102,31 @@ impl ResultStore {
         let Some(meta) = inner.metas.get_mut(id) else {
             return;
         };
+        let of_program = meta.owner.client_id().is_some();
         meta.pages.insert(sequence, PageMeta { first_row });
         inner.tick += 1;
         let tick = inner.tick;
         inner.lru.insert(tick, (id.clone(), sequence));
         inner.bytes += weight;
+        if of_program {
+            inner.program_bytes += weight;
+        }
         inner.pages.insert(
             (id.clone(), sequence),
             StoredPage {
                 rows: Arc::new(rows),
                 weight,
                 tick,
+                of_program,
             },
         );
+        while inner.program_bytes > self.program_budget {
+            let of_program = |key| inner.pages.get(key).is_some_and(|page| page.of_program);
+            let Some((&oldest, _)) = inner.lru.iter().find(|(_, key)| of_program(*key)) else {
+                break;
+            };
+            inner.evict(oldest);
+        }
         while inner.bytes > self.budget {
             let Some((&oldest, _)) = inner.lru.iter().next() else {
                 break;
@@ -174,7 +193,14 @@ impl Inner {
         if let Some(key) = self.lru.remove(&tick)
             && let Some(page) = self.pages.remove(&key)
         {
-            self.bytes = self.bytes.saturating_sub(page.weight);
+            self.forget(&page);
+        }
+    }
+
+    fn forget(&mut self, page: &StoredPage) {
+        self.bytes = self.bytes.saturating_sub(page.weight);
+        if page.of_program {
+            self.program_bytes = self.program_bytes.saturating_sub(page.weight);
         }
     }
 
@@ -182,7 +208,7 @@ impl Inner {
         if let Some(meta) = self.metas.remove(id) {
             for seq in meta.pages.keys() {
                 if let Some(page) = self.pages.remove(&(id.clone(), *seq)) {
-                    self.bytes = self.bytes.saturating_sub(page.weight);
+                    self.forget(&page);
                     self.lru.remove(&page.tick);
                 }
             }
@@ -228,7 +254,7 @@ mod tests {
 
     #[test]
     fn evicts_least_recently_used_page_and_reports_expired() {
-        let store = ResultStore::new(3000, 8);
+        let store = ResultStore::new(3000, 3000, 8);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         for seq in 0..4 {
@@ -247,7 +273,7 @@ mod tests {
 
     #[test]
     fn reading_a_page_keeps_it_longer() {
-        let store = ResultStore::new(2000, 8);
+        let store = ResultStore::new(2000, 2000, 8);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         store.put_page(&id, 0, 0, rows(8));
@@ -256,5 +282,29 @@ mod tests {
         store.put_page(&id, 2, 16, rows(8));
         assert!(matches!(store.get_page(&id, 0), PageLookup::Found(_)));
         assert!(matches!(store.get_page(&id, 1), PageLookup::Expired));
+    }
+
+    #[test]
+    fn a_program_pushes_out_its_own_rows_and_not_those_of_a_person() {
+        let store = ResultStore::new(10_000, 2000, 8);
+        let (person, program) = (ResultId::from("res_1"), ResultId::from("res_2"));
+        store.begin(meta("res_1"));
+        store.begin(ResultMeta {
+            owner: Actor::ExternalClient {
+                client_id: "cli".into(),
+                session_id: "ses".into(),
+                name: "Editor".into(),
+            },
+            ..meta("res_2")
+        });
+        store.put_page(&person, 0, 0, rows(8));
+        let mine = store.bytes();
+        for seq in 0..20 {
+            store.put_page(&program, seq, seq * 8, rows(8));
+        }
+        assert!(store.is_available(&person));
+        assert!(matches!(store.get_page(&program, 0), PageLookup::Expired));
+        assert!(matches!(store.get_page(&program, 19), PageLookup::Found(_)));
+        assert!(store.bytes() <= mine + 2000);
     }
 }

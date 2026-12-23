@@ -66,14 +66,40 @@ impl Service {
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };
-        self.add_proposal(&copy).await?;
+        self.add_proposal(&copy, None).await?;
         Ok(copy)
     }
 
     /// Keeps a new proposal and shows it.
-    pub(crate) async fn add_proposal(&self, proposal: &Proposal) -> Result<(), ServiceError> {
+    /// Refused when `most` drafts of the same program wait for a person already.
+    pub(crate) async fn add_proposal(
+        &self,
+        proposal: &Proposal,
+        most: Option<usize>,
+    ) -> Result<(), ServiceError> {
         let stored = proposal.clone();
-        self.db(move |db| db.insert_proposal(&stored)).await?;
+        let kept = self
+            .db(move |db| {
+                if let Some(most) = most {
+                    let waiting = db.list_proposals(&stored.target.project_id)?;
+                    let same = |p: &&Proposal| {
+                        p.state == ProposalState::Draft
+                            && p.actor.client_id() == stored.actor.client_id()
+                    };
+                    if waiting.iter().filter(same).count() >= most {
+                        return Ok(false);
+                    }
+                }
+                db.insert_proposal(&stored)?;
+                Ok(true)
+            })
+            .await?;
+        if !kept {
+            return Err(ServiceError::new(
+                ErrorCode::Busy,
+                "Too many drafts of this program wait for a person. Ask them to discard some in Mirno.",
+            ));
+        }
         self.publish_proposal(proposal).await;
         Ok(())
     }

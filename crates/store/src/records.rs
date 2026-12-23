@@ -1,4 +1,6 @@
-use mirno_contracts::{Actor, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId};
+use mirno_contracts::{
+    Actor, ClientId, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId,
+};
 
 /// Everything known about a connection except its credentials.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +27,16 @@ pub struct ConnectionUpsert {
     pub record: ConnectionRecord,
     /// True when the revision moved and dependent grants must be invalidated.
     pub revision_bumped: bool,
+}
+
+/// A program a person paired. The key it shows is not known here, only its digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientRecord {
+    pub id: ClientId,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub key_digest: String,
+    pub created_at: String,
 }
 
 /// A redacted audit event. It never holds SQL text, bound values or rows.

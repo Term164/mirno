@@ -3,7 +3,7 @@ use crate::{
     Service,
     access::Authorization,
     artifacts::NewRun,
-    query::{Launch, ReadRequest, Terminal},
+    query::{Launch, ReadRequest, StopWhenDropped, Terminal},
     state::TurnCtx,
     util::{model_value, quote, untrusted},
 };
@@ -134,6 +134,7 @@ impl Service {
             artifact: Some((artifact.clone(), version)),
             thread: actor.thread_id().cloned(),
         });
+        let _given_up = StopWhenDropped::new(self, handle.query_id);
         let done = handle.done.await.map_err(|_| {
             ServiceError::new(ErrorCode::Internal, "The query stopped unexpectedly.")
         })?;
@@ -195,7 +196,7 @@ impl Service {
             })
             .await?;
         let plan = self
-            .explain_for_agent(&prepared, actor, sql, params)
+            .explain_for_agent(prepared, actor.clone(), sql.to_owned(), params)
             .await?;
         let raw = untrusted(&quote(&plan.raw));
         let caveats = plan.caveats.join(" ");

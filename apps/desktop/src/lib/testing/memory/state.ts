@@ -1,11 +1,13 @@
 import {
   defaults,
+  type AccessRequest,
   type Artifact,
   type Cell,
   type Connection,
   type ContentStorage,
   type Grant,
   type Message,
+  type PairedClient,
   type Project,
   type Proposal,
   type Provider,
@@ -52,6 +54,9 @@ export interface MemorySeed {
   grants?: Grant[];
   proposals?: Proposal[];
   receipts?: Receipt[];
+  clients?: PairedClient[];
+  /** Open questions of paired programs. */
+  accessRequests?: AccessRequest[];
   /** Result pages for versions that already ran. */
   results?: Record<string, Cell[][][]>;
 }
@@ -71,6 +76,7 @@ export class MemoryState {
   grants: Grant[];
   proposals: Proposal[];
   receipts: Receipt[];
+  clients: PairedClient[];
   readonly results = new Map<string, Cell[][][]>();
   /** Requests received, for assertions. */
   readonly log: Request[] = [];
@@ -88,6 +94,7 @@ export class MemoryState {
     this.grants = seed.grants ?? [];
     this.proposals = seed.proposals ?? [];
     this.receipts = seed.receipts ?? [];
+    this.clients = seed.clients ?? [];
     for (const [key, pages] of Object.entries(seed.results ?? {})) this.results.set(key, pages);
   }
 

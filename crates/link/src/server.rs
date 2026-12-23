@@ -1,49 +1,122 @@
+mod tickets;
 #[cfg(unix)]
 mod unix;
 
-use crate::ToolHost;
+use crate::{Guest, Key, KeyDigest, ToolHost};
 use mirno_contracts::Defaults;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 
-type Digested = [u8; 32];
+/// Whom a key lets in.
+#[derive(Clone)]
+enum Holder {
+    /// A program Mirno started, once.
+    Started {
+        host: Arc<dyn ToolHost>,
+        /// The process group the key is for. Empty until that program has been started.
+        group: watch::Receiver<Option<u32>>,
+    },
+    /// A program a person paired, as often as there are places.
+    Paired {
+        guest: Arc<dyn Guest>,
+        /// Its own places, and those of all paired programs together.
+        places: [Arc<Semaphore>; 2],
+    },
+}
 
 /// What a key opens.
+#[derive(Clone)]
 struct Admission {
-    host: Arc<dyn ToolHost>,
-    /// The process group the key is for. Empty until that program has been started.
-    group: watch::Receiver<Option<u32>>,
-    /// Turns true when the key is taken back. The connection made with it holds this receiver until
+    holder: Holder,
+    /// Turns true when the key is taken back. A connection made with it holds this receiver until
     /// its last call has ended.
     ended: watch::Receiver<bool>,
 }
 
 /// Only digests are kept, so nothing Mirno holds in memory or logs can be used as a key.
-type Keys = Arc<Mutex<HashMap<Digested, Admission>>>;
-
-fn digest(key: &str) -> Digested {
-    Sha256::digest(key.as_bytes()).into()
+#[derive(Clone, Default)]
+struct Keys {
+    map: Arc<Mutex<HashMap<KeyDigest, Admission>>>,
+    /// Whether the keys of all paired programs are here. Before that, one that is missing says
+    /// nothing about the program that shows it.
+    complete: Arc<AtomicBool>,
 }
 
-/// Two random UUIDs: 244 random bits from the operating system.
-fn new_key() -> String {
-    format!(
-        "{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    )
+impl Keys {
+    fn get(&self, id: &KeyDigest) -> Option<Admission> {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(id)
+            .cloned()
+    }
+
+    fn put(&self, id: KeyDigest, admission: Admission) {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, admission);
+    }
+
+    fn take(&self, id: &KeyDigest) -> Option<Admission> {
+        self.map
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(id)
+    }
+}
+
+/// A key that is in force. It ends when this is dropped.
+struct Hold {
+    id: KeyDigest,
+    end: watch::Sender<bool>,
+    keys: Keys,
+}
+
+impl Hold {
+    fn new(keys: &Keys, id: KeyDigest, holder: Holder) -> Self {
+        let (end, ended) = watch::channel(false);
+        keys.put(id.clone(), Admission { holder, ended });
+        Self {
+            id,
+            end,
+            keys: keys.clone(),
+        }
+    }
+
+    fn revoke(&self) {
+        self.keys.take(&self.id);
+        let _ = self.end.send(true);
+    }
+
+    async fn end(self) {
+        self.revoke();
+        self.end.closed().await;
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        self.revoke();
+    }
 }
 
 /// Listens until it is dropped.
 pub struct LinkServer {
     keys: Keys,
     socket: PathBuf,
+    /// The key files of paired programs.
+    tickets: PathBuf,
+    sessions_per_client: usize,
+    sessions: Arc<Semaphore>,
     #[cfg(unix)]
     listening: tokio::task::JoinHandle<()>,
 }
@@ -57,7 +130,7 @@ impl LinkServer {
     pub async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Self> {
         #[cfg(unix)]
         {
-            unix::start(data_dir, defaults.link.clone()).await
+            unix::start(data_dir, defaults).await
         }
         #[cfg(not(unix))]
         {
@@ -73,22 +146,29 @@ impl LinkServer {
     /// [`Pass::hand_to`], which lasts until the pass is ended or dropped.
     #[must_use]
     pub fn admit(&self, host: Arc<dyn ToolHost>) -> Pass {
-        let key = new_key();
-        let id = digest(&key);
-        let (end, ended) = watch::channel(false);
+        let key = Key::generate();
         let (owner, group) = watch::channel(None);
-        self.keys
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, Admission { host, group, ended });
+        let holder = Holder::Started { host, group };
         Pass {
+            hold: Hold::new(&self.keys, key.digest(), holder),
             key,
-            id,
             owner,
-            end,
-            keys: Arc::clone(&self.keys),
             socket: self.socket.clone(),
         }
+    }
+
+    /// Lets in whoever shows the key with this digest, until the answer is ended or dropped.
+    #[must_use]
+    pub fn admit_paired(&self, key: KeyDigest, guest: Arc<dyn Guest>) -> Standing {
+        let own = Arc::new(Semaphore::new(self.sessions_per_client));
+        let places = [own, Arc::clone(&self.sessions)];
+        Standing(Hold::new(&self.keys, key, Holder::Paired { guest, places }))
+    }
+
+    /// Says whether every paired program has been let in. Until then, and once Mirno closes, an
+    /// unknown key is told to try again and not that it is not paired.
+    pub fn set_complete(&self, complete: bool) {
+        self.keys.complete.store(complete, Ordering::SeqCst);
     }
 }
 
@@ -102,20 +182,18 @@ impl Drop for LinkServer {
     }
 }
 
-/// One key that is in force.
+/// One key that is in force, for a program Mirno starts.
 pub struct Pass {
-    key: String,
-    id: Digested,
+    hold: Hold,
+    key: Key,
     owner: watch::Sender<Option<u32>>,
-    end: watch::Sender<bool>,
-    keys: Keys,
     socket: PathBuf,
 }
 
 impl Pass {
     #[must_use]
     pub fn key(&self) -> &str {
-        &self.key
+        self.key.expose()
     }
 
     #[must_use]
@@ -131,27 +209,22 @@ impl Pass {
 
     /// Takes the key back and waits until no call made with it is running.
     pub async fn end(self) {
-        self.revoke();
-        self.end.closed().await;
-    }
-
-    fn revoke(&self) {
-        self.keys
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
-        let _ = self.end.send(true);
-    }
-}
-
-impl Drop for Pass {
-    fn drop(&mut self) {
-        self.revoke();
+        self.hold.end().await;
     }
 }
 
 impl std::fmt::Debug for Pass {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Pass").finish_non_exhaustive()
+    }
+}
+
+/// One key that is in force, for a program a person paired.
+pub struct Standing(Hold);
+
+impl Standing {
+    /// Takes the key back and waits until each connection made with it has ended.
+    pub async fn end(self) {
+        self.0.end().await;
     }
 }

@@ -3,7 +3,7 @@
 
 use crate::{confirm::NativeConfirmation, setup::NativeSetupHost};
 use mirno_contracts::{ErrorCode, ServiceError};
-use mirno_core::{Service, ServiceConfig, SetupConfig};
+use mirno_core::{Gateway, Service, ServiceConfig, SetupConfig};
 use mirno_store::KeyringStore;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
@@ -32,8 +32,10 @@ pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceEr
     {
         config = with_samples(config).await?;
     }
-    let agents = mirno_agents::live::providers(&data_dir).await;
+    let gateway = Arc::new(Gateway::open(&data_dir).await);
+    let agents = mirno_agents::live::providers(&data_dir, Arc::clone(&gateway));
     config.providers.extend(agents);
+    config.gateway = gateway;
     Service::start(config).await
 }
 

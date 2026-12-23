@@ -6,6 +6,7 @@
   import { splitGrants } from "../lib/rules/grants";
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
+  import ProgramsSection from "./settings/ProgramsSection.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
   const app = useApp();
@@ -15,6 +16,7 @@
     { id: "appearance", label: "Appearance" },
     { id: "access", label: "Access grants" },
     { id: "providers", label: "Providers" },
+    { id: "programs", label: "Programs" },
     { id: "about", label: "About" },
   ];
 
@@ -100,7 +102,8 @@
             <h3>Active grants</h3>
             {#if active.length === 0}
               <p class="muted">
-                No agent can read anything right now. Access is asked for when an agent needs it.
+                No agent or program can read anything right now. Access is asked for when one needs
+                it.
               </p>
             {/if}
             <ul class="grants">
@@ -194,6 +197,8 @@
                 tone="neutral"
                 title="No providers were found"
               />{/if}
+          {:else if ui.settingsSection === "programs"}
+            <ProgramsSection />
           {:else}
             <dl class="about">
               <dt>Version</dt>

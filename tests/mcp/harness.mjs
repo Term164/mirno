@@ -88,6 +88,11 @@ export class McpProcess {
     );
   }
 
+  /** The id of the request sent last, to cancel it. */
+  get lastId() {
+    return this.#nextId - 1;
+  }
+
   /** Resolves with the full JSON-RPC response, result or error. */
   request(method, params, timeoutMs = 10_000) {
     const id = this.#nextId++;

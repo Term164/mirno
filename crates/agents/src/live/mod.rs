@@ -14,78 +14,47 @@ pub use claude::ClaudeCode;
 
 use crate::AgentProvider;
 use mirno_contracts::defaults;
-use mirno_link::LinkServer;
+use mirno_link::{Gateway, LinkServer};
 use std::{
-    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-/// The MCP server that ships next to every Mirno program.
-const TOOL_SERVER: &str = "mirno-mcp";
-
 /// What every live provider needs from the host.
 pub struct Surroundings {
-    link: Result<LinkServer, String>,
-    /// The program that brings Mirno's tools to an agent.
-    tool_server: PathBuf,
-    /// An empty folder the programs run in, so there is nothing of the person around them.
-    folder: PathBuf,
+    gateway: Arc<Gateway>,
+    /// An empty folder the programs run in, so there is nothing of the person around them. Or why
+    /// there is none.
+    folder: Result<PathBuf, String>,
 }
 
 impl Surroundings {
     /// Never fails: a provider that lacks something says so when it is asked for its status.
-    pub async fn prepare(data_dir: &Path) -> Self {
+    #[must_use]
+    pub fn prepare(data_dir: &Path, gateway: Arc<Gateway>) -> Self {
         let folder = data_dir.join(&defaults().agents.folder);
-        let link = match std::fs::create_dir_all(&folder) {
-            Ok(()) => LinkServer::start(data_dir, defaults()).await,
-            Err(error) => Err(error),
-        };
-        if let Err(error) = &link {
-            tracing::warn!(%error, "agents cannot reach Mirno's tools");
+        let made = std::fs::create_dir_all(&folder);
+        if let Err(error) = &made {
+            tracing::warn!(%error, "agents have no folder to run in");
         }
         Self {
-            link: link.map_err(|error| match error.kind() {
-                io::ErrorKind::Unsupported => {
-                    "Agents need a private link to Mirno, which this version does not have on this system yet.".to_owned()
-                }
-                io::ErrorKind::AddrInUse => {
-                    "Another Mirno is open with the same data. Close it, then check again.".to_owned()
-                }
-                _ => "Mirno could not open its private link for agents.".to_owned(),
-            }),
-            tool_server: beside_this_program(TOOL_SERVER),
-            folder,
+            gateway,
+            folder: made
+                .map(|()| folder)
+                .map_err(|_| "Mirno could not make a folder for agents to run in.".to_owned()),
         }
     }
 
-    #[must_use]
-    pub fn with_tool_server(mut self, program: PathBuf) -> Self {
-        self.tool_server = program;
-        self
+    /// The link and the folder for one answer, or why no agent can work here.
+    fn ready(&self) -> Result<(&LinkServer, &Path), String> {
+        let folder = self.folder.as_deref().map_err(Clone::clone)?;
+        Ok((self.gateway.link()?, folder))
     }
-
-    /// Why no agent can work here, if so.
-    fn obstacle(&self) -> Option<String> {
-        if let Err(reason) = &self.link {
-            return Some(reason.clone());
-        }
-        (!self.tool_server.is_file()).then(|| {
-            format!("Mirno's tool program, {TOOL_SERVER}, is missing. Install Mirno again.")
-        })
-    }
-}
-
-fn beside_this_program(name: &str) -> PathBuf {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    std::env::current_exe()
-        .ok()
-        .and_then(|program| Some(program.parent()?.join(&file)))
-        .unwrap_or_else(|| PathBuf::from(file))
 }
 
 /// Every live provider this version supports.
-pub async fn providers(data_dir: &Path) -> Vec<Arc<dyn AgentProvider>> {
-    let surroundings = Arc::new(Surroundings::prepare(data_dir).await);
+#[must_use]
+pub fn providers(data_dir: &Path, gateway: Arc<Gateway>) -> Vec<Arc<dyn AgentProvider>> {
+    let surroundings = Arc::new(Surroundings::prepare(data_dir, gateway));
     vec![Arc::new(ClaudeCode::new(surroundings))]
 }

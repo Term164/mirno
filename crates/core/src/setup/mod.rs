@@ -20,7 +20,7 @@ pub use host::{
     NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
 };
 
-pub(crate) use validate::to_endpoint;
+pub(crate) use validate::{Rules, to_endpoint};
 
 use crate::{Service, util::invalid};
 use mirno_contracts::{

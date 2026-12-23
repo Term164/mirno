@@ -13,7 +13,12 @@ pub struct ToolDefinition {
     pub description: String,
     /// JSON Schema of the arguments, complete in itself.
     pub input_schema: Value,
+    /// It leaves nothing behind that a person did not ask for. Hosts may run such a tool unasked.
+    pub read_only: bool,
 }
+
+/// Tools that save something or change what the person has in front.
+const NOT_READ_ONLY: [&str; 3] = ["show_result", "open_workspace", "propose_change"];
 
 /// Every tool, in the order of [`ToolCall`].
 #[must_use]
@@ -43,8 +48,10 @@ fn definition(variant: &Value, shared: &Map<String, Value>) -> Option<ToolDefini
     if !used.is_empty() {
         object.insert(DEFINITIONS.to_owned(), Value::Object(used));
     }
+    let name = variant["properties"]["tool"]["const"].as_str()?;
     Some(ToolDefinition {
-        name: variant["properties"]["tool"]["const"].as_str()?.to_owned(),
+        name: name.to_owned(),
+        read_only: !NOT_READ_ONLY.contains(&name),
         description: variant["description"].as_str()?.to_owned(),
         input_schema,
     })

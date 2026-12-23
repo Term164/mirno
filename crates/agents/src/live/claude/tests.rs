@@ -4,7 +4,7 @@
 use super::*;
 use crate::{Said, Speaker};
 use mirno_contracts::{Capabilities, Capability, Connection, ThreadId, ToolCall, ToolOutput};
-use mirno_link::Client;
+use mirno_link::{Client, Gateway};
 use serde_json::Value;
 use std::{fs, os::unix::fs::PermissionsExt, sync::Mutex, time::Instant};
 use tempfile::TempDir;
@@ -52,9 +52,8 @@ async fn fake_with(version: &str, sign_in: &str, session: &str) -> Fake {
     }
     let data = dir.path().join("data");
     fs::create_dir(&data).unwrap();
-    let surroundings = Surroundings::prepare(&data)
-        .await
-        .with_tool_server(tool_server);
+    let gateway = Gateway::open(&data).await.with_tool_server(tool_server);
+    let surroundings = Surroundings::prepare(&data, Arc::new(gateway));
     let agent = ClaudeCode::new(Arc::new(surroundings)).in_folders(vec![
         bin,
         "/bin".into(),

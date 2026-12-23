@@ -106,6 +106,41 @@
       ]
     },
     {
+      "description": "A program was paired, or connected or left.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "client"
+        },
+        "client": {
+          "$ref": "#/$defs/PairedClient"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "client"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "clientRemoved"
+        },
+        "clientId": {
+          "$ref": "#/$defs/ClientId"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "clientId"
+      ]
+    },
+    {
       "type": "object",
       "properties": {
         "kind": {
@@ -1139,6 +1174,7 @@
           ]
         },
         {
+          "description": "One connection of a paired program. What it was granted, ran or opened belongs to that\nconnection and not to the next one.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1146,7 +1182,10 @@
               "const": "externalClient"
             },
             "clientId": {
-              "type": "string"
+              "$ref": "#/$defs/ClientId"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/ClientSessionId"
             },
             "name": {
               "type": "string"
@@ -1156,10 +1195,19 @@
           "required": [
             "kind",
             "clientId",
+            "sessionId",
             "name"
           ]
         }
       ]
+    },
+    "ClientId": {
+      "description": "A program a person paired with Mirno.",
+      "type": "string"
+    },
+    "ClientSessionId": {
+      "description": "One connection of a paired program.",
+      "type": "string"
     },
     "GrantAction": {
       "description": "Permissions are separate. Running a query does not allow its rows to leave the device.",
@@ -1976,6 +2024,70 @@
         "deniedColumns",
         "createdAt",
         "expiresAt"
+      ]
+    },
+    "PairedClient": {
+      "description": "A program a person paired with Mirno, such as an editor or an agent of its own. Pairing\nlets it connect and ask. It reads nothing until a person allows that.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "projectId": {
+          "description": "The only project whose connections it can see.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "sessions": {
+          "description": "How many connections it has open now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start": {
+          "description": "`None` when Mirno has no link to other programs now.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientStart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "createdAt",
+        "sessions"
+      ]
+    },
+    "ClientStart": {
+      "description": "What the program has to start to reach Mirno. It names a file and holds no key.",
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "program",
+        "arguments"
       ]
     },
     "Proposal": {

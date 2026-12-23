@@ -17,6 +17,7 @@ chrono.workspace = true
 mirno-agents.workspace = true
 mirno-contracts.workspace = true
 mirno-drivers.workspace = true
+mirno-link.workspace = true
 mirno-policy.workspace = true
 mirno-store.workspace = true
 serde_json.workspace = true

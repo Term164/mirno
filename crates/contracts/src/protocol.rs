@@ -1,9 +1,9 @@
 use crate::{
-    AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable, ChartSpec,
-    Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId, Message, Project,
-    ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt, ResultId,
-    ResultPage, SavedQuery, SavedQueryId, ServiceError, StatementSpan, Thread, ThreadId,
-    ThreadSummary, contract,
+    AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
+    ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId,
+    Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId,
+    QueryParam, Receipt, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
+    StatementSpan, Thread, ThreadId, ThreadSummary, contract,
 };
 
 contract! {
@@ -67,6 +67,12 @@ contract! {
         ListGrants { project_id: ProjectId },
         RevokeGrant { grant_id: GrantId },
 
+        ListClients,
+        /// Only asks: the service pairs nothing until the host's native confirmation is accepted.
+        PairClient { project_id: ProjectId, name: String },
+        /// Takes effect at once. Every connection of the program ends, and so does its access.
+        RemoveClient { client_id: ClientId },
+
         ListProposals { project_id: ProjectId },
         GetProposal { proposal_id: ProposalId },
         DiscardProposal { proposal_id: ProposalId },
@@ -101,7 +107,9 @@ contract! {
     /// Each variant answers the request with the same `kind`.
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum Response {
-        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider> },
+        /// `access_requests` are the open questions of paired programs. Those of an agent are in
+        /// its conversation.
+        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider>, access_requests: Vec<AccessRequest> },
         Connect { connection: Connection },
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },
@@ -139,6 +147,11 @@ contract! {
         ListGrants { grants: Vec<Grant> },
         RevokeGrant { grant: Grant },
 
+        /// `unavailable` says why no program can be paired here, if so.
+        ListClients { clients: Vec<PairedClient>, unavailable: Option<String> },
+        PairClient { client: PairedClient },
+        RemoveClient,
+
         ListProposals { proposals: Vec<Proposal> },
         GetProposal { proposal: Proposal },
         DiscardProposal { proposal: Proposal },
@@ -164,6 +177,9 @@ contract! {
         Artifact { artifact: Artifact },
         Thread { thread: ThreadSummary },
         Grant { grant: Grant },
+        /// A program was paired, or connected or left.
+        Client { client: PairedClient },
+        ClientRemoved { client_id: ClientId },
         Proposal { proposal: Box<Proposal> },
         Receipt { receipt: Receipt },
         /// A project was created, renamed or got another default connection.

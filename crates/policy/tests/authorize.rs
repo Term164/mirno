@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use chrono::{DateTime, Duration, Utc};
 use mirno_contracts::{
-    Actor, ClientId, ConnectionId, ErrorCode, Grant, GrantAction, GrantId, NextAction, ProjectId,
-    TableRef, Target, ThreadId,
+    Actor, ClientId, ClientSessionId, ConnectionId, ErrorCode, Grant, GrantAction, GrantId,
+    NextAction, ProjectId, TableRef, Target, ThreadId,
 };
 use mirno_policy::authorize;
 
@@ -26,6 +26,7 @@ fn agent(thread: &str) -> Actor {
 fn client(id: &str) -> Actor {
     Actor::ExternalClient {
         client_id: ClientId::from(id),
+        session_id: ClientSessionId::from("cse_1"),
         name: "Editor".into(),
     }
 }
@@ -139,14 +140,17 @@ fn the_actor_must_match_exactly() {
         check(&other_provider, &[], &[], &grants),
         ErrorCode::GrantRequired,
     );
-    let renamed = Actor::ExternalClient {
+    let next_session = Actor::ExternalClient {
         client_id: ClientId::from("cli_1"),
-        name: "Other".into(),
+        session_id: ClientSessionId::from("cse_2"),
+        name: "Editor".into(),
     };
-    denied(
-        check(&renamed, &[], &[], &[grant(client("cli_1"))]),
-        ErrorCode::GrantRequired,
-    );
+    for other in [next_session, client("cli_2")] {
+        denied(
+            check(&other, &[], &[], &[grant(client("cli_1"))]),
+            ErrorCode::GrantRequired,
+        );
+    }
 }
 
 #[test]

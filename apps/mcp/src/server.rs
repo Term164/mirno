@@ -81,11 +81,15 @@ impl ServerHandler for MirnoServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let ui = Self::ui_supported(&context);
-        let Some(result) = self
+        let call = self
             .source
-            .call(&request.name, request.arguments.as_ref(), ui)
-            .await
-        else {
+            .call(&request.name, request.arguments.as_ref(), ui);
+        let result = tokio::select! {
+            // The host waits no longer. Dropping the call stops it in Mirno as well.
+            () = context.ct.cancelled() => return Err(internal("The call was cancelled.")),
+            result = call => result,
+        };
+        let Some(result) = result else {
             return Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

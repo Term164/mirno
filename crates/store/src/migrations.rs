@@ -144,6 +144,17 @@ CREATE TABLE content_key (
     cleaned INTEGER NOT NULL DEFAULT 0
 );
 "#,
+    // Programs a person paired. `key_digest` recognises the key of a program and cannot be used
+    // as one. The key itself is only in the file made for that program.
+    r#"
+CREATE TABLE clients (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id),
+    name TEXT NOT NULL,
+    key_digest TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL
+);
+"#,
 ];
 
 /// The newest schema this build understands.

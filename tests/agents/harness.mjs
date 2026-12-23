@@ -39,12 +39,17 @@ export class App {
   #events = [];
   #watchers = new Set();
   #requests = 0;
-  #home = mkdtempSync(join(tmpdir(), "mirno-agents-"));
-  bin = join(this.#home, "bin");
+  #home;
+  bin;
+
+  constructor(home) {
+    this.#home = home;
+    this.bin = join(home, "bin");
+  }
 
   /** `scripted` puts the stand-in where the service looks first. */
   static async start(binary, { scripted }) {
-    const app = new App();
+    const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
     if (scripted) {
       copyFileSync(join(here, "fake-claude.mjs"), join(app.bin, "claude"));
@@ -52,25 +57,36 @@ export class App {
     }
     // A file without an extension is read as CommonJS unless the folder says otherwise.
     execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);
+    await app.#open(binary);
+    return app;
+  }
+
+  /** Opens the service again on the data of one that has quit. */
+  async reopen(binary) {
+    const app = new App(this.#home);
+    await app.#open(binary);
+    return app;
+  }
+
+  async #open(binary) {
     const token = randomBytes(32).toString("hex");
-    const data = join(app.#home, "data");
-    app.#bridge = spawn(binary, ["--origin", ORIGIN, "--data-dir", data, "--live-agents"], {
+    const data = join(this.#home, "data");
+    this.#bridge = spawn(binary, ["--origin", ORIGIN, "--data-dir", data, "--live-agents"], {
       env: {
         ...process.env,
-        PATH: `${app.bin}${delimiter}${process.env.PATH}`,
+        PATH: `${this.bin}${delimiter}${process.env.PATH}`,
         MIRNO_BRIDGE_TOKEN: token,
       },
       stdio: ["ignore", "ignore", "pipe"],
     });
     const port = await new Promise((done, failed) => {
-      app.#bridge.once("exit", (code) => failed(new Error(`the bridge stopped (${code})`)));
-      createInterface({ input: app.#bridge.stderr }).on("line", (line) => {
+      this.#bridge.once("exit", (code) => failed(new Error(`the bridge stopped (${code})`)));
+      createInterface({ input: this.#bridge.stderr }).on("line", (line) => {
         if (line.startsWith(LISTENING)) done(JSON.parse(line.slice(LISTENING.length)).port);
         else if (process.env.MIRNO_TEST_LOG) process.stderr.write(`${line}\n`);
       });
     });
-    await app.#connect(port, token);
-    return app;
+    await this.#connect(port, token);
   }
 
   #connect(port, token) {

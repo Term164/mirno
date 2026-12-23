@@ -8,6 +8,7 @@ import {
   type ServiceError,
   type ThreadId,
 } from "@mirno/contracts";
+import { announcer } from "../announce.svelte";
 import type { StateHost, StillWanted } from "./host";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
@@ -18,14 +19,15 @@ export interface AccessCardState {
   confirming: boolean;
   /** Last failure from the service, shown on the card. */
   error: ServiceError | null;
+  /** Null for a paired program, which has no conversation here. */
   threadId: ThreadId | null;
 }
 
-type AccessHost = Pick<StateHost, "client" | "workspace" | "shown" | "report">;
+type AccessHost = Pick<StateHost, "client" | "workspace" | "shown" | "report" | "connection">;
 
 /**
- * What agents asked for and what they were given: the access cards of every thread with the
- * decision each has reached, and the grants of each project.
+ * What agents and programs asked for and what they were given: the access cards with the decision
+ * each has reached, and the grants of each project.
  */
 export class AccessState {
   readonly #host: AccessHost;
@@ -41,6 +43,19 @@ export class AccessState {
   /** The grants of the project in front. */
   get grants(): Grant[] {
     return this.#host.workspace.grants;
+  }
+
+  /** Questions of paired programs that wait for an answer, the oldest first. */
+  get ofPrograms(): AccessCardState[] {
+    return this.cards.filter((c) => c.threadId === null && c.decision === "pending");
+  }
+
+  /** Every question of a paired program that is open now. One that is not among them has ended. */
+  programsAsk(requests: AccessRequest[]): void {
+    const open = new Set(requests.map((request) => request.id));
+    for (const card of this.ofPrograms)
+      if (!open.has(card.request.id)) this.resolved(card.request.id, "expired");
+    for (const request of requests) this.requested(request, null);
   }
 
   async load(workspace: Workspace, stillWanted: StillWanted): Promise<void> {
@@ -69,6 +84,13 @@ export class AccessState {
       ...this.cards,
       { request, decision: known ?? decision, confirming: false, error: null, threadId },
     ];
+    if (threadId === null && request.actor.kind === "externalClient" && !known) {
+      const connection = this.#host.connection(request.target.connectionId);
+      announcer.say(
+        `${request.actor.name} is asking for access to ${connection?.name ?? "a connection"}.`,
+        "assertive",
+      );
+    }
   }
 
   /** Only an AccessResolved event, or a cancelled confirmation, ends the waiting state. */

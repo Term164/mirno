@@ -22,6 +22,7 @@ const newCards = () =>
     workspace,
     shown: () => workspace,
     report: () => undefined,
+    connection: () => null,
   });
 
 describe("access cards", () => {

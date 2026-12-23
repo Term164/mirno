@@ -249,3 +249,39 @@ async fn project_names_are_unique_and_renamable() {
     };
     assert_eq!(project.name, "Ours");
 }
+
+/// A paired program could otherwise tell a removed connection of another project from one that
+/// never was.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_program_is_not_told_that_a_connection_was_removed() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let elsewhere = project(&h, "Mine").await;
+    let (gone, _, _) = save(&h, draft(&elsewhere, "A"), password(SENTINEL))
+        .await
+        .unwrap();
+    let connection_id = gone.id.clone();
+    call(&h, SetupRequest::RemoveConnection { connection_id })
+        .await
+        .unwrap();
+    let pairing = Request::PairClient {
+        project_id: PROJECT.into(),
+        name: "Editor".into(),
+    };
+    let Response::PairClient { client } = h.req(pairing).await.unwrap() else {
+        panic!()
+    };
+    let host = h.service.open_client(&client.id).await.unwrap();
+    let mut answers = Vec::new();
+    for connection_id in [gone.id, OTHER.into(), "con_never".into()] {
+        let query = String::new();
+        let search = ToolCall::SearchSchema {
+            connection_id,
+            query,
+        };
+        answers.push(host.call(search).await.unwrap_err());
+    }
+    assert_eq!(answers[0].code, ErrorCode::NotFound);
+    assert!(answers.iter().all(|answer| *answer == answers[0]));
+}

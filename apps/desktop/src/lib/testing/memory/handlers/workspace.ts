@@ -16,6 +16,7 @@ export const workspaceHandlers = {
     projects: service.projects,
     connections: service.connections,
     providers: service.providers,
+    accessRequests: service.access.ofPrograms,
   }),
   connect: (service, request) => {
     const current = service.connectionOf(request.connectionId);

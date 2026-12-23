@@ -22,7 +22,7 @@ use mirno_contracts::{
     RequestEnvelope, Response, ServiceError, ServiceEvent, ThreadId, TurnOutcome,
 };
 use mirno_core::{
-    ClientSession, ConnectionSeed, Connector, MemorySecrets, Service, ServiceConfig,
+    ClientSession, ConnectionSeed, Connector, Gateway, MemorySecrets, Service, ServiceConfig,
     ServiceOptions, SetupConfig, SetupSession,
 };
 use mirno_drivers::{Credentials, Endpoint};
@@ -180,6 +180,10 @@ impl Harness {
             script: Mutex::new(idle_script()),
             leaves_device: agent_leaves_device,
         });
+        // Pairing names this program. No test starts it.
+        let gateway = Gateway::open(&dir)
+            .await
+            .with_tool_server(std::env::current_exe().unwrap());
         let config = ServiceConfig {
             data_dir: dir.clone(),
             app_version: "test".into(),
@@ -212,6 +216,7 @@ impl Harness {
             providers: vec![provider.clone()],
             confirmation: confirm.clone(),
             setup: SetupConfig::new(secrets.clone(), setup_host.clone()),
+            gateway: Arc::new(gateway),
         };
         let service = Service::start_with(config, options.clone()).await.unwrap();
         let (session, rx) = service.open_session();

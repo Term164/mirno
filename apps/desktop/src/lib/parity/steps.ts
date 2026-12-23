@@ -22,6 +22,7 @@ const SANDBOX = "con_lumen_sandbox";
 const MISSING = "missing_thing";
 const SELECT = "SELECT 1 AS one";
 const SLOW_ENOUGH = 400;
+const SETTLE_MS = 50;
 
 function chartOf(column: string): ChartSpec {
   return {
@@ -368,6 +369,36 @@ export const STEPS: Step[] = [
   {
     name: "delete an unknown saved query",
     request: () => ({ kind: "deleteSavedQuery", savedQueryId: MISSING }),
+  },
+  {
+    name: "pair a program",
+    request: () => ({ kind: "pairClient", projectId: PROJECT, name: " Editor " }),
+    capture: keep("program", (r) => (r.kind === "pairClient" ? r.client.id : undefined)),
+    settleMs: SETTLE_MS,
+    compareEvents: true,
+  },
+  { name: "list paired programs", request: () => ({ kind: "listClients" }) },
+  {
+    name: "pair a second program with the same name",
+    request: () => ({ kind: "pairClient", projectId: PROJECT, name: "editor" }),
+  },
+  {
+    name: "pair a program without a name",
+    request: () => ({ kind: "pairClient", projectId: PROJECT, name: " " }),
+  },
+  {
+    name: "pair a program with an unknown project",
+    request: () => ({ kind: "pairClient", projectId: MISSING, name: "Other" }),
+  },
+  {
+    name: "remove a program",
+    request: (c) => ({ kind: "removeClient", clientId: id(c, "program") }),
+    settleMs: SETTLE_MS,
+    compareEvents: true,
+  },
+  {
+    name: "remove an unknown program",
+    request: () => ({ kind: "removeClient", clientId: MISSING }),
   },
   { name: "revoke an unknown grant", request: () => ({ kind: "revokeGrant", grantId: MISSING }) },
   {

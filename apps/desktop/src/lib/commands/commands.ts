@@ -17,6 +17,7 @@ export type CommandName =
   | "showExplorer"
   | "showThreads"
   | "openSettings"
+  | "openPrograms"
   | "openProviderSetup";
 
 /** Where the key of a command is listened for. */
@@ -179,6 +180,10 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     openProviderSetup: define("openProviderSetup", {
       label: "Open provider setup",
       run: () => ctx.openSettings("providers"),
+    }),
+    openPrograms: define("openPrograms", {
+      label: "Pair a program",
+      run: () => ctx.openSettings("programs"),
     }),
   };
 }

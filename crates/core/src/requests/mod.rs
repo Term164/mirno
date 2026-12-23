@@ -222,6 +222,16 @@ impl Service {
                 grant: self.revoke_grant(request_id, grant_id).await?,
             },
 
+            // Paired programs
+            Request::ListClients => self.list_clients(),
+            Request::PairClient { project_id, name } => Response::PairClient {
+                client: self.pair_client(request_id, project_id, name).await?,
+            },
+            Request::RemoveClient { client_id } => {
+                self.remove_client(request_id, client_id).await?;
+                Response::RemoveClient
+            }
+
             // Changes
             Request::ListProposals { project_id } => Response::ListProposals {
                 proposals: self.db(move |db| db.list_proposals(&project_id)).await?,

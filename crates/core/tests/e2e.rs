@@ -51,6 +51,7 @@ async fn start_with(
         providers: vec![Arc::new(Simulator::default())],
         confirmation: confirm.clone(),
         setup: mirno_core::SetupConfig::isolated(),
+        gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
     };
     (Service::start_with(config, options).await.unwrap(), confirm)
 }

@@ -3,7 +3,7 @@
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ToolView, defaults};
-use mirno_link::{Client, ConnectError, LinkServer, Pass, ToolHost};
+use mirno_link::{Client, ConnectError, Guest, Key, LinkServer, Pass, Ticket, ToolHost};
 use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
@@ -292,7 +292,7 @@ async fn an_answer_holds_text_and_never_the_view() {
     let pass = admit(&server, named("one"));
     let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
     let hello = format!(
-        "{{\"kind\":\"hello\",\"version\":1,\"key\":\"{}\"}}\n{}\n",
+        "{{\"kind\":\"hello\",\"version\":2,\"key\":\"{}\"}}\n{}\n",
         pass.key(),
         r#"{"kind":"call","id":7,"call":{"tool":"list_targets","arguments":{}}}"#
     );
@@ -316,4 +316,196 @@ async fn no_app_is_not_running() {
         connect(&dir.path().join("none.sock"), "key").await,
         Err(ConnectError::NotRunning)
     ));
+}
+
+/// Makes a host for each connection and counts those that were left.
+struct Lobby {
+    arrived: AtomicUsize,
+    left: Arc<AtomicUsize>,
+    refuse: bool,
+}
+
+struct Visitor {
+    number: usize,
+    named: Arc<Named>,
+    left: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl ToolHost for Visitor {
+    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        let mut output = self.named.call(call).await?;
+        output.text.push_str(&self.number.to_string());
+        Ok(output)
+    }
+    async fn left(&self) {
+        // Every call has stopped by now.
+        assert_eq!(Arc::strong_count(&self.named), 1);
+        self.left.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[async_trait]
+impl Guest for Lobby {
+    async fn arrive(&self) -> Result<Arc<dyn ToolHost>, ServiceError> {
+        if self.refuse {
+            return Err(ServiceError::new(ErrorCode::NotPaired, "Not any more."));
+        }
+        Ok(Arc::new(Visitor {
+            number: self.arrived.fetch_add(1, Ordering::SeqCst),
+            named: named("visitor "),
+            left: Arc::clone(&self.left),
+        }))
+    }
+}
+
+fn lobby(refuse: bool) -> Arc<Lobby> {
+    Arc::new(Lobby {
+        arrived: AtomicUsize::new(0),
+        left: Arc::default(),
+        refuse,
+    })
+}
+
+#[tokio::test]
+async fn a_standing_key_makes_a_host_for_each_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let (key, lobby) = (Key::generate(), lobby(false));
+    let standing = server.admit_paired(key.digest(), lobby.clone());
+    let socket = dir.path().join("link/mirno.sock");
+    let one = connect(&socket, key.expose()).await.unwrap();
+    let two = connect(&socket, key.expose()).await.unwrap();
+    let list = || ToolCall::ListTargets {};
+    assert_eq!(one.call(list()).await.unwrap(), "visitor 0");
+    assert_eq!(two.call(list()).await.unwrap(), "visitor 1");
+    assert!(one.is_open());
+    let waiting = tokio::spawn(async move { one.call(search("wait")).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    standing.end().await;
+    // Both were left when `end` returns, not some time later.
+    assert_eq!(lobby.left.load(Ordering::SeqCst), 2);
+    assert!(waiting.await.unwrap().is_err());
+    assert!(two.call(list()).await.is_err());
+    assert!(!two.is_open());
+}
+
+#[tokio::test]
+async fn an_unknown_key_is_not_judged_before_all_are_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let socket = dir.path().join("link/mirno.sock");
+    for (complete, code) in [
+        (false, ErrorCode::AppNotRunning),
+        (true, ErrorCode::NotPaired),
+        (false, ErrorCode::AppNotRunning),
+    ] {
+        server.set_complete(complete);
+        let Err(ConnectError::Refused(error)) = connect(&socket, "unknown").await else {
+            panic!("let in")
+        };
+        assert_eq!(error.code, code);
+    }
+    // The digest is no key.
+    let key = Key::generate();
+    let _standing = server.admit_paired(key.digest(), lobby(false));
+    assert!(connect(&socket, key.digest().as_str()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_guest_that_is_refused_is_told_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let key = Key::generate();
+    let _standing = server.admit_paired(key.digest(), lobby(true));
+    let refused = connect(&dir.path().join("link/mirno.sock"), key.expose()).await;
+    let Err(ConnectError::Refused(error)) = refused else {
+        panic!("let in")
+    };
+    assert_eq!(error.message, "Not any more.");
+}
+
+#[tokio::test]
+async fn a_call_that_is_dropped_stops_on_the_other_side() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let host = named("one");
+    let pass = admit(&server, host.clone());
+    let client = Arc::new(connect(pass.socket(), pass.key()).await.unwrap());
+    let asking = tokio::spawn({
+        let client = Arc::clone(&client);
+        async move { client.call(search("wait")).await }
+    });
+    host.waiting.notified().await;
+    asking.abort();
+    let stopped = async {
+        while host.dropped.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), stopped)
+        .await
+        .expect("stops");
+    assert_eq!(client.call(ToolCall::ListTargets {}).await.unwrap(), "one");
+}
+
+#[tokio::test]
+async fn too_many_open_calls_are_refused_and_the_link_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let pass = admit(&server, named("one"));
+    let client = Arc::new(connect(pass.socket(), pass.key()).await.unwrap());
+    let limit = defaults().link.calls_waiting_max;
+    let mut calls = tokio::task::JoinSet::new();
+    for _ in 0..=limit {
+        let client = Arc::clone(&client);
+        calls.spawn(async move { client.call(search("wait")).await });
+    }
+    let refused = calls.join_next().await.unwrap().unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Busy);
+    calls.shutdown().await;
+    let answered = async {
+        while client.call(ToolCall::ListTargets {}).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), answered)
+        .await
+        .expect("has places again");
+}
+
+#[tokio::test]
+async fn a_key_file_is_private_and_goes_with_its_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let key = Key::generate();
+    server.write_ticket("cli_1", &key).unwrap();
+    server.write_ticket("cli_2", &key).unwrap();
+    let path = server.ticket_path("cli_1");
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    assert!(Ticket::read(&path).unwrap().key == key);
+    assert!(
+        server.write_ticket("cli_1", &key).is_err(),
+        "never replaced"
+    );
+    server.sweep_tickets(&["cli_1"]);
+    assert!(path.exists() && !server.ticket_path("cli_2").exists());
+    server.remove_ticket("cli_1").unwrap();
+    server.remove_ticket("cli_1").unwrap();
+    assert!(!path.exists());
+}
+
+/// The path comes from the settings of another program, so it can be anything.
+#[tokio::test]
+async fn only_a_small_plain_file_is_read_as_a_key_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = dir.path().join("large.json");
+    std::fs::write(&large, vec![b' '; 1024 * 1024]).unwrap();
+    let pipe = dir.path().join("pipe.json");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    for path in [dir.path(), &large, &pipe] {
+        assert!(Ticket::read(path).is_err(), "{}", path.display());
+    }
 }

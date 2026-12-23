@@ -8,7 +8,8 @@ use crate::{
     runtime::{ConnRuntime, UserMeta},
     setup::SetupState,
     state::{
-        ActiveQueries, Connections, GrantDeadlines, PendingAccess, PrivateValues, Providers, Turns,
+        ActiveQueries, Clients, Connections, GrantDeadlines, PendingAccess, PrivateValues,
+        Providers, Turns,
     },
     util::{internal, stamp, store_error},
 };
@@ -79,6 +80,7 @@ impl Service {
             providers,
             confirmation,
             setup,
+            gateway,
         } = config;
         let store = open_store(&data_dir, Arc::clone(&setup.secrets)).await?;
 
@@ -117,6 +119,7 @@ impl Service {
             )),
             results: ResultStore::new(
                 options.limits.result_store_bytes,
+                options.pairing.result_store_bytes,
                 options.limits.result_handles_max,
             ),
             limits: options.limits,
@@ -126,6 +129,7 @@ impl Service {
             confirmation,
             setup: setup_state,
             connections: Connections::default(),
+            clients: Clients::new(gateway, options.pairing),
             providers: Providers::new(providers),
             queries: ActiveQueries::default(),
             turns: Turns::default(),
@@ -140,6 +144,7 @@ impl Service {
             service.install_stored(seed, upsert, None, &now).await?;
         }
         service.load_user_connections(&now).await?;
+        service.load_clients().await?;
         service.providers.refresh_unknown().await;
         service.look_for_providers();
         service.watch_unused_sessions();

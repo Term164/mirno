@@ -15,7 +15,7 @@ pub use db::{Db, Moved, scrub_params};
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
 pub use records::{
-    AuditEvent, ConnectionRecord, ConnectionUpsert, SecretHome, UserConnectionRecord,
+    AuditEvent, ClientRecord, ConnectionRecord, ConnectionUpsert, SecretHome, UserConnectionRecord,
 };
 #[cfg(feature = "os-keyring")]
 pub use secrets::KeyringStore;

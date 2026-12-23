@@ -462,53 +462,24 @@ async fn a_provider_that_leaves_the_device_adds_a_sharing_question_even_locally(
 }
 
 #[tokio::test]
-async fn external_clients_need_sharing_and_host_display_grants() {
-    let mut h = Harness::new().await;
-    let host = h.service.tool_host(Actor::ExternalClient {
-        client_id: "cli_1".into(),
-        name: "T3 Code".into(),
-    });
-    let call = spawn_call(&host, run_call(SANDBOX, "select id, name from events"));
-    let request = next_access_request(&mut h.rx).await;
-    for action in [
-        GrantAction::ReadMetadata,
-        GrantAction::RunQuery,
-        GrantAction::ShareWithProvider,
-        GrantAction::ShowInHost,
-    ] {
-        assert!(request.actions.contains(&action), "{action:?}");
-    }
-    assert_eq!(request.provider_name.as_deref(), Some("T3 Code"));
-    resolve(&h, &request, true).await.unwrap();
-    let output = call.await.unwrap().unwrap();
-    assert!(output.view.is_some());
-}
-
-#[tokio::test]
 async fn foreign_result_handles_are_refused_across_actors() {
     let h = Harness::new().await;
     let (a, b) = (h.thread().await, h.thread().await);
     let host_a = h.service.tool_host(h.agent_actor(&a));
     let host_b = h.service.tool_host(h.agent_actor(&b));
-    let external = h.service.tool_host(Actor::ExternalClient {
-        client_id: "cli_1".into(),
-        name: "Host".into(),
-    });
     let output = host_a
         .call(run_call(LOCAL, "select id, name from events"))
         .await
         .unwrap();
     let result = result_id_of(&output);
-    for foreign in [&host_b, &external] {
-        let error = foreign
-            .call(ToolCall::ShowResult {
-                result_id: result.clone(),
-                chart: None,
-            })
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, ErrorCode::PermissionDenied);
-    }
+    let error = host_b
+        .call(ToolCall::ShowResult {
+            result_id: result.clone(),
+            chart: None,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(
         host_a
             .call(ToolCall::ShowResult {
@@ -626,7 +597,7 @@ fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
         let target = to.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
             copy_folder(&entry.path(), &target);
-        } else {
+        } else if entry.file_type().unwrap().is_file() {
             std::fs::copy(entry.path(), target).unwrap();
         }
     }

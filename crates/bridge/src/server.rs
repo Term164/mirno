@@ -114,6 +114,10 @@ impl TrustedConfirmation for FixtureConfirmation {
     async fn confirm_lowering(&self, _prompt: mirno_core::LoweringPrompt) -> bool {
         self.allow
     }
+
+    async fn confirm_pairing(&self, _prompt: mirno_core::PairingPrompt) -> bool {
+        self.allow
+    }
 }
 
 /// Binds the loopback interface. Port 0 picks a free port.

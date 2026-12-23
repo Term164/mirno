@@ -58,7 +58,7 @@ jobs:
         run: pnpm --filter @mirno/mcp-view check:fresh
       - name: MCP protocol
         run: node --test tests/mcp/mcp.test.mjs
-      - name: Claude Code integration, with a scripted stand-in
+      - name: Claude Code with a scripted stand-in, and paired programs
         run: pnpm test:agents
 
   rust:

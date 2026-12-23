@@ -6,14 +6,24 @@ use std::io;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 /// Bumped on any incompatible change. The MCP server and the app can be of different versions.
-pub(crate) const LINK_VERSION: u32 = 1;
+pub(crate) const LINK_VERSION: u32 = 2;
 
 /// Has no `Debug`, because it can hold a key.
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum FromClient {
-    Hello { version: u32, key: String },
-    Call { id: u64, call: ToolCall },
+    Hello {
+        version: u32,
+        key: String,
+    },
+    Call {
+        id: u64,
+        call: ToolCall,
+    },
+    /// Nobody waits for the answer any more.
+    Cancel {
+        id: u64,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -51,16 +61,20 @@ pub(crate) async fn read<T: DeserializeOwned>(
 
 /// Refuses a message the other side would not read, with `FileTooLarge` and before anything is
 /// sent, so the connection stays usable.
-pub(crate) async fn write(
-    to: &mut (impl AsyncWrite + Unpin),
-    message: &impl Serialize,
-    most: usize,
-) -> io::Result<()> {
+pub(crate) fn encode(message: &impl Serialize, most: usize) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(message).map_err(io::Error::other)?;
     line.push(b'\n');
     if line.len() > most {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    to.write_all(&line).await?;
+    Ok(line)
+}
+
+pub(crate) async fn write(
+    to: &mut (impl AsyncWrite + Unpin),
+    message: &impl Serialize,
+    most: usize,
+) -> io::Result<()> {
+    to.write_all(&encode(message, most)?).await?;
     to.flush().await
 }
