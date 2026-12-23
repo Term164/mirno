@@ -1,5 +1,6 @@
 import type { Proposal, Receipt } from "@mirno/contracts";
 import { analyze } from "../analyze";
+import { changeOf, editingOf } from "../edits";
 import { Failure, notFound, sleep } from "../failure";
 import type { MemoryService } from "../../memory-transport";
 import type { Handlers } from "./types";
@@ -24,7 +25,20 @@ function keep(service: MemoryService, receipt: Receipt): Receipt {
   return receipt;
 }
 
-function add(service: MemoryService, proposal: Proposal): Proposal {
+type Drafted = Pick<Proposal, "target" | "title" | "intent" | "proposedSql"> &
+  Partial<Pick<Proposal, "reverts">>;
+
+/** A new proposal of the person. */
+function draft(service: MemoryService, drafted: Drafted): Proposal {
+  const proposal: Proposal = {
+    id: service.id("prp"),
+    threadId: null,
+    actor: { kind: "person" },
+    reverts: null,
+    state: { kind: "draft" },
+    createdAt: new Date().toISOString(),
+    ...drafted,
+  };
   service.proposals = [...service.proposals, proposal];
   service.emit({ kind: "proposal", proposal });
   return proposal;
@@ -47,19 +61,23 @@ export const changeHandlers = {
         code: "INVALID_REQUEST",
         message: "That statement only reads data. Run it in a query.",
       });
-    const proposal = add(service, {
-      id: service.id("prp"),
-      threadId: null,
-      actor: { kind: "person" },
+    const proposal = draft(service, {
       target: service.targetOf(connection),
       title: request.title.trim(),
       intent: "",
       proposedSql: request.sql,
-      reverts: null,
-      state: { kind: "draft" },
-      createdAt: new Date().toISOString(),
     });
     return { kind: "draftChange", proposal };
+  },
+  getEditing: (service, request) => ({
+    kind: "getEditing",
+    editing: editingOf(service, request.resultId),
+  }),
+  draftEdits: (service, request) => {
+    const { connection, title, intent, sql } = changeOf(service, request.resultId, request.edits);
+    const target = service.targetOf(connection);
+    const proposal = draft(service, { target, title, intent, proposedSql: sql });
+    return { kind: "draftEdits", proposal };
   },
   revertReceipt: (service, request) => {
     const receipt = receiptOf(service, request.receiptId);
@@ -67,17 +85,12 @@ export const changeHandlers = {
       throw conflict("Only a change that was saved can be reverted.");
     if (receipt.recovery.kind === "none") throw conflict(receipt.recovery.reason);
     const source = service.proposals.find((p) => p.id === receipt.proposalId);
-    const proposal = add(service, {
-      id: service.id("prp"),
-      threadId: null,
-      actor: { kind: "person" },
+    const proposal = draft(service, {
       target: receipt.target,
       title: `Revert: ${receipt.title}`,
       intent: `Put back the old values of “${receipt.title}”.`,
       proposedSql: source?.proposedSql ?? "",
       reverts: receipt.id,
-      state: { kind: "draft" },
-      createdAt: new Date().toISOString(),
     });
     return { kind: "revertReceipt", proposal };
   },

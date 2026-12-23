@@ -14,9 +14,11 @@ mod functions;
 mod grants;
 mod limits;
 mod names;
+mod origin;
 mod prepare;
 mod read;
 mod scan;
+mod spell;
 mod sqlite_engine;
 mod walk;
 
@@ -91,6 +93,46 @@ pub struct ChangeStatement {
 /// Says why the change cannot be reviewed.
 pub fn read_change(dialect: Dialect, sql: &str) -> Result<ChangeStatement, ServiceError> {
     change::read_change(dialect, sql)
+}
+
+/// What one item of a SELECT list shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShownColumn {
+    /// A column by its name, as the text spells it. It may still not be one of the table.
+    Named(String),
+    /// Every column of the table, in its order.
+    Every,
+    /// Something the query works out.
+    Computed,
+}
+
+/// The one table whose rows a query shows, each as it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowOrigin {
+    /// Schema is empty when the text did not name one.
+    pub table: TableRef,
+    pub columns: Vec<ShownColumn>,
+}
+
+/// Finds the table that the rows of a query come from, when each is one row of one table.
+///
+/// # Errors
+/// Says in a sentence for people why the rows cannot be traced.
+pub fn row_origin(dialect: Dialect, sql: &str) -> Result<RowOrigin, &'static str> {
+    origin::row_origin(dialect, sql)
+}
+
+/// A name as an identifier that means exactly this name.
+#[must_use]
+pub fn quoted_name(dialect: Dialect, name: &str) -> String {
+    spell::quoted_name(dialect, name)
+}
+
+/// A text as an expression with exactly this value, which [`read_change`] accepts. `None` for a
+/// text that no statement can hold.
+#[must_use]
+pub fn text_literal(dialect: Dialect, text: &str) -> Option<String> {
+    spell::text_literal(dialect, text)
 }
 
 /// Every function name approved for the dialect, in sorted order. Each is a function the engine

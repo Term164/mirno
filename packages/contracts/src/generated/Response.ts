@@ -13,6 +13,7 @@ import type { Proposal } from "./Proposal";
 import type { Provider } from "./Provider";
 import type { QueryId } from "./QueryId";
 import type { Receipt } from "./Receipt";
+import type { ResultEditing } from "./ResultEditing";
 import type { ResultPage } from "./ResultPage";
 import type { SavedQuery } from "./SavedQuery";
 import type { StatementSpan } from "./StatementSpan";
@@ -77,6 +78,8 @@ export type Response =
   | { kind: "openReview" }
   | { kind: "listReceipts"; receipts: Array<Receipt> }
   | { kind: "draftChange"; proposal: Proposal }
+  | { kind: "getEditing"; editing: ResultEditing }
+  | { kind: "draftEdits"; proposal: Proposal }
   | { kind: "revertReceipt"; proposal: Proposal }
   | { kind: "checkOutcome"; receipt: Receipt }
   | { kind: "settleOutcome"; receipt: Receipt }

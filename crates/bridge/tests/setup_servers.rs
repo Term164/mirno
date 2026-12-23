@@ -262,6 +262,15 @@ impl Rig {
 
     /// Runs one query as the person and returns the row count, or the error it failed with.
     async fn run(&mut self, connection: &ConnectionId, sql: &str) -> Result<u64, ServiceError> {
+        Ok(u64::from(self.read(connection, sql).await?.rows))
+    }
+
+    /// As [`Self::run`], and returns the whole summary.
+    async fn read(
+        &mut self,
+        connection: &ConnectionId,
+        sql: &str,
+    ) -> Result<ResultSummary, ServiceError> {
         let Response::CreateArtifact { artifact } = self
             .ask(Request::CreateArtifact {
                 connection_id: connection.clone(),
@@ -307,7 +316,7 @@ impl Rig {
                         summary,
                         ..
                     } if id == query_id => {
-                        return Ok(u64::from(summary.rows));
+                        return Ok(summary);
                     }
                     QueryEvent::Failed {
                         query_id: id,
@@ -841,7 +850,96 @@ async fn row(admin: &mut Admin) -> String {
     }
 }
 
-async fn change_flow(rig: &Rig, admin: &mut Admin, dialect: Dialect, writer: &str) {
+const EDITED_TEXT: &str = "c:\\new 'port'\r\n''; -- \\' č 🌅";
+
+/// Edits every kind of cell in a result and reviews what comes out. Text is read back by the
+/// administrator, so nothing in between can hide a different one.
+async fn edit_flow(rig: &mut Rig, admin: &mut Admin, connection: &Connection) {
+    let dialect = connection.dialect;
+    let before = row(admin).await;
+    let (sql, edits) = match dialect {
+        Dialect::Mysql => (
+            "SELECT memo, amount, id FROM ledger_entries WHERE id = 9223372036854775603",
+            [
+                (0, EDITED_TEXT),
+                (1, "-12345678901234567890.123456789012345678"),
+            ]
+            .as_slice(),
+        ),
+        _ => (
+            "SELECT id, display_name, is_test, created_at, deleted_at FROM core.accounts \
+             WHERE id = 104",
+            [
+                (1, EDITED_TEXT),
+                (2, "true"),
+                (3, "2026-12-23T09:00:00.25Z"),
+                (4, "2026-12-23 10:00:00+01"),
+            ]
+            .as_slice(),
+        ),
+    };
+    let result = rig.read(&connection.id, sql).await.unwrap();
+    let edits = edits
+        .iter()
+        .map(|&(column, value): &(usize, &str)| CellEdit {
+            row: 0,
+            column_id: result.columns[column].id.clone(),
+            value: Some(value.to_owned()),
+        })
+        .collect();
+    let drafted = rig
+        .ask(Request::DraftEdits {
+            result_id: result.result_id,
+            edits,
+        })
+        .await
+        .unwrap();
+    let Response::DraftEdits { proposal } = drafted else {
+        panic!()
+    };
+    let receipt = rig.apply(&proposal).await;
+    assert_eq!((receipt.state, receipt.rows), (ReceiptState::Committed, 1));
+    let written = match admin {
+        Admin::Postgres(client) => client
+            .query_one(
+                "SELECT display_name || '|' || is_test || '|' || (created_at AT TIME ZONE 'UTC')
+                   || '|' || (deleted_at AT TIME ZONE 'UTC') FROM core.accounts WHERE id = 104",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get::<_, String>(0),
+        Admin::Mysql(conn) => {
+            use mysql_async::prelude::Queryable;
+            conn.query_first(
+                "SELECT concat(memo, '|', amount) FROM ledger_entries
+                 WHERE id = 9223372036854775603",
+            )
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+    let expected = match dialect {
+        Dialect::Mysql => "-12345678901234567890.123456789012345678",
+        _ => "true|2026-12-23 09:00:00.25|2026-12-23 09:00:00",
+    };
+    assert_eq!(written, format!("{EDITED_TEXT}|{expected}"));
+
+    let reverted = rig
+        .ask(Request::RevertReceipt {
+            receipt_id: receipt.id,
+        })
+        .await
+        .unwrap();
+    let Response::RevertReceipt { proposal } = reverted else {
+        panic!()
+    };
+    assert_eq!(rig.apply(&proposal).await.state, ReceiptState::Committed);
+    assert_eq!(row(admin).await, before);
+}
+
+async fn change_flow(rig: &mut Rig, admin: &mut Admin, dialect: Dialect, writer: &str) {
     let reader = rig.reader();
     let planned = &mirno_contracts::defaults().setup.script_change_user;
     let mut draft = rig.reader_draft("Changes");
@@ -891,6 +989,24 @@ async fn change_flow(rig: &Rig, admin: &mut Admin, dialect: Dialect, writer: &st
             panic!("a table with a restricted column was reviewed")
         };
         assert!(reason.contains("restricted column"), "{reason}");
+        // The grid says so before anything is typed.
+        let result = rig
+            .read(&connection.id, "SELECT id, status FROM accounts LIMIT 1")
+            .await
+            .unwrap();
+        let editing = rig
+            .ask(Request::GetEditing {
+                result_id: result.result_id,
+            })
+            .await
+            .unwrap();
+        let Response::GetEditing {
+            editing: ResultEditing::ReadOnly { reason },
+        } = editing
+        else {
+            panic!("{editing:?}")
+        };
+        assert!(reason.contains("restricted column"), "{reason}");
     }
     let proposal = rig.draft_change(&connection, change(dialect)).await;
     let receipt = rig.apply(&proposal).await;
@@ -909,14 +1025,24 @@ async fn change_flow(rig: &Rig, admin: &mut Admin, dialect: Dialect, writer: &st
     };
     assert_eq!(rig.apply(&proposal).await.state, ReceiptState::Committed);
     assert_eq!(row(admin).await, before);
+    edit_flow(rig, admin, &connection).await;
 }
 
 async fn change_script_flow(dialect: Dialect) {
-    let rig = Rig::start(dialect).await;
+    let mut rig = Rig::start(dialect).await;
     let mut admin = Admin::connect(&rig.servers, dialect).await;
     let writer = account_name();
     let original = row(&mut admin).await;
-    let outcome = std::panic::AssertUnwindSafe(change_flow(&rig, &mut admin, dialect, &writer))
+    // Only this login sees it, and it goes with the login.
+    let keep = match dialect {
+        Dialect::Mysql => {
+            "CREATE TEMPORARY TABLE kept AS
+             SELECT * FROM ledger_entries WHERE id = 9223372036854775603"
+        }
+        _ => "CREATE TEMPORARY TABLE kept AS SELECT * FROM core.accounts WHERE id = 104",
+    };
+    admin.execute(keep).await.unwrap();
+    let outcome = std::panic::AssertUnwindSafe(change_flow(&mut rig, &mut admin, dialect, &writer))
         .catch_unwind()
         .await;
     let after = row(&mut admin).await;
@@ -927,9 +1053,14 @@ async fn change_script_flow(dialect: Dialect) {
         // The row other tests read goes back as well.
         let undo = match dialect {
             Dialect::Mysql => {
-                "UPDATE ledger_entries SET memo = NULL WHERE id = 9223372036854775603"
+                "UPDATE ledger_entries l JOIN kept k ON k.id = l.id
+                 SET l.memo = k.memo, l.amount = k.amount"
             }
-            _ => "UPDATE core.accounts SET status = 'active' WHERE id = 104",
+            _ => {
+                "UPDATE core.accounts a SET status = k.status, display_name = k.display_name,
+                   is_test = k.is_test, created_at = k.created_at, deleted_at = k.deleted_at
+                 FROM kept k WHERE k.id = a.id"
+            }
         };
         admin.execute(undo).await.unwrap();
         std::panic::resume_unwind(panic);

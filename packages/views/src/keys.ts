@@ -37,3 +37,10 @@ export function nextIndex(current: number, key: string, options: ListNavigation)
   if (wrap) return ((target % count) + count) % count;
   return Math.min(Math.max(target, 0), count - 1);
 }
+
+/**
+ * Whether a key belongs to an input method that is still putting a character together. WebKit ends
+ * a composition before it reports the Enter that ended it, and only the old key code tells.
+ */
+export const isComposing = (event: KeyboardEvent): boolean =>
+  event.isComposing || event.keyCode === 229;

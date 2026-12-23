@@ -8,12 +8,14 @@
   interface Props {
     column: ResultColumn;
     cell: Cell | undefined;
+    /** What the database has, when the cell was edited. */
+    stored?: Cell | undefined;
     /** One-based row number as shown in the grid. */
     row: number;
     onClose: () => void;
   }
 
-  let { column, cell, row, onClose }: Props = $props();
+  let { column, cell, stored, row, onClose }: Props = $props();
 
   const body = $derived.by((): { text: string; note: string | null } => {
     if (!cell) return { text: "", note: "This row has not been loaded yet." };
@@ -74,6 +76,9 @@
       <X size={16} aria-hidden="true" />
     </button>
   </header>
+  {#if stored}
+    <p class="note">Edited, not saved. The database has {displayCell(stored).text}</p>
+  {/if}
   {#if body.note}<p class="note">{body.note}</p>{/if}
   {#if body.text !== ""}
     <textarea readonly aria-label="Value" rows="6" value={body.text}></textarea>

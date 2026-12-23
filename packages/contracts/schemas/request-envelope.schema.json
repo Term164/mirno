@@ -989,6 +989,49 @@
           ]
         },
         {
+          "description": "Whether the cells of a result can be edited, and why not. It runs no query of the person.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getEditing"
+            },
+            "resultId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId"
+          ]
+        },
+        {
+          "description": "Keeps edited cells of a result as a draft of one change. The service finds the rows by\ntheir keys in the result it kept, and nothing runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftEdits"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "edits": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/CellEdit"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "edits"
+          ]
+        },
+        {
           "description": "Drafts the way back from a receipt. It needs a review like any other change.",
           "type": "object",
           "properties": {
@@ -1431,6 +1474,32 @@
     "ClientId": {
       "description": "A program a person paired with Mirno.",
       "type": "string"
+    },
+    "CellEdit": {
+      "description": "A new value for one cell of a result, as a person typed it. No value is NULL.",
+      "type": "object",
+      "properties": {
+        "row": {
+          "description": "Counted from zero, over the whole result.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "columnId": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "row",
+        "columnId"
+      ]
     }
   }
 }

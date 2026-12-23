@@ -2,6 +2,7 @@
 
 use crate::{
     Service,
+    runtime::ConnRuntime,
     util::{invalid, stamp},
 };
 use mirno_contracts::{
@@ -47,13 +48,25 @@ impl Service {
             }
             Classification::Rejected { error } => return Err(error),
         }
+        self.keep_draft(&rt, title.to_owned(), String::new(), sql)
+            .await
+    }
+
+    /// Keeps SQL that was checked already, as a change of the person at the keyboard.
+    pub(super) async fn keep_draft(
+        &self,
+        rt: &ConnRuntime,
+        title: String,
+        intent: String,
+        sql: String,
+    ) -> Result<Proposal, ServiceError> {
         let proposal = Proposal {
             id: ProposalId::generate(),
             thread_id: None,
             actor: Actor::Person,
             target: rt.target(),
-            title: title.to_owned(),
-            intent: String::new(),
+            title,
+            intent,
             proposed_sql: sql,
             reverts: None,
             state: ProposalState::Draft,

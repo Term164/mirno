@@ -1,9 +1,10 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
-    ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan, Grant, GrantId,
-    Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId,
-    QueryParam, Receipt, ReceiptId, ResultId, ResultPage, SavedQuery, SavedQueryId, ServiceError,
-    StatementSpan, SummaryDraft, Thread, ThreadId, ThreadSummary, ViewTicket, contract,
+    CellEdit, ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan,
+    Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider,
+    QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage,
+    SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft, Thread, ThreadId,
+    ThreadSummary, ViewTicket, contract,
 };
 
 contract! {
@@ -89,6 +90,11 @@ contract! {
         ListReceipts { project_id: ProjectId },
         /// Keeps a change that a person wrote, as a draft. Nothing runs.
         DraftChange { connection_id: ConnectionId, title: String, sql: String },
+        /// Whether the cells of a result can be edited, and why not. It runs no query of the person.
+        GetEditing { result_id: ResultId },
+        /// Keeps edited cells of a result as a draft of one change. The service finds the rows by
+        /// their keys in the result it kept, and nothing runs.
+        DraftEdits { result_id: ResultId, edits: Vec<CellEdit> },
         /// Drafts the way back from a receipt. It needs a review like any other change.
         RevertReceipt { receipt_id: ReceiptId },
         /// Reads the rows of a receipt with an unknown outcome. It decides nothing.
@@ -179,6 +185,8 @@ contract! {
         OpenReview,
         ListReceipts { receipts: Vec<Receipt> },
         DraftChange { proposal: Proposal },
+        GetEditing { editing: ResultEditing },
+        DraftEdits { proposal: Proposal },
         RevertReceipt { proposal: Proposal },
         CheckOutcome { receipt: Receipt },
         SettleOutcome { receipt: Receipt },

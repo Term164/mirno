@@ -72,7 +72,7 @@ fn extra_clause(update: &Update) -> Option<&'static str> {
 }
 
 /// The one table that is changed, with what the SELECT reads from.
-fn changed_table(
+pub(crate) fn changed_table(
     dialect: Dialect,
     table: &TableWithJoins,
 ) -> Result<(TableRef, String), ServiceError> {

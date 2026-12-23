@@ -112,3 +112,38 @@ contract! {
         pub evidence: Option<OutcomeEvidence>,
     }
 }
+
+contract! {
+    /// Whether the cells of one column of a result can be edited.
+    #[derive(Eq)]
+    pub struct ColumnEditing {
+        pub column_id: String,
+        /// Whether the column takes NULL.
+        pub nullable: bool,
+        /// Why its cells cannot be edited, if so. A sentence for people.
+        pub read_only: Option<String>,
+    }
+}
+
+contract! {
+    /// Whether a person can edit the cells of a result. An edit is kept in the window until it is
+    /// drafted as a change, and the change needs a review like any other.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum ResultEditing {
+        /// Each row is one row of `table`. The columns are in the order of the result.
+        Editable { table: TableRef, columns: Vec<ColumnEditing> },
+        ReadOnly { reason: String },
+    }
+}
+
+contract! {
+    /// A new value for one cell of a result, as a person typed it. No value is NULL.
+    #[derive(Eq)]
+    pub struct CellEdit {
+        /// Counted from zero, over the whole result.
+        pub row: u32,
+        pub column_id: String,
+        pub value: Option<String>,
+    }
+}

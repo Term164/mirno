@@ -1,15 +1,18 @@
-import { assertNever, defaults, type ResultColumn } from "@mirno/contracts";
+import { assertNever, defaults, type Cell, type ResultColumn } from "@mirno/contracts";
 import { untrack } from "svelte";
 import {
   COPY_REFUSED,
   SELECT_CELLS_FIRST,
   copyAnnouncement,
+  editAnnouncement,
   filterAnnouncement,
   resizeAnnouncement,
   selectedAllAnnouncement,
   sortAnnouncement,
 } from "./announce";
 import { trackPointer } from "../drag";
+import { copyText } from "../format/cell";
+import { fieldText, whyNot, withLineBreaksOf, type GridEditing } from "./edits.svelte";
 import { gridCommand, stopsPropagation, type GridCommand } from "./keys";
 import {
   boundsOf,
@@ -40,6 +43,20 @@ export interface GridInputs {
   columns: readonly ResultColumn[];
   source: RowSource;
   rowHeight: number;
+  /** Present when a person may edit cells here. */
+  editing?: GridEditing | undefined;
+}
+
+/** What the editor of one cell starts with. */
+export interface OpenEditor {
+  /** Counted over the whole result, however it is sorted and filtered. */
+  readonly row: number;
+  readonly col: number;
+  readonly text: string;
+  readonly isNull: boolean;
+  readonly canBeNull: boolean;
+  readonly isText: boolean;
+  readonly edited: boolean;
 }
 
 interface Copied {
@@ -70,6 +87,9 @@ export class GridController {
   filterColumn = $state<number | null>(null);
   selection = $state<Selection | null>(null);
   inspecting = $state(false);
+  editor = $state.raw<OpenEditor | null>(null);
+  /** The cell the person tried to edit and could not. */
+  #refused = $state.raw<CellPosition | null>(null);
   announcement = $state("");
 
   #userSized = false;
@@ -87,6 +107,10 @@ export class GridController {
     return this.#inputs().source;
   }
 
+  get editing(): GridEditing | undefined {
+    return this.#inputs().editing;
+  }
+
   get rowHeight(): number {
     return this.#inputs().rowHeight;
   }
@@ -102,14 +126,14 @@ export class GridController {
   view = $derived.by(() => {
     const { source } = this;
     void source.revision;
-    void source.rowCount;
-    return buildView(
-      source,
-      this.sort,
+    const { rowCount } = source;
+    const { sort } = this;
+    const filter =
       this.filterApplied.trim() === ""
         ? null
-        : { text: this.filterApplied, col: this.filterColumn },
-    );
+        : { text: this.filterApplied, col: this.filterColumn };
+    // Sorts and filters what the person sees. An edit does not move its row away at once.
+    return untrack(() => buildView({ rowCount, rowAt: this.#shownRows().rowAt }, sort, filter));
   });
   rows = $derived(
     rowWindow({
@@ -124,6 +148,19 @@ export class GridController {
   cols = $derived(columnWindow(this.starts, this.scrollLeft, this.bodyW, settings.overscanCols));
   bounds = $derived(this.selection ? boundsOf(this.selection) : null);
   focusCell = $derived(this.selection?.focus ?? null);
+  /** Why that cell cannot be edited. */
+  refusal = $derived(
+    this.#refused && this.editing
+      ? whyNot(this.editing.rules, this.#refused.col, this.cellAt(this.#refused).stored)
+      : null,
+  );
+  /** The row of the open editor in the grid as it is sorted and filtered now. */
+  editorRow = $derived.by(() => {
+    if (!this.editor) return null;
+    const { row } = this.editor;
+    const at = this.view.order ? this.view.order.indexOf(row) : row;
+    return at < 0 ? null : at;
+  });
 
   /** Effects the grid needs. Called once while the component is being set up. */
   install(): void {
@@ -160,6 +197,8 @@ export class GridController {
         this.sort = null;
         this.selection = null;
         this.inspecting = false;
+        this.editor = null;
+        this.#refused = null;
         this.filterInput = "";
         this.filterApplied = "";
         this.filterColumn = null;
@@ -208,7 +247,16 @@ export class GridController {
     const el = event.currentTarget as HTMLDivElement;
     this.scrollTop = el.scrollTop;
     this.scrollLeft = el.scrollLeft;
+    this.#leaveHiddenEditor();
   };
+
+  /** Typing must not go to a field nobody sees. Leaving the field keeps what was typed. */
+  #leaveHiddenEditor(): void {
+    if (this.editorRow === null) return;
+    const top = this.rows.offset + (this.editorRow - this.rows.first) * this.rowHeight;
+    if (top + this.rowHeight <= 0 || top >= this.bodyH)
+      this.gridElement?.focus({ preventScroll: true });
+  }
 
   #reveal(position: CellPosition): void {
     const { scroller } = this;
@@ -230,6 +278,7 @@ export class GridController {
 
   #select(anchor: CellPosition, focus: CellPosition): void {
     this.selection = { anchor, focus };
+    this.#refused = null;
   }
 
   #lastCol(): number {
@@ -283,7 +332,7 @@ export class GridController {
   copySelection(withHeaders: boolean, spreadsheet = false): Copied | null {
     const { bounds } = this;
     if (!bounds) return null;
-    const result = selectionToTsv(bounds, this.columns, this.source, this.view, {
+    const result = selectionToTsv(bounds, this.columns, this.#shownRows(), this.view, {
       headers: withHeaders,
       spreadsheet,
     });
@@ -306,9 +355,17 @@ export class GridController {
     }
   }
 
+  /** A field inside the grid has its own keys and copies its own text. */
+  #isField(target: EventTarget | null): boolean {
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLTextAreaElement
+    );
+  }
+
   onCopy = (event: ClipboardEvent): void => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
-      return;
+    if (this.#isField(event.target)) return;
     const copied = this.copySelection(false);
     if (!copied || !event.clipboardData) return;
     event.clipboardData.setData("text/plain", copied.text);
@@ -319,13 +376,13 @@ export class GridController {
   /* ---------- keyboard ---------- */
 
   onKeyDown = (event: KeyboardEvent): void => {
-    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
-      return;
+    if (this.#isField(event.target)) return;
     if (event.target instanceof HTMLButtonElement && event.target.closest("[data-grid-ignore]"))
       return;
     if (this.view.count === 0) return;
     const command = gridCommand(event, {
       inspecting: this.inspecting,
+      editing: this.editing !== undefined,
       resizeStep: settings.resizeStepPx,
       resizeStepLarge: settings.resizeStepLargePx,
     });
@@ -372,6 +429,10 @@ export class GridController {
         if (!this.selection) this.#select(current, current);
         this.inspecting = !this.inspecting;
         break;
+      case "edit":
+        if (!this.selection) this.#select(current, current);
+        this.edit(current);
+        break;
       case "closeInspect":
         this.inspecting = false;
         break;
@@ -416,7 +477,84 @@ export class GridController {
     this.gridElement?.focus({ preventScroll: true });
   }
 
+  /* ---------- editing ---------- */
+
+  /** The rows as they are drawn, with the edits in them. */
+  #shownRows(): Pick<RowSource, "rowAt"> {
+    const { source, editing } = this;
+    return editing?.edits.over(source) ?? { rowAt: (index) => source.rowAt(index) };
+  }
+
+  #stored(row: number, col: number): Cell | undefined {
+    return this.source.rowAt(row)?.[col];
+  }
+
+  /** The value of a cell in the grid, as edited or else as the database has it. */
+  cellAt(at: CellPosition): { cell: Cell | undefined; edited: boolean; stored: Cell | undefined } {
+    const row = viewRow(this.view, at.row);
+    const stored = this.#stored(row, at.col);
+    const edits = this.editing?.edits;
+    const edited = edits?.at(row, at.col) !== undefined;
+    return { cell: edits ? edits.shown(row, at.col, stored) : stored, edited, stored };
+  }
+
+  /** Opens the editor of a cell, or says why it cannot be edited. */
+  edit(at: CellPosition): void {
+    const { editing } = this;
+    if (!editing) return;
+    const { cell, edited, stored } = this.cellAt(at);
+    this.#refused = at;
+    if (this.refusal !== null) this.announcement = this.refusal;
+    if (this.refusal !== null || !cell || editing.rules?.kind !== "editable") return;
+    this.#refused = null;
+    this.#reveal(at);
+    const type = this.columns[at.col]?.type;
+    this.editor = {
+      row: viewRow(this.view, at.row),
+      col: at.col,
+      text: fieldText(cell),
+      isNull: cell.t === "null",
+      canBeNull: editing.rules.columns[at.col]?.nullable ?? false,
+      isText: type === "text" || type === "unknown",
+      edited,
+    };
+  }
+
+  /** Keeps a new value in the window. `value` is as the field gives it, NULL is `null`. */
+  keepEdit(value: string | null, returnFocus: boolean): void {
+    const { editor, editing } = this;
+    if (!editor || !editing) return;
+    const { row, col } = editor;
+    const stored = this.#stored(row, col);
+    if (stored) {
+      const text = value === null ? null : withLineBreaksOf(value, copyText(stored).text);
+      const edited = editing.edits.set(row, col, text, stored);
+      this.announcement = editAnnouncement(this.columns[col]?.name ?? "Column", row + 1, edited);
+    }
+    this.closeEditor(returnFocus);
+  }
+
+  undoEdit(): void {
+    const { editor, editing } = this;
+    if (!editor || !editing) return;
+    editing.edits.undo(editor.row, editor.col);
+    const name = this.columns[editor.col]?.name ?? "Column";
+    this.announcement = editAnnouncement(name, editor.row + 1, false);
+    this.closeEditor(true);
+  }
+
+  closeEditor(returnFocus: boolean): void {
+    this.editor = null;
+    if (returnFocus) this.gridElement?.focus({ preventScroll: true });
+  }
+
   /* ---------- pointer ---------- */
+
+  onBodyDoubleClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    const cell = event.target.closest<HTMLElement>("[data-cell]");
+    if (cell) this.edit({ row: Number(cell.dataset["r"]), col: Number(cell.dataset["c"]) });
+  };
 
   #hitTest(clientX: number, clientY: number): CellPosition | null {
     const { scroller } = this;

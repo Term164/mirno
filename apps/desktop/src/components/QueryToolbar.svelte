@@ -116,6 +116,7 @@
       <Bookmark size={14} aria-hidden="true" /> Save
     </button>
     {#if tab.saveError}<span class="problem" role="alert">{tab.saveError.message}</span>{/if}
+    {#if tab.closeProblem}<span class="problem">{tab.closeProblem}</span>{/if}
   </div>
 
   <div class="right">

@@ -77,7 +77,7 @@ export function findNamed(
 export interface ReviewColumn {
   id: string;
   header: string;
-  /** Key columns are identifiers: left-aligned, monospace. The second value of a pair is bold. */
+  /** Key columns are identifiers: left-aligned, monospace. The second value of a pair is bold where it differs. */
   role: "key" | "before" | "after";
   column: string;
 }
@@ -132,16 +132,16 @@ export function differsOnlyInSpaces(row: RowChange, column: string): boolean {
   return words(before.v) === words(after.v);
 }
 
+/** Both values of a column are the same. A value that is cut short may differ further on. */
+export function staysAsItIs(row: RowChange, column: string): boolean {
+  const after = findNamed(row.after, column);
+  if (!after || ("truncated" in after && after.truncated)) return false;
+  return JSON.stringify(findNamed(row.before, column)) === JSON.stringify(after);
+}
+
 /** Every pair of the row shows one value twice, so what differs is not in the table. */
 export function showsNoDifference(row: RowChange): boolean {
-  return (
-    row.after.length > 0 &&
-    row.after.every(({ column, value }) => {
-      const before = findNamed(row.before, column);
-      const cut = "truncated" in value && value.truncated;
-      return !cut && JSON.stringify(before) === JSON.stringify(value);
-    })
-  );
+  return row.after.length > 0 && row.after.every(({ column }) => staysAsItIs(row, column));
 }
 
 /** Which colour a review carries. Targets that hold real data, or are not classified, look serious. */

@@ -7,12 +7,13 @@ import {
   type QueryEvent,
   type QueryId,
   type ResultColumn,
+  type ResultEditing,
   type ResultId,
   type ResultSummary,
   type ServiceError,
   type Target,
 } from "@mirno/contracts";
-import { PagedRows } from "@mirno/views";
+import { CellEdits, PagedRows } from "@mirno/views";
 import type { Ticket } from "./latest";
 
 export type ResultStatus = "loading" | "running" | "ready" | "cancelled" | "failed" | "expired";
@@ -30,9 +31,21 @@ export class ResultSet {
   resultId: ResultId | null = null;
   target: Target | null = null;
   startedAtMs = performance.now();
+  /** Whether its cells can be edited. `null` until the service was asked and answered. */
+  editing = $state.raw<ResultEditing | null>(null);
+  /** Cells a person edited. They are kept nowhere else until they are proposed as a change. */
+  readonly edits = new CellEdits();
+  editError = $state.raw<ServiceError | null>(null);
+  /** The edits are on their way to the service. */
+  proposing = $state(false);
 
   get running(): boolean {
     return this.status === "running";
+  }
+
+  discardEdits(): void {
+    this.edits.clear();
+    this.editError = null;
   }
 }
 

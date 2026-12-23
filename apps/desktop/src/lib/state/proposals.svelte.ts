@@ -1,15 +1,18 @@
-import type {
-  ConnectionId,
-  Proposal,
-  ProposalId,
-  Receipt,
-  ReceiptId,
-  ServiceError,
+import {
+  toServiceError,
+  type ConnectionId,
+  type Proposal,
+  type ProposalId,
+  type Receipt,
+  type ReceiptId,
+  type ResultId,
+  type ServiceError,
 } from "@mirno/contracts";
 import { NO_CHANGE_AT_CARET } from "../statements";
 import { TAB_BLOCKED } from "../surface-page";
 import { changeTitle } from "../text";
 import type { StateHost, StillWanted } from "./host";
+import type { ResultSet } from "./results.svelte";
 import { ProposalTab, type QueryTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
@@ -25,6 +28,8 @@ export class ProposalsState {
   readonly #host: Host;
   /** The receipt an action is running for, so its buttons wait. */
   working = $state<ReceiptId | null>(null);
+  /** Results the service answered for or is asked about, so none is asked about twice. */
+  readonly #asked = new WeakSet<ResultSet>();
 
   constructor(host: Host) {
     this.#host = host;
@@ -116,12 +121,59 @@ export class ProposalsState {
     });
   }
 
+  /** Asks whether the cells of a result can be edited. After a failure the next look asks again. */
+  async checkEditing(result: ResultSet): Promise<void> {
+    const { resultId } = result;
+    if (!resultId || this.#asked.has(result)) return;
+    this.#asked.add(result);
+    try {
+      result.editing = (await this.#host.client.request({ kind: "getEditing", resultId })).editing;
+    } catch (error) {
+      this.#asked.delete(result);
+      result.editing = { kind: "readOnly", reason: toServiceError(error).message };
+    }
+  }
+
+  /**
+   * Keeps the edited cells of a result as a draft of one change and shows it. When the service
+   * refuses, the edits stay and the reason is shown with them.
+   */
+  async proposeEdits(result: ResultSet): Promise<void> {
+    const { resultId, edits } = result;
+    if (!resultId || edits.count === 0 || result.proposing) return;
+    result.proposing = true;
+    result.editError = null;
+    try {
+      const proposal = await this.#draftEdits(resultId, result);
+      this.#open(proposal);
+    } catch (error) {
+      result.editError = toServiceError(error);
+    } finally {
+      result.proposing = false;
+    }
+  }
+
+  async #draftEdits(resultId: ResultId, result: ResultSet): Promise<Proposal> {
+    const sent = result.edits.list();
+    const { proposal } = await this.#host.client.request({
+      kind: "draftEdits",
+      resultId,
+      edits: sent.map(({ row, col, value }) => ({
+        row,
+        columnId: result.columns[col]?.id ?? "",
+        value,
+      })),
+    });
+    result.edits.drop(sent);
+    return proposal;
+  }
+
   /** Drafts the way back from a receipt and shows it. It needs its own review. */
   async revert(receiptId: ReceiptId): Promise<void> {
     await this.#onReceipt(receiptId, async () => {
       const { client } = this.#host;
       const { proposal } = await client.request({ kind: "revertReceipt", receiptId });
-      await this.#open(proposal);
+      this.#open(proposal);
     });
   }
 
@@ -163,14 +215,16 @@ export class ProposalsState {
 
   async #show(make: (client: StateHost["client"]) => Promise<{ proposal: Proposal }>) {
     try {
-      await this.#open((await make(this.#host.client)).proposal);
+      this.#open((await make(this.#host.client)).proposal);
     } catch (error) {
       this.#host.report(error);
     }
   }
 
-  async #open(proposal: Proposal): Promise<void> {
+  /** In its own project, also when the person went to another one meanwhile. */
+  #open(proposal: Proposal): void {
     this.changed(proposal);
-    await this.open(proposal.id);
+    const home = this.#host.workspaceOf(proposal.target.connectionId);
+    home?.tabs.open(new ProposalTab(proposal.id));
   }
 }

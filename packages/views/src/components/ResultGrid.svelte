@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, X } from "@lucide/svelte";
+  import { ArrowDown, ArrowUp, Pencil, X } from "@lucide/svelte";
   import { defaults, type ResultColumn, type TruncationReason } from "@mirno/contracts";
   import { alignmentFor, displayCell, formatCount, isMonoColumn } from "../format/cell";
   import { ScannedColumns } from "../format/infer";
@@ -11,7 +11,9 @@
   } from "../grid/announce";
   import { GridController } from "../grid/controller.svelte";
   import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, isSelected, viewRow } from "../grid/model";
+  import type { GridEditing } from "../grid/edits.svelte";
   import type { RowSource } from "../grid/rows.svelte";
+  import CellEditor from "./CellEditor.svelte";
   import CellInspector from "./CellInspector.svelte";
 
   interface Props {
@@ -21,6 +23,8 @@
     label: string;
     truncated?: TruncationReason | null;
     rowHeight?: number;
+    /** Lets a person edit cells. The edits are kept by the caller and nothing is saved. */
+    editing?: GridEditing | undefined;
   }
 
   let {
@@ -29,10 +33,11 @@
     label,
     truncated = null,
     rowHeight = defaults.grid.rowHeightPx,
+    editing = undefined,
   }: Props = $props();
 
   const uid = $props.id();
-  const g = new GridController(() => ({ columns, source, rowHeight }));
+  const g = new GridController(() => ({ columns, source, rowHeight, editing }));
   g.install();
 
   const activeId = $derived(g.focusCell ? cellId(g.focusCell.row, g.focusCell.col) : undefined);
@@ -54,6 +59,30 @@
   function cellId(r: number, c: number): string {
     return `${uid}-r${r}-c${c}`;
   }
+
+  /** A cell that is known to be read-only. Until the service answered, nothing is said. */
+  function isLocked(c: number): true | undefined {
+    const rules = editing?.rules;
+    if (!rules) return undefined;
+    return rules.kind === "readOnly" || rules.columns[c]?.readOnly !== null ? true : undefined;
+  }
+
+  /** Under the cell, or above it in the lower half, so that the whole editor can be seen. */
+  const editorPlace = $derived.by(() => {
+    if (!g.editor || g.editorRow === null) return null;
+    const { col } = g.editor;
+    const width = Math.min(g.bodyW, Math.max(g.widths[col] ?? 0, defaults.grid.editorMinPx));
+    const left = Math.max(0, Math.min((g.starts[col] ?? 0) - g.scrollLeft, g.bodyW - width));
+    const top = g.rows.offset + (g.editorRow - g.rows.first) * rowHeight;
+    const below = top + rowHeight / 2 < g.bodyH / 2;
+    return {
+      left: g.gutter + left,
+      width,
+      upwards: !below,
+      top: below ? `${top}px` : "auto",
+      bottom: below ? "auto" : `${g.bodyH - top - rowHeight}px`,
+    };
+  });
 
   const scope = $derived(scopeText(source, truncated !== null));
   const sortLabel = $derived(g.sort ? sortText(g.sort, columns[g.sort.col]?.name ?? "column") : "");
@@ -125,7 +154,9 @@
     aria-multiselectable="true"
     aria-activedescendant={activeId}
     aria-describedby="{uid}-help"
-    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Control+C Control+Alt+C"
+    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Control+C Control+Alt+C{editing
+      ? ' F2'
+      : ''}"
     onkeydown={g.onKeyDown}
     oncopy={g.onCopy}
     onfocus={g.onFocusGrid}
@@ -135,6 +166,7 @@
       extends the selection. Control or Command with C copies exact tab separated values. Adding Alt copies
       for a spreadsheet. Alt with up or down arrow sorts the loaded rows by the current column. Alt with
       left or right arrow resizes the column. Enter inspects the value.
+      {#if editing}F2 edits the value. An edit is not saved until a change is reviewed.{/if}
     </p>
     <div class="scroller" bind:this={g.scroller} onscroll={g.onScroll}>
       <div
@@ -200,12 +232,12 @@
             class="body"
             role="presentation"
             onpointerdown={g.onBodyPointerDown}
+            ondblclick={g.onBodyDoubleClick}
             style:top="{g.headerH}px"
             style:height="{g.bodyH}px"
           >
             {#each { length: g.rows.end - g.rows.first } as _, i (g.rows.first + i)}
               {const r = $derived(g.rows.first + i)}
-              {const data = $derived(source.rowAt(viewRow(g.view, r)))}
               <div
                 class="row"
                 role="row"
@@ -226,8 +258,11 @@
                   {#each { length: g.cols.end - g.cols.first } as _, k (k)}
                     {const c = $derived(g.cols.first + k)}
                     {#if columns[c]}
-                      {const cell = $derived(data?.[c])}
-                      {const shown = $derived(cell ? displayCell(cell) : null)}
+                      {const value = $derived(g.cellAt({ row: r, col: c }))}
+                      {const shown = $derived(value.cell ? displayCell(value.cell) : null)}
+                      {const before = $derived(
+                        value.edited && value.stored ? displayCell(value.stored).text : null,
+                      )}
                       <div
                         id={cellId(r, c)}
                         class={[
@@ -237,11 +272,15 @@
                           mono[c] && shown?.kind !== "null" && shown?.kind !== "empty" && "mono",
                           isSelected(g.bounds, r, c) && "selected",
                           g.focusCell?.row === r && g.focusCell?.col === c && "active",
+                          before !== null && "edited",
                         ]}
                         role="gridcell"
                         aria-colindex={c + 1}
                         aria-selected={isSelected(g.bounds, r, c)}
-                        title={shown?.description ?? undefined}
+                        aria-readonly={isLocked(c)}
+                        title={before === null
+                          ? (shown?.description ?? undefined)
+                          : `Edited, not saved. The database has ${before}`}
                         style:left="{(g.starts[c] ?? 0) - g.scrollLeft}px"
                         style:width="{g.widths[c] ?? g.defaultWidth}px"
                         data-cell=""
@@ -249,10 +288,16 @@
                         data-c={c}
                       >
                         {#if shown}
+                          {#if before !== null}
+                            <Pencil class="mark" size={12} aria-hidden="true" />
+                          {/if}
                           <span class="text">{shown.text}</span>
                           {#if shown.truncated}
                             <span class="trunc" aria-hidden="true">…</span>
                             <span class="mirno-sr-only">(truncated)</span>
+                          {/if}
+                          {#if before !== null}
+                            <span class="mirno-sr-only">(edited, was {before})</span>
                           {/if}
                         {:else}
                           <span class="text">Loading</span>
@@ -266,6 +311,31 @@
             {#if g.view.count === 0 && g.filterApplied.trim() !== ""}
               <p class="empty">No loaded rows match this filter.</p>
             {/if}
+            {#if g.editor && editorPlace}
+              <div
+                class="editor"
+                style:left="{editorPlace.left}px"
+                style:width="{editorPlace.width}px"
+                style:top={editorPlace.top}
+                style:bottom={editorPlace.bottom}
+              >
+                {#key g.editor}
+                  <CellEditor
+                    column={columns[g.editor.col]?.name ?? "column"}
+                    row={g.editor.row + 1}
+                    text={g.editor.text}
+                    isNull={g.editor.isNull}
+                    canBeNull={g.editor.canBeNull}
+                    isText={g.editor.isText}
+                    edited={g.editor.edited}
+                    upwards={editorPlace.upwards}
+                    onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
+                    onUndo={() => g.undoEdit()}
+                    onCancel={(returnFocus) => g.closeEditor(returnFocus)}
+                  />
+                {/key}
+              </div>
+            {/if}
           </div>
         </div>
       </div>
@@ -274,11 +344,12 @@
 
   {#if g.inspecting && g.focusCell}
     {const col = $derived(columns[g.focusCell.col])}
-    {const cell = $derived(source.rowAt(viewRow(g.view, g.focusCell.row))?.[g.focusCell.col])}
+    {const value = $derived(g.cellAt(g.focusCell))}
     {#if col}
       <CellInspector
         column={col}
-        {cell}
+        cell={value.cell}
+        stored={value.edited ? value.stored : undefined}
         row={viewRow(g.view, g.focusCell.row) + 1}
         onClose={() => {
           g.closeInspector();
@@ -287,6 +358,9 @@
     {/if}
   {/if}
 
+  {#if g.refusal !== null}
+    <p class="refusal">{g.refusal}</p>
+  {/if}
   {#if truncated}
     <p class="truncation" role="status"><strong>{truncationText}</strong></p>
   {/if}
@@ -503,7 +577,12 @@
     position: absolute;
     left: 0;
     right: 0;
-    overflow: hidden;
+    /* Hidden content could still be scrolled by typing in the editor, which would shift every row. */
+    overflow: clip;
+  }
+  .editor {
+    position: absolute;
+    z-index: 2;
   }
   .row {
     position: absolute;
@@ -571,6 +650,27 @@
   }
   .cell.selected {
     background: var(--mirno-selected);
+  }
+  /* The mark and the words say it too, so the colour is never alone. */
+  .cell.edited {
+    gap: var(--mirno-space-1);
+    background: var(--mirno-review-wash);
+    box-shadow: inset 3px 0 0 var(--mirno-review);
+  }
+  .cell.edited.selected {
+    background: var(--mirno-selected);
+  }
+  .cell :global(.mark) {
+    flex: none;
+    color: var(--mirno-review);
+  }
+  .refusal {
+    flex: none;
+    margin: 0;
+    padding: var(--mirno-space-2) var(--mirno-space-3);
+    border-top: 1px solid var(--mirno-rule);
+    color: var(--mirno-ink);
+    font-size: var(--mirno-text-meta);
   }
   .cell.active {
     outline: var(--mirno-ring) solid var(--mirno-focus);

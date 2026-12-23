@@ -20,6 +20,8 @@ pub(crate) struct ResultMeta {
     pub grant_ids: Vec<GrantId>,
     pub target: Target,
     pub tables: Vec<TableRef>,
+    /// The statement that gave the rows.
+    pub sql: String,
     pub columns: Vec<ResultColumn>,
     pub artifact: Option<(ArtifactId, u32)>,
     pub pages: BTreeMap<u32, PageMeta>,
@@ -186,6 +188,21 @@ impl ResultStore {
         })
     }
 
+    /// One row, counted over the whole result. `None` when it is not kept or never was.
+    pub(crate) fn row(&self, id: &ResultId, index: u32) -> Option<Vec<Cell>> {
+        let sequence = {
+            let inner = self.inner.guard();
+            let pages = &inner.metas.get(id)?.pages;
+            let mut before = pages.iter().filter(|(_, page)| page.first_row <= index);
+            *before.next_back()?.0
+        };
+        let PageLookup::Found(page) = self.get_page(id, sequence) else {
+            return None;
+        };
+        let at = usize::try_from(index.checked_sub(page.first_row)?).ok()?;
+        page.rows.into_iter().nth(at)
+    }
+
     /// True while every page of the result can still be fetched.
     pub(crate) fn is_available(&self, id: &ResultId) -> bool {
         let inner = self.inner.guard();
@@ -248,6 +265,7 @@ mod tests {
                 schema: None,
             },
             tables: vec![],
+            sql: "SELECT a FROM t".into(),
             columns: vec![ResultColumn {
                 id: "c0".into(),
                 name: "a".into(),
@@ -285,6 +303,20 @@ mod tests {
             store.get_page(&ResultId::from("res_x"), 0),
             PageLookup::Unknown
         ));
+    }
+
+    #[test]
+    fn a_row_is_found_by_its_place_in_the_whole_result() {
+        let store = ResultStore::new(1_000_000, 1_000_000, 8, OVERHEAD);
+        let id = ResultId::from("res_1");
+        store.begin(meta("res_1"));
+        store.put_page(&id, 0, 0, rows(3));
+        store.put_page(&id, 1, 3, rows(2));
+        let wanted = |place: usize| Some(rows(3).remove(place));
+        assert_eq!(store.row(&id, 2), wanted(2));
+        assert_eq!(store.row(&id, 3), wanted(0));
+        assert_eq!(store.row(&id, 5), None);
+        assert_eq!(store.row(&ResultId::from("res_x"), 0), None);
     }
 
     #[test]

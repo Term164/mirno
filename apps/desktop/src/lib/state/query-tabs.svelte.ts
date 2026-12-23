@@ -270,17 +270,20 @@ export class QueryTabs {
   }
 
   /**
-   * Stores what was typed in every project before the window closes. When that fails the window
-   * stays and shows the tab. Closing it again drops the change, so it can always be closed.
+   * Keeps what would be lost in every project before the window closes. When that fails the window
+   * stays and shows the tab. Closing it again drops it, so the window can always be closed.
    */
   async beforeClose(): Promise<boolean> {
     const tabs = this.all();
-    const saved = await Promise.allSettled(tabs.map((tab) => tab.editor.flush()));
+    const mayClose = await Promise.all(
+      tabs.map(async (tab) => {
+        const askedBefore = tab.hasRefused();
+        return (await tab.keepAll("Close the window again to drop this.")) || askedBefore;
+      }),
+    );
     let shown = false;
     tabs.forEach((tab, index) => {
-      const outcome = saved[index];
-      if (outcome?.status !== "rejected" || tab.closeState === "refused") return;
-      tab.refuseClose(outcome.reason, "Close the window again to drop the last change.");
+      if (mayClose[index]) return;
       const home = this.#host.homeOf(tab.id);
       if (shown || !home) return;
       shown = true;

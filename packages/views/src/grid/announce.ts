@@ -20,6 +20,24 @@ export function filterAnnouncement(text: string, matched: number, loaded: number
   return `Filter matched ${formatCount(matched)} of ${formatCount(loaded)} loaded rows.`;
 }
 
+export const CHECKING_EDITING = "Mirno is still checking whether these rows can be edited.";
+export const NOT_LOADED = "This row has not been loaded yet.";
+export const NOT_SHOWN_IN_FULL = "The value is not shown in full, so it cannot be edited here.";
+export const NOT_SUPPORTED = "Mirno cannot show this value, so it cannot be edited here.";
+export const MIXED_LINE_BREAKS =
+  "The value mixes different kinds of line breaks, and an edit here would change them all.";
+export const BINARY = "Binary values cannot be edited here.";
+
+export function editAnnouncement(columnName: string, row: number, edited: boolean): string {
+  const place = `${columnName} in row ${formatCount(row)}`;
+  return edited ? `${place} is edited. Nothing is saved.` : `${place} is as in the database.`;
+}
+
+/** "3 edited cells in 2 rows" */
+export function editedText(cells: number, rows: number): string {
+  return `${plural(cells, "edited cell", "edited cells")} in ${plural(rows, "row", "rows")}`;
+}
+
 export const SELECT_CELLS_FIRST = "Select cells first.";
 export const COPY_REFUSED = "The browser did not allow copying.";
 

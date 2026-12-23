@@ -1,7 +1,7 @@
 import type { Cell, ResultColumn, RowChange } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { exact, inert } from "../src/format/inert";
-import { differsOnlyInSpaces } from "../src/format/review";
+import { differsOnlyInSpaces, staysAsItIs } from "../src/format/review";
 import {
   alignmentFor,
   copyText,
@@ -317,5 +317,19 @@ describe("values that a person compares", () => {
     expect(differsOnlyInSpaces(row("a b", "a\nb"), "name")).toBe(true);
     expect(differsOnlyInSpaces(row("bob", "rob"), "name")).toBe(false);
     expect(differsOnlyInSpaces(row("bob", "bob"), "name")).toBe(false);
+  });
+
+  it("knows a value that stays as it is, but not when the value is cut short", () => {
+    const row = (before: Cell, after: Cell): RowChange => ({
+      key: [],
+      before: [{ column: "name", value: before }],
+      after: [{ column: "name", value: after }],
+    });
+    const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9 });
+    expect(staysAsItIs(row(text("bob"), text("bob")), "name")).toBe(true);
+    expect(staysAsItIs(row({ t: "null" }, { t: "null" }), "name")).toBe(true);
+    expect(staysAsItIs(row(text("bob"), text("rob")), "name")).toBe(false);
+    expect(staysAsItIs(row({ t: "null" }, text("")), "name")).toBe(false);
+    expect(staysAsItIs(row(text("bob", true), text("bob", true)), "name")).toBe(false);
   });
 });

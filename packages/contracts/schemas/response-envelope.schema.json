@@ -893,6 +893,40 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "getEditing"
+            },
+            "editing": {
+              "$ref": "#/$defs/ResultEditing"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "editing"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftEdits"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "revertReceipt"
             },
             "proposal": {
@@ -3734,6 +3768,78 @@
         "newValues",
         "oldValues",
         "other"
+      ]
+    },
+    "ResultEditing": {
+      "description": "Whether a person can edit the cells of a result. An edit is kept in the window until it is\ndrafted as a change, and the change needs a review like any other.",
+      "oneOf": [
+        {
+          "description": "Each row is one row of `table`. The columns are in the order of the result.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "editable"
+            },
+            "table": {
+              "$ref": "#/$defs/TableRef"
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/ColumnEditing"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "table",
+            "columns"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "readOnly"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ColumnEditing": {
+      "description": "Whether the cells of one column of a result can be edited.",
+      "type": "object",
+      "properties": {
+        "columnId": {
+          "type": "string"
+        },
+        "nullable": {
+          "description": "Whether the column takes NULL.",
+          "type": "boolean"
+        },
+        "readOnly": {
+          "description": "Why its cells cannot be edited, if so. A sentence for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "columnId",
+        "nullable"
       ]
     }
   }

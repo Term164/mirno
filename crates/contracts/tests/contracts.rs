@@ -391,7 +391,7 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal \
-    openReview listReceipts draftChange revertReceipt checkOutcome settleOutcome forgetRecovery openSetup";
+    openReview listReceipts draftChange getEditing draftEdits revertReceipt checkOutcome settleOutcome forgetRecovery openSetup";
 
 #[test]
 fn a_tool_is_called_by_its_name_on_the_wire() {
