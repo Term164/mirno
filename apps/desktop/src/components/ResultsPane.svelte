@@ -111,9 +111,7 @@
           <StateNotice
             tone="review"
             compact
-            title="Stale. {targetName} is {connection?.status.kind === 'connected'
-              ? 'reconnecting'
-              : 'not connected'}."
+            title={staleTitle(targetName, connection?.status.kind ?? null)}
             body="These rows are from {result?.summary
               ? formatUtc(result.summary.executedAt)
               : 'an earlier run'}. They may be out of date."
