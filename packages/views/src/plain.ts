@@ -12,6 +12,7 @@ export {
 } from "./format/cell";
 export { formatCountdown, formatDuration, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
+export { seriesStyle, type SeriesColour, type SeriesMarker, type SeriesStyle } from "./chart/style";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,

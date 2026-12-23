@@ -191,6 +191,23 @@
     "filterDelayMs": 150
   },
   "charts": { "maxRows": 10000 },
+  "lineChart": {
+    "heightPx": 220,
+    "topPx": 12,
+    "bottomPx": 28,
+    "leftPx": 48,
+    "labelRoomPx": 80,
+    "narrowRightPx": 12,
+    "minPlotPx": 40,
+    "minDirectLabelWidthPx": 440,
+    "xLabelSpacingPx": 56,
+    "ticks": 4,
+    "endLabelChars": 11,
+    "endLabelGapPx": 14,
+    "markersUpToPoints": 24,
+    "markerRadiusPx": 3.5
+  },
+  "viewWindow": { "initializeTimeoutMs": 4000 },
   "layout": {
     "railPx": 240,
     "agentPx": 360,
