@@ -1,5 +1,6 @@
 import {
   defaults,
+  limitsFromDefaults,
   type CheckReport,
   type Connection,
   type ConnectionDraft,
@@ -10,8 +11,9 @@ import {
   type SetupOutcome,
   type SetupRequest,
   type SetupResponse,
+  type SetupTransport,
 } from "@mirno/contracts";
-import type { SetupTransport } from "../setup/client";
+import { sleep } from "./memory/failure";
 
 /**
  * An in-memory setup service for tests and the fixture gallery. It answers like the real one in
@@ -139,7 +141,6 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
   const projects = [...(options.projects ?? SAMPLE_PROJECTS)];
   const linkListeners = new Set<(connected: boolean) => void>();
   let checks = 0;
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
   const ok = (response: SetupResponse): SetupOutcome => ({ kind: "ok", response });
   const fail = (error: ServiceError): SetupOutcome => ({ kind: "error", error });
@@ -170,16 +171,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
           draft,
           secrets: options.secrets ?? { password: "notSet", sshPassphrase: "notSet" },
           projects,
-          limits: {
-            nameMaxChars: defaults.setup.nameMaxChars,
-            projectNameMaxChars: defaults.setup.projectNameMaxChars,
-            hostMaxChars: defaults.setup.hostMaxChars,
-            identifierMaxChars: defaults.setup.identifierMaxChars,
-            userMaxChars: defaults.setup.userMaxChars,
-            pathMaxChars: defaults.setup.pathMaxChars,
-            entryMaxChars: defaults.setup.entryMaxChars,
-            restrictedColumnsMax: defaults.setup.restrictedColumnsMax,
-          },
+          limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
         });
       }

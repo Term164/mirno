@@ -32,7 +32,16 @@
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
     "chartTextMaxChars": 200,
-    "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
+    "sessions": {
+      "consoleIdleMs": 600000,
+      "consolesMax": 8,
+      "agentMaxAgeMs": 900000,
+      "sweepMinMs": 100
+    },
+    "eventsPerWindowMax": 1024,
+    "providerEventsMax": 64,
+    "resultPageOverheadBytes": 64,
+    "resultRowOverheadBytes": 24
   },
   "simulator": { "chunkDelayMs": 40 },
   "memoryService": {
@@ -72,9 +81,7 @@
       "HTTPS_PROXY",
       "NO_PROXY",
       "SSL_CERT_FILE",
-      "NODE_EXTRA_CA_CERTS",
-      "CLAUDE_CONFIG_DIR",
-      "CODEX_HOME"
+      "NODE_EXTRA_CA_CERTS"
     ],
     "probeTimeoutMs": 10000,
     "startTimeoutMs": 60000,
@@ -86,6 +93,7 @@
       "name": "Claude Code",
       "program": "claude",
       "minimumVersion": "2.1.248",
+      "environment": ["CLAUDE_CONFIG_DIR"],
       "models": ["default", "opus", "sonnet", "haiku"]
     },
     "codex": {
@@ -93,6 +101,7 @@
       "name": "Codex",
       "program": "codex",
       "minimumVersion": "0.180.0",
+      "environment": ["CODEX_HOME"],
       "models": []
     }
   },
@@ -162,6 +171,14 @@
   },
   "windows": { "closeAnswerMs": 5000 },
   "devServer": { "webPort": 5177 },
+  "bridge": {
+    "messageMaxBytes": 1048576,
+    "connectionsMax": 4,
+    "inFlightPerConnectionMax": 64,
+    "helloTimeoutMs": 5000,
+    "outboundQueue": 256,
+    "tokenMinChars": 32
+  },
   "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
   "setupWindow": {
     "formMaxPx": 640,
@@ -171,7 +188,8 @@
   },
   "palette": { "threadsListed": 20 },
   "composer": { "maxHeightPx": 160 },
-  "agentPane": { "stickToBottomPx": 48 },
+  "agentPane": { "stickToBottomPx": 48, "suggestedQuestions": 3 },
+  "clock": { "tickMs": 1000 },
   "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
   "threads": { "searchDelayMs": 200 },
   "explorer": { "previewRows": 100 },
@@ -188,9 +206,30 @@
     "maxColumnPx": 640,
     "resizeStepPx": 16,
     "resizeStepLargePx": 64,
+    "fitSampleRows": 200,
     "filterDelayMs": 150
   },
   "charts": { "maxRows": 10000 },
+  "lineChart": {
+    "heightPx": 220,
+    "topPx": 12,
+    "bottomPx": 28,
+    "leftPx": 48,
+    "labelRoomPx": 80,
+    "narrowRightPx": 12,
+    "minPlotPx": 40,
+    "minDirectLabelWidthPx": 440,
+    "xLabelSpacingPx": 56,
+    "ticks": 4,
+    "endLabelChars": 11,
+    "endLabelGapPx": 14,
+    "markersUpToPoints": 24,
+    "markerRadiusPx": 3.5
+  },
+  "viewWindow": {
+    "initializeTimeoutMs": 4000,
+    "clientName": "mirno-result"
+  },
   "layout": {
     "railPx": 240,
     "agentPx": 360,

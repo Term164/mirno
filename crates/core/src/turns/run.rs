@@ -17,8 +17,6 @@ use tokio::{
     task::JoinError,
 };
 
-const PROVIDER_EVENT_BUFFER: usize = 64;
-
 /// How the turn ended. A person who stopped it is not told about errors that came of stopping.
 fn outcome_of(
     joined: Result<Result<TurnOutcome, ServiceError>, JoinError>,
@@ -73,7 +71,7 @@ impl Service {
         })
         .await;
 
-        let (events_tx, mut events_rx) = mpsc::channel(PROVIDER_EVENT_BUFFER);
+        let (events_tx, mut events_rx) = mpsc::channel(self.limits.provider_events_max);
         let (settle, mut settle_requests) = mpsc::channel(1);
         let host = Arc::new(TurnTools {
             tools: self.tool_host(turn.actor()),
@@ -151,9 +149,6 @@ impl Service {
                     text,
                 })
                 .await;
-            }
-            ProviderEvent::Notice(text) => {
-                self.push_part(turn, MessagePart::Notice { text }).await;
             }
         }
     }

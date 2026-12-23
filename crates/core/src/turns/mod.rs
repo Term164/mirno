@@ -1,5 +1,6 @@
 //! Agent turns: one at a time per thread, with parts persisted as they arrive.
 
+mod budget;
 mod history;
 mod parts;
 mod prepare;
@@ -8,8 +9,7 @@ mod summary;
 
 use crate::{
     Service,
-    service::WorkGuard,
-    state::{Asking, Draft, TurnCtx},
+    state::TurnCtx,
     util::{invalid, not_found},
 };
 use mirno_agents::Prompt;
@@ -77,7 +77,7 @@ impl Service {
         provider_id: &str,
         asked: Asked,
     ) -> Result<Message, ServiceError> {
-        self.ensure_open()?;
+        let guard = self.begin_work()?;
         let asked = asked.tidy(self.limits.agent_summary_max_chars)?;
         let id = thread_id.clone();
         let thread = self
@@ -102,19 +102,18 @@ impl Service {
 
         let turn_id = TurnId::generate();
         let message_id = MessageId::generate();
-        let turn = Arc::new(TurnCtx {
-            turn_id: turn_id.clone(),
-            thread_id: thread_id.clone(),
-            message_id: message_id.clone(),
-            provider_id: provider_id.to_owned(),
-            asking: Asking::default(),
-            draft: Draft::default(),
-            storing: tokio::sync::Mutex::default(),
-        });
+        let turn = Arc::new(TurnCtx::new(
+            turn_id.clone(),
+            thread_id.clone(),
+            message_id.clone(),
+            provider_id.to_owned(),
+        ));
         self.turns.begin(Arc::clone(&turn))?;
         let setup = async {
+            // The turn can be stopped from here on. Closing may have begun before that.
+            self.ensure_open()?;
             let history = self
-                .history(thread_id, &info.name, asked.summary.as_deref())
+                .history(thread_id, provider_id, asked.summary.as_deref())
                 .await?;
             let (message, context) = self
                 .prepare_turn(&thread, &rt, &info.name, &asked, &turn)
@@ -138,7 +137,6 @@ impl Service {
             context,
             now: self.agent_clock.now(),
         };
-        let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
         let question = user_message.clone();
         tokio::spawn(async move {

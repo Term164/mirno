@@ -12,8 +12,7 @@
 use super::{
     account,
     catalog::{self, Listed},
-    guard::engine,
-    open,
+    engine, open,
 };
 use crate::TlsPolicy;
 use mirno_fixtures::Servers;

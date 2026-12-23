@@ -3,6 +3,7 @@
   import { Check, Copy } from "@lucide/svelte";
   import type { AccessScript } from "@mirno/contracts";
   import { announcer } from "../../lib/announce.svelte";
+  import { CopyFeedback } from "../../lib/clipboard.svelte";
 
   interface Props {
     script: AccessScript;
@@ -12,25 +13,17 @@
 
   let { script, open }: Props = $props();
 
-  let copied = $state(false);
+  const feedback = new CopyFeedback();
   let block = $state<HTMLTextAreaElement | undefined>();
-  let timer: ReturnType<typeof setTimeout> | null = null;
 
   async function copy(sql: string): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(sql);
-      copied = true;
-      announcer.say("The script was copied.");
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => (copied = false), defaults.setupWindow.copiedNoticeMs);
-    } catch {
-      // The clipboard can be refused. Selecting the text lets the person copy it themselves.
-      block?.select();
-      announcer.say(
-        "The script could not be copied. It is selected, so you can copy it yourself.",
-        "assertive",
-      );
-    }
+    if (await feedback.copy(sql, true, "The script was copied.")) return;
+    // The clipboard can be refused. Selecting the text lets the person copy it themselves.
+    block?.select();
+    announcer.say(
+      "The script could not be copied. It is selected, so you can copy it yourself.",
+      "assertive",
+    );
   }
 </script>
 
@@ -44,11 +37,11 @@
       </p>
       <div class="bar">
         <button type="button" class="m-btn small" onclick={() => void copy(script.sql)}>
-          {#if copied}<Check size={16} aria-hidden="true" />{:else}<Copy
+          {#if feedback.copied}<Check size={16} aria-hidden="true" />{:else}<Copy
               size={16}
               aria-hidden="true"
             />{/if}
-          {copied ? "Copied" : "Copy script"}
+          {feedback.copied ? "Copied" : "Copy script"}
         </button>
       </div>
       <textarea

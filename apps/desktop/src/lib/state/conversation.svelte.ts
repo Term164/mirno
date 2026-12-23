@@ -149,7 +149,7 @@ export class Conversation {
     );
   }
 
-  #ensure(messageId: MessageId, fallback?: Partial<UiMessage>): UiMessage {
+  #ensure(messageId: MessageId): UiMessage {
     const existing = this.messages.find((m) => m.id === messageId);
     if (existing) return existing;
     const created: UiMessage = {
@@ -163,7 +163,6 @@ export class Conversation {
       outcome: null,
       error: null,
       turnId: null,
-      ...fallback,
     };
     this.messages = [...this.messages, created];
     return created;

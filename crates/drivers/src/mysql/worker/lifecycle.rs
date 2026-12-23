@@ -1,14 +1,11 @@
 use super::{JobFlags, Worker};
 use crate::mysql::errors::{Phase, map};
-use crate::stop::{Peer, Stop, closed, not_stopped};
+use crate::stop::{Peer, Stop, StopCell, closed, not_stopped};
 use crate::{DriverError, DriverEvent, SessionRole};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     future::Future,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU8, Ordering},
-    },
+    sync::{Arc, Mutex, atomic::Ordering},
     time::Duration,
 };
 use tokio::{sync::mpsc, time::Instant};
@@ -20,19 +17,17 @@ pub(super) struct Ctx {
     pub(super) deadline: Instant,
     pub(super) started: std::time::Instant,
     pub(super) sink: Option<mpsc::Sender<DriverEvent>>,
-    pub(super) stop: AtomicU8,
+    pub(super) stop: StopCell,
     pub(super) killed_at: Mutex<Option<Instant>>,
 }
 
 impl Ctx {
     pub(super) fn recorded(&self) -> Option<Stop> {
-        Stop::from_raw(self.stop.load(Ordering::SeqCst))
+        self.stop.get()
     }
 
     pub(super) fn record(&self, stop: Stop) {
-        let _ = self
-            .stop
-            .compare_exchange(0, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
+        self.stop.record(stop);
     }
 
     /// The reason to stop, if there is one. A deadline that has passed counts even when the
@@ -97,7 +92,7 @@ impl Worker {
             deadline: Instant::now() + timeout,
             started: std::time::Instant::now(),
             sink,
-            stop: AtomicU8::new(0),
+            stop: StopCell::new(),
             killed_at: Mutex::new(None),
         };
         Ok((conn, ctx))

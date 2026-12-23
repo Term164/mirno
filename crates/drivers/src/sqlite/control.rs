@@ -1,11 +1,12 @@
 //! Shared stop flags for the worker thread, usable from any thread while a job runs.
 
-use crate::stop::Stop;
+use super::guard::engine;
+use crate::stop::{Stop, StopCell};
 use rusqlite::InterruptHandle;
 use std::{
     sync::{
-        Mutex,
-        atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering},
+        Arc, LazyLock, Mutex,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -13,10 +14,35 @@ use tokio::sync::Notify;
 
 /// Worker threads that were given up on and have not returned yet. A thread inside one long
 /// engine call cannot be stopped, so these are counted and new work is refused past a bound.
-static STUCK: AtomicUsize = AtomicUsize::new(0);
+///
+/// Connections in one process share one gauge, so the bound holds for all of them together.
+pub(crate) struct StuckGauge {
+    count: AtomicUsize,
+    limit: usize,
+}
 
-pub(crate) fn stuck_threads() -> usize {
-    STUCK.load(Ordering::SeqCst)
+impl StuckGauge {
+    pub fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            count: AtomicUsize::new(0),
+            limit,
+        })
+    }
+
+    /// The gauge every connection of the process uses.
+    pub fn process() -> Arc<Self> {
+        static PROCESS: LazyLock<Arc<StuckGauge>> =
+            LazyLock::new(|| StuckGauge::new(engine::MAX_STUCK_THREADS));
+        Arc::clone(&PROCESS)
+    }
+
+    pub fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.count() >= self.limit
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,24 +54,30 @@ enum Life {
 
 pub(crate) struct Control {
     active: Mutex<Option<u64>>,
-    stop: AtomicU8,
+    stop: StopCell,
     next_id: AtomicU64,
     interrupt: InterruptHandle,
     life: Mutex<Life>,
     /// Wakes the caller waiting on a job when that job is cancelled.
     cancelled: Notify,
+    stuck: Arc<StuckGauge>,
 }
 
 impl Control {
-    pub fn new(interrupt: InterruptHandle) -> Self {
+    pub fn new(interrupt: InterruptHandle, stuck: Arc<StuckGauge>) -> Self {
         Self {
             active: Mutex::new(None),
-            stop: AtomicU8::new(0),
+            stop: StopCell::new(),
             next_id: AtomicU64::new(1),
             interrupt,
             life: Mutex::new(Life::Running),
             cancelled: Notify::new(),
+            stuck,
         }
+    }
+
+    pub fn stuck(&self) -> &StuckGauge {
+        &self.stuck
     }
 
     /// Completes when a cancel reaches the running job.
@@ -60,7 +92,7 @@ impl Control {
             && *life == Life::Running
         {
             *life = Life::Abandoned;
-            STUCK.fetch_add(1, Ordering::SeqCst);
+            self.stuck.count.fetch_add(1, Ordering::SeqCst);
         }
         self.shutdown();
     }
@@ -69,7 +101,7 @@ impl Control {
     pub fn finished(&self) {
         if let Ok(mut life) = self.life.lock() {
             if *life == Life::Abandoned {
-                STUCK.fetch_sub(1, Ordering::SeqCst);
+                self.stuck.count.fetch_sub(1, Ordering::SeqCst);
             }
             *life = Life::Finished;
         }
@@ -82,8 +114,8 @@ impl Control {
     /// Called by the worker when it picks a job up.
     pub fn begin(&self, id: u64) {
         if let Ok(mut active) = self.active.lock() {
-            if self.stop.load(Ordering::SeqCst) != Stop::Shutdown.raw() {
-                self.stop.store(0, Ordering::SeqCst);
+            if self.stop.get() != Some(Stop::Shutdown) {
+                self.stop.clear();
             }
             *active = Some(id);
         }
@@ -111,12 +143,7 @@ impl Control {
         };
         match *active {
             Some(running) if id.is_none_or(|wanted| wanted == running) => {
-                let _ = self.stop.compare_exchange(
-                    0,
-                    Stop::Cancel.raw(),
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                );
+                self.stop.record(Stop::Cancel);
                 self.interrupt.interrupt();
                 self.cancelled.notify_one();
                 true
@@ -127,19 +154,17 @@ impl Control {
 
     /// Ends the session: stops whatever is running and refuses further work.
     pub fn shutdown(&self) {
-        self.stop.store(Stop::Shutdown.raw(), Ordering::SeqCst);
+        self.stop.overwrite(Stop::Shutdown);
         self.interrupt.interrupt();
     }
 
     /// Records a stop reason unless one is already set.
     pub fn record(&self, stop: Stop) {
-        let _ = self
-            .stop
-            .compare_exchange(0, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
+        self.stop.record(stop);
     }
 
     pub fn stopped(&self) -> Option<Stop> {
-        Stop::from_raw(self.stop.load(Ordering::SeqCst))
+        self.stop.get()
     }
 
     /// The current stop reason, treating an expired deadline as a timeout.

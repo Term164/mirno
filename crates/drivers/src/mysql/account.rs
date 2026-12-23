@@ -1,9 +1,9 @@
 //! What the driver asks the server when it connects: which server this is, what the account can
 //! do, and whether the lock list works.
 
+use super::engine;
 use super::errors::{Phase, map};
 use super::grants::{Line, Rights, Violation, assess, parse_line};
-use super::guard::engine;
 use super::locks::{LockRow, lock_list_sql, probe_sql};
 use super::names::Names;
 use super::rows::{opt_text, opt_uint, text};
@@ -223,7 +223,7 @@ async fn with_roles(
 /// Makes the roles of this connection those of the connection that ran the statement. What the
 /// information schema and the privilege tables show depends on the active roles, so a list read
 /// under other roles describes another account. The result is read back and must be the same set.
-pub(crate) async fn use_roles(conn: &mut Conn, roles: &str) -> Result<(), mysql_async::Error> {
+pub(crate) async fn use_roles(conn: &mut Conn, roles: &str) -> Result<(), QuestionError> {
     let sql = if roles.is_empty() {
         "SET ROLE NONE".to_owned()
     } else {
@@ -244,9 +244,22 @@ pub(crate) async fn use_roles(conn: &mut Conn, roles: &str) -> Result<(), mysql_
     if set(&now) == set(roles) {
         Ok(())
     } else {
-        Err(mysql_async::Error::Other(
-            "the roles of the second connection differ".into(),
-        ))
+        Err(QuestionError::RolesDiffer)
+    }
+}
+
+/// Why a question to the control connection failed.
+#[derive(Debug)]
+pub(crate) enum QuestionError {
+    /// The server answered with an error, or the connection broke.
+    Server(mysql_async::Error),
+    /// The roles of the control connection are not those of the connection it asks about.
+    RolesDiffer,
+}
+
+impl From<mysql_async::Error> for QuestionError {
+    fn from(error: mysql_async::Error) -> Self {
+        Self::Server(error)
     }
 }
 

@@ -100,7 +100,7 @@ async fn run(fake: &Fake, prompt: Prompt) -> Ran {
         .prompt(prompt, Arc::new(Notes::default()), events, stop)
         .await;
     let mut text = String::new();
-    while let Some(ProviderEvent::Text(part) | ProviderEvent::Notice(part)) = heard.recv().await {
+    while let Some(ProviderEvent::Text(part)) = heard.recv().await {
         text.push_str(&part);
     }
     Ran { outcome, text }
@@ -154,9 +154,7 @@ async fn an_answer_arrives_as_paragraphs() {
 #[tokio::test]
 async fn the_program_gets_no_tools_settings_or_secrets_of_the_person() {
     let fake = fake(&format!("{}\n{}", prints(INIT), prints(DONE))).await;
-    let mut asked = prompt();
-    asked.model = Some("--dangerously-skip-permissions".to_owned());
-    run(&fake, asked).await.outcome.unwrap();
+    run(&fake, prompt()).await.outcome.unwrap();
 
     let arguments = fake.wrote("arguments");
     let lines: Vec<&str> = arguments.lines().collect();
@@ -172,10 +170,7 @@ async fn the_program_gets_no_tools_settings_or_secrets_of_the_person() {
     ] {
         assert!(lines.contains(&flag), "{flag}");
     }
-    assert!(
-        !arguments.contains("dangerously"),
-        "only a listed model is passed on"
-    );
+    assert!(!arguments.contains("--model"), "no model was chosen");
     let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
     assert_eq!(servers["mcpServers"].as_object().unwrap().len(), 1);
 
@@ -203,10 +198,42 @@ async fn the_program_gets_no_tools_settings_or_secrets_of_the_person() {
         .filter_map(|l| l.split_once('='))
         .map(|(name, _)| name)
     {
-        let listed = defaults().agents.environment.iter().any(|n| n == name);
+        let own = &defaults().agents.claude_code.environment;
+        let listed = defaults()
+            .agents
+            .environment
+            .iter()
+            .chain(own)
+            .any(|n| n == name);
         assert!(listed || shell_adds.contains(&name), "{name} was passed on");
     }
     assert!(fake.wrote("folder").trim().ends_with("data/agents"));
+}
+
+#[tokio::test]
+async fn a_listed_model_is_passed_on() {
+    let fake = fake(&format!("{}\n{}", prints(INIT), prints(DONE))).await;
+    let mut asked = prompt();
+    asked.model = Some("opus".to_owned());
+    run(&fake, asked).await.outcome.unwrap();
+    assert!(fake.wrote("arguments").contains("--model\nopus\n"));
+}
+
+/// The answer must not come from another model without a word, and nothing is sent first.
+#[tokio::test]
+async fn a_model_that_is_not_listed_fails_before_anything_is_sent() {
+    let fake = fake(&format!("{}\n{}", prints(INIT), prints(DONE))).await;
+    let mut asked = prompt();
+    asked.model = Some("--dangerously-skip-permissions".to_owned());
+    let error = run(&fake, asked).await.outcome.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ProviderUnavailable);
+    assert!(
+        error.message.contains("Choose another model"),
+        "{}",
+        error.message
+    );
+    assert_eq!(fake.wrote("arguments"), "", "the program was not started");
+    assert_eq!(fake.wrote("question"), "");
 }
 
 #[tokio::test]

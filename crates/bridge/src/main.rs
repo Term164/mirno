@@ -9,7 +9,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use mirno_bridge::BridgeSetupHost;
 use mirno_bridge::bridge_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
 use mirno_contracts::Dialect;
@@ -142,19 +141,19 @@ async fn run() -> Result<(), String> {
     let confirmation = FixtureConfirmation::new(args.confirm_allow);
     // Writing the sample databases blocks, so keep it off the async threads.
     let data_dir = args.data_dir.clone();
-    let dialogs = args
-        .program_file
-        .map(|program| BridgeSetupHost::new(&data_dir, servers.clone()).with_program(program));
     let mut config = tokio::task::spawn_blocking(move || {
-        bridge_config(&args.data_dir, confirmation, args.engine, servers)
+        bridge_config(
+            &args.data_dir,
+            confirmation,
+            args.engine,
+            servers,
+            args.program_file,
+        )
     })
     .await
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
     config.gateway = Arc::new(Gateway::open(&data_dir).await);
-    if let Some(dialogs) = dialogs {
-        config.setup.host = Arc::new(dialogs);
-    }
     if args.live_agents {
         let agents = mirno_agents::live::providers(&data_dir, Arc::clone(&config.gateway));
         config.providers.extend(agents);

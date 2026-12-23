@@ -32,10 +32,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: "1.95.0"
-          components: rustfmt, clippy
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -43,23 +41,12 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Generated contracts are current
-        run: |
-          pnpm contracts:generate
-          git diff --exit-code -- packages/contracts
-      - run: pnpm format:check
-      - run: pnpm check
       - name: Browser for component tests
         run: pnpm --filter @mirno/desktop exec playwright install --with-deps chromium
-      - run: pnpm test
-      - name: The in-memory service answers like the real one
-        run: pnpm test:parity
-      - name: Bundled MCP view is current
-        run: pnpm --filter @mirno/mcp-view check:fresh
-      - name: MCP protocol
-        run: node --test tests/mcp/mcp.test.mjs
-      - name: Claude Code with a scripted stand-in, and paired programs
-        run: pnpm test:agents
+      - run: cargo fetch --locked
+      - name: Generated contracts are current
+        run: pnpm contracts:check
+      - run: pnpm verify web tools
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -73,10 +60,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: "1.95.0"
-          components: rustfmt, clippy
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Linux webview libraries
         if: runner.os == 'Linux'
@@ -89,8 +74,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Frontend bundle for the native shell
         run: pnpm --filter @mirno/desktop build
-      - run: cargo clippy --workspace --all-targets --locked
-      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo fetch --locked
+      - run: pnpm lint:rust
+      - run: pnpm test:rust
 
   servers:
     # Docker is only available on the Linux runners. The drivers are the same code everywhere.
@@ -101,9 +87,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          toolchain: "1.95.0"
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

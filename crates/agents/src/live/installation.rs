@@ -1,7 +1,10 @@
 //! A program a person installed: where it is, which version it is, and how it is shown.
 
 use super::{process::Launch, program};
-use crate::{ProgramChoice, choice::can_run};
+use crate::{
+    ProgramChoice,
+    platform::{SUPPORTED, can_run},
+};
 use mirno_contracts::{
     AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus,
     ServiceError, defaults, defaults::LiveAgent,
@@ -9,12 +12,15 @@ use mirno_contracts::{
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::{PoisonError, RwLock},
 };
 
 pub(super) struct Installation {
     pub settings: &'static LiveAgent,
     pub folders: Vec<PathBuf>,
     pub choice: ProgramChoice,
+    /// What the program offers. Known from the settings, or only once Mirno has asked the program.
+    models: RwLock<Vec<String>>,
 }
 
 /// A program that is there and recent enough.
@@ -29,6 +35,7 @@ impl Installation {
             settings,
             folders: program::folders(&defaults().agents.search_folders),
             choice: ProgramChoice::default(),
+            models: RwLock::new(settings.models.clone()),
         }
     }
 
@@ -40,6 +47,7 @@ impl Installation {
     ) -> Launch<'a> {
         Launch {
             program,
+            agent: self.settings,
             arguments,
             folder,
             search: &self.folders,
@@ -91,8 +99,18 @@ impl Installation {
         self.find(choice.program).ok_or_else(|| refused(missing))
     }
 
+    /// What every status check starts with: the program, the folder it runs in, and its version.
+    pub(super) async fn probe<'a>(
+        &self,
+        folder: Result<&'a Path, String>,
+    ) -> Result<(Found, &'a Path), ProviderStatus> {
+        self.installed()?;
+        let folder = folder.map_err(|reason| ProviderStatus::Unavailable { reason })?;
+        Ok((self.look(folder).await?, folder))
+    }
+
     /// Finds the program and asks for its version, or says what is wrong with it.
-    pub(super) async fn look(&self, folder: &Path) -> Result<Found, ProviderStatus> {
+    async fn look(&self, folder: &Path) -> Result<Found, ProviderStatus> {
         let program = self.installed()?;
         let asked = self
             .launch(&program, folder, vec!["--version".into()])
@@ -122,7 +140,7 @@ impl Installation {
 
     /// `None` where no agent can work, because a choice would change nothing there.
     pub(super) fn choice(&self) -> Option<&ProgramChoice> {
-        cfg!(unix).then_some(&self.choice)
+        SUPPORTED.then_some(&self.choice)
     }
 
     fn described_program(&self) -> Option<AgentProgram> {
@@ -137,7 +155,42 @@ impl Installation {
         })
     }
 
-    pub(super) fn described(&self, status: ProviderStatus, models: Vec<String>) -> Provider {
+    pub(super) fn models(&self) -> Vec<String> {
+        self.models
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(super) fn set_models(&self, models: Vec<String>) {
+        *self.models.write().unwrap_or_else(PoisonError::into_inner) = models;
+    }
+
+    /// The model a person chose for an answer, if it is still one the program offers. One that is
+    /// not is refused, so that the answer does not come from another model without a word.
+    pub(super) fn model_for(
+        &self,
+        chosen: Option<&String>,
+    ) -> Result<Option<String>, ServiceError> {
+        let Some(chosen) = chosen else {
+            return Ok(None);
+        };
+        if self.models().contains(chosen) {
+            return Ok(Some(chosen.clone()));
+        }
+        Err(
+            ServiceError::new(
+                ErrorCode::ProviderUnavailable,
+                format!(
+                    "{} does not offer the model {chosen} any more. Choose another model, then ask again.",
+                    self.settings.name
+                ),
+            )
+            .with_action(NextAction::OpenProviderSetup),
+        )
+    }
+
+    pub(super) fn described(&self, status: ProviderStatus) -> Provider {
         Provider {
             id: self.settings.id.clone(),
             name: self.settings.name.clone(),
@@ -150,7 +203,7 @@ impl Installation {
             },
             program: self.described_program(),
             leaves_device: true,
-            models,
+            models: self.models(),
             disclosure: Some(
                 "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
                     .to_owned(),
@@ -173,6 +226,24 @@ mod tests {
         program
     }
 
+    #[test]
+    fn each_program_gets_only_its_own_variables() {
+        let agents = &defaults().agents;
+        let (claude, codex) = (&agents.claude_code, &agents.codex);
+        let launch = |agent| {
+            let installation = Installation::new(agent);
+            let folder = Path::new("/");
+            let launched = installation.launch(Path::new("/bin/sh"), folder, Vec::new());
+            launched.inherited().cloned().collect::<Vec<_>>()
+        };
+        let (for_claude, for_codex) = (launch(claude), launch(codex));
+        assert!(for_claude.iter().any(|n| n == "CLAUDE_CONFIG_DIR"));
+        assert!(!for_claude.iter().any(|n| n == "CODEX_HOME"));
+        assert!(for_codex.iter().any(|n| n == "CODEX_HOME"));
+        assert!(!for_codex.iter().any(|n| n == "CLAUDE_CONFIG_DIR"));
+        assert!(for_claude.iter().any(|n| n == "HOME") && for_codex.iter().any(|n| n == "HOME"));
+    }
+
     /// Another one that lies in the usual folders is not what the person picked.
     #[test]
     fn a_picked_program_waits_for_a_check_and_is_not_replaced_when_it_is_gone() {
@@ -193,7 +264,7 @@ mod tests {
         assert!(!error.message.contains(picked.to_str().unwrap()));
         let status = installation.installed().unwrap_err();
         assert!(matches!(status, ProviderStatus::Unavailable { .. }));
-        let shown = installation.described(status, Vec::new()).program.unwrap();
+        let shown = installation.described(status).program.unwrap();
         assert!(shown.chosen);
         assert_eq!(shown.path.as_deref(), picked.to_str());
 

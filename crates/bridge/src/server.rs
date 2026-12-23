@@ -1,7 +1,7 @@
 //! WebSocket and minimal HTTP server for the development bridge.
 //!
 //! The server only ever hands out a [`Service`] that the caller built, and the binary builds it
-//! from [`crate::sample_config`], so there is no path here to a connection that is not a fixture.
+//! from [`crate::bridge_config`], so there is no path here to a connection that is not a fixture.
 //!
 //! Wire protocol, one JSON object per text frame:
 //! - client: `{"type":"hello","token":"...","surface":"main"|"setup"}` must be the first frame
@@ -32,6 +32,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use mirno_contracts::{
     RequestEnvelope, ResponseEnvelope, ServiceEvent, SetupRequestEnvelope, SetupResponseEnvelope,
+    defaults,
 };
 use mirno_core::{AccessPrompt, Service, SetupSession, TrustedConfirmation};
 use serde::{Deserialize, Serialize};
@@ -42,10 +43,6 @@ use tokio::task::JoinSet;
 /// Close code for policy violations (RFC 6455).
 const CLOSE_POLICY: u16 = 1008;
 const CLOSE_NORMAL: u16 = 1000;
-const OUTBOUND_QUEUE: usize = 256;
-
-/// Minimum token length the server accepts, so a weak token cannot be configured.
-pub const MIN_TOKEN_LEN: usize = 32;
 
 #[derive(Debug, Clone)]
 pub struct ServerOptions {
@@ -60,26 +57,22 @@ pub struct ServerOptions {
 }
 
 impl ServerOptions {
-    pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 1 << 20;
-    pub const DEFAULT_MAX_CONNECTIONS: usize = 4;
-    pub const DEFAULT_MAX_IN_FLIGHT: usize = 64;
-    pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-
     pub fn new(origin: String, token: String) -> Self {
+        let limits = &defaults().bridge;
         Self {
             origin,
             token,
-            max_message_bytes: Self::DEFAULT_MAX_MESSAGE_BYTES,
-            max_connections: Self::DEFAULT_MAX_CONNECTIONS,
-            max_in_flight_per_connection: Self::DEFAULT_MAX_IN_FLIGHT,
-            hello_timeout: Self::DEFAULT_HELLO_TIMEOUT,
+            max_message_bytes: limits.message_max_bytes,
+            max_connections: limits.connections_max,
+            max_in_flight_per_connection: limits.in_flight_per_connection_max,
+            hello_timeout: Duration::from_millis(limits.hello_timeout_ms),
         }
     }
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {
-    #[error("the bridge token must be at least {MIN_TOKEN_LEN} characters")]
+    #[error("the bridge token is too short")]
     WeakToken,
     #[error("the allowed origin must be an http(s) origin without a path")]
     InvalidOrigin,
@@ -139,7 +132,7 @@ pub async fn serve(
     options: ServerOptions,
     mut shutdown: watch::Receiver<bool>,
 ) -> Result<(), ServerError> {
-    if options.token.len() < MIN_TOKEN_LEN {
+    if options.token.len() < defaults().bridge.token_min_chars {
         return Err(ServerError::WeakToken);
     }
     if !is_plain_origin(&options.origin) {
@@ -391,7 +384,7 @@ async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
             None,
         ),
     };
-    let (responses, mut answers) = mpsc::channel::<Answer>(OUTBOUND_QUEUE);
+    let (responses, mut answers) = mpsc::channel::<Answer>(defaults().bridge.outbound_queue);
     let mut requests = Requests {
         in_flight: Arc::new(Semaphore::new(shared.options.max_in_flight_per_connection)),
         responses,

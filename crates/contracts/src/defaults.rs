@@ -16,6 +16,36 @@ pub struct Defaults {
     pub setup: Setup,
     pub windows: Windows,
     pub layout: Layout,
+    pub dev_server: DevServer,
+    pub bridge: Bridge,
+}
+
+/// Where the page is served from during development.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevServer {
+    pub web_port: u16,
+}
+
+impl DevServer {
+    #[must_use]
+    pub fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.web_port)
+    }
+}
+
+/// The development bridge, which serves the app in a browser against synthetic data.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bridge {
+    pub message_max_bytes: usize,
+    pub connections_max: usize,
+    pub in_flight_per_connection_max: usize,
+    pub hello_timeout_ms: u64,
+    /// Answers that wait for a slow browser, per connection.
+    pub outbound_queue: usize,
+    /// A shorter token is refused, so a weak one cannot be configured.
+    pub token_min_chars: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -53,6 +83,9 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
+    /// Variables of the person's environment that only this program gets, on top of the common
+    /// list. Each program is told where its own settings are and where the other's are not.
+    pub environment: Vec<String>,
     /// The first one is used until a person chooses another. Empty for a program that lists its
     /// models itself.
     pub models: Vec<String>,
@@ -174,6 +207,14 @@ pub struct Limits {
     /// Longest title or measure of a chart.
     pub chart_text_max_chars: usize,
     pub sessions: SessionLimits,
+    /// Events a window may fall behind by before senders wait for it.
+    pub events_per_window_max: usize,
+    /// Events an agent's program may have sent that the service has not taken yet.
+    pub provider_events_max: usize,
+    /// What a stored page of rows weighs beyond its cells.
+    pub result_page_overhead_bytes: usize,
+    /// What each row of a stored page weighs beyond its cells.
+    pub result_row_overhead_bytes: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -206,6 +247,8 @@ pub struct SessionLimits {
     pub consoles_max: usize,
     /// An agent session older than this is replaced, so the account's rights are checked again.
     pub agent_max_age_ms: u64,
+    /// Idle tab sessions are looked at at least this often, however short the idle time is.
+    pub sweep_min_ms: u64,
 }
 
 /// Limits and fixed words for adding, checking and saving connections. Both the service and the

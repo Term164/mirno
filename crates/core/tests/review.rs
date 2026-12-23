@@ -1,28 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod common;
 use common::*;
-use mirno_agents::{Prompt, ToolHost};
+use mirno_agents::Prompt;
 use mirno_contracts::*;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::task::JoinHandle;
-
-type Outcome = Result<ToolOutput, ServiceError>;
-
-fn run_call(connection: &str, sql: &str) -> ToolCall {
-    ToolCall::RunReadQuery {
-        connection_id: connection.into(),
-        sql: sql.into(),
-        params: vec![],
-        title: "Check".into(),
-        note: None,
-    }
-}
-
-fn spawn_call(host: &Arc<dyn ToolHost>, call: ToolCall) -> JoinHandle<Outcome> {
-    let host = Arc::clone(host);
-    tokio::spawn(async move { host.call(call).await })
-}
 
 async fn answer(h: &mut Harness, allow: bool) -> Option<Grant> {
     let request = next_access_request(&mut h.rx).await;
@@ -152,7 +134,7 @@ async fn planning_for_an_agent_ends_with_its_grant_and_is_audited() {
     h.db(PROD).set_behavior(|_| Behavior::Hang);
     let holder = spawn_call(&host, run_call(PROD, "select id from events"));
     let grant = answer(&mut h, true).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    h.db(PROD).wait_executed(1).await;
     // The only permit is held, so planning waits behind it.
     let plan = spawn_call(
         &host,
@@ -162,7 +144,7 @@ async fn planning_for_an_agent_ends_with_its_grant_and_is_audited() {
             params: vec![],
         },
     );
-    tokio::time::sleep(Duration::from_millis(120)).await;
+    give_time_to_wait().await;
     h.req(Request::RevokeGrant { grant_id: grant.id })
         .await
         .unwrap();

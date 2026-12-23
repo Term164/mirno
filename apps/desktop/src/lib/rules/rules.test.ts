@@ -1,6 +1,13 @@
 import type { Grant, Provider } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { isGrantActive, splitGrants } from "./grants";
+import {
+  actorLabel,
+  describeGrant,
+  hideableColumns,
+  isGrantActive,
+  splitGrants,
+  tablesText,
+} from "./grants";
 import { secondsUntil } from "./preview";
 import { providerObstacle, providerStatusText } from "./provider";
 
@@ -58,5 +65,64 @@ describe("provider status text", () => {
     expect(providerObstacle({ kind: "notInstalled" })).toMatch(/Install/);
     expect(providerObstacle({ kind: "notAuthenticated", version: "1" })).toMatch(/Sign in/);
     expect(providerObstacle({ kind: "unavailable", reason: "Because." })).toBe("Because.");
+  });
+});
+
+describe("describing a grant", () => {
+  const table = (schema: string, name: string, columns: string[]) => ({
+    schema,
+    name,
+    columns: columns.map((column) => ({ name: column })),
+  });
+
+  it("names the actor the same way everywhere", () => {
+    expect(actorLabel({ kind: "person" })).toBe("you");
+    expect(actorLabel({ kind: "agent", providerId: "p", threadId: "t" } as never)).toBe("an agent");
+    expect(actorLabel({ kind: "externalClient", name: "T3 Code" } as never)).toBe("T3 Code");
+  });
+
+  it("says every table when none are named", () => {
+    expect(tablesText([])).toBe("Every table the restricted reader can see");
+    expect(tablesText([{ schema: "main", name: "orders" }])).toBe("main.orders");
+  });
+
+  it("lists actions and hidden columns, or null when nothing is hidden", () => {
+    const shown = describeGrant({
+      actor: { kind: "person" },
+      tables: [],
+      actions: ["runQuery", "readMetadata"],
+      deniedColumns: [],
+    } as never);
+    expect(shown).toMatchObject({
+      actions: "Run read-only queries · Read table and column definitions",
+      hidden: null,
+    });
+    expect(
+      describeGrant({
+        actor: { kind: "person" },
+        tables: [],
+        actions: [],
+        deniedColumns: ["email", "phone"],
+      } as never).hidden,
+    ).toBe("email, phone");
+  });
+
+  it("offers a column name once with every table that has it", () => {
+    const catalog = {
+      tables: [
+        table("main", "a", ["id", "email"]),
+        table("main", "b", ["email"]),
+        table("x", "c", ["zip"]),
+      ],
+    } as never;
+    expect(hideableColumns(catalog, [])).toEqual([
+      { name: "id", tables: ["a"] },
+      { name: "email", tables: ["a", "b"] },
+      { name: "zip", tables: ["c"] },
+    ]);
+    expect(hideableColumns(catalog, [{ schema: "main", name: "b" }])).toEqual([
+      { name: "email", tables: ["b"] },
+    ]);
+    expect(hideableColumns(null, [])).toEqual([]);
   });
 });

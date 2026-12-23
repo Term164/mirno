@@ -4,7 +4,6 @@
   import { useApp } from "../../context";
   import { announcer } from "../../lib/announce.svelte";
   import { providerObstacle, providerStatusText } from "../../lib/rules/provider";
-  import { isMac } from "../../lib/shortcuts";
 
   const app = useApp();
   const programs = app.agentPrograms;
@@ -26,14 +25,14 @@
   <button
     type="button"
     class="m-btn"
-    disabled={app.providersRefreshing}
-    onclick={() => void app.refreshProviders()}
+    disabled={app.providers.refreshing}
+    onclick={() => void app.providers.refresh()}
   >
-    {app.providersRefreshing ? "Checking" : "Check again"}
+    {app.providers.refreshing ? "Checking" : "Check again"}
   </button>
 </div>
 <ul>
-  {#each app.providers as provider (provider.id)}
+  {#each app.providers.list as provider (provider.id)}
     {const program = $derived(provider.program)}
     {const obstacle = $derived(providerObstacle(provider.status))}
     <li>
@@ -82,11 +81,7 @@
           </div>
         </div>
         {#if programs.busy === provider.id}
-          <p role="status">
-            {isMac
-              ? "Waiting for the program. In the file dialog, Command-Shift-Period shows hidden folders."
-              : "Waiting for the program."}
-          </p>
+          <p role="status">Waiting for the program.</p>
         {/if}
       {/if}
       {#if programs.failure?.providerId === provider.id}
@@ -95,7 +90,7 @@
     </li>
   {/each}
 </ul>
-{#if app.providers.length === 0}
+{#if app.providers.list.length === 0}
   <StateNotice tone="neutral" title="No providers were found" />
 {/if}
 

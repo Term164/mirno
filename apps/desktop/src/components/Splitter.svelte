@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { trackPointer } from "@mirno/views";
   import { SPLIT_STEP_PX } from "../lib/layout";
   interface Props {
     /** Which pane the splitter resizes. The handle sits on its inner edge. */
@@ -18,19 +19,11 @@
 
   function onPointerDown(event: PointerEvent): void {
     event.preventDefault();
-    const handle = event.currentTarget as HTMLElement;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startValue = value;
-    const move = (e: PointerEvent) => onChange(startValue + (e.clientX - startX) * direction);
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    trackPointer(event, {
+      onMove: (e) => onChange(startValue + (e.clientX - startX) * direction),
+    });
   }
 
   function onKeyDown(event: KeyboardEvent): void {
@@ -65,7 +58,7 @@
     top: 0;
     bottom: var(--status-h, 24px);
     width: 9px;
-    z-index: 20;
+    z-index: var(--mirno-z-handle);
     cursor: col-resize;
     touch-action: none;
   }

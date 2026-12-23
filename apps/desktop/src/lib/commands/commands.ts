@@ -128,7 +128,7 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     cancelQuery: define("cancelQuery", {
       label: "Stop the running query",
       shortcut: "cancelQuery",
-      disabled: tab?.running ? undefined : "Nothing is running.",
+      disabled: tab?.busy ? undefined : "Nothing is running.",
       run: () => {
         if (tab) return ctx.cancel(tab);
       },
@@ -136,7 +136,7 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
         if (event.defaultPrevented) return false;
         if (ctx.closeOverlay()) return true;
         if (ctx.modalOpen()) return false;
-        if (!tab?.running) return false;
+        if (!tab?.busy) return false;
         event.preventDefault();
         void ctx.cancel(tab);
         return true;

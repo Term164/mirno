@@ -3,7 +3,8 @@
   import ChartLine from "@lucide/svelte/icons/chart-line";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import Table from "@lucide/svelte/icons/table";
-  import { cellText, executedText, inert } from "../format";
+  import { formatCount, formatUtc, inert, roving } from "@mirno/views/plain";
+  import { cellText } from "../format";
   import type { ViewResult } from "../load";
   import BarChart from "./BarChart.svelte";
   import DataGrid from "./DataGrid.svelte";
@@ -12,12 +13,10 @@
 
   let {
     result,
-    locale,
     rowLimit,
     openInMirno,
   }: {
     result: ViewResult;
-    locale: string | undefined;
     rowLimit: number;
     /** Brings Mirno forward with the tab. Null when there is no tab. Resolves to what went wrong. */
     openInMirno: (() => Promise<string | null>) | null;
@@ -27,10 +26,8 @@
   const refused = $derived(result.chart?.kind === "refused" ? result.chart.reason : null);
   let chosen = $state<"table" | "chart" | null>(null);
   const mode = $derived(model === null ? "table" : (chosen ?? result.view));
-  const executed = $derived(
-    result.executedAt === null ? null : executedText(result.executedAt, locale),
-  );
-  const count = $derived(result.rowCount.toLocaleString("en-US"));
+  const executed = $derived(result.executedAt === null ? null : formatUtc(result.executedAt));
+  const count = $derived(formatCount(result.rowCount));
 
   let opening = $state(false);
   let openFailure = $state<string | null>(null);
@@ -50,7 +47,16 @@
   </header>
 
   {#if model !== null}
-    <div class="switch" role="tablist" aria-label="Result view">
+    <div
+      class="switch"
+      role="tablist"
+      aria-label="Result view"
+      {@attach roving({
+        orientation: "horizontal",
+        wrap: true,
+        onMove: (index) => (chosen = index === 0 ? "chart" : "table"),
+      })}
+    >
       <button
         type="button"
         role="tab"
@@ -59,12 +65,6 @@
         aria-controls="panel"
         tabindex={mode === "chart" ? 0 : -1}
         onclick={() => (chosen = "chart")}
-        onkeydown={(event) => {
-          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-            chosen = "table";
-            queueMicrotask(() => document.getElementById("tab-table")?.focus());
-          }
-        }}
       >
         {#if model.type === "bar"}<ChartBar size={16} aria-hidden="true" />{:else}<ChartLine
             size={16}
@@ -80,12 +80,6 @@
         aria-controls="panel"
         tabindex={mode === "table" ? 0 : -1}
         onclick={() => (chosen = "table")}
-        onkeydown={(event) => {
-          if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
-            chosen = "chart";
-            queueMicrotask(() => document.getElementById("tab-chart")?.focus());
-          }
-        }}
       >
         <Table size={16} aria-hidden="true" />
         Table
@@ -103,7 +97,7 @@
       {#if model.type === "bar"}
         <BarChart {model} />
       {:else}
-        <LineChart {model} {locale} />
+        <LineChart {model} />
       {/if}
       {#each model.notes as note (note)}
         <p class="measure below">{note}</p>
@@ -188,7 +182,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--mirno-space-1);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 2px var(--mirno-space-3);
     border: 0;
     background: transparent;
@@ -239,7 +233,7 @@
     display: inline-flex;
     align-items: center;
     gap: var(--mirno-space-1);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 2px var(--mirno-space-3);
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-control);
@@ -270,7 +264,7 @@
   summary {
     cursor: pointer;
     padding: 2px var(--mirno-space-3);
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     display: flex;
     align-items: center;
     font-size: var(--mirno-text-ui);

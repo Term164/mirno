@@ -1,7 +1,7 @@
 //! Finding a program a person installed. An app started from the Dock or a menu does not get the
 //! search path of a terminal, so the usual install folders are looked through as well.
 
-use crate::choice::can_run;
+use crate::platform::can_run;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},

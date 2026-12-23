@@ -36,6 +36,7 @@ pub(crate) fn unrun_version(
         chart: None,
         note: None,
         message_id: None,
+        author: None,
         created_at,
         result: None,
         result_available: false,

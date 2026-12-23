@@ -20,6 +20,13 @@ const lookup: TabLookup = {
   proposal: (id) => (id === proposal.id ? proposal : null),
 };
 
+describe("closing a tab", () => {
+  it("lets a tab that holds nothing to save close at once", async () => {
+    await expect(new SchemaTab(local.id).requestClose()).resolves.toBe("closed");
+    await expect(new ProposalTab(proposal.id).requestClose()).resolves.toBe("closed");
+  });
+});
+
 describe("each kind of tab describes itself", () => {
   it("names a schema tab after its connection and closes it when that connection goes", () => {
     const tab = new SchemaTab(local.id);

@@ -7,7 +7,8 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { after, before, it } from "node:test";
 import { McpProcess, PAGE_META_KEY, TICKET_META_KEY } from "../mcp/harness.mjs";
-import { App, build } from "./harness.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
+import { App } from "./harness.mjs";
 
 const PROJECT = "prj_lumen";
 const GUARDED = "con_lumen_production";
@@ -18,7 +19,7 @@ let app;
 const hosts = [];
 
 before(async () => {
-  binary = build();
+  binary = buildTools().bridge;
   app = await App.start(binary);
 });
 after(async () => {
@@ -105,7 +106,7 @@ it("reads after a yes, until that is taken back or the program is removed", asyn
   await app.request({ kind: "removeClient", clientId: client.id });
   assert.equal(existsSync(ticket), false);
   assert.equal((await call(host, "list_targets")).code, "NOT_PAIRED");
-  for (const line of [...host.stdoutLines, host.stderr]) assert.ok(!line.includes(key));
+  for (const line of [...host.lines, host.stderr]) assert.ok(!line.includes(key));
 });
 
 it("finds Mirno again after it was closed, and starts without access", async () => {

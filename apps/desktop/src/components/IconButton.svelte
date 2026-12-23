@@ -55,18 +55,18 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     flex: none;
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: transparent;
     color: var(--mirno-muted);
+  }
+  .icon-btn:hover:not(:disabled) {
     transition:
       background var(--mirno-duration-hover),
       color var(--mirno-duration-hover);
-  }
-  .icon-btn:hover:not(:disabled) {
     background: var(--mirno-hover);
     color: var(--mirno-ink);
   }

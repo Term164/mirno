@@ -1,11 +1,4 @@
-import {
-  PROTOCOL_VERSION,
-  type ErrorCode,
-  type Outcome,
-  type Request,
-  type RequestEnvelope,
-  type ServiceEvent,
-} from "@mirno/contracts";
+import type { ErrorCode, Outcome, ServiceEvent } from "@mirno/contracts";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected";
 
@@ -22,11 +15,16 @@ export function observesConnection<T extends object>(
   return "onState" in transport && typeof transport.onState === "function";
 }
 
-export function envelopeFor(request: Request): RequestEnvelope {
-  return { protocol: PROTOCOL_VERSION, requestId: crypto.randomUUID(), request };
+/** The error for a page that is neither inside the desktop app nor in development. */
+export function desktopRequired(): Error {
+  return new Error("Mirno must run inside its desktop app.");
 }
 
-export function errorOutcome(code: ErrorCode, message: string): Outcome {
+/** An error outcome, in the shape every surface's outcome type shares. */
+export function errorOutcome(
+  code: ErrorCode,
+  message: string,
+): Extract<Outcome, { kind: "error" }> {
   return { kind: "error", error: { code, message } };
 }
 

@@ -16,7 +16,7 @@ Mirno looks for each agent in the search path and in the folders under `agents.s
 
 ## One answer
 
-A program runs for one answer, in an empty folder, with the listed environment variables only. Mirno sends the question only to a session that has said it has Mirno's tools and nothing else, or lets no tool call pass until it has. Otherwise it stops the program.
+A program runs for one answer, in an empty folder, with the environment variables that `agents` lists for it only. Mirno sends the question only to a session that has said it has Mirno's tools and nothing else, or lets no tool call pass until it has. Otherwise it stops the program.
 
 Each tool call goes to the same tool host every other caller uses, so grants, limits and the SQL check apply. The agent gets text, never the data of a view.
 
@@ -63,19 +63,15 @@ The models are the ones Codex lists. The first one is its own choice.
 
 ```sh
 pnpm dev:web --live-agents   # the app in a browser, on sample data
-pnpm test:agents             # scripted stand-ins for both agents
 pnpm dev:web --live-agents --program-file /path/to/program   # what the file dialog answers; a browser has none
-pnpm test:agents:codex       # the Codex installed here, with a script as its model; no account, no usage
-pnpm test:agents:views       # the Claude Code and Codex installed here as paired programs with views; no account, no usage
-pnpm test:agents:live        # the real Claude Code; uses your sign-in and counts towards your usage
 ```
 
-`pnpm test:agents:codex` gives Codex a profile with instructions, a trusted hook, a tool server and a notifier in it. It first shows that all four work in a session that is not isolated. Then it shows that none reaches a session of Mirno, and that nothing of the conversation is in the profile afterwards. Run it after an update of Codex.
+The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agents:codex` gives Codex a profile with instructions, a trusted hook, a tool server and a notifier in it. It first shows that all four work in a session that is not isolated. Then it shows that none reaches a session of Mirno, and that nothing of the conversation is in the profile afterwards. Run it after an update of Codex.
 
 ## Limits
 
 - Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
-- On a Mac the file dialog may give the file a link points to. An update that puts the program in a new file then leaves the picked one behind or removes it, and it has to be picked again. This was not tried.
+- On a Mac, Mirno asks the file dialog for the link a person picks and not for the file behind it, so an update that moves the link is followed.
 - Mirno does not check who made a picked program. It runs with the rights of the person, like one started from a terminal.
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.

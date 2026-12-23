@@ -26,13 +26,7 @@
 
   let alertBox = $state<HTMLElement | undefined>();
   let keepButton = $state<HTMLButtonElement | undefined>();
-  let seen = 0;
-  $effect(() => {
-    if (setup.focusAlert !== seen) {
-      seen = setup.focusAlert;
-      alertBox?.focus();
-    }
-  });
+  $effect(() => setup.focusAlert.consume(() => alertBox?.focus()));
   $effect(() => {
     if (setup.closeAsk) keepButton?.focus();
   });

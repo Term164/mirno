@@ -1,6 +1,6 @@
 //! How the driver reaches the server: the local address to dial, and the connection options.
 
-use super::guard::engine;
+use super::engine;
 use crate::{Credentials, ServerEndpoint, TlsPolicy, net::LocalRoute};
 use mysql_async::{Opts, OptsBuilder, SslOpts};
 

@@ -8,39 +8,79 @@ use crate::{
 };
 use mirno_contracts::{
     Catalog, CatalogTable, ConnectionStatus, ErrorCode, NextAction, RelationKind, ServiceError,
+    TableRef,
 };
-use mirno_drivers::SessionRole;
+use mirno_drivers::{Session, SessionRole};
 use std::{sync::Arc, time::Duration};
 
+/// What the catalog says about one table a statement names.
+pub(crate) enum Lookup {
+    Found(TableRef),
+    Missing(TableRef),
+    Ambiguous(TableRef),
+}
+
 impl Service {
-    pub(crate) async fn connect_runtime(&self, rt: &Arc<ConnRuntime>) -> Result<(), ServiceError> {
+    pub(crate) async fn connect_runtime(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+    ) -> Result<(), ServiceError> {
         {
             let mut state = rt.state.guard();
             state.manually_disconnected = false;
             state.status = ConnectionStatus::Connecting;
         }
         self.publish_connection(rt).await;
-        match self.reload_catalog(rt).await {
-            Ok(version) => {
-                rt.state.guard().status = ConnectionStatus::Connected {
-                    server_version: version,
-                };
-                self.publish_connection(rt).await;
-                Ok(())
-            }
-            Err(error) => {
-                rt.state.guard().status = ConnectionStatus::Failed {
-                    error: error.clone(),
-                };
-                self.publish_connection(rt).await;
-                Err(error)
-            }
-        }
+        self.reload_catalog(rt).await
     }
 
-    /// Reads the catalog through the metadata session and returns the server version.
-    async fn reload_catalog(&self, rt: &Arc<ConnRuntime>) -> Result<String, ServiceError> {
-        let mut slot = rt.metadata.lock().await;
+    /// Reads the table definitions and leaves the status that is true afterwards, also when the
+    /// caller gives up on it. A connection that was in use stays connected when the read fails,
+    /// because its queries have sessions of their own.
+    async fn reload_catalog(self: &Arc<Self>, rt: &Arc<ConnRuntime>) -> Result<(), ServiceError> {
+        let (service, rt) = (Arc::clone(self), Arc::clone(rt));
+        tokio::spawn(async move {
+            let mut slot = rt.metadata.lock().await;
+            let before = rt.state.guard().status.clone();
+            let read = service.read_definitions(&rt, &mut slot).await;
+            let result = {
+                let mut state = rt.state.guard();
+                let (status, result) = match read {
+                    Ok((server_version, catalog)) => {
+                        state.catalog = Some(catalog);
+                        (ConnectionStatus::Connected { server_version }, Ok(()))
+                    }
+                    Err(error) => {
+                        tracing::debug!(code = ?error.code, "catalog load failed");
+                        let status = match before {
+                            ConnectionStatus::Connected { .. } => before,
+                            _ => ConnectionStatus::Failed {
+                                error: error.clone(),
+                            },
+                        };
+                        (status, Err(error))
+                    }
+                };
+                // Disconnecting has said so already, and that stays true.
+                if !state.manually_disconnected {
+                    state.status = status;
+                }
+                result
+            };
+            drop(slot);
+            service.publish_connection(&rt).await;
+            result
+        })
+        .await
+        .map_err(|error| internal("catalog task", &error))?
+    }
+
+    /// Asks the metadata session for its server version and the table definitions.
+    async fn read_definitions(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        slot: &mut Option<Box<dyn Session>>,
+    ) -> Result<(String, Catalog), ServiceError> {
         let mut session = match slot.take() {
             Some(mut session) => match session.verify_identity().await {
                 Ok(()) => session,
@@ -67,9 +107,8 @@ impl Service {
             indexed_at: stamp(self.clock.now()),
             tables: self.mark_restricted(rt, tables),
         };
-        rt.state.guard().catalog = Some(catalog);
         *slot = Some(session);
-        Ok(version)
+        Ok((version, catalog))
     }
 
     fn mark_restricted(
@@ -78,11 +117,8 @@ impl Service {
         mut tables: Vec<CatalogTable>,
     ) -> Vec<CatalogTable> {
         for table in &mut tables {
-            let name = table.name.to_lowercase();
             for column in &mut table.columns {
-                column.restricted = rt
-                    .restricted
-                    .contains(&(name.clone(), column.name.to_lowercase()));
+                column.restricted = rt.restricted.contains(&table.name, &column.name);
             }
         }
         tables
@@ -90,25 +126,14 @@ impl Service {
 
     /// The cached catalog, loaded on first use. Metadata work uses its own session.
     pub(crate) async fn catalog(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         refresh: bool,
     ) -> Result<Catalog, ServiceError> {
         if !refresh && let Some(catalog) = rt.cached_catalog() {
             return Ok(catalog);
         }
-        let version = self.reload_catalog(rt).await.inspect_err(|error| {
-            tracing::debug!(code = ?error.code, "catalog load failed");
-        })?;
-        {
-            let mut state = rt.state.guard();
-            if !matches!(state.status, ConnectionStatus::Connected { .. }) {
-                state.status = ConnectionStatus::Connected {
-                    server_version: version,
-                };
-            }
-        }
-        self.publish_connection(rt).await;
+        self.reload_catalog(rt).await?;
         rt.cached_catalog()
             .ok_or_else(|| internal("catalog", &"catalog missing after load"))
     }
@@ -132,5 +157,60 @@ impl Service {
             .tables
             .iter()
             .any(|t| t.kind != RelationKind::Table && same_ignoring_case(&t.name, table))
+    }
+
+    /// Looks each named table up in the catalog, after one refresh when it is not found. It
+    /// says nothing about why a lookup failed: callers decide what the actor may be told.
+    pub(crate) async fn lookup_tables(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+        named: &[TableRef],
+    ) -> Result<Vec<Lookup>, ServiceError> {
+        let mut catalog = self.catalog(rt, false).await?;
+        let mut refreshed = false;
+        let mut out = Vec::with_capacity(named.len());
+        for table in named {
+            let wanted_schema = if table.schema.is_empty() {
+                rt.default_schema()
+            } else {
+                table.schema.clone()
+            };
+            let requested = TableRef {
+                schema: wanted_schema.clone(),
+                name: table.name.clone(),
+            };
+            loop {
+                let found: Vec<&CatalogTable> = catalog
+                    .tables
+                    .iter()
+                    .filter(|t| {
+                        rt.same_name(&t.name, &table.name)
+                            && rt.same_name(&t.schema, &wanted_schema)
+                    })
+                    .collect();
+                match found.as_slice() {
+                    [one] => {
+                        out.push(Lookup::Found(TableRef {
+                            schema: one.schema.clone(),
+                            name: one.name.clone(),
+                        }));
+                        break;
+                    }
+                    [] if !refreshed => {
+                        refreshed = true;
+                        catalog = self.catalog(rt, true).await?;
+                    }
+                    [] => {
+                        out.push(Lookup::Missing(requested));
+                        break;
+                    }
+                    _ => {
+                        out.push(Lookup::Ambiguous(requested));
+                        break;
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 }

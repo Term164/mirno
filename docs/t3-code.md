@@ -56,15 +56,10 @@ Every program is told about the view, because Claude Code does not say whether t
 
 ## Tests
 
-| Command                                     | Covers                                                                                                                                                                                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm test:agents:views`                    | The installed Claude Code and Codex, each with an empty profile and a script as its model. No row, no ticket and no tool for views reaches the model, and the app around it gets the page. Run it after an update of either. |
-| `pnpm --filter @mirno/mcp-view render`      | The built view in a real Chromium, inside the stand-in in `tests/mcp/host`. First with the sample data, then paired with the real service: two pages of rows, the button, and access taken back.                             |
-| `pnpm --filter @mirno/mcp-view test`        | Reading answers, loading pages, text and the talk with the host.                                                                                                                                                             |
-| `node --test tests/mcp/mcp.test.mjs`        | The protocol of `mirno-mcp`.                                                                                                                                                                                                 |
-| `cargo test -p mirno-core --test clients`   | Who a ticket counts for, and when it ends.                                                                                                                                                                                   |
-| `pnpm --filter @mirno/mcp-view check:fresh` | The committed `apps/mcp/assets/result.html` matches its source. `build` writes it.                                                                                                                                           |
+Which command covers what is in [`CONTRIBUTING.md`](../CONTRIBUTING.md). For views these matter most:
 
-`render` needs a Chromium. Set `MIRNO_CHROMIUM` to an installed one if Playwright has none.
+- `pnpm test:agents:views` runs the installed Claude Code and Codex, each with an empty profile and a script as its model. No row, no ticket and no tool for views reaches the model, and the app around it gets the page. Run it after an update of either.
+- `pnpm --filter @mirno/mcp-view render` opens the built view in Chromium, inside the stand-in in `tests/mcp/host`: first with the sample data, then paired with the real service, with two pages of rows, the button, and access taken back.
+- `cargo test -p mirno-core --test clients` shows who a ticket counts for, and when it ends.
 
 Versions tested: Claude Code 2.1.357 and Codex 0.180.0, on macOS. T3 Code on another computer is out of scope.

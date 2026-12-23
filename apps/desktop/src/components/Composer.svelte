@@ -4,20 +4,19 @@
   import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { prefs } from "../lib/prefs.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
   const ui = useUi();
 
   let area: HTMLTextAreaElement;
-  const provider = $derived(app.selectedProvider);
+  const provider = $derived(app.providers.selected);
   const ready = $derived(provider?.status.kind === "ready");
   const target = $derived(app.promptConnection);
-  const conversation = $derived(app.threads.activeConversation);
+  const conversation = $derived(app.threads.conversations.active);
   const busy = $derived(conversation?.activeTurn != null);
   const attached = $derived(
-    app.threads.attachments.map((id) => {
+    app.threads.composer.attachments.map((id) => {
       for (const tab of app.tabs.queryTabs())
         if (tab.artifactId === id) return { id, title: tab.title };
       return { id, title: "Attached result" };
@@ -26,8 +25,8 @@
   const canSend = $derived(
     ready &&
       target !== null &&
-      app.threads.composerText.trim() !== "" &&
-      !app.threads.sending &&
+      app.threads.composer.text.trim() !== "" &&
+      !app.threads.composer.sending &&
       !busy,
   );
   const reason = $derived.by(() => {
@@ -40,7 +39,7 @@
   $effect(() => ui.composerFocus.consume(() => area?.focus()));
 
   $effect(() => {
-    void app.threads.composerText;
+    void app.threads.composer.text;
     if (area) {
       area.style.height = "auto";
       area.style.height = `${Math.min(area.scrollHeight, defaults.composer.maxHeightPx)}px`;
@@ -50,19 +49,19 @@
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (canSend) void app.threads.send();
+      if (canSend) void app.threads.composer.send();
     }
   }
 </script>
 
 <div class="composer">
-  {#if app.threads.composerError}
+  {#if app.threads.composer.error}
     <StateNotice
       tone="production"
       compact
-      title={app.threads.composerError.message}
+      title={app.threads.composer.error.message}
       live="alert"
-      actions={app.threads.composerError.nextAction === "openProviderSetup"
+      actions={app.threads.composer.error.nextAction === "openProviderSetup"
         ? [
             {
               label: NEXT_ACTION_LABELS.openProviderSetup ?? "Open provider setup",
@@ -72,7 +71,7 @@
         : []}
     />
   {/if}
-  {#if conversation?.loaded && !busy && !app.threads.sending && provider && ready}
+  {#if conversation?.loaded && !busy && !app.threads.composer.sending && provider && ready}
     <SummaryOffer threadId={conversation.threadId} {provider} />
   {/if}
   {#if attached.length > 0}
@@ -84,7 +83,7 @@
           <button
             type="button"
             aria-label="Remove {chip.title} from the message"
-            onclick={() => app.threads.detach(chip.id)}
+            onclick={() => app.threads.composer.detach(chip.id)}
           >
             <X size={12} aria-hidden="true" />
           </button>
@@ -97,7 +96,7 @@
     rows="2"
     aria-label="Message the agent"
     placeholder="Ask about your data"
-    bind:value={app.threads.composerText}
+    bind:value={app.threads.composer.text}
     onkeydown={onKey}></textarea>
   <div class="row">
     <div class="target">
@@ -115,7 +114,7 @@
       <button
         type="button"
         class="m-btn stop"
-        onclick={() => void app.threads.stop()}
+        onclick={() => void app.threads.composer.stop()}
         disabled={conversation?.stopping}
       >
         <Square size={14} aria-hidden="true" />
@@ -127,19 +126,17 @@
         class="m-btn primary"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
-        onclick={() => void app.threads.send()}
+        onclick={() => void app.threads.composer.send()}
       >
         <ArrowUp size={14} aria-hidden="true" /> Send
       </button>
     {/if}
   </div>
-  {#if reason && app.threads.composerText.trim() !== ""}<p id="composer-reason" class="reason">
+  {#if reason && app.threads.composer.text.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
   <p class="hint">
-    Reads run on {target?.name ?? "no connection"}. {prefs.provider === null && provider
-      ? ""
-      : ""}Enter sends, Shift+Enter adds a line.
+    Reads run on {target?.name ?? "no connection"}. Enter sends, Shift+Enter adds a line.
   </p>
 </div>
 
@@ -182,7 +179,7 @@
     align-items: center;
     gap: 4px;
     padding: 0 4px 0 8px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     border: 1px solid var(--mirno-edge);
     border-radius: 12px;
     background: var(--mirno-canvas);
@@ -192,8 +189,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 24px;
-    height: 24px;
+    width: var(--mirno-hit);
+    height: var(--mirno-hit);
     border: 0;
     border-radius: 50%;
     background: none;

@@ -3,7 +3,11 @@
 mod stream;
 
 use super::{
-    Surroundings, briefing, gate::Gate, installation::Installation, process::Running,
+    Surroundings, briefing,
+    gate::Gate,
+    installation::Installation,
+    process::Running,
+    session::{Speech, conclude, say, until_stopped},
     trouble::failed,
 };
 use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
@@ -18,8 +22,11 @@ use std::{
     sync::Arc,
     time::Duration,
 };
-use stream::{Heard, SERVER};
-use tokio::sync::{mpsc, watch};
+use stream::{Heard, server, tool_prefix};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 pub struct ClaudeCode {
     surroundings: Arc<Surroundings>,
@@ -31,12 +38,6 @@ pub struct ClaudeCode {
 #[serde(rename_all = "camelCase")]
 struct SignIn {
     logged_in: bool,
-}
-
-/// How a session ended, when nothing went wrong with it.
-enum End {
-    Finished(Result<(), ServiceError>),
-    Stopped,
 }
 
 fn unverified() -> ServiceError {
@@ -73,21 +74,10 @@ impl ClaudeCode {
         self
     }
 
-    fn described(&self, status: ProviderStatus) -> Provider {
-        let models = self.installation.settings.models.clone();
-        self.installation.described(status, models)
-    }
-
     async fn status(&self) -> ProviderStatus {
-        if let Err(status) = self.installation.installed() {
-            return status;
-        }
-        let folder = match self.surroundings.ready() {
-            Ok((_, folder)) => folder,
-            Err(reason) => return ProviderStatus::Unavailable { reason },
-        };
-        let found = match self.installation.look(folder).await {
-            Ok(found) => found,
+        let ready = self.surroundings.ready().map(|(_, folder)| folder);
+        let (found, folder) = match self.installation.probe(ready).await {
+            Ok(probed) => probed,
             Err(status) => return status,
         };
         let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
@@ -108,8 +98,8 @@ impl ClaudeCode {
 
     /// Everything that makes the session Mirno's: no tools of its own, no settings, servers or
     /// skills of the person, nothing saved, and no question that nobody would answer.
-    fn arguments(&self, prompt: &Prompt) -> Vec<OsString> {
-        let servers = json!({ "mcpServers": { SERVER: {
+    fn arguments(&self, prompt: &Prompt, model: Option<&str>) -> Vec<OsString> {
+        let servers = json!({ "mcpServers": { server(): {
             "type": "stdio",
             "command": self.surroundings.gateway.tool_server(),
             "args": [],
@@ -138,23 +128,26 @@ impl ClaudeCode {
             "--mcp-config".into(),
             servers.to_string().into(),
             "--allowed-tools".into(),
-            format!("mcp__{SERVER}__*").into(),
+            format!("{}*", tool_prefix()).into(),
             "--system-prompt".into(),
             briefing::instructions(prompt).into(),
         ]);
-        // Only a name from the list, so a caller cannot pass anything else to the program.
-        let chosen = prompt.model.as_ref();
-        if let Some(model) = chosen.filter(|m| self.installation.settings.models.contains(m)) {
+        if let Some(model) = model {
             arguments.extend(["--model".into(), model.into()]);
         }
         arguments
     }
 
-    fn start(&self, prompt: &Prompt, folder: &Path, pass: &Pass) -> Result<Running, ServiceError> {
+    fn start(
+        &self,
+        prompt: &Prompt,
+        model: Option<&str>,
+        folder: &Path,
+        pass: &Pass,
+    ) -> Result<Running, ServiceError> {
         let program = self.installation.program()?;
-        let mut launch = self
-            .installation
-            .launch(&program, folder, self.arguments(prompt));
+        let arguments = self.arguments(prompt, model);
+        let mut launch = self.installation.launch(&program, folder, arguments);
         launch.variables = vec![
             (SOCKET_VARIABLE, pass.socket().into()),
             (KEY_VARIABLE, pass.key().into()),
@@ -170,14 +163,18 @@ impl ClaudeCode {
     }
 }
 
-/// The next line. A session has to show what it can do within a set time. After that it may be
-/// waiting for a person, who can stop it.
-async fn next_line(running: &mut Running, gate: &Gate) -> Result<Option<String>, ServiceError> {
+/// The next line. A session has to show what it can do before `deadline`, which counts from the
+/// start of the whole session, as it does for every agent. After that it may be waiting for a
+/// person, who can stop it.
+async fn next_line(
+    running: &mut Running,
+    gate: &Gate,
+    deadline: Instant,
+) -> Result<Option<String>, ServiceError> {
     let heard = if gate.is_trusted() {
         running.hear().await
     } else {
-        let limit = Duration::from_millis(defaults().agents.start_timeout_ms);
-        tokio::time::timeout(limit, running.hear())
+        tokio::time::timeout_at(deadline, running.hear())
             .await
             .map_err(|_| failed("Claude Code did not start in time."))?
     };
@@ -202,8 +199,9 @@ async fn converse(
         "parent_tool_use_id": null,
     });
     running.say(&question.to_string()).await.map_err(broken)?;
-    let mut spoke = false;
-    while let Some(line) = next_line(running, gate).await? {
+    let deadline = Instant::now() + Duration::from_millis(defaults().agents.start_timeout_ms);
+    let mut speech = Speech::default();
+    while let Some(line) = next_line(running, gate, deadline).await? {
         let text = match stream::read(&line) {
             Heard::Ready => {
                 gate.trust();
@@ -219,21 +217,18 @@ async fn converse(
                 gate.announce();
                 continue;
             }
-            Heard::NewText if spoke => "\n\n".to_owned(),
-            Heard::Text(text) => {
-                spoke = true;
-                text
-            }
+            Heard::NewText => match speech.paragraph() {
+                Some(text) => text,
+                None => continue,
+            },
+            Heard::Text(text) => speech.text(text),
             Heard::ToolAnnounced => return Err(unverified()),
-            Heard::NewText | Heard::Nothing => continue,
+            Heard::Nothing => continue,
         };
         if !gate.is_trusted() {
             return Err(unverified());
         }
-        // Nobody listens any more, so there is nobody to answer.
-        if events.send(ProviderEvent::Text(text)).await.is_err() {
-            return Err(failed("The conversation has ended."));
-        }
+        say(events, text).await?;
     }
     Err(failed("Claude Code stopped before it was done."))
 }
@@ -241,7 +236,7 @@ async fn converse(
 #[async_trait]
 impl AgentProvider for ClaudeCode {
     fn at_start(&self) -> Option<Provider> {
-        Some(self.described(ProviderStatus::Checking))
+        Some(self.installation.described(ProviderStatus::Checking))
     }
 
     fn program_choice(&self) -> Option<&ProgramChoice> {
@@ -249,7 +244,7 @@ impl AgentProvider for ClaudeCode {
     }
 
     async fn discover(&self) -> Provider {
-        self.described(self.status().await)
+        self.installation.described(self.status().await)
     }
 
     async fn prompt(
@@ -257,36 +252,22 @@ impl AgentProvider for ClaudeCode {
         prompt: Prompt,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
-        mut stop: watch::Receiver<bool>,
+        stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
         let (link, folder) = self
             .surroundings
             .ready()
             .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
+        let model = self.installation.model_for(prompt.model.as_ref())?;
         let patience = Duration::from_millis(defaults().agents.announce_wait_ms);
         let gate = Arc::new(Gate::new(tools, patience));
         let pass = link.admit(gate.clone());
-        let mut running = self.start(&prompt, folder, &pass)?;
-        let end = tokio::select! {
-            // A service that has gone away counts as a stop.
-            _ = stop.wait_for(|stopped| *stopped) => Ok(End::Stopped),
-            result = converse(&mut running, &prompt, &gate, &events) => result.map(End::Finished),
-        };
+        let mut running = self.start(&prompt, model.as_deref(), folder, &pass)?;
+        let end = until_stopped(stop, converse(&mut running, &prompt, &gate, &events)).await;
         // The key goes first, so nothing is read while the program takes its time to leave.
         pass.end().await;
-        if matches!(end, Ok(End::Finished(_))) {
-            running.finish().await;
-        } else {
-            running.end().await;
-        }
-        match end? {
-            End::Stopped => Ok(TurnOutcome::Stopped),
-            End::Finished(outcome) => outcome.map(|()| TurnOutcome::Completed),
-        }
+        conclude(end, running).await
     }
-
-    /// Nothing runs between answers, and an answer in progress is stopped by its turn.
-    async fn shutdown(&self) {}
 }
 
 #[cfg(all(test, unix))]

@@ -38,6 +38,32 @@ describe("the shared controls", () => {
     );
   });
 
+  it.each(["radio", "checkbox"])("draw a chosen %s in the accent colour themselves", (type) => {
+    const accent = getComputedStyle(
+      add(`<button class="m-btn primary">A</button>`),
+    ).backgroundColor;
+    const look = (state: string) => getComputedStyle(add(`<input type="${type}" ${state}>`));
+    expect(look("checked")).toMatchObject({ appearance: "none", backgroundColor: accent });
+    expect(look("").backgroundColor).not.toBe(accent);
+    expect(look("checked disabled")).toMatchObject({ borderTopStyle: "dashed" });
+  });
+
+  it("take the colours of another theme at once", () => {
+    const button = add(`<button class="m-btn">A</button>`);
+    const root = document.documentElement;
+    const fill = (theme: string) => {
+      root.setAttribute("data-theme", theme);
+      return getComputedStyle(button).backgroundColor;
+    };
+    try {
+      const light = fill("light");
+      expect(fill("dark")).not.toBe(light);
+      expect(button.getAnimations()).toEqual([]);
+    } finally {
+      root.removeAttribute("data-theme");
+    }
+  });
+
   it("let a component's own rule win without more specificity", () => {
     const button = add(
       `<div><style>.own{padding-left:40px}</style><button class="m-btn own">A</button></div>`,

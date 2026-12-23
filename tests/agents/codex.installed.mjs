@@ -21,7 +21,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
-import { defaults } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
 import { AppServer, installed } from "./installed.mjs";
 import { startModel } from "./local-model.mjs";
 import { describeAgent } from "./scenarios.mjs";

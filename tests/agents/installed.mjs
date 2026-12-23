@@ -1,8 +1,8 @@
 // The programs installed on this computer, spoken to the way another app speaks to them.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
-import { createInterface } from "node:readline";
+import { execFileSync } from "node:child_process";
+import { JsonLines } from "../lib/json-lines.mjs";
 
 /** The program with this name on this computer, and its version. */
 export function installed(name) {
@@ -19,35 +19,31 @@ export function installed(name) {
 
 /** A `codex app-server` that is spoken to directly. */
 export class AppServer {
-  #child;
-  #waiting = new Map();
+  #program;
   #requests = 0;
   finished;
   /** What came of each step of a turn. */
   items = [];
 
   constructor(program, folder, env) {
-    this.#child = spawn(program, ["app-server"], {
-      cwd: folder,
-      env,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
     let finish;
     this.finished = new Promise((done) => (finish = done));
-    createInterface({ input: this.#child.stdout }).on("line", (line) => {
-      const message = JSON.parse(line);
-      if (message.method === "turn/completed") finish(message.params.turn.status);
-      else if (message.method === "item/completed") this.items.push(message.params.item);
-      else if (message.method === undefined) this.#waiting.get(message.id)?.(message);
+    this.#program = new JsonLines(program, ["app-server"], {
+      cwd: folder,
+      env,
+      // What it asks for itself has an id of its own.
+      idOf: ({ id, method }) => (method === undefined ? id : undefined),
+      onOther: ({ method, params }) => {
+        if (method === "turn/completed") finish(params.turn.status);
+        else if (method === "item/completed") this.items.push(params.item);
+      },
     });
   }
 
   async ask(method, params) {
     this.#requests += 1;
     const id = this.#requests;
-    const answer = new Promise((done) => this.#waiting.set(id, done));
-    this.#child.stdin.write(`${JSON.stringify({ id, method, params })}\n`);
-    const { result, error } = await answer;
+    const { result, error } = await this.#program.ask(id, { id, method, params });
     assert.equal(error, undefined, `${method}: ${JSON.stringify(error)}`);
     return result;
   }
@@ -58,13 +54,11 @@ export class AppServer {
       clientInfo: { name: "mirno-tests", version: "1" },
       capabilities: { experimentalApi: true, ...(extensions && { extensions }) },
     });
-    server.#child.stdin.write(`${JSON.stringify({ method: "initialized" })}\n`);
+    server.#program.send({ method: "initialized" });
     return server;
   }
 
-  async close() {
-    const left = new Promise((done) => this.#child.once("exit", done));
-    this.#child.stdin.end();
-    await left;
+  close() {
+    return this.#program.close();
   }
 }

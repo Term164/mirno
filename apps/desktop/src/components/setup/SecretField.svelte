@@ -13,8 +13,8 @@
   let { id, kind, label }: Props = $props();
 
   const setup = useSetup();
-  const state = $derived(setup.secretState(kind));
-  const input = $derived(setup.secret(kind));
+  const state = $derived(setup.secrets.state(kind));
+  const input = $derived(setup.secrets.input(kind));
   const problem = $derived(setup.problem(kind));
   const showInput = $derived(state === "notSet" || input.change === "set");
   const name = $derived(secretName(kind));

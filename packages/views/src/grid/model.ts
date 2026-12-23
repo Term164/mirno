@@ -138,6 +138,7 @@ export function compareDecimalStrings(a: string, b: string): number {
   return (fx < fy ? -1 : 1) * sign;
 }
 
+const EXACT = { escape: false } as const;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 /** Orders two non-null cells of one column. */
@@ -153,7 +154,7 @@ export function compareCells(a: Cell, b: Cell): number {
   }
   if (a.t === "bool" && b.t === "bool") return Number(a.v) - Number(b.v);
   if (a.t === "bytes" && b.t === "bytes") return a.size - b.size;
-  return collator.compare(displayCell(a).text, displayCell(b).text);
+  return collator.compare(displayCell(a, EXACT).text, displayCell(b, EXACT).text);
 }
 
 export interface FilterState {
@@ -167,7 +168,7 @@ export function rowMatches(row: readonly Cell[], filter: FilterState): boolean {
   if (needle === "") return true;
   const test = (cell: Cell | undefined): boolean => {
     if (!cell) return false;
-    const display = displayCell(cell);
+    const display = displayCell(cell, EXACT);
     return display.text.toLocaleLowerCase().includes(needle);
   };
   if (filter.col !== null) return test(row[filter.col]);

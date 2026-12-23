@@ -2823,6 +2823,8 @@ dependencies = [
  "mirno-core",
  "mirno-samples",
  "mirno-store",
+ "objc2",
+ "objc2-app-kit",
  "rfd",
  "serde",
  "serde_json",

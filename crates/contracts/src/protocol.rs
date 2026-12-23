@@ -293,6 +293,22 @@ impl ToolCall {
             Self::ProposeChange { .. } => "propose_change",
         }
     }
+
+    /// Whether the call leaves nothing behind that a person did not ask for. Hosts may run such a
+    /// tool unasked, so a new tool has to be placed here before it compiles.
+    #[must_use]
+    pub fn is_read_only(&self) -> bool {
+        match self {
+            Self::ListTargets {}
+            | Self::SearchSchema { .. }
+            | Self::DescribeTable { .. }
+            | Self::RunReadQuery { .. }
+            | Self::ExplainQuery { .. } => true,
+            Self::ShowResult { .. } | Self::OpenWorkspace { .. } | Self::ProposeChange { .. } => {
+                false
+            }
+        }
+    }
 }
 
 contract! {

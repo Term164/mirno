@@ -4,7 +4,9 @@ use crate::{
     Service,
     access::Authorization,
     audit::{Audit, AuditKind, Outcome},
+    restricted::RestrictedColumns,
     runtime::ConnRuntime,
+    service::WorkGuard,
     util::invalid,
 };
 use mirno_contracts::{
@@ -38,6 +40,8 @@ pub(crate) struct Prepared {
     pub target: Target,
     /// What the engine itself must enforce. Open for people.
     pub scope: ReadScope,
+    /// The read is work the service waits for, from the first check until this is dropped.
+    _work: WorkGuard,
 }
 
 impl Prepared {
@@ -57,7 +61,7 @@ impl Prepared {
 fn denied_columns(
     default_schema: &str,
     known: &[CatalogTable],
-    restricted: &[(String, String)],
+    restricted: &RestrictedColumns,
     denied_by_grants: &[String],
 ) -> Vec<DeniedColumn> {
     let mut denied: Vec<DeniedColumn> = Vec::new();
@@ -74,7 +78,7 @@ fn denied_columns(
     for column in denied_by_grants {
         deny(None, column);
     }
-    for (table, column) in restricted {
+    for (table, column) in restricted.entries() {
         // A table named without a schema is meant in every schema that shows it, and in the
         // connection's own schema even when it is not shown there.
         deny(
@@ -84,8 +88,10 @@ fn denied_columns(
             }),
             column,
         );
-        let wanted = table.to_lowercase();
-        for found in known.iter().filter(|t| t.name.to_lowercase() == wanted) {
+        for found in known
+            .iter()
+            .filter(|t| RestrictedColumns::same_table(&t.name, table))
+        {
             deny(
                 Some(TableRef {
                     schema: found.schema.clone(),
@@ -104,9 +110,11 @@ impl Service {
         self: &Arc<Self>,
         request: ReadRequest<'_>,
     ) -> Result<Prepared, ServiceError> {
+        let work = self.begin_work()?;
         let rt = request.rt;
         match self.check_read(&request).await {
             Ok((auth, tables, names)) => Ok(Prepared {
+                _work: work,
                 target: rt.target(),
                 scope: if matches!(request.actor, Actor::Person) {
                     ReadScope::default()
@@ -142,7 +150,6 @@ impl Service {
         let ReadRequest {
             actor, rt, params, ..
         } = *request;
-        self.ensure_open()?;
         if rt.is_retired() {
             return Err(rt.retired_error());
         }
@@ -204,7 +211,7 @@ impl Service {
             denied_columns: denied_columns(
                 &rt.default_schema(),
                 known,
-                &rt.seed.restricted_columns,
+                &rt.restricted,
                 &auth.denied_columns,
             ),
         }
@@ -247,7 +254,7 @@ mod tests {
             known("archive", "ACCOUNTS"),
             known("core", "events"),
         ];
-        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        let restricted = RestrictedColumns::new(&[("accounts".to_owned(), "ssn".to_owned())]);
         assert_eq!(
             names(&denied_columns("core", &tables, &restricted, &[])),
             [
@@ -260,7 +267,7 @@ mod tests {
 
     #[test]
     fn nothing_is_left_out_when_no_table_is_known() {
-        let restricted = [("accounts".to_owned(), "ssn".to_owned())];
+        let restricted = RestrictedColumns::new(&[("accounts".to_owned(), "ssn".to_owned())]);
         let grants = ["salary".to_owned(), "a.b".to_owned()];
         assert_eq!(
             names(&denied_columns("core", &[], &restricted, &grants)),

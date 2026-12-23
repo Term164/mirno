@@ -9,6 +9,9 @@ const executablePath = (globalThis as { process?: { env: Record<string, string |
 export default defineConfig({
   plugins: [svelte()],
   resolve: { conditions: ["browser"] },
+  // Looks for the packages that are used at each start. Vite keeps its list from an earlier run
+  // otherwise, and a package that is new since then reloads the page in the middle of a test.
+  optimizeDeps: { force: true },
   test: {
     projects: [
       {

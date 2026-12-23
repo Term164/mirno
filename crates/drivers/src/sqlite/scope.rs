@@ -18,11 +18,6 @@ use std::collections::HashSet;
 
 const MAIN: &str = "main";
 
-/// Table-valued functions the policy approves in `FROM`. The authorizer reports a read of each as
-/// if it were a table, but they hold no stored data: what they return comes from their arguments,
-/// and a column an argument reads is reported on its own.
-const TABLE_FUNCTIONS: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
-
 pub(crate) struct ActiveScope {
     /// Lowercase names of the approved table functions that no real table, view or virtual table
     /// in `main` replaces. A real object of the same name is read as the table it is.
@@ -75,10 +70,14 @@ fn lowercase_names(db: &Connection, sql: &str) -> Result<Vec<String>, DriverErro
 
 /// The approved table functions that no real table, view or virtual table in `main` replaces.
 fn unshadowed_functions(db: &Connection) -> Result<HashSet<String>, DriverError> {
-    let mut functions: HashSet<String> = TABLE_FUNCTIONS
-        .iter()
-        .map(|name| (*name).to_owned())
-        .collect();
+    // The authorizer reports a read of each as if it were a table, but they hold no stored data:
+    // what they return comes from their arguments, and a column an argument reads is reported on
+    // its own.
+    let mut functions: HashSet<String> =
+        mirno_policy::approved_table_functions(mirno_contracts::Dialect::Sqlite)
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
     for name in lowercase_names(
         db,
         "SELECT name FROM pragma_table_list WHERE schema = 'main'",

@@ -5,9 +5,9 @@
 //! the driver what a statement really touched, whatever its text looked like. This module is
 //! the decision only; it does no I/O.
 
+use super::engine;
 use super::grants::{Access, Proven, ProvenColumns, Rights, Violation};
-use super::guard::engine;
-use super::names::{Names, maybe_same, same_column};
+use super::names::{Names, is_system_schema, maybe_same, same_column};
 use crate::{DeniedColumn, DriverError, ReadScope};
 use mirno_contracts::ErrorCode;
 
@@ -25,7 +25,7 @@ pub(crate) fn lock_list_sql(connection_id: u32) -> String {
 
 /// What a statement may change in the session counters. Only reads of tables show up as
 /// `Com_select`; the rest is what the driver itself runs around the statement.
-const ALLOWED_COUNTERS: [&str; 6] = [
+const ALLOWED_COUNTERS: &[&str] = &[
     // The server prepares the same statement again when a table it uses was reloaded.
     "Com_stmt_reprepare",
     "Com_begin",
@@ -177,7 +177,7 @@ pub(crate) enum Outcome {
     Allowed,
     Refused(Refusal),
     NeedViews,
-    NeedGenerated(Vec<String>),
+    NeedGenerated,
     NeedColumns,
 }
 
@@ -223,10 +223,7 @@ impl Refusal {
                 ErrorCode::PermissionDenied,
                 "The rights of this account changed while the statement ran, so its result was dropped. Try again.",
             ),
-            Self::NotARead => DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only reads are allowed on this connection.",
-            ),
+            Self::NotARead => crate::messages::only_reads(),
             Self::Table(table) => DriverError::new(
                 ErrorCode::PermissionDenied,
                 format!("Reading table {table} is not allowed here."),
@@ -268,12 +265,6 @@ impl Refusal {
 /// the table or hold it against others.
 fn is_read_lock(lock_type: &str) -> bool {
     matches!(lock_type, "SHARED_READ" | "SHARED_HIGH_PRIO" | "SHARED")
-}
-
-fn is_system_schema(schema: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
-        .iter()
-        .any(|system| maybe_same(system, schema))
 }
 
 /// Compares the locks with the scope. Returns what else it needs to know when it cannot decide yet.
@@ -404,7 +395,7 @@ impl Judging<'_> {
             return Outcome::Allowed;
         }
         let Some(generated) = self.facts.generated else {
-            return Outcome::NeedGenerated(denied_tables.iter().map(|t| (*t).to_owned()).collect());
+            return Outcome::NeedGenerated;
         };
         self.judge_denied(&denied_tables, generated, views)
     }

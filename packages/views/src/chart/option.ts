@@ -1,5 +1,11 @@
 import type { EChartsCoreOption } from "echarts/core";
 import type { ChartModel } from "./model";
+import { seriesStyle } from "./style";
+
+function lineType(index: number): "solid" | number[] {
+  const { dash } = seriesStyle(index);
+  return dash.length > 0 ? [...dash] : "solid";
+}
 
 export interface ChartPalette {
   ink: string;
@@ -29,9 +35,6 @@ const PATTERNS = [
     color: "rgba(255,255,255,0.65)",
   },
 ] as const;
-
-const MARKERS = ["circle", "diamond", "triangle", "rect", "roundRect", "pin"] as const;
-const DASHES = ["solid", "dashed", "dotted", [8, 4, 2, 4], [2, 3], [12, 4]] as const;
 
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
 
@@ -104,15 +107,7 @@ export function buildOption(
   palette: ChartPalette,
   animate: boolean,
 ): EChartsCoreOption {
-  // Past the third line, colours repeat. The marker, the dash and the label at the line end tell them apart.
-  const colours = [
-    palette.accent,
-    palette.info,
-    palette.review,
-    palette.ink,
-    palette.accent,
-    palette.info,
-  ];
+  const colours = (index: number) => palette[seriesStyle(index).colour];
   const multi = model.series.length > 1;
   const textStyle = { color: palette.ink, fontFamily: palette.fontFamily, fontSize: 12 };
   const animation = animate;
@@ -157,7 +152,7 @@ export function buildOption(
         name: series.name,
         barMaxWidth: 22,
         itemStyle: {
-          color: colours[index],
+          color: colours(index),
           borderRadius: 2,
           ...(PATTERNS[index] ? { decal: PATTERNS[index] } : {}),
         },
@@ -211,11 +206,11 @@ export function buildOption(
     series: model.series.map((series, index) => ({
       type: "line",
       name: series.name,
-      symbol: MARKERS[index],
+      symbol: seriesStyle(index).marker,
       symbolSize: 8,
       connectNulls: false,
-      lineStyle: { width: 2.5, color: colours[index], type: DASHES[index] },
-      itemStyle: { color: colours[index] },
+      lineStyle: { width: 2.5, color: colours(index), type: lineType(index) },
+      itemStyle: { color: colours(index) },
       endLabel: {
         show: endLabels.get(index) !== null,
         color: palette.ink,

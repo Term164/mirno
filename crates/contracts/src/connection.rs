@@ -13,6 +13,20 @@ contract! {
     pub enum Environment { Local, Sandbox, ProductionDump, Production, Unclassified }
 }
 
+impl Environment {
+    /// What people call it, wherever it is shown outside the window.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Local => "Local",
+            Self::Sandbox => "Sandbox",
+            Self::ProductionDump => "Production dump",
+            Self::Production => "Production",
+            Self::Unclassified => "Unclassified",
+        }
+    }
+}
+
 contract! {
     /// Immutable reference carried by every tab, job, result, tool call and proposal.
     #[derive(Eq, Hash)]

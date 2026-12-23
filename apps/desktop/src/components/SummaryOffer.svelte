@@ -12,7 +12,7 @@
 
   let { threadId, provider }: Props = $props();
   const app = useApp();
-  const summaries = $derived(app.threads.summaries);
+  const summaries = $derived(app.threads.composer.summaries);
   const offer = $derived(summaries.offer(threadId, provider.id));
 
   let area = $state<HTMLTextAreaElement>();

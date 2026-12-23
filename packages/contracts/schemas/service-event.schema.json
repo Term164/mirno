@@ -901,8 +901,15 @@
         "role": {
           "$ref": "#/$defs/MessageRole"
         },
+        "providerId": {
+          "description": "The provider that answered. Whose answer this is follows from it, never from the name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "author": {
-          "description": "Provider display name for agent messages.",
+          "description": "What that provider was called then.",
           "type": [
             "string",
             "null"
@@ -1893,6 +1900,13 @@
           ]
         },
         "messageId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "author": {
+          "description": "The agent that wrote that message, by name. Read from the message, so a version alone\nsays who asked. None when a person ran it or the message is gone.",
           "type": [
             "string",
             "null"

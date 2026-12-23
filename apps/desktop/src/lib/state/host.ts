@@ -1,14 +1,9 @@
-import type {
-  Connection,
-  ConnectionId,
-  MirnoClient,
-  Project,
-  ProjectId,
-  Provider,
-} from "@mirno/contracts";
+import type { Connection, ConnectionId, MirnoClient, Project, ProjectId } from "@mirno/contracts";
 import type { AccessState } from "./access.svelte";
+import type { Ticket } from "./latest";
 import type { ConnectionsState } from "./connections.svelte";
 import type { ProgramsState } from "./programs.svelte";
+import type { ProvidersState } from "./providers.svelte";
 import type { ProposalsState } from "./proposals.svelte";
 import type { QueryRunner } from "./query-runner.svelte";
 import type { QueryTabs } from "./query-tabs.svelte";
@@ -41,14 +36,12 @@ export interface StateHost {
   readonly project: Project | null;
   readonly projectConnections: Connection[];
   connection(id: ConnectionId | null | undefined): Connection | null;
-  provider(id: string | null): Provider | null;
-  readonly selectedProvider: Provider | null;
-  readonly selectedModel: string | null;
+  readonly providers: ProvidersState;
   /** The connection a prompt would read from. */
   readonly promptConnection: Connection | null;
   readonly linkUp: boolean;
-  /** Shows a problem from an action inline in the project pane. */
-  report(error: unknown): void;
+  /** Shows a problem from an action where `place` says. `AppState.report` is the one place that decides. */
+  report(error: unknown, place?: ErrorPlace): void;
   readonly connections: ConnectionsState;
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
@@ -58,5 +51,14 @@ export interface StateHost {
   readonly proposals: ProposalsState;
 }
 
+/**
+ * Where a problem from an action is shown. A new owner picks one on purpose.
+ * - `rail`: inline in the project pane, for actions on projects, connections, threads and grants.
+ * - `agent`: beside the composer, for what happens in the conversation.
+ * Problems that belong to one tab stay with the tab: `QueryTab.runError` for a run, and
+ * `EditorDocument.saveError` for saving text. Setup and program choices keep their own slots.
+ */
+export type ErrorPlace = "rail" | "agent";
+
 /** Called after the answer to a list request came in, to drop an answer that was overtaken. */
-export type StillWanted = () => boolean;
+export type StillWanted = Ticket;

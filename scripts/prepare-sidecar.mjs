@@ -5,10 +5,9 @@
 
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { root } from "./lib/project.mjs";
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PROGRAM = "mirno-mcp";
 
 function run(command, args, capture = false) {

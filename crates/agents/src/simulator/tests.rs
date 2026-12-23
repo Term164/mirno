@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    data::{ScenarioKind, data},
+    sql::{AccountsShape, signup_change, weekly_signups},
+    *,
+};
 use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -10,6 +14,10 @@ use mirno_contracts::{
 };
 use std::sync::Mutex;
 use tokio::sync::{mpsc, watch};
+
+fn scenario_for(prompt: &str) -> Option<ScenarioKind> {
+    data().select(prompt)
+}
 
 // ---- fakes --------------------------------------------------------------------------------
 
@@ -264,9 +272,8 @@ async fn run_with(simulator: &Simulator, prompt: Prompt, host: Arc<FakeHost>) ->
         .unwrap_or(TurnOutcome::Failed);
     let mut chunks = Vec::new();
     while let Ok(event) = rx.try_recv() {
-        if let ProviderEvent::Text(text) = event {
-            chunks.push(text);
-        }
+        let ProviderEvent::Text(text) = event;
+        chunks.push(text);
     }
     Run { outcome, chunks }
 }
@@ -316,26 +323,26 @@ struct QueryParamView {
 #[test]
 fn prompts_match_after_normalising() {
     assert_eq!(
-        Simulator::scenario_for("  which COUNTRY gained the most signups last week "),
+        scenario_for("  which COUNTRY gained the most signups last week "),
         Some(ScenarioKind::SignupGain)
     );
     assert_eq!(
-        Simulator::scenario_for("Disable the three test accounts"),
+        scenario_for("Disable the three test accounts"),
         Some(ScenarioKind::DisableTestAccounts)
     );
     assert_eq!(
-        Simulator::scenario_for("run a slow count over activity samples!"),
+        scenario_for("run a slow count over activity samples!"),
         Some(ScenarioKind::SlowCount)
     );
-    assert_eq!(Simulator::scenario_for("Drop everything"), None);
-    assert_eq!(Simulator::scenario_for(""), None);
+    assert_eq!(scenario_for("Drop everything"), None);
+    assert_eq!(scenario_for(""), None);
 }
 
 #[test]
 fn every_scenario_has_an_example_prompt() {
     assert_eq!(Simulator::example_prompts().len(), 5);
     for prompt in Simulator::example_prompts() {
-        assert!(Simulator::scenario_for(prompt).is_some(), "{prompt}");
+        assert!(scenario_for(prompt).is_some(), "{prompt}");
     }
 }
 

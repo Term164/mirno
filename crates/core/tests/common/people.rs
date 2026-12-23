@@ -232,5 +232,4 @@ impl AgentProvider for ScriptProvider {
         let script = self.script.lock().unwrap().clone();
         script(prompt, tools, events, stop).await
     }
-    async fn shutdown(&self) {}
 }

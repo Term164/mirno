@@ -17,7 +17,7 @@ impl Service {
         request_id: &str,
         id: ConnectionId,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let rt = self.runtime(&id)?;
         let Some(user) = &rt.user else {
             return Err(denied(
@@ -85,7 +85,7 @@ impl Service {
             return Err(store_error(error));
         }
         self.setup.mark_removed(&id);
-        self.remove_runtime(&id).await?;
+        self.remove_runtime(&id).await;
         self.record_connection(request_id, &rt, Outcome::ConnectionRemoved)
             .await;
         self.hub

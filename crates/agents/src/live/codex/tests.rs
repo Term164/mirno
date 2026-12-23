@@ -132,7 +132,7 @@ async fn run(fake: &Fake, prompt: Prompt) -> Ran {
     let (_keep, stop) = watch::channel(false);
     let outcome = fake.agent.prompt(prompt, notes.clone(), events, stop).await;
     let mut text = String::new();
-    while let Some(ProviderEvent::Text(part) | ProviderEvent::Notice(part)) = heard.recv().await {
+    while let Some(ProviderEvent::Text(part)) = heard.recv().await {
         text.push_str(&part);
     }
     Ran {
@@ -239,9 +239,7 @@ async fn a_tool_that_does_not_exist_is_refused_without_ending_the_answer() {
 #[tokio::test]
 async fn the_session_has_our_tools_and_nothing_of_the_person() {
     let fake = fake(&prints(DONE)).await;
-    let mut asked = prompt();
-    asked.model = Some("not-listed".to_owned());
-    run(&fake, asked).await.outcome.unwrap();
+    run(&fake, prompt()).await.outcome.unwrap();
 
     assert_eq!(fake.wrote("arguments").trim(), "app-server");
     let session = fake.told("thread/start");
@@ -277,7 +275,13 @@ async fn the_session_has_our_tools_and_nothing_of_the_person() {
     ];
     let environment = fake.wrote("environment");
     for (name, _) in environment.lines().filter_map(|line| line.split_once('=')) {
-        let listed = defaults().agents.environment.iter().any(|n| n == name);
+        let own = &defaults().agents.codex.environment;
+        let listed = defaults()
+            .agents
+            .environment
+            .iter()
+            .chain(own)
+            .any(|n| n == name);
         assert!(listed || shell_adds.contains(&name), "{name} was passed on");
     }
     assert!(fake.wrote("folder").trim().ends_with("data/agents"));
@@ -299,6 +303,24 @@ async fn a_listed_model_and_the_question_are_passed_on() {
         question["input"],
         json!([{ "type": "text", "text": message }])
     );
+}
+
+/// The answer must not come from another model without a word, and nothing is sent first.
+#[tokio::test]
+async fn a_model_that_is_not_listed_fails_before_anything_is_sent() {
+    let fake = fake(&prints(DONE)).await;
+    fake.agent.discover().await;
+    fs::remove_file(fake.dir.path().join("told")).unwrap();
+    let mut asked = prompt();
+    asked.model = Some("gone".to_owned());
+    let error = run(&fake, asked).await.outcome.unwrap_err();
+    assert_eq!(error.code, ErrorCode::ProviderUnavailable);
+    assert!(
+        error.message.contains("Choose another model"),
+        "{}",
+        error.message
+    );
+    assert_eq!(fake.wrote("told"), "", "nothing was sent");
 }
 
 /// The question is never sent, and no call passes.
@@ -480,14 +502,18 @@ async fn only_so_many_calls_run_and_wait_at_once() {
     let notes = Arc::new(Notes::default());
     let (began, mut begun) = mpsc::channel(limits.calls_waiting_max);
     let mut calls = Calls::new(Arc::new(Waiting(notes.clone(), began)));
+    let mut refusals = Vec::new();
     for id in 0..=limits.calls_waiting_max {
-        calls.start(wire::Call {
+        let call = wire::Call {
             id: json!(id),
             tool: "list_targets".to_owned(),
             arguments: json!({}),
-        });
+        };
+        refusals.extend(calls.start(call));
     }
-    let refused: Value = serde_json::from_str(&calls.answered().await.unwrap()).unwrap();
+    // The one that is too many is answered at once, to be written before anything more is read.
+    assert_eq!(refusals.len(), 1);
+    let refused: Value = serde_json::from_str(&refusals[0]).unwrap();
     assert_eq!(refused["id"], limits.calls_waiting_max);
     assert_eq!(refused["result"]["success"], false);
     for _ in 0..limits.calls_per_connection_max {

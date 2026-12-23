@@ -5,6 +5,9 @@ use tokio::sync::oneshot;
 
 pub(crate) enum AccessAnswer {
     Allowed,
+    /// The person said no.
+    Declined,
+    /// It ended without the person's yes, for the reason given.
     Denied(String),
 }
 
@@ -81,6 +84,17 @@ impl PendingAccess {
         match self.take(id) {
             Some(answer) => {
                 let _ = answer.send(AccessAnswer::Denied(reason.to_owned()));
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Answers a request with the person's no. False when it is no longer open.
+    pub(crate) fn decline(&self, id: &AccessRequestId) -> bool {
+        match self.take(id) {
+            Some(answer) => {
+                let _ = answer.send(AccessAnswer::Declined);
                 true
             }
             None => false,

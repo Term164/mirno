@@ -18,7 +18,7 @@ mirno-store = { path = "crates/store" }
 mirno-agents = { path = "crates/agents" }
 mirno-link = { path = "crates/link" }
 mirno-core = { path = "crates/core" }
-mirno-fixtures = { path = "crates/fixtures" }
+mirno-fixtures = { path = "crates/fixtures", default-features = false }
 mirno-samples = { path = "crates/samples" }
 
 async-trait = "0.1.92"

@@ -23,6 +23,10 @@ fn live(grant: &Grant, now: DateTime<Utc>) -> Liveness {
     }
 }
 
+pub(crate) fn in_force(grant: &Grant, now: DateTime<Utc>) -> bool {
+    live(grant, now) == Liveness::Live
+}
+
 #[derive(PartialEq, Eq)]
 enum Liveness {
     Live,

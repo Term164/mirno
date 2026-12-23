@@ -11,12 +11,14 @@
     TableProperties,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
-  import { StateNotice, TargetBadge } from "@mirno/views";
+  import { TargetBadge, inert } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { buildTree, firstSchemaId, treeKey, type TreeNode } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
-  import { previewQuery } from "../lib/sql";
+  import { openPreview } from "../lib/preview-tab";
+  import { tableKey } from "../lib/sql";
+  import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
@@ -74,19 +76,14 @@
 
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
-      void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`);
+      void app.queries.openSchema(connection.id, tableKey(node.table));
     } else if (node.expandable) {
       toggle(node.id);
     }
   }
 
   async function query(table: CatalogTable): Promise<void> {
-    if (!connection) return;
-    await app.queries.newQueryTab({
-      connectionId: connection.id,
-      sql: previewQuery(connection.dialect, table.schema, table.name),
-      title: table.name,
-    });
+    if (connection) await openPreview(app, connection, table);
   }
 </script>
 
@@ -175,24 +172,16 @@
     {#if cat?.status === "loading" && !catalog}
       <p class="empty" role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
-      <StateNotice
-        tone="review"
-        title="The schema could not be read"
-        body={cat.error?.message}
-        live="status"
+      <CatalogError
+        message={cat.error?.message}
         compact
-        actions={[
-          {
-            label: "Try again",
-            onclick: () => connection && void app.connections.loadCatalog(connection.id, true),
-          },
-        ]}
+        onRetry={() => connection && void app.connections.loadCatalog(connection.id, true)}
       />
     {/if}
 
     {#if catalog}
       <p class="fresh">
-        Indexed {relativeTime(catalog.indexedAt, app.now)}{cat?.status === "loading"
+        Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
           ? " · refreshing"
           : ""}
       </p>
@@ -207,7 +196,7 @@
             aria-expanded={node.expandable ? open.has(node.id) : undefined}
             tabindex={focused === node.id || (focused === null && index === 0) ? 0 : -1}
             style:padding-left="{(node.level - 1) * 14 + 4}px"
-            title={node.table?.comment ?? undefined}
+            title={node.table?.comment ? inert(node.table.comment) : undefined}
             onfocus={() => (focused = node.id)}
             onkeydown={(e) => onKey(e, index)}
             onclick={() => {
@@ -217,7 +206,7 @@
             ondblclick={() =>
               node.table &&
               connection &&
-              void app.queries.openSchema(connection.id, `${node.table.schema}.${node.table.name}`)}
+              void app.queries.openSchema(connection.id, tableKey(node.table))}
           >
             <span class="twisty" aria-hidden="true">
               {#if node.expandable}{#if open.has(node.id)}<ChevronDown
@@ -231,16 +220,16 @@
                 size={14}
                 aria-hidden="true"
               />{:else if node.kind === "fk"}<Link2 size={14} aria-hidden="true" />{/if}
-            <span class="label">{node.label}</span>
+            <span class="label">{inert(node.label)}</span>
             {#each node.badges as badge (badge)}<span class="badge">{badge}</span>{/each}
-            <span class="detail">{node.detail}</span>
+            <span class="detail">{inert(node.detail)}</span>
             {#if node.table}
               <button
                 type="button"
                 class="query"
                 tabindex="-1"
-                aria-label="New query on {node.table.name}"
-                title="New query on {node.table.name}"
+                aria-label="New query on {inert(node.table.name)}"
+                title="New query on {inert(node.table.name)}"
                 onclick={(e) => {
                   e.stopPropagation();
                   void query(node.table as CatalogTable);
@@ -268,7 +257,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     min-width: 0;
     padding: 0 8px;
     border: 1px solid var(--mirno-edge);
@@ -345,8 +334,8 @@
   }
   .query {
     display: none;
-    width: 24px;
-    height: 24px;
+    width: var(--mirno-hit);
+    height: var(--mirno-hit);
     align-items: center;
     justify-content: center;
     border: 0;

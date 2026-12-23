@@ -32,6 +32,11 @@ const KEY_BYTES: usize = 32;
 const KEY_CHECK_PLACE: &str = "content_key.sealed";
 const KEY_CHECK_TEXT: &str = "mirno";
 
+/// The row of `artifact_versions` that a sealed value is bound to, as a column expression and as
+/// the two bound values of an insert.
+pub(crate) const VERSION_ROW: &str = "artifact_id || '#' || version";
+pub(crate) const VERSION_ROW_BOUND: &str = "?1 || '#' || ?2";
+
 /// Tables with sealed columns, parents first. The second entry names a row.
 const SEALED: &[(&str, &str, &[&str])] = &[
     ("threads", "id", &["title"]),
@@ -43,7 +48,7 @@ const SEALED: &[(&str, &str, &[&str])] = &[
     ),
     (
         "artifact_versions",
-        "artifact_id || '#' || version",
+        VERSION_ROW,
         &["sql", "params_json", "chart_json", "note", "result_json"],
     ),
     ("saved_queries", "id", &["title", "sql"]),
@@ -277,6 +282,21 @@ fn copy_aside(conn: &Connection, path: &Path) -> Result<String, StoreError> {
     Ok(name)
 }
 
+/// What a sealed table refers to that is not itself sealed, as table and column.
+fn outside_references(conn: &Connection, table: &str) -> Result<Vec<(String, String)>, StoreError> {
+    let mut statement =
+        conn.prepare("SELECT \"table\", \"to\" FROM pragma_foreign_key_list(?1)")?;
+    let all = statement
+        .query_map([table], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(all
+        .into_iter()
+        .filter(|(target, _)| !SEALED.iter().any(|(name, _, _)| name == target))
+        .collect())
+}
+
 /// Puts empty content tables in memory in front of those in the file. SQLite finds temporary
 /// tables first, so every query works on them and the file keeps what it has.
 fn keep_in_memory(conn: &Connection, reason: String) -> Result<ContentStorage, StoreError> {
@@ -286,10 +306,11 @@ fn keep_in_memory(conn: &Connection, reason: String) -> Result<ContentStorage, S
             [table],
             |row| row.get(0),
         )?;
-        let in_memory = made_by
-            .replacen("CREATE TABLE", "CREATE TEMP TABLE", 1)
-            // A temporary table cannot refer to one in the file.
-            .replace(" REFERENCES projects(id)", "");
+        // A temporary table cannot refer to one in the file.
+        let mut in_memory = made_by.replacen("CREATE TABLE", "CREATE TEMP TABLE", 1);
+        for (target, column) in outside_references(conn, table)? {
+            in_memory = in_memory.replace(&format!(" REFERENCES {target}({column})"), "");
+        }
         conn.execute_batch(&in_memory)?;
     }
     install(conn, ContentKey::generate().0)?;
@@ -299,4 +320,44 @@ fn keep_in_memory(conn: &Connection, reason: String) -> Result<ContentStorage, S
 /// A key for a store that lives in memory anyway.
 pub(crate) fn prepare_in_memory(conn: &Connection) -> Result<(), StoreError> {
     install(conn, ContentKey::generate().0)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+    use super::*;
+
+    fn migrated() -> Connection {
+        let mut conn = Connection::open_in_memory().unwrap();
+        crate::migrations::migrate(&mut conn).unwrap();
+        conn
+    }
+
+    /// A sealed table that refers to another table of the file would break the memory-only
+    /// tables, so the only references to the outside are the ones that are cut off for them.
+    #[test]
+    fn sealed_tables_refer_only_to_each_other_and_to_projects() {
+        let conn = migrated();
+        for (table, _, _) in SEALED {
+            for (target, _) in outside_references(&conn, table).unwrap() {
+                assert_eq!(target, "projects", "{table} refers to {target}");
+            }
+        }
+    }
+
+    #[test]
+    fn memory_only_tables_take_every_sealed_table_of_the_schema() {
+        let conn = migrated();
+        keep_in_memory(&conn, "test".to_owned()).unwrap();
+        for (table, _, _) in SEALED {
+            let found: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM temp.sqlite_schema WHERE type = 'table' AND name = ?1",
+                    [table],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(found, 1, "{table}");
+        }
+    }
 }

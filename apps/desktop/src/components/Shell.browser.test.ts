@@ -56,3 +56,87 @@ describe("closing a tab from the tab strip", () => {
     await expect.poll(() => document.activeElement).toBe(front());
   });
 });
+
+describe("renaming a tab in the tab strip", () => {
+  async function openTab() {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    const tab = strip.getByRole("tab");
+    const before = tab.element().querySelector(".text")!.textContent;
+    await tab.dblClick();
+    const field = screen.getByRole("textbox", { name: "Tab name" });
+    await expect.element(field).toHaveFocus();
+    return { screen, strip, field, before };
+  }
+
+  it("leaves the name as it was after Escape", async () => {
+    const { strip, field, before } = await openTab();
+    await userEvent.fill(field, "Discarded name");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(strip.getByRole("tab")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(strip.getByRole("tab").element().querySelector(".text")!.textContent).toBe(before);
+  });
+
+  it("saves the name after Enter", async () => {
+    const { strip, field } = await openTab();
+    await userEvent.fill(field, "Kept name");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(strip.getByRole("tab", { name: /Kept name/ })).toBeVisible();
+  });
+});
+
+describe("moving between tabs with the keyboard", () => {
+  it("moves the focus and the selection with the arrow keys and wraps", async () => {
+    const screen = await mountWindow();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    await screen.getByRole("button", { name: "New SQL tab" }).last().click();
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(2);
+    const tabs = () => strip.getByRole("tab").elements() as HTMLElement[];
+    tabs()[1]?.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.poll(() => document.activeElement).toBe(tabs()[0]);
+    expect(tabs()[0]?.getAttribute("aria-selected")).toBe("true");
+    await userEvent.keyboard("{End}");
+    await expect.poll(() => document.activeElement).toBe(tabs()[1]);
+  });
+
+  it("keeps the close buttons out of the tab list", async () => {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    const list = strip.element();
+    const exposed = [...list.querySelectorAll("button")].filter(
+      (button) =>
+        button.getAttribute("role") !== "tab" &&
+        !button.closest("[aria-hidden='true']") &&
+        button.getAttribute("aria-hidden") !== "true",
+    );
+    expect(exposed).toEqual([]);
+  });
+});
+
+describe("the settings dialog", () => {
+  it("moves between sections with the arrow keys, traps the focus and returns it on Escape", async () => {
+    const screen = await mountWindow();
+    const opener = screen.getByRole("button", { name: "Settings" });
+    await opener.click();
+    const dialog = screen.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    const nav = dialog.getByRole("navigation", { name: "Settings sections" });
+    const buttons = () => nav.element().querySelectorAll("button");
+    buttons()[0]?.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => document.activeElement).toBe(buttons()[1]);
+    expect(buttons()[1]?.getAttribute("aria-current")).toBe("page");
+    for (let i = 0; i < 40; i += 1) await userEvent.keyboard("{Tab}");
+    expect(dialog.element().contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(opener.element());
+  });
+});

@@ -15,7 +15,7 @@ pub use artifacts::scrub_params;
 pub use proposals::Moved;
 
 use crate::StoreError;
-use rusqlite::Connection;
+use rusqlite::{Connection, Params, Row, Transaction, TransactionBehavior};
 use serde::{Serialize, de::DeserializeOwned};
 
 /// Typed access to the metadata tables. Obtained through [`crate::Store::call`].
@@ -49,22 +49,39 @@ impl<'a> Db<'a> {
         Self { conn }
     }
 
+    /// Every row of a query as a record. A record reads its columns by name, so a column that is
+    /// added or moved in a query cannot give another column's value.
+    fn query<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        record: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let mut statement = self.conn.prepare(sql)?;
+        statement.query_and_then(params, record)?.collect()
+    }
+
+    /// The first row of a query as a record, if there is one.
+    fn query_one<T>(
+        &self,
+        sql: &str,
+        params: impl Params,
+        record: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    ) -> Result<Option<T>, StoreError> {
+        let mut statement = self.conn.prepare(sql)?;
+        statement.query_and_then(params, record)?.next().transpose()
+    }
+
     /// Runs several statements atomically.
     pub fn transaction<T>(
         &self,
         f: impl FnOnce(&Db<'_>) -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        self.conn.execute_batch("BEGIN IMMEDIATE")?;
-        match f(self) {
-            Ok(value) => {
-                self.conn.execute_batch("COMMIT")?;
-                Ok(value)
-            }
-            Err(error) => {
-                let _ = self.conn.execute_batch("ROLLBACK");
-                Err(error)
-            }
-        }
+        // Dropping it rolls back, also when the commit fails: the connection serves the whole run.
+        let transaction = Transaction::new_unchecked(self.conn, TransactionBehavior::Immediate)?;
+        let value = f(self)?;
+        transaction.commit()?;
+        Ok(value)
     }
 
     /// Every column of the file as `table.column`, with whether it holds text. Used by tests that
@@ -79,5 +96,37 @@ impl<'a> Db<'a> {
             .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(columns)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+    use super::*;
+
+    #[test]
+    fn a_commit_that_fails_leaves_the_connection_usable() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "PRAGMA foreign_keys = ON;
+             CREATE TABLE owner (id INTEGER PRIMARY KEY);
+             CREATE TABLE owned (id INTEGER REFERENCES owner(id) DEFERRABLE INITIALLY DEFERRED);",
+        )
+        .unwrap();
+        let db = Db::new(&conn);
+        let add = |id: i64| {
+            db.transaction(|db| {
+                db.conn.execute("INSERT INTO owned VALUES (?1)", [id])?;
+                Ok(())
+            })
+        };
+        // The missing owner is noticed only at the commit.
+        add(1).unwrap_err();
+        conn.execute("INSERT INTO owner VALUES (2)", []).unwrap();
+        add(2).unwrap();
+        let kept: i64 = conn
+            .query_row("SELECT sum(id) FROM owned", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(kept, 2);
     }
 }

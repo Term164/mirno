@@ -85,14 +85,14 @@
   async function newThread(): Promise<void> {
     showAgent();
     ui.railView = "threads";
-    await app.threads.newThread();
+    await app.threads.list.create();
     ui.composerFocus.request();
   }
 
   function attachCurrent(): void {
     const tab = app.tabs.activeQuery;
     if (!tab) return;
-    app.threads.attach(tab.artifactId);
+    app.threads.composer.attach(tab.artifactId);
     showAgent();
     ui.composerFocus.request();
     announcer.say(`Attached ${tab.title} to the message. Nothing has been sent.`);
@@ -244,7 +244,7 @@
     right: 0;
     top: var(--top-h);
     bottom: 0;
-    z-index: 30;
+    z-index: var(--mirno-z-scrim);
     border: 0;
     background: transparent;
     cursor: default;
@@ -253,7 +253,7 @@
     position: absolute;
     top: var(--top-h);
     bottom: 0;
-    z-index: 40;
+    z-index: var(--mirno-z-drawer);
     box-shadow: var(--mirno-shadow-float);
     background: var(--mirno-rail);
     animation: slide var(--mirno-duration-pane) var(--mirno-ease);

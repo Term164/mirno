@@ -42,6 +42,9 @@ contract! {
         /// Timezone and date boundaries, or another short note about how to read the result.
         pub note: Option<String>,
         pub message_id: Option<MessageId>,
+        /// The agent that wrote that message, by name. Read from the message, so a version alone
+        /// says who asked. None when a person ran it or the message is gone.
+        pub author: Option<String>,
         pub created_at: String,
         pub result: Option<ResultSummary>,
         /// False once rows have been evicted or the session ended. The definition remains.

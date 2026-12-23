@@ -9,6 +9,7 @@ import type {
   ThreadId,
   ThreadSummary,
 } from "@mirno/contracts";
+import { Latest } from "./latest";
 import { TabSet } from "./tabs.svelte";
 
 export function upsertById<T extends { id: string }>(list: readonly T[], item: T): T[] {
@@ -39,9 +40,10 @@ export class Workspace {
   loadError = $state.raw<ServiceError | null>(null);
   /** Tabs the person closed. News about them does not open them again. */
   readonly closedTabs = new Set<ArtifactId>();
-  /** Count requests, so only the answer to the newest one is shown. */
-  loads = 0;
-  threadLoads = 0;
+  /** Only the answer to the newest load of the project is shown. */
+  readonly loads = new Latest();
+  /** Only the answer to the newest thread search is shown. */
+  readonly threadLoads = new Latest();
 
   constructor(projectId: ProjectId | null) {
     this.projectId = projectId;

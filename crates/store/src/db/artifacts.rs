@@ -2,6 +2,7 @@
 
 use super::{Db, json, unjson};
 use crate::StoreError;
+use crate::content::{VERSION_ROW, VERSION_ROW_BOUND};
 use mirno_contracts::{
     Actor, Artifact, ArtifactId, ArtifactVersion, ChartSpec, ConnectionId, MessageId, ProjectId,
     QueryParam, ResultSummary, ThreadId,
@@ -79,15 +80,14 @@ impl Db<'_> {
     }
 
     pub fn get_artifact(&self, id: &ArtifactId) -> Result<Option<Artifact>, StoreError> {
-        let raw = self
-            .conn
-            .query_row(
-                &format!("{ARTIFACT_SELECT} WHERE id = ?1"),
-                [id.as_str()],
-                artifact_raw,
-            )
-            .optional()?;
-        raw.map(|raw| self.artifact_from_raw(raw)).transpose()
+        let artifact = self.query_one(
+            &format!("{ARTIFACT_SELECT} WHERE id = ?1"),
+            [id.as_str()],
+            artifact,
+        )?;
+        artifact
+            .map(|artifact| self.with_versions(artifact))
+            .transpose()
     }
 
     pub fn is_artifact_closed(&self, id: &ArtifactId) -> Result<bool, StoreError> {
@@ -104,15 +104,16 @@ impl Db<'_> {
 
     /// Open artifacts of a project, most recently changed first.
     pub fn list_open_artifacts(&self, project: &ProjectId) -> Result<Vec<Artifact>, StoreError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{ARTIFACT_SELECT} WHERE project_id = ?1 AND closed = 0 ORDER BY updated_at DESC, id DESC"
-        ))?;
-        let raws = stmt
-            .query_map([project.as_str()], artifact_raw)?
-            .collect::<Result<Vec<_>, _>>()?;
-        raws.into_iter()
-            .map(|raw| self.artifact_from_raw(raw))
-            .collect()
+        self.query(
+            &format!(
+                "{ARTIFACT_SELECT} WHERE project_id = ?1 AND closed = 0 ORDER BY updated_at DESC, id DESC"
+            ),
+            [project.as_str()],
+            artifact,
+        )?
+        .into_iter()
+        .map(|artifact| self.with_versions(artifact))
+        .collect()
     }
 
     pub fn list_thread_artifact_ids(
@@ -193,8 +194,8 @@ impl Db<'_> {
         persist_values: bool,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO artifact_versions (artifact_id, version, sql, params_json, chart_json, note, message_id, created_at, result_json)
-             VALUES (?1, ?2, mirno_seal('artifact_versions.sql', ?1 || '#' || ?2, ?3), mirno_seal('artifact_versions.params_json', ?1 || '#' || ?2, ?4), mirno_seal('artifact_versions.chart_json', ?1 || '#' || ?2, ?5), mirno_seal('artifact_versions.note', ?1 || '#' || ?2, ?6), ?7, ?8, mirno_seal('artifact_versions.result_json', ?1 || '#' || ?2, ?9))",
+            &format!("INSERT INTO artifact_versions (artifact_id, version, sql, params_json, chart_json, note, message_id, created_at, result_json)
+             VALUES (?1, ?2, mirno_seal('artifact_versions.sql', {VERSION_ROW_BOUND}, ?3), mirno_seal('artifact_versions.params_json', {VERSION_ROW_BOUND}, ?4), mirno_seal('artifact_versions.chart_json', {VERSION_ROW_BOUND}, ?5), mirno_seal('artifact_versions.note', {VERSION_ROW_BOUND}, ?6), ?7, ?8, mirno_seal('artifact_versions.result_json', {VERSION_ROW_BOUND}, ?9))"),
             params![
                 id.as_str(),
                 version.version,
@@ -217,7 +218,7 @@ impl Db<'_> {
         summary: &ResultSummary,
     ) -> Result<(), StoreError> {
         self.conn.execute(
-            "UPDATE artifact_versions SET result_json = mirno_seal('artifact_versions.result_json', artifact_id || '#' || version, ?3) WHERE artifact_id = ?1 AND version = ?2",
+            &format!("UPDATE artifact_versions SET result_json = mirno_seal('artifact_versions.result_json', {VERSION_ROW}, ?3) WHERE artifact_id = ?1 AND version = ?2"),
             params![id.as_str(), version, json(summary)?],
         )?;
         Ok(())
@@ -230,7 +231,7 @@ impl Db<'_> {
         chart: Option<&ChartSpec>,
     ) -> Result<(), StoreError> {
         let changed = self.conn.execute(
-            "UPDATE artifact_versions SET chart_json = mirno_seal('artifact_versions.chart_json', artifact_id || '#' || version, ?3) WHERE artifact_id = ?1 AND version = ?2",
+            &format!("UPDATE artifact_versions SET chart_json = mirno_seal('artifact_versions.chart_json', {VERSION_ROW}, ?3) WHERE artifact_id = ?1 AND version = ?2"),
             params![id.as_str(), version, chart.map(json).transpose()?],
         )?;
         if changed == 0 {
@@ -239,75 +240,64 @@ impl Db<'_> {
         Ok(())
     }
 
-    fn artifact_from_raw(&self, raw: ArtifactRaw) -> Result<Artifact, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT version, mirno_open('artifact_versions.sql', artifact_id || '#' || version, sql), mirno_open('artifact_versions.params_json', artifact_id || '#' || version, params_json), mirno_open('artifact_versions.chart_json', artifact_id || '#' || version, chart_json), mirno_open('artifact_versions.note', artifact_id || '#' || version, note), message_id, created_at, mirno_open('artifact_versions.result_json', artifact_id || '#' || version, result_json)
-             FROM artifact_versions WHERE artifact_id = ?1 ORDER BY version",
+    fn with_versions(&self, mut artifact: Artifact) -> Result<Artifact, StoreError> {
+        artifact.versions = self.query(
+            &format!(
+                "SELECT version, mirno_open('artifact_versions.sql', {VERSION_ROW}, sql) AS sql,
+                    mirno_open('artifact_versions.params_json', {VERSION_ROW}, params_json) AS params_json,
+                    mirno_open('artifact_versions.chart_json', {VERSION_ROW}, chart_json) AS chart_json,
+                    mirno_open('artifact_versions.note', {VERSION_ROW}, note) AS note,
+                    message_id, (SELECT author FROM messages WHERE messages.id = message_id) AS author,
+                    created_at, mirno_open('artifact_versions.result_json', {VERSION_ROW}, result_json) AS result_json
+                 FROM artifact_versions WHERE artifact_id = ?1 ORDER BY version"
+            ),
+            [artifact.id.as_str()],
+            version,
         )?;
-        let rows = stmt
-            .query_map([&raw.id], |r| {
-                Ok((
-                    r.get::<_, u32>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, Option<String>>(7)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut versions = Vec::with_capacity(rows.len());
-        for (version, sql, params_text, chart, note, message_id, created_at, result) in rows {
-            versions.push(ArtifactVersion {
-                version,
-                sql,
-                params: unjson(&params_text)?,
-                chart: chart.as_deref().map(unjson).transpose()?,
-                note,
-                message_id: message_id.map(MessageId::from),
-                created_at,
-                result: result.as_deref().map(unjson).transpose()?,
-                result_available: false,
-            });
-        }
-        Ok(Artifact {
-            id: ArtifactId::from(raw.id),
-            thread_id: raw.thread_id.map(ThreadId::from),
-            title: raw.title,
-            target: unjson(&raw.target)?,
-            copied_from: raw.copied_from.map(ConnectionId::from),
-            draft_sql: raw.draft_sql,
-            draft_params: unjson(&raw.draft_params)?,
-            versions,
-            updated_at: raw.updated_at,
-        })
+        Ok(artifact)
     }
 }
 
-const ARTIFACT_SELECT: &str = "SELECT id, thread_id, mirno_open('artifacts.title', id, title), target_json, copied_from, mirno_open('artifacts.draft_sql', id, draft_sql), mirno_open('artifacts.draft_params_json', id, draft_params_json), updated_at FROM artifacts";
-
-struct ArtifactRaw {
-    id: String,
-    thread_id: Option<String>,
-    title: String,
-    target: String,
-    copied_from: Option<String>,
-    draft_sql: String,
-    draft_params: String,
-    updated_at: String,
+fn version(r: &Row<'_>) -> Result<ArtifactVersion, StoreError> {
+    Ok(ArtifactVersion {
+        version: r.get("version")?,
+        sql: r.get("sql")?,
+        params: unjson(&r.get::<_, String>("params_json")?)?,
+        chart: r
+            .get::<_, Option<String>>("chart_json")?
+            .as_deref()
+            .map(unjson)
+            .transpose()?,
+        note: r.get("note")?,
+        message_id: r
+            .get::<_, Option<String>>("message_id")?
+            .map(MessageId::from),
+        author: r.get("author")?,
+        created_at: r.get("created_at")?,
+        result: r
+            .get::<_, Option<String>>("result_json")?
+            .as_deref()
+            .map(unjson)
+            .transpose()?,
+        result_available: false,
+    })
 }
 
-fn artifact_raw(r: &Row<'_>) -> rusqlite::Result<ArtifactRaw> {
-    Ok(ArtifactRaw {
-        id: r.get(0)?,
-        thread_id: r.get(1)?,
-        title: r.get(2)?,
-        target: r.get(3)?,
-        copied_from: r.get(4)?,
-        draft_sql: r.get(5)?,
-        draft_params: r.get(6)?,
-        updated_at: r.get(7)?,
+const ARTIFACT_SELECT: &str = "SELECT id, thread_id, mirno_open('artifacts.title', id, title) AS title, target_json, copied_from, mirno_open('artifacts.draft_sql', id, draft_sql) AS draft_sql, mirno_open('artifacts.draft_params_json', id, draft_params_json) AS draft_params_json, updated_at FROM artifacts";
+
+/// An artifact without its versions, which [`Db::with_versions`] adds.
+fn artifact(r: &Row<'_>) -> Result<Artifact, StoreError> {
+    Ok(Artifact {
+        id: ArtifactId::from(r.get::<_, String>("id")?),
+        thread_id: r.get::<_, Option<String>>("thread_id")?.map(ThreadId::from),
+        title: r.get("title")?,
+        target: unjson(&r.get::<_, String>("target_json")?)?,
+        copied_from: r
+            .get::<_, Option<String>>("copied_from")?
+            .map(ConnectionId::from),
+        draft_sql: r.get("draft_sql")?,
+        draft_params: unjson(&r.get::<_, String>("draft_params_json")?)?,
+        versions: Vec::new(),
+        updated_at: r.get("updated_at")?,
     })
 }

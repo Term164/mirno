@@ -12,7 +12,9 @@
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { App, build, defaults } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
+import { App, agents } from "./harness.mjs";
 
 const PROJECT = "prj_lumen";
 export const OPEN = "con_lumen_local";
@@ -39,7 +41,7 @@ export function describeAgent(agent, { version, install, finally: check }) {
     let binary;
     let app;
     before(async () => {
-      binary = build();
+      binary = buildTools().bridge;
       app = await App.start(binary, install);
     });
     after(() => app?.stop());
@@ -80,7 +82,7 @@ export function describeAgent(agent, { version, install, finally: check }) {
       assert.equal(found.leavesDevice, true);
       assert.equal(found.capabilities.isolated, true);
       // A test must not start another agent of the person, not even to look at it.
-      for (const { id } of Object.values(defaults.agents).filter((other) => other?.program)) {
+      for (const { id } of agents) {
         const { status } = await app.provider(id);
         assert.equal(status.kind === "ready", id === agent.id, id);
       }

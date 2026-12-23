@@ -17,13 +17,11 @@ impl Db<'_> {
 
     /// Provider and path.
     pub fn agent_programs(&self) -> Result<Vec<(String, String)>, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare("SELECT provider_id, path FROM agent_programs ORDER BY provider_id")?;
-        let programs = statement
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
-            .collect::<Result<_, _>>()?;
-        Ok(programs)
+        self.query(
+            "SELECT provider_id, path FROM agent_programs ORDER BY provider_id",
+            [],
+            |row| Ok((row.get("provider_id")?, row.get("path")?)),
+        )
     }
 
     pub fn delete_agent_program(&self, provider_id: &str) -> Result<(), StoreError> {

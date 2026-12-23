@@ -101,6 +101,18 @@ impl Service {
         }
     }
 
+    /// What a person calls the one that asks. An agent the app no longer has keeps its identifier.
+    fn asker_name(&self, actor: &Actor) -> String {
+        match actor {
+            Actor::Person => "Someone".to_owned(),
+            Actor::Agent { provider_id, .. } => self
+                .actor_provider(actor)
+                .1
+                .unwrap_or_else(|| provider_id.clone()),
+            Actor::ExternalClient { name, .. } => name.clone(),
+        }
+    }
+
     fn required_actions(&self, actor: &Actor, base: &[GrantAction]) -> Vec<GrantAction> {
         let mut actions = base.to_vec();
         if self.actor_provider(actor).0 {
@@ -112,23 +124,37 @@ impl Service {
         actions
     }
 
+    /// Whether live grants already cover what is wanted. Nobody is asked. A person needs none.
+    pub(crate) async fn coverage(&self, wanted: Wanted<'_>) -> Result<Coverage, ServiceError> {
+        if matches!(wanted.actor, Actor::Person) {
+            return Ok(Coverage::Covered(Authorization::person()));
+        }
+        let actions = self.required_actions(wanted.actor, wanted.actions);
+        self.check_grants(Wanted {
+            actions: &actions,
+            ..wanted
+        })
+        .await
+    }
+
     /// Resolves what authorizes an actor, asking a person once when a grant is missing.
     pub(crate) async fn authorize_actor(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
         purpose: &str,
     ) -> Result<Authorization, ServiceError> {
-        if matches!(wanted.actor, Actor::Person) {
-            return Ok(Authorization::person());
+        match self.coverage(wanted).await? {
+            Coverage::Covered(auth) => Ok(auth),
+            Coverage::Missing => self.ask_until_covered(wanted, purpose).await,
         }
-        let actions = self.required_actions(wanted.actor, wanted.actions);
-        let wanted = Wanted {
-            actions: &actions,
-            ..wanted
-        };
-        if let Coverage::Covered(auth) = self.check_grants(wanted).await? {
-            return Ok(auth);
-        }
+    }
+
+    /// Asks a person for what `coverage` found missing, and checks the grants again.
+    pub(crate) async fn ask_until_covered(
+        self: &Arc<Self>,
+        wanted: Wanted<'_>,
+        purpose: &str,
+    ) -> Result<Authorization, ServiceError> {
         if wanted.tables.is_empty() {
             // Nothing is named, so nothing can be asked for. An all-tables grant is only ever made
             // on purpose, never because a statement happened to name no table.
@@ -138,6 +164,11 @@ impl Service {
             )
             .with_action(NextAction::RequestAccess));
         }
+        let actions = self.required_actions(wanted.actor, wanted.actions);
+        let wanted = Wanted {
+            actions: &actions,
+            ..wanted
+        };
         self.request_access(wanted, purpose).await?;
         match self.check_grants(wanted).await? {
             Coverage::Covered(auth) => Ok(auth),

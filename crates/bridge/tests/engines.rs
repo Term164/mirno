@@ -48,6 +48,7 @@ impl Rig {
             FixtureConfirmation::new(true),
             dialect,
             Servers::from_env().ok(),
+            None,
         )
         .unwrap();
         change(&mut config);

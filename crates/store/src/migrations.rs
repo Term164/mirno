@@ -162,6 +162,16 @@ CREATE TABLE agent_programs (
     path TEXT NOT NULL
 );
 "#,
+    // Whose answer a message is. Until now only the name said so. These are the names that every
+    // version before this one gave its agents.
+    r#"
+ALTER TABLE messages ADD COLUMN provider_id TEXT;
+UPDATE messages SET provider_id = CASE author
+    WHEN 'Claude Code' THEN 'claude-code'
+    WHEN 'Codex' THEN 'codex'
+    WHEN 'Simulated agent' THEN 'simulator'
+END;
+"#,
 ];
 
 /// The newest schema this build understands.

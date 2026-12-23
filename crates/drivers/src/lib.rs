@@ -1,9 +1,13 @@
-//! Database access. Only the service holds sessions; nothing here decides policy.
+//! Database access. Only the service holds sessions. Policy decides which SQL is approved; the
+//! drivers hold each session to the scope of its connection and refuse what they cannot check.
 
 mod batching;
+mod binding;
+mod cells;
 mod endpoint;
 mod error;
 mod limits;
+mod messages;
 mod mysql;
 mod net;
 mod postgres;

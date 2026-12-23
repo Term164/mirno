@@ -10,18 +10,20 @@ use mirno_agents::{
 };
 use mirno_contracts::{Dialect, Project};
 use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig};
-use mirno_drivers::{Credentials, Endpoint, Secret, ServerEndpoint, TlsPolicy};
+use mirno_drivers::{Credentials, Endpoint};
 use mirno_fixtures::{
-    ACTIVITY_SAMPLE_ROWS, FixtureConnection, FixtureServer, Servers, add_activity_samples,
+    ACTIVITY_CONNECTION, ACTIVITY_SAMPLE_ROWS, FixtureConnection, add_activity_samples,
     build_sqlite, clock_now, connections, path_for, projects,
 };
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-
-/// The one connection that gets the million-row table, for the slow-query scenario.
-const ACTIVITY_CONNECTION: &str = "con_lumen_production";
+#[cfg(feature = "servers")]
+use {
+    mirno_drivers::{Secret, ServerEndpoint, TlsPolicy},
+    mirno_fixtures::{FixtureServer, Servers},
+};
 
 /// Folder inside the data directory that holds the synthetic databases.
 const FOLDER: &str = "sample";
@@ -30,8 +32,10 @@ const FOLDER: &str = "sample";
 pub enum SampleError {
     #[error("The sample databases could not be written: {0}")]
     Write(#[from] std::io::Error),
-    #[error("The disposable servers do not hold this sample database.")]
-    NotOnServer,
+    #[error("The disposable servers hold no {0:?} sample databases.")]
+    NoServerFor(Dialect),
+    #[error("The sample database {0} has no reader account on the disposable servers.")]
+    NoReader(String),
 }
 
 /// Where the synthetic SQLite files of a data directory are.
@@ -76,8 +80,11 @@ impl Samples {
     ///
     /// # Errors
     /// Returns an error for SQLite, which has no server, and when a fixture has no reader account.
+    #[cfg(feature = "servers")]
     pub fn on_server(dialect: Dialect, servers: &Servers) -> Result<Self, SampleError> {
-        let server = servers.server(dialect).ok_or(SampleError::NotOnServer)?;
+        let server = servers
+            .server(dialect)
+            .ok_or(SampleError::NoServerFor(dialect))?;
         Ok(Self {
             projects: projects(),
             connections: connections()
@@ -118,6 +125,7 @@ fn in_file(folder: &Path, fixture: FixtureConnection) -> ConnectionSeed {
     }
 }
 
+#[cfg(feature = "servers")]
 fn on_server(
     dialect: Dialect,
     server: &FixtureServer,
@@ -127,7 +135,7 @@ fn on_server(
     let login = server
         .readers
         .get(&fixture.database)
-        .ok_or(SampleError::NotOnServer)?;
+        .ok_or_else(|| SampleError::NoReader(fixture.database.clone()))?;
     let schema = fixture.schema.filter(|_| dialect == Dialect::Postgres);
     let endpoint = ServerEndpoint {
         host: server.host.clone(),
@@ -145,7 +153,7 @@ fn on_server(
         endpoint: match dialect {
             Dialect::Mysql => Endpoint::Mysql(endpoint),
             Dialect::Postgres => Endpoint::Postgres(endpoint),
-            Dialect::Sqlite => return Err(SampleError::NotOnServer),
+            Dialect::Sqlite => return Err(SampleError::NoServerFor(dialect)),
         },
         credentials: Credentials {
             password: Some(Secret::new(&login.password)),

@@ -55,6 +55,13 @@ pub(crate) enum PageLookup {
     OutOfRange,
 }
 
+/// What a stored page weighs beyond its cells.
+#[derive(Clone, Copy)]
+pub(crate) struct Overhead {
+    pub page: usize,
+    pub row: usize,
+}
+
 /// Bounded in-memory store for raw rows. Least recently used pages go first.
 pub(crate) struct ResultStore {
     budget: usize,
@@ -62,15 +69,22 @@ pub(crate) struct ResultStore {
     program_budget: usize,
     /// Result handles kept after their pages are gone, so an evicted page can say "run again".
     handles_max: usize,
+    overhead: Overhead,
     inner: Mutex<Inner>,
 }
 
 impl ResultStore {
-    pub(crate) fn new(budget: usize, program_budget: usize, handles_max: usize) -> Self {
+    pub(crate) fn new(
+        budget: usize,
+        program_budget: usize,
+        handles_max: usize,
+        overhead: Overhead,
+    ) -> Self {
         Self {
             budget,
             program_budget,
             handles_max,
+            overhead,
             inner: Mutex::new(Inner::default()),
         }
     }
@@ -93,10 +107,10 @@ impl ResultStore {
         first_row: u32,
         rows: Vec<Vec<Cell>>,
     ) {
-        let weight = 64
+        let weight = self.overhead.page
             + rows
                 .iter()
-                .map(|row| 24 + row.iter().map(Cell::weight).sum::<usize>())
+                .map(|row| self.overhead.row + row.iter().map(Cell::weight).sum::<usize>())
                 .sum::<usize>();
         let mut inner = self.inner.guard();
         let Some(meta) = inner.metas.get_mut(id) else {
@@ -246,6 +260,8 @@ mod tests {
         }
     }
 
+    const OVERHEAD: Overhead = Overhead { page: 64, row: 24 };
+
     fn rows(n: usize) -> Vec<Vec<Cell>> {
         (0..n)
             .map(|i| vec![Cell::text(format!("value-{i:040}"))])
@@ -254,7 +270,7 @@ mod tests {
 
     #[test]
     fn evicts_least_recently_used_page_and_reports_expired() {
-        let store = ResultStore::new(3000, 3000, 8);
+        let store = ResultStore::new(3000, 3000, 8, OVERHEAD);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         for seq in 0..4 {
@@ -273,7 +289,7 @@ mod tests {
 
     #[test]
     fn reading_a_page_keeps_it_longer() {
-        let store = ResultStore::new(2000, 2000, 8);
+        let store = ResultStore::new(2000, 2000, 8, OVERHEAD);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         store.put_page(&id, 0, 0, rows(8));
@@ -286,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_program_pushes_out_its_own_rows_and_not_those_of_a_person() {
-        let store = ResultStore::new(10_000, 2000, 8);
+        let store = ResultStore::new(10_000, 2000, 8, OVERHEAD);
         let (person, program) = (ResultId::from("res_1"), ResultId::from("res_2"));
         store.begin(meta("res_1"));
         store.begin(ResultMeta {

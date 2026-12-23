@@ -1,12 +1,15 @@
 import { assertNever, defaults, type ResultColumn } from "@mirno/contracts";
 import { untrack } from "svelte";
-import { formatCount } from "../format/cell";
 import {
+  COPY_REFUSED,
+  SELECT_CELLS_FIRST,
   copyAnnouncement,
   filterAnnouncement,
   resizeAnnouncement,
+  selectedAllAnnouncement,
   sortAnnouncement,
 } from "./announce";
+import { trackPointer } from "../drag";
 import { gridCommand, stopsPropagation, type GridCommand } from "./keys";
 import {
   boundsOf,
@@ -124,6 +127,9 @@ export class GridController {
 
   /** Effects the grid needs. Called once while the component is being set up. */
   install(): void {
+    // A drag that is still going when the grid goes away stops listening.
+    $effect(() => () => this.#stopDrag?.());
+
     $effect(() => {
       const element = this.scroller;
       if (!element) return;
@@ -193,7 +199,7 @@ export class GridController {
   clearFilter(): void {
     this.filterInput = "";
     this.filterApplied = "";
-    this.announcement = "Filter cleared.";
+    this.announcement = filterAnnouncement("", 0, 0);
   }
 
   /* ---------- scrolling ---------- */
@@ -256,26 +262,20 @@ export class GridController {
   fitColumn(col: number): void {
     const column = this.columns[col];
     if (!column) return;
-    const fitted = initialWidths([column], this.source, 200)[0];
+    const fitted = initialWidths([column], this.source, settings.fitSampleRows)[0];
     if (fitted !== undefined) this.resizeColumn(col, fitted);
   }
+
+  #stopDrag: (() => void) | null = null;
 
   startResize(event: PointerEvent, col: number): void {
     event.preventDefault();
     event.stopPropagation();
-    const handle = event.currentTarget as HTMLElement;
-    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = this.widths[col] ?? this.defaultWidth;
-    const move = (e: PointerEvent) => this.resizeColumn(col, startWidth + e.clientX - startX);
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    trackPointer(event, {
+      onMove: (e) => this.resizeColumn(col, startWidth + e.clientX - startX),
+    });
   }
 
   /* ---------- copy ---------- */
@@ -295,14 +295,14 @@ export class GridController {
 
   async writeClipboard(copied: Copied | null): Promise<void> {
     if (!copied) {
-      this.announcement = "Select cells first.";
+      this.announcement = SELECT_CELLS_FIRST;
       return;
     }
     try {
       await navigator.clipboard.writeText(copied.text);
       this.announcement = copied.message;
     } catch {
-      this.announcement = "The browser did not allow copying.";
+      this.announcement = COPY_REFUSED;
     }
   }
 
@@ -321,7 +321,8 @@ export class GridController {
   onKeyDown = (event: KeyboardEvent): void => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
       return;
-    if (event.target instanceof HTMLButtonElement && event.target.closest(".inspector")) return;
+    if (event.target instanceof HTMLButtonElement && event.target.closest("[data-grid-ignore]"))
+      return;
     if (this.view.count === 0) return;
     const command = gridCommand(event, {
       inspecting: this.inspecting,
@@ -356,7 +357,7 @@ export class GridController {
         break;
       case "selectAll":
         this.#select({ row: 0, col: 0 }, { row: this.view.count - 1, col: this.#lastCol() });
-        this.announcement = `Selected all ${formatCount(this.view.count)} rows.`;
+        this.announcement = selectedAllAnnouncement(this.view.count);
         break;
       case "copy":
         void this.writeClipboard(this.copySelection(true, command.spreadsheet));
@@ -443,19 +444,18 @@ export class GridController {
     const target = { row, col };
     if (event.shiftKey && this.selection) this.#select(this.selection.anchor, target);
     else this.#select(target, target);
-    const move = (e: PointerEvent) => {
-      const hit = this.#hitTest(e.clientX, e.clientY);
-      if (hit && this.selection) {
-        this.#select(this.selection.anchor, hit);
-        this.#reveal(hit);
-      }
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    this.#stopDrag?.();
+    this.#stopDrag = trackPointer(event, {
+      scope: "window",
+      onMove: (e) => {
+        const hit = this.#hitTest(e.clientX, e.clientY);
+        if (hit && this.selection) {
+          this.#select(this.selection.anchor, hit);
+          this.#reveal(hit);
+        }
+      },
+      onEnd: () => (this.#stopDrag = null),
+    });
   }
 
   #pointerDownRowHeader(event: PointerEvent, row: number): void {

@@ -30,7 +30,6 @@
   if (setup) provideSetup(setup);
 
   let body = $state<HTMLElement | undefined>();
-  let seenProblem = 0;
 
   const title = $derived(setup?.editing ? "Edit connection" : "Add a connection");
 
@@ -38,15 +37,15 @@
     document.title = `${title} · ${defaults.product.name}`;
   });
 
-  $effect(() => {
-    if (!setup || setup.focusProblem === seenProblem) return;
-    seenProblem = setup.focusProblem;
-    void tick().then(() => {
-      const first = body?.querySelector<HTMLElement>("[aria-invalid='true']");
-      first?.scrollIntoView({ block: "center" });
-      first?.focus();
-    });
-  });
+  $effect(() =>
+    setup?.focusProblem.consume(() => {
+      void tick().then(() => {
+        const first = body?.querySelector<HTMLElement>("[aria-invalid='true']");
+        first?.scrollIntoView({ block: "center" });
+        first?.focus();
+      });
+    }),
+  );
 
   // The news of a save is at the top of the form, and Save is mostly pressed further down.
   $effect(() => {

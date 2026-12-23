@@ -5,7 +5,7 @@
 //! restricted columns, and uses a placeholder where the password belongs. Every name is quoted
 //! for its place, so a hostile table or user name cannot add a statement.
 
-use crate::util::same_ignoring_case;
+use crate::{restricted::RestrictedColumns, util::same_ignoring_case};
 use mirno_contracts::{AccessScript, CatalogTable, Dialect, RelationKind, defaults::Setup};
 
 /// Everything the script depends on.
@@ -16,7 +16,7 @@ pub(crate) struct ScriptInput<'a> {
     pub schema: &'a str,
     /// The account that was checked. The script creates another one.
     pub checked_user: &'a str,
-    pub restricted: &'a [(String, String)],
+    pub restricted: &'a RestrictedColumns,
     /// `None` when the catalog could not be read.
     pub catalog: Option<&'a [CatalogTable]>,
     pub limits: &'a Setup,
@@ -47,17 +47,11 @@ fn my_database_pattern(name: &str) -> String {
 }
 
 fn restricted_in(input: &ScriptInput<'_>, table: &str, column: &str) -> bool {
-    input
-        .restricted
-        .iter()
-        .any(|(t, c)| same_ignoring_case(t, table) && same_ignoring_case(c, column))
+    input.restricted.contains(table, column)
 }
 
 fn has_restricted_table(input: &ScriptInput<'_>, table: &str) -> bool {
-    input
-        .restricted
-        .iter()
-        .any(|(t, _)| same_ignoring_case(t, table))
+    input.restricted.has_table(table)
 }
 
 /// A name for the new account that differs from the one that was checked.
@@ -283,6 +277,7 @@ fn grants(
     }
     let unmatched: Vec<String> = input
         .restricted
+        .entries()
         .iter()
         .filter(|(table, column)| {
             !tables.iter().any(|t| {

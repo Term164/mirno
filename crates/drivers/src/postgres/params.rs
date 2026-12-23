@@ -95,9 +95,7 @@ fn text_of(cell: &Cell) -> Result<Option<String>, DriverError> {
         | Cell::Timestamp { v, .. }
         | Cell::Uuid { v } => Some(v.clone()),
         Cell::Bytes { .. } | Cell::Unsupported { .. } => {
-            return Err(invalid(
-                "That kind of value cannot be bound to a placeholder.",
-            ));
+            return Err(crate::binding::unbindable());
         }
     })
 }
@@ -107,17 +105,7 @@ fn text_of(cell: &Cell) -> Result<Option<String>, DriverError> {
 /// # Errors
 /// A placeholder without a value, more values than placeholders, or a value that cannot be bound.
 pub(super) fn bind(expected: usize, given: &[QueryParam]) -> Result<Vec<TextParam>, DriverError> {
-    if given.len() < expected || given.iter().take(expected).any(|p| p.value.is_none()) {
-        return Err(DriverError::new(
-            ErrorCode::MissingBinding,
-            "Every placeholder needs a value before the query can run.",
-        ));
-    }
-    if given.len() > expected {
-        return Err(invalid(
-            "More values were given than the statement has placeholders.",
-        ));
-    }
+    crate::binding::check_arity(expected, given)?;
     given
         .iter()
         .map(|p| match &p.value {

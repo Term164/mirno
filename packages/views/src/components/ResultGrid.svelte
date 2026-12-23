@@ -1,8 +1,9 @@
 <script lang="ts">
   import { ArrowDown, ArrowUp, X } from "@lucide/svelte";
   import { defaults, type ResultColumn, type TruncationReason } from "@mirno/contracts";
-  import { alignmentFor, displayCell, formatCount, isIdentifierColumn } from "../format/cell";
+  import { alignmentFor, displayCell, formatCount, isMonoColumn } from "../format/cell";
   import { ScannedColumns } from "../format/infer";
+  import { inert } from "../format/inert";
   import {
     scopeText,
     sortLabel as sortText,
@@ -19,10 +20,7 @@
     /** Accessible name, such as "Weekly signups, version 2". */
     label: string;
     truncated?: TruncationReason | null;
-    /** Column ids that are identifiers even though they hold numbers. */
-    identifierColumns?: readonly string[];
     rowHeight?: number;
-    showToolbar?: boolean;
   }
 
   let {
@@ -30,9 +28,7 @@
     source,
     label,
     truncated = null,
-    identifierColumns = [],
     rowHeight = defaults.grid.rowHeightPx,
-    showToolbar = true,
   }: Props = $props();
 
   const uid = $props.id();
@@ -52,19 +48,8 @@
     void effective;
     return scanned.demoted();
   });
-  const aligns = $derived(effective.map((c) => alignmentFor(c, identifierColumns)));
-  const mono = $derived(
-    effective.map(
-      (c) =>
-        isIdentifierColumn(c, identifierColumns) ||
-        c.type === "uuid" ||
-        c.type === "json" ||
-        c.type === "date" ||
-        c.type === "time" ||
-        c.type === "timestamp" ||
-        c.type === "bytes",
-    ),
-  );
+  const aligns = $derived(effective.map((c) => alignmentFor(c)));
+  const mono = $derived(effective.map((c) => isMonoColumn(c)));
 
   function cellId(r: number, c: number): string {
     return `${uid}-r${r}-c${c}`;
@@ -76,60 +61,58 @@
 </script>
 
 <div class="wrap mirno-view">
-  {#if showToolbar}
-    <div class="toolbar" role="group" aria-label="Loaded rows: sort and filter">
-      <span class="scope-label">Loaded rows</span>
-      <input
-        class="filter"
-        type="search"
-        placeholder="Filter loaded rows"
-        aria-label="Filter loaded rows"
-        bind:value={g.filterInput}
-        oninput={g.onFilterInput}
-        onkeydown={(e) => {
-          if (e.key === "Escape" && g.filterInput !== "") {
-            e.stopPropagation();
-            g.clearFilter();
-          }
-        }}
-      />
-      <select
-        class="filter-col"
-        aria-label="Filter column"
-        bind:value={g.filterColumn}
-        onchange={g.onFilterInput}
-      >
-        <option value={null}>All columns</option>
-        {#each columns as column, i (column.id)}
-          <option value={i}>{column.name}</option>
-        {/each}
-      </select>
-      {#if g.sort}
-        <button type="button" class="chip" onclick={() => g.clearSort()}>
-          {sortLabel}
-          <X size={14} aria-hidden="true" />
-          <span class="mirno-sr-only">Clear sort</span>
-        </button>
-      {/if}
-      <button
-        type="button"
-        class="copy-sheet"
-        disabled={!g.bounds}
-        title="Copies the selection with headers. Text that starts with = + - or @ gets an apostrophe so a spreadsheet cannot run it as a formula."
-        onclick={() => void g.writeClipboard(g.copySelection(true, true))}
-      >
-        Copy for spreadsheets
+  <div class="toolbar" role="group" aria-label="Loaded rows: sort and filter">
+    <span class="scope-label">Loaded rows</span>
+    <input
+      class="filter"
+      type="search"
+      placeholder="Filter loaded rows"
+      aria-label="Filter loaded rows"
+      bind:value={g.filterInput}
+      oninput={g.onFilterInput}
+      onkeydown={(e) => {
+        if (e.key === "Escape" && g.filterInput !== "") {
+          e.stopPropagation();
+          g.clearFilter();
+        }
+      }}
+    />
+    <select
+      class="filter-col"
+      aria-label="Filter column"
+      bind:value={g.filterColumn}
+      onchange={g.onFilterInput}
+    >
+      <option value={null}>All columns</option>
+      {#each columns as column, i (column.id)}
+        <option value={i}>{inert(column.name)}</option>
+      {/each}
+    </select>
+    {#if g.sort}
+      <button type="button" class="chip" onclick={() => g.clearSort()}>
+        {sortLabel}
+        <X size={14} aria-hidden="true" />
+        <span class="mirno-sr-only">Clear sort</span>
       </button>
-      <span class="scope" title={scope}>{scope}</span>
-      {#if demoted.length > 0}
-        <span class="scope" role="status">
-          {demoted.join(", ")}
-          {demoted.length === 1 ? "is" : "are"} no longer read as numbers or dates, because a later row
-          is not.
-        </span>
-      {/if}
-    </div>
-  {/if}
+    {/if}
+    <button
+      type="button"
+      class="copy-sheet"
+      disabled={!g.bounds}
+      title="Copies the selection with headers. Text that starts with = + - or @ gets an apostrophe so a spreadsheet cannot run it as a formula."
+      onclick={() => void g.writeClipboard(g.copySelection(true, true))}
+    >
+      Copy for spreadsheets
+    </button>
+    <span class="scope" title={scope}>{scope}</span>
+    {#if demoted.length > 0}
+      <span class="scope" role="status">
+        {demoted.join(", ")}
+        {demoted.length === 1 ? "is" : "are"} no longer read as numbers or dates, because a later row
+        is not.
+      </span>
+    {/if}
+  </div>
 
   <div
     bind:this={g.gridElement}
@@ -185,10 +168,10 @@
                       type="button"
                       class="hbtn"
                       tabindex="-1"
-                      title="{column.name} · {column.databaseType}. Sort loaded rows."
+                      title="{inert(column.name)} · {inert(column.databaseType)}. Sort loaded rows."
                       onclick={() => g.applySort(c)}
                     >
-                      <span class="hname">{column.name}</span>
+                      <span class="hname">{inert(column.name)}</span>
                       {#if g.sort?.col === c}
                         {#if g.sort.direction === "asc"}<ArrowUp
                             size={14}
@@ -200,7 +183,7 @@
                       class="resize"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-label="Resize {column.name}"
+                      aria-label="Resize {inert(column.name)}"
                       aria-valuenow={g.widths[c] ?? g.defaultWidth}
                       aria-valuemin={MIN_COLUMN_WIDTH}
                       aria-valuemax={MAX_COLUMN_WIDTH}

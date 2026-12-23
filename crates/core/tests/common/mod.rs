@@ -8,10 +8,12 @@
     reason = "each test binary uses a part of this"
 )]
 
+mod calls;
 mod db;
 mod events;
 mod people;
 
+pub use calls::*;
 pub use db::*;
 pub use events::*;
 pub use people::*;

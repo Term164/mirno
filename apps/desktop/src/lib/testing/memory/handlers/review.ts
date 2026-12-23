@@ -32,7 +32,10 @@ export const reviewHandlers = {
     service.emit({ kind: "grant", grant: next });
     return { kind: "revokeGrant", grant: next };
   },
-  listProposals: (service) => ({ kind: "listProposals", proposals: service.proposals }),
+  listProposals: (service, request) => ({
+    kind: "listProposals",
+    proposals: service.proposals.filter((p) => p.target.projectId === request.projectId),
+  }),
   getProposal: (service, request) => ({
     kind: "getProposal",
     proposal: proposalOf(service, request.proposalId),
@@ -61,5 +64,8 @@ export const reviewHandlers = {
     proposalOf(service, request.proposalId);
     return { kind: "openReview" };
   },
-  listReceipts: (service) => ({ kind: "listReceipts", receipts: service.receipts }),
+  listReceipts: (service, request) => ({
+    kind: "listReceipts",
+    receipts: service.receipts.filter((r) => r.target.projectId === request.projectId),
+  }),
 } satisfies Partial<Handlers>;

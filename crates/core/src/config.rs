@@ -84,6 +84,8 @@ impl ServiceConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessPrompt {
     pub request: AccessRequest,
+    /// The agent or program that asks, by the name the window shows.
+    pub asker_name: String,
     pub project_name: String,
     pub connection_name: String,
     pub environment: Environment,

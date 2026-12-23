@@ -2,7 +2,8 @@
 //! together with everything it started.
 
 use super::program::search_path;
-use mirno_contracts::defaults;
+use crate::platform::{self, SUPPORTED};
+use mirno_contracts::{defaults, defaults::LiveAgent};
 use std::{
     ffi::OsString,
     io,
@@ -15,12 +16,10 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
-/// How often to look whether a program that was told to stop has left.
-#[cfg(unix)]
-const LOOK_AGAIN: Duration = Duration::from_millis(10);
-
 pub(super) struct Launch<'a> {
     pub program: &'a Path,
+    /// Whose program it is, and so which variables of the person's environment it gets.
+    pub agent: &'a LiveAgent,
     pub arguments: Vec<OsString>,
     pub folder: &'a Path,
     /// Where the program and what it needs are found.
@@ -30,6 +29,16 @@ pub(super) struct Launch<'a> {
 }
 
 impl Launch<'_> {
+    /// The variables of the person's environment that the program gets: those of every program,
+    /// and its own.
+    pub(super) fn inherited(&self) -> impl Iterator<Item = &String> {
+        defaults()
+            .agents
+            .environment
+            .iter()
+            .chain(&self.agent.environment)
+    }
+
     fn command(&self) -> Command {
         let mut command = Command::new(self.program);
         command
@@ -41,7 +50,7 @@ impl Launch<'_> {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        for name in &defaults().agents.environment {
+        for name in self.inherited() {
             if let Some(value) = std::env::var_os(name) {
                 command.env(name, value);
             }
@@ -49,8 +58,7 @@ impl Launch<'_> {
         for (name, value) in &self.variables {
             command.env(name, value);
         }
-        #[cfg(unix)]
-        command.process_group(0);
+        platform::in_own_group(&mut command);
         command
     }
 
@@ -96,6 +104,9 @@ pub(super) struct Running {
 
 impl Running {
     fn start(mut command: Command) -> io::Result<Self> {
+        if !SUPPORTED {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let mut child = command.spawn()?;
         let missing = || io::Error::other("a pipe is missing");
         let input = child.stdin.take();
@@ -174,52 +185,12 @@ impl Running {
         let _ = self.child.wait().await;
     }
 
-    /// Gives the program a moment to leave. It is only looked at and not waited for, because its
-    /// number has to stay taken until the rest of its group has been ended.
-    #[cfg(unix)]
-    async fn leaves(&mut self) -> bool {
-        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
-        let Some(program) = self
-            .child
-            .id()
-            .and_then(|id| Pid::from_raw(id.cast_signed()))
-        else {
-            return true;
-        };
-        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        let left = async {
-            while matches!(waitid(WaitId::Pid(program), look), Ok(None)) {
-                tokio::time::sleep(LOOK_AGAIN).await;
-            }
-        };
-        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
-        tokio::time::timeout(grace, left).await.is_ok()
+    async fn leaves(&self) -> bool {
+        platform::leaves(&self.child).await
     }
 
-    #[cfg(not(unix))]
-    async fn leaves(&mut self) -> bool {
-        let grace = Duration::from_millis(defaults().agents.stop_grace_ms);
-        tokio::time::timeout(grace, self.child.wait()).await.is_ok()
-    }
-
-    /// `child.id()` is empty once the program has been waited for, so its number is never used
-    /// after the system may have given it to another.
-    #[cfg(unix)]
-    fn signal(&mut self, force: bool) {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let group = self
-            .child
-            .id()
-            .and_then(|id| Pid::from_raw(id.cast_signed()));
-        if let Some(group) = group {
-            let signal = if force { Signal::KILL } else { Signal::TERM };
-            let _ = kill_process_group(group, signal);
-        }
-    }
-
-    #[cfg(not(unix))]
-    fn signal(&mut self, _force: bool) {
-        let _ = self.child.start_kill();
+    fn signal(&self, force: bool) {
+        platform::signal(&self.child, force);
     }
 }
 
@@ -238,6 +209,7 @@ mod tests {
         let folder = std::env::temp_dir();
         Launch {
             program: Path::new("/bin/sh"),
+            agent: &defaults().agents.claude_code,
             arguments: vec!["-c".into(), script.into()],
             folder: &folder,
             search: &["/usr/bin".into(), "/bin".into()],

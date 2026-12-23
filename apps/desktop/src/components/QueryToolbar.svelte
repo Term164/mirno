@@ -117,7 +117,7 @@
   </div>
 
   <div class="right">
-    {#if runDisabled && !tab.running && blocked}
+    {#if runDisabled && !tab.busy && blocked}
       <span class="reason" id="run-reason-{tab.id}">{blocked}</span>
       {#if connection && (connection.status.kind === "disconnected" || connection.status.kind === "failed")}
         <button
@@ -132,13 +132,13 @@
     <button
       type="button"
       class="tool secondary"
-      disabled={runScript.disabled !== undefined || tab.running}
+      disabled={runScript.disabled !== undefined || tab.busy}
       onclick={() => void runScript.run()}
       title="Runs the whole editor text. {runScript.shortcutLabel}"
     >
       Run script
     </button>
-    {#if tab.running}
+    {#if tab.busy}
       <button
         type="button"
         class="m-btn run"
@@ -187,7 +187,7 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 1px solid transparent;
     border-radius: var(--mirno-radius-control);

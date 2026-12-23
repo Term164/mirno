@@ -4,6 +4,7 @@
 mod common;
 use common::*;
 use mirno_contracts::*;
+use mirno_drivers::DriverError;
 use std::{sync::atomic::Ordering, time::Duration};
 
 const SQL: &str = "select id, name from accounts";
@@ -144,4 +145,42 @@ async fn an_old_agent_session_is_replaced_so_its_rights_are_checked_again() {
     };
     let (kept, replaced) = (connects(60_000).await, connects(0).await);
     assert_eq!(replaced, kept + 2);
+}
+
+async fn status(h: &Harness) -> ConnectionStatus {
+    let Response::Bootstrap { connections, .. } = h.req(Request::Bootstrap).await.unwrap() else {
+        panic!("a different response")
+    };
+    let local = |c: &&Connection| c.id == LOCAL.into();
+    let found = connections.iter().find(local);
+    found.unwrap().status.clone()
+}
+
+#[tokio::test]
+async fn a_connection_never_stays_at_indexing_when_its_tables_cannot_be_read() {
+    let h = Harness::new().await;
+    let refresh = || {
+        h.req(Request::GetCatalog {
+            connection_id: LOCAL.into(),
+            refresh: true,
+        })
+    };
+    let fail = |failure| *h.db(LOCAL).catalog_failure.lock().unwrap() = failure;
+    let broken = || Some(DriverError::new(ErrorCode::TimedOut, "Too slow."));
+    fail(broken());
+    refresh().await.unwrap_err();
+    assert!(matches!(status(&h).await, ConnectionStatus::Failed { .. }));
+    fail(None);
+    refresh().await.unwrap();
+    assert!(matches!(
+        status(&h).await,
+        ConnectionStatus::Connected { .. }
+    ));
+    // Queries have sessions of their own, so the connection is still in use.
+    fail(broken());
+    refresh().await.unwrap_err();
+    assert!(matches!(
+        status(&h).await,
+        ConnectionStatus::Connected { .. }
+    ));
 }

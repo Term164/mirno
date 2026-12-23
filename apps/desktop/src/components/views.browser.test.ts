@@ -1,7 +1,7 @@
 import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
 import { ChangeReviewCard, GeneratedRows, ResultGrid, SqlView, TargetBadge } from "@mirno/views";
 import type { ComponentProps } from "svelte";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -111,7 +111,11 @@ describe("ResultGrid clipboard", () => {
       .dispatchEvent(
         new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
       );
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() =>
+      expect(
+        [...document.querySelectorAll("[role=status]")].some((n) => /^Copied /.test(n.textContent)),
+      ).toBe(true),
+    );
     const notice = [...document.querySelectorAll("[role=status]")]
       .map((n) => n.textContent)
       .join(" ");
@@ -150,7 +154,7 @@ describe("ResultGrid clipboard", () => {
       await screen.getByRole("grid").click();
       await userEvent.keyboard("{Control>}a{/Control}");
       await button.click();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await vi.waitFor(() => expect(written).toHaveLength(1));
       expect(written).toEqual(["name\tgain\n'=1+1\t-3\n'@home\t5"]);
     } finally {
       Object.defineProperty(navigator.clipboard, "writeText", {
@@ -162,6 +166,25 @@ describe("ResultGrid clipboard", () => {
 });
 
 describe("ResultGrid", () => {
+  it("shows spoofing characters in names and values as escapes", async () => {
+    const spoofed: ResultColumn[] = [
+      { id: "a", name: "na\u202eme", type: "text", databaseType: "TEXT" },
+    ];
+    const screen = await render(ResultGrid, {
+      columns: spoofed,
+      source: new GeneratedRows(1, () => [
+        { t: "text", v: "gpj\u202e.exe", truncated: false, bytes: 8 },
+      ]),
+      label: "Spoofed rows",
+    });
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    const grid = screen.getByRole("grid").element();
+    await expect.poll(() => grid.querySelector(".hname")?.textContent).toBe("na\\u{202e}me");
+    await expect
+      .poll(() => grid.querySelector("[role=gridcell]")?.textContent?.trim())
+      .toBe("gpj\\u{202e}.exe");
+  });
+
   it("exposes the full row and column counts to assistive technology and renders only a window", async () => {
     const screen = await render(ResultGrid, {
       columns,

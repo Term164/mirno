@@ -5,7 +5,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { it } from "node:test";
-import { App, build, defaults, script } from "./harness.mjs";
+import { defaults } from "../../scripts/lib/project.mjs";
+import { buildTools } from "../../scripts/lib/tools.mjs";
+import { App, script } from "./harness.mjs";
 import { OPEN, newThread } from "./scenarios.mjs";
 
 const agent = defaults.agents.claudeCode;
@@ -13,7 +15,7 @@ const OWN = "own";
 const PICKED = join(OWN, "my-agent");
 
 it("a picked program answers, also after a restart, and nothing takes its place", async (t) => {
-  const binary = build();
+  const binary = buildTools().bridge;
   const install = (bin) => {
     mkdirSync(join(bin, OWN));
     script("fake-claude.mjs", PICKED)(bin);

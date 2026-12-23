@@ -2,6 +2,7 @@ import {
   defaults,
   type ChartSpec,
   type Request,
+  type RequestKind,
   type Response,
   type ServiceEvent,
 } from "@mirno/contracts";
@@ -20,7 +21,64 @@ export interface Step {
   settleMs?: number;
   /** Also compare which events the request caused. */
   compareEvents?: boolean;
+  /** The part of the response whose value, not only its shape, both services must agree on. */
+  exact?(response: Response): unknown;
 }
+
+/**
+ * How each kind of request is checked. A new kind fails the type check until it has a step or a
+ * reason it cannot have one. The coverage test keeps this list and `STEPS` in line.
+ */
+export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
+  bootstrap: "step",
+  connect: "step",
+  disconnect: "step",
+  setDefaultConnection: "step",
+  getCatalog: "step",
+  listThreads: "step",
+  createThread: "step",
+  getThread: "step",
+  updateThread: "step",
+  deleteThread: "step",
+  listArtifacts: "step",
+  getArtifact: "step",
+  createArtifact: "step",
+  updateDraft: "step",
+  setChart: "step",
+  copyArtifact: "step",
+  closeArtifact: "step",
+  analyzeSql: "step",
+  runArtifact: "step",
+  cancelQuery: "step",
+  acknowledgeBatch: "step",
+  getPage: "step",
+  explainArtifact: "step",
+  listSavedQueries: "step",
+  saveQuery: "step",
+  deleteSavedQuery: "step",
+  listProviders: "step",
+  chooseProgram: "step",
+  forgetProgram: "step",
+  sendPrompt: "step",
+  draftSummary: "step",
+  stopTurn: "step",
+  resolveAccess: "step",
+  listGrants: "step",
+  revokeGrant: "step",
+  listClients: "step",
+  pairClient: "step",
+  removeClient: "step",
+  listProposals: "step",
+  getProposal: "step",
+  discardProposal: "step",
+  copyProposal: "step",
+  openReview: "step",
+  listReceipts: "step",
+  openSetup: {
+    exempt:
+      "The real service opens a window of the desktop app, which the bridge has no screen for.",
+  },
+};
 
 const PROJECT = "prj_lumen";
 const LOCAL = "con_lumen_local";
@@ -90,6 +148,7 @@ export const STEPS: Step[] = [
       title: "Renamed",
       pinned: true,
     }),
+    exact: (r) => (r.kind === "updateThread" ? [r.thread.title, r.thread.pinned] : null),
   },
   {
     name: "search threads",
@@ -98,6 +157,7 @@ export const STEPS: Step[] = [
   {
     name: "analyze SQL",
     request: () => ({ kind: "analyzeSql", dialect: "sqlite", sql: `${SELECT}; DELETE FROM t` }),
+    exact: (r) => (r.kind === "analyzeSql" ? r.statements : null),
   },
   {
     name: "create an artifact",
@@ -287,6 +347,7 @@ export const STEPS: Step[] = [
   {
     name: "read the thread that was asked in",
     request: (c) => ({ kind: "getThread", threadId: id(c, "asked") }),
+    exact: (r) => (r.kind === "getThread" ? r.thread.summary.title : null),
   },
   {
     name: "draft a summary for the agent that answered",
@@ -404,6 +465,7 @@ export const STEPS: Step[] = [
     capture: keep("program", (r) => (r.kind === "pairClient" ? r.client.id : undefined)),
     settleMs: SETTLE_MS,
     compareEvents: true,
+    exact: (r) => (r.kind === "pairClient" ? r.client.name : null),
   },
   {
     name: "choose the program of an unknown agent",

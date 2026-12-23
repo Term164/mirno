@@ -1,9 +1,8 @@
 <script lang="ts">
   import type { ExplainNode } from "@mirno/contracts";
-  import { StateNotice } from "@mirno/views";
+  import { StateNotice, formatCount, inert } from "@mirno/views";
   import { useApp } from "../context";
   import type { QueryTab } from "../lib/state/tabs.svelte";
-  import { formatCount } from "@mirno/views";
 
   interface Props {
     tab: QueryTab;
@@ -24,8 +23,8 @@
   <ul>
     {#each nodes as node, index (index)}
       <li>
-        <span class="label">{node.label}</span>
-        {#if node.detail}<span class="detail">{node.detail}</span>{/if}
+        <span class="label">{inert(node.label)}</span>
+        {#if node.detail}<span class="detail">{inert(node.detail)}</span>{/if}
         {#if node.estimatedRows !== null}<span class="est">
             ~{formatCount(node.estimatedRows)} rows (estimate)
           </span>{/if}
@@ -120,7 +119,7 @@
   }
   summary {
     cursor: pointer;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     color: var(--mirno-accent);
     font-weight: 600;
   }

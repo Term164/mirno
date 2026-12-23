@@ -3,11 +3,13 @@
 mod catalog;
 mod sessions;
 
+pub(crate) use catalog::Lookup;
 pub(crate) use sessions::Lease;
 use sessions::{Held, Pinned};
 
 use crate::{
     ConnectionSeed,
+    restricted::RestrictedColumns,
     util::{Guard, internal},
 };
 use mirno_contracts::{
@@ -18,7 +20,7 @@ use mirno_drivers::{Session, SessionRole};
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionRecord, SecretHome};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -53,8 +55,7 @@ pub(crate) struct ConnRuntime {
     pub user: Option<UserMeta>,
     pub seed: ConnectionSeed,
     pub record: ConnectionRecord,
-    /// Lower-case `(table, column)` pairs.
-    pub restricted: HashSet<(String, String)>,
+    pub restricted: RestrictedColumns,
     places: Places,
     pub max_idle: usize,
     pub state: Mutex<RtState>,
@@ -110,6 +111,20 @@ fn not_connected() -> Capabilities {
     }
 }
 
+/// The schema unqualified names resolve to: SQLite always exposes `main`, PostgreSQL falls back to
+/// `public`, and MySQL's schema is its database. Setup and the runtime both ask this.
+pub(crate) fn default_schema(
+    dialect: mirno_contracts::Dialect,
+    schema: Option<&str>,
+    database: &str,
+) -> String {
+    match dialect {
+        mirno_contracts::Dialect::Sqlite => "main".to_owned(),
+        mirno_contracts::Dialect::Postgres => schema.unwrap_or("public").to_owned(),
+        mirno_contracts::Dialect::Mysql => schema.unwrap_or(database).to_owned(),
+    }
+}
+
 impl ConnRuntime {
     /// Waits until a statement in this role may run.
     pub(crate) async fn place(&self, role: SessionRole) -> Result<Place, ServiceError> {
@@ -120,11 +135,7 @@ impl ConnRuntime {
     }
 
     pub(crate) fn new(seed: ConnectionSeed, record: ConnectionRecord, permits: usize) -> Self {
-        let restricted = seed
-            .restricted_columns
-            .iter()
-            .map(|(t, c)| (t.to_lowercase(), c.to_lowercase()))
-            .collect();
+        let restricted = RestrictedColumns::new(&seed.restricted_columns);
         let expected = record.identity_fingerprint.clone();
         Self {
             name: Mutex::new(seed.name.clone()),
@@ -190,21 +201,13 @@ impl ConnRuntime {
         self.record.revision
     }
 
-    /// The schema unqualified names resolve to. SQLite always exposes `main`.
+    /// The schema unqualified names resolve to.
     pub(crate) fn default_schema(&self) -> String {
-        match self.seed.dialect {
-            mirno_contracts::Dialect::Sqlite => "main".to_owned(),
-            mirno_contracts::Dialect::Postgres => self
-                .seed
-                .schema
-                .clone()
-                .unwrap_or_else(|| "public".to_owned()),
-            mirno_contracts::Dialect::Mysql => self
-                .seed
-                .schema
-                .clone()
-                .unwrap_or_else(|| self.seed.database.clone()),
-        }
+        default_schema(
+            self.seed.dialect,
+            self.seed.schema.as_deref(),
+            &self.seed.database,
+        )
     }
 
     /// Identifier comparison under the dialect's rules.

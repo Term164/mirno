@@ -1,9 +1,8 @@
 use mirno_link::PAIRING_ARGUMENT;
-use mirno_mcp::backend::Offline;
 use mirno_mcp::demo::Demo;
 use mirno_mcp::linked::Linked;
 use mirno_mcp::server::MirnoServer;
-use mirno_mcp::source::{Local, Source};
+use mirno_mcp::source::Source;
 use rmcp::{ServiceExt, transport::stdio};
 use std::ffi::OsString;
 use std::io::Write;
@@ -94,12 +93,9 @@ async fn main() -> ExitCode {
         )
         .init();
     let source: Arc<dyn Source> = match tools {
-        Tools::Demo => Arc::new(Local(Arc::new(Demo))),
+        Tools::Demo => Arc::new(Demo),
         Tools::Paired(ticket) => Arc::new(Linked::paired(ticket)),
-        Tools::Started => match Linked::from_environment().await {
-            Some(linked) => Arc::new(linked),
-            None => Arc::new(Local(Arc::new(Offline))),
-        },
+        Tools::Started => Arc::new(Linked::from_environment().await),
     };
     tracing::info!("mirno-mcp starting");
 

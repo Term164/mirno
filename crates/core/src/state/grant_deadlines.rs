@@ -27,7 +27,7 @@ impl GrantDeadlines {
         self.map.guard().get(id).copied()
     }
 
-    pub(crate) fn has_ended(&self, id: &GrantId) -> bool {
-        self.of(id).is_none_or(|end| Instant::now() >= end)
+    pub(crate) fn has_ended(&self, id: &GrantId, at: Instant) -> bool {
+        self.of(id).is_none_or(|end| at >= end)
     }
 }

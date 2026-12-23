@@ -1,38 +1,34 @@
 <script lang="ts">
-  import { parseAgentText } from "../lib/markdown";
+  import { parseAgentText, type Inline } from "../lib/markdown";
 
   let { text }: { text: string } = $props();
   const blocks = $derived(parseAgentText(text));
 </script>
 
+{#snippet inlines(items: Inline[])}
+  {#each items as inline, j (j)}
+    {#if inline.kind === "strong"}<strong>{inline.text}</strong>
+    {:else if inline.kind === "code"}<code>{inline.text}</code>
+    {:else}{inline.text}{/if}
+  {/each}
+{/snippet}
+
 <div class="text">
   {#each blocks as block, i (i)}
     {#if block.kind === "paragraph"}
       <p>
-        {#each block.inlines as inline, j (j)}{#if inline.kind === "strong"}<strong>
-              {inline.text}
-            </strong>{:else if inline.kind === "code"}<code>
-              {inline.text}
-            </code>{:else}{inline.text}{/if}{/each}
+        {@render inlines(block.inlines)}
       </p>
     {:else if block.ordered}
       <ol>
         {#each block.items as item, k (k)}<li>
-            {#each item as inline, j (j)}{#if inline.kind === "strong"}<strong>
-                  {inline.text}
-                </strong>{:else if inline.kind === "code"}<code>
-                  {inline.text}
-                </code>{:else}{inline.text}{/if}{/each}
+            {@render inlines(item)}
           </li>{/each}
       </ol>
     {:else}
       <ul>
         {#each block.items as item, k (k)}<li>
-            {#each item as inline, j (j)}{#if inline.kind === "strong"}<strong>
-                  {inline.text}
-                </strong>{:else if inline.kind === "code"}<code>
-                  {inline.text}
-                </code>{:else}{inline.text}{/if}{/each}
+            {@render inlines(item)}
           </li>{/each}
       </ul>
     {/if}

@@ -224,8 +224,7 @@ async fn audit_events_hold_no_sql_literals_or_bound_values() {
             note: None,
         })
         .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let events = h.service.audit_events().await.unwrap();
+    let events = audit_until(&h.service, "query").await;
     assert!(events.len() >= 3);
     let dump = format!("{events:?}");
     assert!(!dump.contains("SENTINEL"), "{dump}");

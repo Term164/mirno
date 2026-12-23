@@ -1,8 +1,9 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
-  import type { GrantAction } from "@mirno/contracts";
-  import { TargetBadge } from "@mirno/views";
+  import { TargetBadge, inert } from "@mirno/views";
   import { useApp } from "../context";
+  import { actionLabel, hideableColumns, tablesText } from "../lib/rules/grants";
+  import { tableKey } from "../lib/sql";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
 
@@ -17,25 +18,7 @@
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
 
-  const actionText: Record<GrantAction, string> = $derived({
-    readMetadata: "Read table and column definitions",
-    runQuery: "Run read-only queries",
-    shareWithProvider: `Send rows to ${program ?? "the model provider"}`,
-    showInHost: `Show results in ${program ?? "this window"}`,
-  });
-
-  /** Column names with the tables that have them. A grant hides a name in every table. */
-  const columns = $derived.by(() => {
-    const byName = new Map<string, string[]>();
-    const wanted = request.tables.length > 0 ? request.tables : null;
-    for (const table of catalog?.tables ?? []) {
-      if (wanted && !wanted.some((w) => w.schema === table.schema && w.name === table.name))
-        continue;
-      for (const column of table.columns)
-        byName.set(column.name, [...(byName.get(column.name) ?? []), table.name]);
-    }
-    return [...byName].map(([name, tables]) => ({ name, tables }));
-  });
+  const columns = $derived(hideableColumns(catalog, request.tables));
 
   let denied = $state(new Set<string>());
   const pending = $derived(card.decision === "pending");
@@ -72,11 +55,11 @@
     <dt>Tables</dt>
     <dd>
       {#if request.tables.length === 0}
-        Every table the restricted reader can see
+        {tablesText(request.tables)}
       {:else}
         <ul class="inline">
-          {#each request.tables as t (`${t.schema}.${t.name}`)}<li>
-              <code>{t.schema}.{t.name}</code>
+          {#each request.tables as t (tableKey(t))}<li>
+              <code>{inert(tableKey(t))}</code>
             </li>{/each}
         </ul>
       {/if}
@@ -84,7 +67,9 @@
     <dt>Actions</dt>
     <dd>
       <ul>
-        {#each request.actions as action (action)}<li>{actionText[action]}</li>{/each}
+        {#each request.actions as action (action)}<li>
+            {inert(actionLabel(action, request.actor))}
+          </li>{/each}
       </ul>
     </dd>
     <dt>{program ? "Program" : "Provider"}</dt>
@@ -114,7 +99,9 @@
               checked={denied.has(column.name)}
               onchange={() => toggleColumn(column.name)}
             />
-            <span>{column.name} <span class="in">in {column.tables.join(", ")}</span></span>
+            <span>
+              {inert(column.name)} <span class="in">in {inert(column.tables.join(", "))}</span>
+            </span>
           </label>
         {/each}
       </div>
@@ -183,7 +170,7 @@
     background: var(--mirno-surface);
   }
   .card[data-decision="allowed"] {
-    border-left-color: var(--mirno-success, var(--mirno-accent));
+    border-left-color: var(--mirno-success);
   }
   .card[data-decision="denied"],
   .card[data-decision="expired"] {
@@ -252,7 +239,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    min-height: 24px;
+    min-height: var(--mirno-hit);
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
   }

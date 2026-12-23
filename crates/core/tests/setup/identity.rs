@@ -13,7 +13,6 @@ async fn the_learned_identity_survives_a_new_policy_version() {
     let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
     let artifact = h.artifact(&c.id.to_string()).await;
     assert_eq!(run_to_end(&h, &artifact.id).await, None);
-    tokio::time::sleep(Duration::from_millis(300)).await;
     // The connection was last used by a build with older rules.
     let file = files_under(&h.dir)
         .into_iter()
@@ -49,7 +48,6 @@ async fn the_learned_identity_survives_changes_that_are_not_a_new_endpoint() {
     let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
     let artifact = h.artifact(&c.id.to_string()).await;
     assert_eq!(run_to_end(&h, &artifact.id).await, None);
-    tokio::time::sleep(Duration::from_millis(300)).await;
     // Something else now answers at the address.
     *db.fingerprint.lock().unwrap() = "fp-impostor".into();
     // Environment, password and restricted columns each keep the identity, so it stays blocked.
@@ -108,7 +106,6 @@ async fn a_save_says_whether_the_identity_was_kept_or_will_be_learned_again() {
     let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
     let artifact = h.artifact(&c.id.to_string()).await;
     assert_eq!(run_to_end(&h, &artifact.id).await, None);
-    tokio::time::sleep(Duration::from_millis(300)).await;
     let identity = |response: SetupResponse| match response {
         SetupResponse::SaveDraft { identity, .. } => identity,
         other => panic!("{other:?}"),
@@ -163,10 +160,7 @@ async fn a_different_database_after_an_endpoint_change_needs_explicit_acceptance
     let p = project(&h, "Mine").await;
     let (c, _, _) = save(&h, draft(&p, "A"), keep()).await.unwrap();
     let artifact = h.artifact(&c.id.to_string()).await;
-    h.run(&artifact.id, "select id from accounts")
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
     // Unchanged endpoint, same database.
     let report = check(&h, edit(&c, draft(&p, "A")), keep()).await;
     assert_eq!(report.identity, IdentityFinding::Same);
@@ -182,10 +176,7 @@ async fn a_different_database_after_an_endpoint_change_needs_explicit_acceptance
     let (c2, _, changed) = save(&h, moved, keep()).await.unwrap();
     assert!(changed);
     let artifact = h.artifact(&c2.id.to_string()).await;
-    h.run(&artifact.id, "select id from accounts")
-        .await
-        .unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(run_to_end(&h, &artifact.id).await, None);
     *other.fingerprint.lock().unwrap() = "fp-impostor".into();
     let report = check(&h, edit(&c2, draft_at(&p, "A", 5433)), keep()).await;
     assert_eq!(report.identity, IdentityFinding::Different);
@@ -221,7 +212,6 @@ async fn accepting_another_database_binds_to_the_one_the_report_showed() {
     let (c, _, _) = save(&h, draft_at(&p, "A", 5433), keep()).await.unwrap();
     let artifact = h.artifact(&c.id.to_string()).await;
     assert_eq!(run_to_end(&h, &artifact.id).await, None);
-    tokio::time::sleep(Duration::from_millis(300)).await;
     // Another database answers, and the check shows which one.
     *other.fingerprint.lock().unwrap() = "fp-shown".into();
     let report = check(&h, edit(&c, draft_at(&p, "A", 5433)), keep()).await;

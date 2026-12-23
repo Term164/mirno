@@ -180,10 +180,7 @@ fn needs_type_lookup(statement: &Statement) -> bool {
 async fn prepare(env: &Env<'_>, tx: &Transaction<'_>, sql: &str) -> Result<Statement, DriverError> {
     let statement = env.sup.run(tx.prepare(sql)).await?;
     if statement.columns().is_empty() {
-        return Err(DriverError::new(
-            ErrorCode::SqlNotReadOnly,
-            "Only statements that read and return rows are allowed on this connection.",
-        ));
+        return Err(crate::messages::only_row_reads());
     }
     if let Some(column) = statement
         .columns()

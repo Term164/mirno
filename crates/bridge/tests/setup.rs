@@ -40,6 +40,7 @@ impl Bridge {
             FixtureConfirmation::new(true),
             Dialect::Sqlite,
             Servers::from_env().ok(),
+            None,
         )
         .unwrap();
         let service = Service::start(config).await.unwrap();

@@ -12,34 +12,6 @@ pub(super) fn integer(ty: &Type, raw: &[u8]) -> Option<String> {
     })
 }
 
-pub(super) fn uuid_text(raw: &[u8]) -> Option<String> {
-    if raw.len() != 16 {
-        return None;
-    }
-    let mut out = String::with_capacity(36);
-    for (index, byte) in raw.iter().enumerate() {
-        if matches!(index, 4 | 6 | 8 | 10) {
-            out.push('-');
-        }
-        let _ = write!(out, "{byte:02x}");
-    }
-    Some(out)
-}
-
-/// Shortest text that parses back to the same number. `single` carries a `real`, which has its
-/// own shortest form.
-pub(super) fn float_text(value: f64, single: Option<f32>) -> String {
-    if value.is_nan() {
-        "NaN".to_owned()
-    } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-    } else if let Some(single) = single {
-        format!("{single:?}")
-    } else {
-        format!("{value:?}")
-    }
-}
-
 /// The start of a text, and how long the whole of it is.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Rendered {

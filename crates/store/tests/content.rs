@@ -36,6 +36,7 @@ fn message(text: &str) -> Message {
         id: "msg".into(),
         thread_id: "thr".into(),
         role: MessageRole::User,
+        provider_id: None,
         author: None,
         target: target(),
         parts: vec![MessagePart::Text { text: text.into() }],
@@ -71,6 +72,7 @@ fn artifact() -> Artifact {
             chart: None,
             note: Some(MARK.into()),
             message_id: None,
+            author: None,
             created_at: NOW.into(),
             result: None,
             result_available: false,
@@ -311,7 +313,7 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
              VALUES ('msg', 'thr', 'user', '{target}', '{parts}', '{NOW}');
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
-         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs;
+         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; ALTER TABLE messages DROP COLUMN provider_id;
          PRAGMA user_version = 3;"
     ))
     .unwrap();

@@ -1,7 +1,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { Outcome, Request, ResponseEnvelope, ServiceEvent, Transport } from "@mirno/contracts";
+import {
+  envelopeOf,
+  type Outcome,
+  type Request,
+  type ResponseEnvelope,
+  type ServiceEvent,
+  type Transport,
+} from "@mirno/contracts";
 import { hostError, invokeHost } from "./host";
-import { envelopeFor, Listeners } from "./shared";
+import { Listeners } from "./shared";
 
 /**
  * Talks to the native host through its two commands, `request` and `subscribe`. A command that
@@ -13,7 +20,7 @@ export function createTauriTransport(): Transport {
 
   return {
     send(request: Request): Promise<Outcome> {
-      return invokeHost<ResponseEnvelope>("request", envelopeFor(request));
+      return invokeHost<ResponseEnvelope>("request", envelopeOf(request));
     },
 
     async subscribe(listener: (event: ServiceEvent) => void): Promise<() => void> {

@@ -6,7 +6,8 @@
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem as Item, Submenu};
 use tauri::{AppHandle, Wry};
 
-use crate::{MAIN_WINDOW, request_close};
+use crate::MAIN_WINDOW;
+use crate::windows::request_close;
 
 const QUIT: &str = "quit";
 

@@ -1,7 +1,7 @@
 //! Numbers that mean the same in every engine.
 //!
 //! A number that differs between engines on purpose stays with its engine, with the reason next
-//! to it: `postgres/limits.rs`, `mysql/guard.rs` and `sqlite/guard.rs`. The network layer keeps
+//! to it: `postgres/limits.rs`, `mysql/engine.rs` and `sqlite/guard.rs`. The network layer keeps
 //! its own in `net/limits.rs`.
 
 /// Whole connection setup to a server: transport, TLS, login and the first questions.
@@ -17,3 +17,6 @@ pub(crate) const SERVER_STOP_GRACE_MS: u64 = 2_000;
 
 /// Longest engine message that is forwarded after it was cleaned.
 pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;
+
+/// Levels of a query plan kept from an `EXPLAIN`. Below that the plan says it was cut off.
+pub(crate) const MAX_PLAN_DEPTH: usize = 64;

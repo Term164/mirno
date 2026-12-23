@@ -1,4 +1,10 @@
-import type { Catalog, ChartSpec, Provider, ResultColumn } from "@mirno/contracts";
+import {
+  defaults,
+  type Catalog,
+  type ChartSpec,
+  type Provider,
+  type ResultColumn,
+} from "@mirno/contracts";
 
 const isNumeric = (c: ResultColumn) =>
   c.type === "int" || c.type === "decimal" || c.type === "float";
@@ -34,7 +40,7 @@ export function suggestChart(columns: readonly ResultColumn[]): ChartSpec | null
 export function suggestQuestions(
   provider: Provider | null,
   catalog: Catalog | null,
-  limit = 3,
+  limit = defaults.agentPane.suggestedQuestions,
 ): string[] {
   if (provider && provider.examples.length > 0) return provider.examples.slice(0, limit);
   if (!catalog) return [];

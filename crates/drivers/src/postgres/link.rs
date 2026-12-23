@@ -9,14 +9,14 @@ use super::{
     limits,
     transport::{Dial, Task},
 };
-use crate::stop::{Peer, Stop};
+use crate::stop::{Peer, Stop, StopCell};
 use crate::{DriverError, DriverEvent};
 use std::{
     future::Future,
     pin::pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -26,8 +26,6 @@ use tokio::{
     time::Instant,
 };
 use tokio_postgres::{CancelToken, Client};
-
-const NO_STOP: u8 = 0;
 
 /// A connection to the server and the task that reads from it.
 pub(super) struct Link {
@@ -54,7 +52,7 @@ impl Drop for Link {
 /// What the session, its cancel handle and its supervision share.
 pub(super) struct Shared {
     running: AtomicBool,
-    stop: AtomicU8,
+    stop: StopCell,
     /// A statement was abandoned. The connection must be rolled back and reset before reuse.
     dirty: AtomicBool,
     cancelled: Notify,
@@ -68,7 +66,7 @@ impl Shared {
     pub(super) fn new(token: CancelToken, dial: Arc<Dial>, oversize: Arc<AtomicBool>) -> Arc<Self> {
         Arc::new(Self {
             running: AtomicBool::new(false),
-            stop: AtomicU8::new(NO_STOP),
+            stop: StopCell::new(),
             dirty: AtomicBool::new(false),
             cancelled: Notify::new(),
             token,
@@ -79,7 +77,7 @@ impl Shared {
     }
 
     pub(super) fn begin(&self) {
-        self.stop.store(NO_STOP, Ordering::SeqCst);
+        self.stop.clear();
         self.running.store(true, Ordering::SeqCst);
     }
 
@@ -103,14 +101,12 @@ impl Shared {
     }
 
     fn stop(&self) -> Option<Stop> {
-        Stop::from_raw(self.stop.load(Ordering::SeqCst))
+        self.stop.get()
     }
 
     /// Records why the statement is being stopped. The first reason stays.
     fn set_stop(&self, stop: Stop) {
-        let _ = self
-            .stop
-            .compare_exchange(NO_STOP, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
+        self.stop.record(stop);
     }
 
     /// Asks the server to stop whatever the connection is running, without waiting for the answer.

@@ -193,6 +193,7 @@ fn versions_append_and_deleting_a_thread_closes_artifacts() {
         chart: None,
         note: None,
         message_id: None,
+        author: None,
         created_at: "y".into(),
         result: None,
         result_available: false,
@@ -251,6 +252,48 @@ fn revoking_all_grants_ends_every_open_grant_once() {
         .with(|db| db.revoke_all_grants("2026-01-01T00:00:00Z"))
         .unwrap();
     assert_eq!(ended, 0);
+}
+
+/// The columns that are searched and the record that is returned say the same.
+#[test]
+fn a_revoked_grant_is_revoked_in_the_columns_and_in_the_record() {
+    let store = Store::open_in_memory().unwrap();
+    store.with(|db| db.upsert_project(&project())).unwrap();
+    let connection = record(vec![]);
+    store.with(|db| db.upsert_connection(&connection)).unwrap();
+    let grant = Grant {
+        id: GrantId::from("grt_1"),
+        actor: Actor::Person,
+        project_id: connection.project_id.clone(),
+        connection_id: connection.id.clone(),
+        revision: 1,
+        actions: vec![GrantAction::RunQuery],
+        tables: vec![],
+        denied_columns: vec![],
+        created_at: "2026-01-01T00:00:00Z".to_owned(),
+        expires_at: "2026-01-02T00:00:00Z".to_owned(),
+        revoked_at: None,
+    };
+    store.with(|db| db.insert_grant(&grant)).unwrap();
+    let open = store
+        .with(|db| db.unrevoked_grants(&connection.id))
+        .unwrap();
+    assert_eq!(open, std::slice::from_ref(&grant));
+    let revoked = store
+        .with(|db| db.revoke_grant(&grant.id, "2026-01-01T01:00:00Z"))
+        .unwrap();
+    assert_eq!(
+        revoked.unwrap().revoked_at.as_deref(),
+        Some("2026-01-01T01:00:00Z")
+    );
+    assert!(
+        store
+            .with(|db| db.unrevoked_grants(&connection.id))
+            .unwrap()
+            .is_empty()
+    );
+    let kept = store.with(|db| db.get_grant(&grant.id)).unwrap().unwrap();
+    assert_eq!(kept.revoked_at.as_deref(), Some("2026-01-01T01:00:00Z"));
 }
 
 #[test]
@@ -423,7 +466,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+        "ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -444,6 +487,54 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
     assert_eq!(version, SCHEMA_VERSION);
+}
+
+#[test]
+fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
+    let secrets = MemorySecrets::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.db");
+    let names = ["Claude Code", "Codex", "Simulated agent", "Somebody"];
+    {
+        let store = Store::open(&path, &secrets).unwrap();
+        store
+            .with(|db| {
+                db.upsert_project(&project())?;
+                let thread = ThreadSummary {
+                    id: "thr".into(),
+                    project_id: "prj_a".into(),
+                    title: "T".into(),
+                    pinned: false,
+                    updated_at: "x".into(),
+                };
+                db.insert_thread(&thread, "x")?;
+                for name in names {
+                    db.insert_message(&Message {
+                        id: name.into(),
+                        thread_id: "thr".into(),
+                        role: MessageRole::Agent,
+                        provider_id: None,
+                        author: Some(name.into()),
+                        target: proposal("any").target,
+                        parts: vec![],
+                        created_at: "x".into(),
+                    })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+    let raw = rusqlite::Connection::open(&path).unwrap();
+    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; PRAGMA user_version = 6;")
+        .unwrap();
+    drop(raw);
+    let store = Store::open(&path, &secrets).unwrap();
+    let messages = store.with(|db| db.list_messages(&"thr".into())).unwrap();
+    let ids: Vec<Option<&str>> = messages.iter().map(|m| m.provider_id.as_deref()).collect();
+    assert_eq!(
+        ids,
+        [Some("claude-code"), Some("codex"), Some("simulator"), None]
+    );
 }
 
 #[test]

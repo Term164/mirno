@@ -131,13 +131,13 @@ export class QueryEngine {
     if (spans.length === 0)
       throw new Failure({
         code: "SQL_NOT_UNDERSTOOD",
-        message: "There is nothing to run.",
+        message: "There is no SQL statement to check.",
         nextAction: "editSql",
       });
     if (spans.length > 1) {
       throw new Failure({
         code: "SQL_MULTIPLE_STATEMENTS",
-        message: "Run one statement at a time.",
+        message: "Only one statement can run at a time. This text has more than one.",
         nextAction: "editSql",
       });
     }
@@ -145,7 +145,7 @@ export class QueryEngine {
     if (only.classification.kind === "write") {
       throw new Failure({
         code: "SQL_NOT_READ_ONLY",
-        message: `This is a ${only.classification.action.toUpperCase()} statement. This connection runs reads only. Propose a change to review it first.`,
+        message: `${only.classification.action.toUpperCase()} statements are not reads, so the statement was refused.`,
         nextAction: "editSql",
       });
     }
@@ -153,7 +153,7 @@ export class QueryEngine {
     if (params.some((p) => p.value === null)) {
       throw new Failure({
         code: "MISSING_BINDING",
-        message: "A parameter has no value yet.",
+        message: "Fill in a value for every placeholder before running.",
         nextAction: "fillBindings",
       });
     }
@@ -172,6 +172,7 @@ export class QueryEngine {
           ? "07–13 Dec vs 14–20 Dec 2026, UTC"
           : null,
       messageId: null,
+      author: null,
       createdAt: created,
       result: null,
       resultAvailable: true,

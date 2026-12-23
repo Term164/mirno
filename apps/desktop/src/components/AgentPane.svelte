@@ -25,8 +25,8 @@
   let scroller: HTMLDivElement;
   let pinned = true;
 
-  const provider = $derived(app.selectedProvider);
-  const conversation = $derived(app.threads.activeConversation);
+  const provider = $derived(app.providers.selected);
+  const conversation = $derived(app.threads.conversations.active);
   const messages = $derived(conversation?.messages ?? []);
   const catalog = $derived(
     app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
@@ -62,15 +62,15 @@
         title={provider?.name}
         value={provider?.id ?? ""}
         onchange={(e) => setProvider(e.currentTarget.value)}
-        disabled={app.providers.length === 0}
+        disabled={app.providers.list.length === 0}
       >
-        {#each app.providers as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+        {#each app.providers.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
       </select>
       {#if provider && provider.models.length > 0}
         <label class="mirno-sr-only" for="model-select">Model</label>
         <select
           id="model-select"
-          value={app.selectedModel ?? ""}
+          value={app.providers.model ?? ""}
           onchange={(e) => prefs.setProvider(provider.id, e.currentTarget.value)}
         >
           {#each provider.models as model (model)}<option value={model}>{model}</option>{/each}
@@ -114,7 +114,7 @@
         body={obstacle}
         actions={[{ label: "Open provider setup", onclick: () => ui.openSettings("providers") }]}
       />
-    {:else if app.providers.length === 0}
+    {:else if app.providers.list.length === 0}
       <StateNotice
         tone="neutral"
         title="No provider yet"
@@ -151,7 +151,7 @@
                   type="button"
                   class="m-btn start"
                   onclick={() => (
-                    (app.threads.composerText = suggestion),
+                    (app.threads.composer.text = suggestion),
                     ui.composerFocus.request()
                   )}
                 >
@@ -194,7 +194,7 @@
   select {
     flex: 0 1 auto;
     min-width: 0;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 4px;
     text-overflow: ellipsis;
     border: 1px solid transparent;
@@ -223,7 +223,7 @@
     box-sizing: border-box;
   }
   .status.online {
-    color: var(--mirno-success, var(--mirno-accent));
+    color: var(--mirno-success);
   }
   .status.online .dot {
     background: currentColor;
@@ -237,7 +237,7 @@
   }
   .disclosure.leaves {
     color: var(--mirno-ink);
-    background: var(--mirno-review-wash, var(--mirno-header-fill));
+    background: var(--mirno-review-wash);
   }
   .messages {
     /* Hidden text in a message scrolls with it. */

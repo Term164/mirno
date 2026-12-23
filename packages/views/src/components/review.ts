@@ -1,15 +1,6 @@
 /**
- * The caller has to choose how a change review behaves. "approve" is the trusted review. "inspect"
- * shows the same facts with no approve button, for windows that cannot authorize anything. There is
- * no default, so a window that forgets the choice fails the type check instead of showing Approve.
+ * The caller has to choose how a change review behaves, so a window that forgets the choice fails
+ * the type check. The only choice is "inspect": the same facts with no approve button. Approval
+ * happens in a window that holds that authority, never in one that only shows the change.
  */
-export type ReviewMode =
-  | {
-      mode: "approve";
-      onApprove: () => void;
-      /** Test on a dump is offered only when a dump of this target exists. */
-      onTestOnDump?: () => void;
-      canTestOnDump?: boolean;
-      testOnDumpReason?: string | undefined;
-    }
-  | { mode: "inspect"; onOpenReview?: () => void };
+export type ReviewMode = { mode: "inspect"; onOpenReview?: () => void };

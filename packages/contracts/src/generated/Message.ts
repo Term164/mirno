@@ -10,7 +10,11 @@ export type Message = {
   threadId: ThreadId;
   role: MessageRole;
   /**
-   * Provider display name for agent messages.
+   * The provider that answered. Whose answer this is follows from it, never from the name.
+   */
+  providerId: string | null;
+  /**
+   * What that provider was called then.
    */
   author: string | null;
   target: Target;

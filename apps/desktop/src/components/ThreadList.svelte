@@ -4,46 +4,39 @@
   import { DropdownMenu } from "bits-ui";
   import { useApp, useUi } from "../context";
   import { groupByDate } from "../lib/dates";
+  import InlineRename from "./InlineRename.svelte";
 
   const app = useApp();
   const ui = useUi();
 
   let renaming = $state<string | null>(null);
-  let draftTitle = $state("");
   let deleting = $state<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const pinned = $derived(
-    app.threads.list
+    app.threads.list.items
       .filter((t) => t.pinned)
       .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
   );
   const groups = $derived(
     groupByDate(
-      app.threads.list.filter((t) => !t.pinned),
-      app.now,
+      app.threads.list.items.filter((t) => !t.pinned),
+      app.clock.now,
     ),
   );
 
   function onSearch(): void {
     clearTimeout(timer);
-    timer = setTimeout(() => void app.threads.refresh(), defaults.threads.searchDelayMs);
+    timer = setTimeout(() => void app.threads.list.refresh(), defaults.threads.searchDelayMs);
   }
 
   function open(thread: ThreadSummary): void {
-    void app.threads.open(thread.id);
+    void app.threads.conversations.open(thread.id);
   }
 
-  function startRename(thread: ThreadSummary): void {
-    renaming = thread.id;
-    draftTitle = thread.title;
-    queueMicrotask(() => document.getElementById(`rename-${thread.id}`)?.focus());
-  }
-
-  async function commitRename(thread: ThreadSummary): Promise<void> {
-    const title = draftTitle;
+  async function commitRename(thread: ThreadSummary, title: string): Promise<void> {
     renaming = null;
-    await app.threads.rename(thread.id, title);
+    if (title.trim() !== thread.title) await app.threads.list.rename(thread.id, title);
   }
 </script>
 
@@ -54,27 +47,20 @@
       type="search"
       placeholder="Search threads"
       aria-label="Search threads"
-      bind:value={app.threads.search}
+      bind:value={app.threads.list.search}
       oninput={onSearch}
     />
   </label>
 
   {#snippet row(thread: ThreadSummary)}
-    <li class={["item", thread.id === app.threads.activeId && "selected"]}>
+    <li class={["item", thread.id === app.threads.list.activeId && "selected"]}>
       {#if renaming === thread.id}
-        <input
-          id="rename-{thread.id}"
+        <InlineRename
           class="m-input rename"
-          aria-label="Thread title"
-          bind:value={draftTitle}
-          onkeydown={(e) => {
-            if (e.key === "Enter") void commitRename(thread);
-            else if (e.key === "Escape") {
-              e.stopPropagation();
-              renaming = null;
-            }
-          }}
-          onblur={() => void commitRename(thread)}
+          label="Thread title"
+          value={thread.title}
+          onCommit={(text) => void commitRename(thread, text)}
+          onCancel={() => (renaming = null)}
         />
       {:else if deleting === thread.id}
         <div class="confirm" role="group" aria-label="Delete {thread.title}?">
@@ -82,7 +68,7 @@
           <button
             type="button"
             class="m-btn small danger"
-            onclick={() => ((deleting = null), void app.threads.delete(thread.id))}
+            onclick={() => ((deleting = null), void app.threads.list.delete(thread.id))}
           >
             Delete
           </button>
@@ -92,7 +78,7 @@
         <button
           type="button"
           class="title"
-          aria-current={thread.id === app.threads.activeId ? "true" : undefined}
+          aria-current={thread.id === app.threads.list.activeId ? "true" : undefined}
           title={thread.title}
           onclick={() => open(thread)}
         >
@@ -107,12 +93,12 @@
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content class="mirno-menu" align="end" sideOffset={2}>
-              <DropdownMenu.Item class="mirno-menu-item" onSelect={() => startRename(thread)}>
+              <DropdownMenu.Item class="mirno-menu-item" onSelect={() => (renaming = thread.id)}>
                 <Pencil size={14} aria-hidden="true" /> Rename
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 class="mirno-menu-item"
-                onSelect={() => void app.threads.pin(thread.id, !thread.pinned)}
+                onSelect={() => void app.threads.list.pin(thread.id, !thread.pinned)}
               >
                 {#if thread.pinned}<PinOff size={14} aria-hidden="true" /> Unpin{:else}<Pin
                     size={14}
@@ -129,9 +115,9 @@
     </li>
   {/snippet}
 
-  {#if app.threads.list.length === 0}
+  {#if app.threads.list.items.length === 0}
     <p class="empty">
-      {app.threads.search.trim()
+      {app.threads.list.search.trim()
         ? "No threads match this search."
         : "No threads yet. Ask a question in the agent pane, or just write SQL."}
     </p>
@@ -156,7 +142,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-control);
@@ -193,7 +179,7 @@
   .item {
     display: flex;
     align-items: center;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     border-radius: var(--mirno-radius-control);
     position: relative;
   }
@@ -213,7 +199,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-height: 28px;
+    min-height: var(--mirno-row-height);
     padding: 0 8px;
     border: 0;
     background: none;
@@ -229,8 +215,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     flex: none;
     border: 0;
     border-radius: var(--mirno-radius-control);
@@ -246,7 +232,7 @@
   :global(.more:hover) {
     color: var(--mirno-ink);
   }
-  .rename {
+  .item :global(.rename) {
     flex: 1;
     min-width: 0;
     border-color: var(--mirno-accent);

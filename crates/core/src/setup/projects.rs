@@ -1,6 +1,5 @@
 //! Creating and renaming projects.
 
-use super::validate::Rules;
 use crate::{
     Service,
     util::{invalid, not_found},
@@ -28,10 +27,7 @@ impl Service {
     }
 
     async fn project_name(&self, name: &str) -> Result<String, ServiceError> {
-        let rules = Rules {
-            limits: &self.setup.limits,
-        };
-        rules.name(
+        self.setup.rules().name(
             "project name",
             name,
             self.setup.limits.project_name_max_chars,
@@ -42,7 +38,7 @@ impl Service {
         self: &Arc<Self>,
         name: String,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let name = self.project_name(&name).await?;
         let projects = self.db(|db| db.list_projects()).await?;
         if projects.len() >= self.setup.limits.projects_max {
@@ -69,7 +65,7 @@ impl Service {
         id: ProjectId,
         name: String,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.lock.lock().await;
+        let _serial = self.setup.serial().await;
         let name = self.project_name(&name).await?;
         let current = self.project(&id).await?;
         if !self.is_user_project(&current) {

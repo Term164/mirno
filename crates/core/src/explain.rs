@@ -3,16 +3,15 @@
 use crate::{
     Service,
     audit::{Audit, AuditKind, Outcome},
-    query::{AckTracker, CancelReason, Prepared, StopWhenDropped, at, wait_cancel},
-    service::WorkGuard,
-    state::ActiveQuery,
+    query::{
+        CancelReason, Prepared, Recheck, Registered, StopWhenDropped, at, role_of, wait_cancel,
+    },
     util::internal,
 };
 use mirno_contracts::{
-    Actor, ArtifactId, ErrorCode, ExplainPlan, NextAction, QueryId, QueryParam, ServiceError,
-    defaults::QueryBudget,
+    Actor, ArtifactId, ErrorCode, ExplainPlan, NextAction, QueryParam, ServiceError,
 };
-use mirno_drivers::{ExplainRequest, SessionRole};
+use mirno_drivers::ExplainRequest;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -28,6 +27,13 @@ fn changed_before() -> ServiceError {
     )
 }
 
+fn changed_while() -> ServiceError {
+    ServiceError::new(
+        ErrorCode::TargetChanged,
+        "The connection changed while the query was being planned.",
+    )
+}
+
 impl Service {
     /// Plans on the tab's own session.
     pub(crate) async fn explain_for_person(
@@ -37,16 +43,8 @@ impl Service {
         params: Vec<QueryParam>,
         tab: &ArtifactId,
     ) -> Result<ExplainPlan, ServiceError> {
-        let budget = self.limits.manual;
-        self.plan(
-            prepared,
-            SessionRole::Console,
-            budget,
-            sql,
-            params,
-            Some(tab),
-        )
-        .await
+        self.plan(prepared, &Actor::Person, sql, params, Some(tab))
+            .await
     }
 
     /// Planning for an agent or external client follows the same rules as running: it can be
@@ -61,27 +59,18 @@ impl Service {
         sql: String,
         params: Vec<QueryParam>,
     ) -> Result<ExplainPlan, ServiceError> {
-        let (cancel, stop) = watch::channel(None);
-        let key = QueryId::generate();
-        self.queries.add(
-            key.clone(),
-            ActiveQuery {
-                connection: prepared.rt.id().clone(),
-                revision: prepared.target.revision,
-                cancel,
-                thread: actor.thread_id().cloned(),
-                session: actor.session_id().cloned(),
-                grants: prepared.auth.grant_ids.clone(),
-                acks: Arc::new(AckTracker::new()),
-            },
-        );
+        let Registered {
+            id: key,
+            cancel: stop,
+            ..
+        } = self.register_query(&prepared, &actor, actor.thread_id().cloned());
         let _given_up = StopWhenDropped::new(self, key.clone());
-        let guard = WorkGuard::new(self);
         let service = Arc::clone(self);
         let planned = tokio::spawn(async move {
-            let _guard = guard;
             let started = Instant::now();
-            let result = service.plan_until(stop, &prepared, &sql, params).await;
+            let result = service
+                .plan_until(stop, &prepared, &actor, &sql, params)
+                .await;
             service.queries.remove(&key);
             service
                 .record(Audit {
@@ -110,11 +99,12 @@ impl Service {
         &self,
         mut stop: watch::Receiver<Option<CancelReason>>,
         prepared: &Prepared,
+        actor: &Actor,
         sql: &str,
         params: Vec<QueryParam>,
     ) -> Result<ExplainPlan, ServiceError> {
         tokio::select! {
-            planned = self.plan_with_grants(prepared, self.limits.agent, sql, params) => planned,
+            planned = self.plan_with_grants(prepared, actor, sql, params) => planned,
             _ = wait_cancel(&mut stop) => Err(ServiceError::new(
                 ErrorCode::Cancelled,
                 "Planning was stopped because the access behind it ended or was withdrawn.",
@@ -131,44 +121,40 @@ impl Service {
     async fn plan_with_grants(
         &self,
         prepared: &Prepared,
-        budget: QueryBudget,
+        actor: &Actor,
         sql: &str,
         params: Vec<QueryParam>,
     ) -> Result<ExplainPlan, ServiceError> {
-        let role = SessionRole::AgentReader;
-        let plan = self.plan(prepared, role, budget, sql, params, None).await?;
-        self.grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
-            .await?;
-        if prepared.is_outdated() {
-            return Err(ServiceError::new(
-                ErrorCode::TargetChanged,
-                "The connection changed while the query was being planned.",
-            ));
-        }
+        let plan = self.plan(prepared, actor, sql, params, None).await?;
+        self.recheck(prepared, actor)
+            .await
+            .map_err(|failed| match failed {
+                Recheck::Outdated => changed_while(),
+                Recheck::Refused(error) => error,
+            })?;
         Ok(plan)
     }
 
     async fn plan(
         &self,
         prepared: &Prepared,
-        role: SessionRole,
-        budget: QueryBudget,
+        actor: &Actor,
         sql: &str,
         params: Vec<QueryParam>,
         tab: Option<&ArtifactId>,
     ) -> Result<ExplainPlan, ServiceError> {
         let rt = &prepared.rt;
+        let role = role_of(actor);
         let _place = rt.place(role).await?;
         // Waiting for a place can take a while: look again before touching the database.
-        if prepared.is_outdated() {
-            return Err(changed_before());
-        }
-        if role == SessionRole::AgentReader {
-            self.grants_still_live(&prepared.auth.grant_ids, prepared.target.revision)
-                .await?;
-        }
+        self.recheck(prepared, actor)
+            .await
+            .map_err(|failed| match failed {
+                Recheck::Outdated => changed_before(),
+                Recheck::Refused(error) => error,
+            })?;
         let mut lease = self.lease(rt, role, tab).await?;
-        let timeout = Duration::from_millis(budget.timeout_ms);
+        let timeout = Duration::from_millis(self.budget_for(actor).timeout_ms);
         let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
         let request = ExplainRequest {
             sql: sql.to_owned(),

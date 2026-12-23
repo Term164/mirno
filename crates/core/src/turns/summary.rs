@@ -2,7 +2,10 @@
 //! stored: the other agent is not asked, and may no longer be able to answer. A person checks it
 //! before anything is sent.
 
-use super::history::{Exchange, Ran, exchanges, length};
+use super::{
+    budget::{Room, length},
+    history::{Exchange, Ran, exchanges},
+};
 use crate::{
     Service,
     util::{not_found, quote, shorten},
@@ -14,11 +17,11 @@ const LEFT_OUT: &str = "Earlier questions are left out.";
 const BETWEEN: &str = "\n\n";
 
 /// What others answered since this provider last did, or was last sent a summary.
-fn missed<'a>(messages: &'a [Message], provider: &str) -> Vec<Exchange<'a>> {
+fn missed<'a>(messages: &'a [Message], provider_id: &str) -> Vec<Exchange<'a>> {
     let mut missed: Vec<Exchange> = exchanges(messages)
         .rev()
-        .take_while(|e| !(e.is_by(provider) && (e.has_answer() || e.summary().is_some())))
-        .filter(|e| !e.is_by(provider) && e.has_answer())
+        .take_while(|e| !(e.is_by(provider_id) && (e.has_answer() || e.summary().is_some())))
+        .filter(|e| !e.is_by(provider_id) && e.has_answer())
         .collect();
     missed.reverse();
     missed
@@ -30,14 +33,12 @@ fn fit(entries: &[String], is_all: bool, most: usize) -> String {
     if is_all && length(&whole) <= most {
         return whole;
     }
-    let mut room = most.saturating_sub(length(LEFT_OUT));
+    let mut room = Room::new(most.saturating_sub(length(LEFT_OUT)));
     let mut kept = VecDeque::new();
     for entry in entries.iter().rev() {
-        let size = length(BETWEEN) + length(entry);
-        if size > room {
+        if !room.take(length(BETWEEN) + length(entry)) {
             break;
         }
-        room -= size;
         kept.push_front(entry.clone());
     }
     if let (true, Some(latest)) = (kept.is_empty(), entries.last()) {
@@ -46,7 +47,7 @@ fn fit(entries: &[String], is_all: bool, most: usize) -> String {
             shorten(&mut latest, most);
             return latest;
         }
-        shorten(&mut latest, room.saturating_sub(length(BETWEEN)));
+        shorten(&mut latest, room.left().saturating_sub(length(BETWEEN)));
         kept.push_front(latest);
     }
     kept.push_front(LEFT_OUT.to_owned());
@@ -59,10 +60,9 @@ impl Service {
         thread: &ThreadId,
         provider_id: &str,
     ) -> Result<Option<SummaryDraft>, ServiceError> {
-        let (_, provider) = self
-            .providers
-            .get(provider_id)
-            .ok_or_else(|| not_found("provider"))?;
+        if self.providers.get(provider_id).is_none() {
+            return Err(not_found("provider"));
+        }
         let id = thread.clone();
         let messages = self
             .db(move |db| {
@@ -71,7 +71,7 @@ impl Service {
             })
             .await?
             .ok_or_else(|| not_found("thread"))?;
-        let missed = missed(&messages, &provider.name);
+        let missed = missed(&messages, provider_id);
         if missed.is_empty() {
             return Ok(None);
         }

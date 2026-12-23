@@ -12,12 +12,9 @@
     environment: Environment;
     permission: Permission;
     connectionName: string;
-    onCheckOutcome?: (() => void) | undefined;
-    onViewReceipt?: (() => void) | undefined;
   }
 
-  let { receipt, environment, permission, connectionName, onCheckOutcome, onViewReceipt }: Props =
-    $props();
+  let { receipt, environment, permission, connectionName }: Props = $props();
 
   const env = $derived(environmentLabel(environment));
 
@@ -29,20 +26,7 @@
     <h3>{receipt.title}</h3>
     <TargetBadge {environment} {permission} name={connectionName} />
   </header>
-  <StateNotice
-    tone={copy.tone}
-    title={copy.title}
-    body={copy.body}
-    live="status"
-    actions={[
-      ...(receipt.state === "unknown" && onCheckOutcome
-        ? [{ label: "Check outcome", onclick: onCheckOutcome }]
-        : []),
-      ...(receipt.state === "committed" && onViewReceipt
-        ? [{ label: "View receipt", onclick: onViewReceipt }]
-        : []),
-    ]}
-  />
+  <StateNotice tone={copy.tone} title={copy.title} body={copy.body} live="status" />
   {#if receipt.state === "committed"}
     <p class="recovery">
       {#if receipt.revertedBy}

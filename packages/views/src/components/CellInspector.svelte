@@ -2,6 +2,7 @@
   import { X } from "@lucide/svelte";
   import { unknownKind, type Cell, type ResultColumn } from "@mirno/contracts";
   import { displayCell, formatBytes } from "../format/cell";
+  import { inert } from "../format/inert";
   import { prettyJson } from "../grid/model";
 
   interface Props {
@@ -24,20 +25,20 @@
         if (cell.v === "" && !cell.truncated)
           return { text: "", note: "Empty string, 0 characters. This is not NULL." };
         return {
-          text: cell.v,
+          text: inert(cell.v),
           note: cell.truncated
             ? `Preview only. The value is ${formatBytes(cell.bytes)} and the rest has not been loaded.`
             : null,
         };
       case "json":
-        return { text: prettyJson(cell.v), note: null };
+        return { text: inert(prettyJson(cell.v)), note: null };
       case "bytes":
         return {
           text: "",
           note: `Binary value, ${formatBytes(cell.size)}. Binary data is not shown.`,
         };
       case "unsupported":
-        return { text: "", note: `The driver cannot show values of type ${cell.type}.` };
+        return { text: "", note: `The driver cannot show values of type ${inert(cell.type)}.` };
       case "bool":
       case "int":
       case "decimal":
@@ -57,10 +58,11 @@
   });
 </script>
 
-<aside class="inspector" aria-label="Value inspector">
+<aside class="inspector" aria-label="Value inspector" data-grid-ignore>
   <header>
     <p class="title">
-      <strong>{column.name}</strong> <span class="meta">{column.databaseType} · row {row}</span>
+      <strong>{inert(column.name)}</strong>
+      <span class="meta">{inert(column.databaseType)} · row {row}</span>
     </p>
     <button
       type="button"
@@ -111,8 +113,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 28px;
-    height: 28px;
+    width: var(--mirno-row-height);
+    height: var(--mirno-row-height);
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;

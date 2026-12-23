@@ -19,9 +19,9 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
 }));
 
+import { settle } from "./testing/wait";
 import { closeThisWindow, watchWindowClose } from "./window-close";
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const answers = () =>
   host.calls.filter((call) => call.command === "answer_close").map((call) => call.args["decision"]);
 

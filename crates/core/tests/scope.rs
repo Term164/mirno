@@ -1,20 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod common;
 use common::*;
-use mirno_agents::ToolHost;
 use mirno_contracts::*;
-use std::{sync::Arc, time::Duration};
-use tokio::task::JoinHandle;
-
-fn run_call(connection: &str, sql: &str) -> ToolCall {
-    ToolCall::RunReadQuery {
-        connection_id: connection.into(),
-        sql: sql.into(),
-        params: vec![],
-        title: "Check".into(),
-        note: None,
-    }
-}
+use std::time::Duration;
 
 fn describe(connection: &str, table: &str) -> ToolCall {
     ToolCall::DescribeTable {
@@ -22,14 +10,6 @@ fn describe(connection: &str, table: &str) -> ToolCall {
         schema: None,
         table: table.into(),
     }
-}
-
-fn spawn_call(
-    host: &Arc<dyn ToolHost>,
-    call: ToolCall,
-) -> JoinHandle<Result<ToolOutput, ServiceError>> {
-    let host = Arc::clone(host);
-    tokio::spawn(async move { host.call(call).await })
 }
 
 async fn allow(h: &mut Harness, denied: &[&str]) -> Grant {
@@ -161,8 +141,8 @@ async fn the_engine_receives_the_grants_tables_and_the_resolved_denied_columns()
     assert!(denied.contains(&"*.country".to_owned()), "{denied:?}");
 
     let person = h.artifact(PROD).await;
-    h.run(&person.id, "select id from events").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let (query, _) = h.run(&person.id, "select id from events").await.unwrap();
+    watch_query(&mut h.rx, Some(&h.session), &query, true).await;
     assert!(h.db(PROD).scopes.lock().unwrap().last().unwrap().is_open());
 }
 
@@ -246,7 +226,7 @@ async fn revoking_the_grant_that_allowed_the_query_stops_it_even_with_other_gran
     let running = spawn_call(&host, run_call(PROD, "select id from accounts"));
     let query_grant = allow(&mut h, &[]).await;
     assert_ne!(metadata.id, query_grant.id);
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.db(PROD).wait_executed(1).await;
     h.req(Request::RevokeGrant {
         grant_id: query_grant.id,
     })
@@ -285,8 +265,7 @@ async fn rows_are_not_returned_when_the_grant_ended_before_the_query_finished() 
     });
     let running = spawn_call(&host, run_call(PROD, "select id, name from events"));
     allow(&mut h, &[]).await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(h.db(PROD).executed().len(), 1);
+    h.db(PROD).wait_executed(1).await;
     // The service clock passes the expiry while the engine is still working.
     h.clock.advance(defaults().grants.default_ttl_seconds + 10);
     let error = running.await.unwrap().unwrap_err();
@@ -321,7 +300,7 @@ async fn a_slow_to_stop_engine_keeps_its_permit_until_it_ends() {
         .run(&slow.id, "select id from events where name = 'slow'")
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    h.db(LOCAL).wait_executed(1).await;
     h.req(Request::CancelQuery {
         query_id: q1.clone(),
     })
@@ -339,15 +318,18 @@ async fn a_slow_to_stop_engine_keeps_its_permit_until_it_ends() {
         "{seen:?}"
     );
     let (q2, _) = h.run(&fast.id, "select id from events").await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(
-        h.db(LOCAL).executed().len(),
-        1,
-        "the second query waits for the stuck engine"
-    );
     let seen = watch_query(&mut h.rx, Some(&h.session), &q2, true).await;
     assert!(matches!(seen.terminals[0], QueryEvent::Finished { .. }));
-    assert_eq!(h.db(LOCAL).executed().len(), 2);
+    assert_eq!(
+        h.db(LOCAL).log(),
+        [
+            "start select id from events where name = 'slow'",
+            "end select id from events where name = 'slow'",
+            "start select id from events",
+            "end select id from events",
+        ],
+        "the second query waits for the stuck engine"
+    );
 }
 
 #[tokio::test]

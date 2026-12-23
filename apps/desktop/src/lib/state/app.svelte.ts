@@ -15,19 +15,21 @@ import {
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
-import { prefs } from "../prefs.svelte";
 import { openSetupPage, type SetupAddressTarget } from "../setup/open";
 import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
+import { Clock } from "./clock.svelte";
 import { ConnectionsState } from "./connections.svelte";
-import type { StateHost } from "./host";
+import type { ErrorPlace, StateHost } from "./host";
 import { AgentProgramsState } from "./agent-programs.svelte";
 import { ProgramsState } from "./programs.svelte";
+import { ProvidersState } from "./providers.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
 import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
+import { WorkspaceRegistry } from "./workspaces.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
 export type Phase = "starting" | "ready" | "failed";
@@ -47,19 +49,14 @@ export class AppState implements StateHost {
   /** What happens to conversations and SQL when Mirno closes. */
   contentStorage = $state.raw<ContentStorage>({ kind: "kept" });
   projects = $state.raw<Project[]>([]);
-  providers = $state.raw<Provider[]>([]);
-  /** The project in front, with its tabs and lists. */
-  workspace = $state.raw(new Workspace(null));
-  /** Every project shown so far. */
-  readonly #workspaces = new Map<ProjectId, Workspace>();
   /** Asks for the work itself to be seen, without a pane over it. */
   readonly workFocus = new FocusSignal();
   /** Problem from an action in the project pane, such as renaming a thread, shown inline. */
   railError = $state.raw<ServiceError | null>(null);
-  providersRefreshing = $state(false);
-  /** Wall clock for countdowns and relative times. Tests may replace it. */
-  now = $state(Date.now());
 
+  readonly providers: ProvidersState;
+  readonly clock = new Clock();
+  readonly registry: WorkspaceRegistry;
   readonly connections: ConnectionsState;
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
@@ -76,17 +73,16 @@ export class AppState implements StateHost {
   /** Shows the setup window once the service agreed. Replaced in tests. */
   setupOpener: (target: SetupAddressTarget) => boolean = openSetupPage;
   #unsubscribe: (() => void) | null = null;
-  #ticker: ReturnType<typeof setInterval> | null = null;
   #linkLost = false;
 
   constructor(client: MirnoClient) {
     this.client = client;
+    this.registry = new WorkspaceRegistry((id) => this.connection(id)?.projectId);
+    this.providers = new ProvidersState(this);
     this.connections = new ConnectionsState(this);
     this.access = new AccessState(this);
     this.programs = new ProgramsState(this);
-    this.agentPrograms = new AgentProgramsState(this, (provider) => {
-      this.providers = this.providers.map((p) => (p.id === provider.id ? provider : p));
-    });
+    this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));
     this.proposals = new ProposalsState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
@@ -135,42 +131,53 @@ export class AppState implements StateHost {
     return this.link !== "disconnected";
   }
 
-  report(error: unknown): void {
-    this.railError = toServiceError(error);
+  report(error: unknown, place: ErrorPlace = "rail"): void {
+    const detail = toServiceError(error);
+    switch (place) {
+      case "rail":
+        this.railError = detail;
+        return;
+      case "agent":
+        this.threads.composer.error = detail;
+        return;
+      default:
+        assertNever(place, "error place");
+    }
   }
 
   /* ---------- projects shown so far ---------- */
 
+  /** The project in front, with its tabs and lists. */
+  get workspace(): Workspace {
+    return this.registry.front;
+  }
+
+  set workspace(workspace: Workspace) {
+    this.registry.front = workspace;
+  }
+
   workspaceFor(projectId: ProjectId): Workspace {
-    let workspace = this.#workspaces.get(projectId);
-    if (!workspace) {
-      workspace = new Workspace(projectId);
-      this.#workspaces.set(projectId, workspace);
-    }
-    return workspace;
+    return this.registry.of(projectId);
   }
 
   shown(projectId: ProjectId): Workspace | null {
-    return this.#workspaces.get(projectId) ?? null;
+    return this.registry.shown(projectId);
   }
 
   workspaceOf(connectionId: ConnectionId): Workspace | null {
-    const projectId = this.connection(connectionId)?.projectId;
-    return (projectId && this.#workspaces.get(projectId)) || null;
+    return this.registry.ofConnection(connectionId);
   }
 
   homeOf(tabId: string): Workspace | null {
-    for (const workspace of this.#workspaces.values())
-      if (workspace.tabs.find(tabId)) return workspace;
-    return null;
+    return this.registry.homeOf(tabId);
   }
 
   findTab(tabId: string): Tab | undefined {
-    return this.homeOf(tabId)?.tabs.find(tabId);
+    return this.registry.findTab(tabId);
   }
 
   allWorkspaces(): IterableIterator<Workspace> {
-    return this.#workspaces.values();
+    return this.registry.all();
   }
 
   showWorkspace(workspace: Workspace): void {
@@ -181,7 +188,7 @@ export class AppState implements StateHost {
     if (projectId === this.projectId) return;
     this.workspace = this.workspaceFor(projectId);
     // A connection the person disconnected stays that way when they come back.
-    await this.#load(this.workspace, { connect: this.workspace.loads === 0 });
+    await this.#load(this.workspace, { connect: !this.workspace.loads.used });
   }
 
   async setDefaultConnection(connectionId: ConnectionId): Promise<void> {
@@ -204,27 +211,6 @@ export class AppState implements StateHost {
     }
   }
 
-  /* ---------- providers ---------- */
-
-  provider(id: string | null): Provider | null {
-    return id ? (this.providers.find((p) => p.id === id) ?? null) : null;
-  }
-
-  /** Provider and model the composer will use. */
-  get selectedProvider(): Provider | null {
-    const stored = this.provider(prefs.provider);
-    if (stored) return stored;
-    return this.providers.find((p) => p.status.kind === "ready") ?? this.providers[0] ?? null;
-  }
-
-  get selectedModel(): string | null {
-    const provider = this.selectedProvider;
-    if (!provider) return null;
-    return prefs.model && provider.models.includes(prefs.model)
-      ? prefs.model
-      : (provider.models[0] ?? null);
-  }
-
   /**
    * The connection a prompt would read from: the visible tab's, else the project default. A
    * proposal does not count. Looking at a change is no reason to ask about its target.
@@ -233,18 +219,6 @@ export class AppState implements StateHost {
     const tab = this.tabs.active;
     const shown = tab && tab.kind !== "proposal" ? tab.connectionOf() : null;
     return this.connection(shown) ?? this.defaultConnection;
-  }
-
-  async refreshProviders(): Promise<void> {
-    this.providersRefreshing = true;
-    try {
-      const response = await this.client.request({ kind: "listProviders", refresh: true });
-      this.providers = response.providers;
-    } catch (error) {
-      this.report(error);
-    } finally {
-      this.providersRefreshing = false;
-    }
   }
 
   /* ---------- startup and the link ---------- */
@@ -260,13 +234,13 @@ export class AppState implements StateHost {
       this.contentStorage = boot.contentStorage;
       this.projects = boot.projects;
       this.connections.list = boot.connections;
-      this.providers = boot.providers;
+      this.providers.list = boot.providers;
       const known = this.projects.some((p) => p.id === this.projectId);
       const projectId = known ? this.projectId : (this.projects[0]?.id ?? null);
       if (projectId) this.workspace = this.workspaceFor(projectId);
       this.access.programsAsk(boot.accessRequests);
       this.phase = "ready";
-      this.#startClock();
+      this.clock.start();
       if (projectId) await this.#load(this.workspace, { connect: true });
     } catch (error) {
       this.failure = toServiceError(error);
@@ -282,16 +256,10 @@ export class AppState implements StateHost {
     this.phase = "failed";
   }
 
-  #startClock(): void {
-    if (this.#ticker) return;
-    this.#ticker = setInterval(() => (this.now = Date.now()), 1000);
-  }
-
   dispose(): void {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
-    if (this.#ticker) clearInterval(this.#ticker);
-    this.#ticker = null;
+    this.clock.stop();
     this.queries.dispose();
   }
 
@@ -320,7 +288,7 @@ export class AppState implements StateHost {
       const boot = await this.client.request({ kind: "bootstrap" });
       this.projects = boot.projects;
       this.connections.list = boot.connections;
-      this.providers = boot.providers;
+      this.providers.list = boot.providers;
       this.access.programsAsk(boot.accessRequests);
       void this.programs.reload();
       // Text that could not be stored while the link was down is stored now.
@@ -328,7 +296,7 @@ export class AppState implements StateHost {
       const settled = this.runner.settleAfterLostLink(this.queries.all());
       const [, conversationFailure] = await Promise.all([
         this.projectId ? this.#load(this.workspace, { connect: true }) : undefined,
-        this.threads.reloadOpen(),
+        this.threads.conversations.reloadOpen(),
       ]);
       if (conversationFailure) this.workspace.loadError = toServiceError(conversationFailure);
       await Promise.all([saved, settled]);
@@ -341,14 +309,13 @@ export class AppState implements StateHost {
   async #load(workspace: Workspace, options: { connect: boolean }): Promise<void> {
     const { projectId } = workspace;
     if (!projectId) return;
-    const load = ++workspace.loads;
+    const stillWanted = workspace.loads.begin();
     workspace.loadError = null;
-    const stillWanted = (): boolean => load === workspace.loads;
     const results = await Promise.allSettled([
       this.queries.load(workspace, stillWanted),
       this.access.load(workspace, stillWanted),
       this.proposals.load(workspace, stillWanted),
-      this.threads.load(workspace),
+      this.threads.list.load(workspace, stillWanted),
     ]);
     if (!stillWanted()) return;
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
@@ -372,7 +339,7 @@ export class AppState implements StateHost {
         this.runner.runs.handle(event.event);
         break;
       case "agent":
-        this.threads.handleAgent(event.event);
+        this.threads.conversations.handleAgent(event.event);
         break;
       case "connection":
         this.#connectionChanged(event.connection);
@@ -381,7 +348,7 @@ export class AppState implements StateHost {
         this.projects = upsertById(this.projects, event.project);
         break;
       case "providers":
-        this.providers = event.providers;
+        this.providers.list = event.providers;
         break;
       case "connectionRemoved":
         this.#connectionRemoved(event.connectionId);
@@ -393,7 +360,7 @@ export class AppState implements StateHost {
         this.#artifactRequested(event.artifact);
         break;
       case "thread":
-        this.threads.changed(event.thread);
+        this.threads.list.changed(event.thread);
         break;
       case "grant":
         this.access.grantChanged(event.grant);
@@ -448,9 +415,9 @@ export class AppState implements StateHost {
   #connectionRemoved(id: ConnectionId): void {
     const gone = this.connections.removed(id);
     if (!gone) return;
-    for (const workspace of this.#workspaces.values()) {
+    for (const workspace of this.registry.all()) {
       const cannotRun = this.queries.connectionRemoved(workspace, gone);
-      this.threads.dropAttachments(workspace, cannotRun);
+      this.threads.composer.dropAttachments(workspace, cannotRun);
     }
     this.access.connectionRemoved(id, gone.name);
     announcer.say(
@@ -473,10 +440,10 @@ export class AppState implements StateHost {
       return;
     }
     if (!this.setupOpener(address)) {
-      this.railError = {
+      this.report({
         code: "CAPABILITY_DISABLED",
         message: "Your browser blocked the setup tab. Allow pop-ups for this page and try again.",
-      };
+      });
     }
   }
 }

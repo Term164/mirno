@@ -7,7 +7,7 @@ mod common;
 use common::*;
 use mirno_agents::ToolHost;
 use mirno_contracts::*;
-use mirno_link::{Client, ConnectError, Ticket};
+use mirno_link::{Client, ConnectError, KeyFile};
 use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -17,16 +17,6 @@ use std::{
 use tokio::{sync::mpsc, task::JoinHandle};
 
 const PATIENCE: Duration = Duration::from_secs(10);
-
-fn run_call(connection: &str, sql: &str) -> ToolCall {
-    ToolCall::RunReadQuery {
-        connection_id: connection.into(),
-        sql: sql.into(),
-        params: vec![],
-        title: "Check".into(),
-        note: None,
-    }
-}
 
 async fn try_pair(h: &Harness, project: &str, name: &str) -> Result<PairedClient, ServiceError> {
     let request = Request::PairClient {
@@ -65,7 +55,7 @@ fn ticket_of(client: &PairedClient) -> PathBuf {
 }
 
 async fn connect(ticket: &Path) -> Result<Arc<Client>, ConnectError> {
-    let ticket = Ticket::read(ticket).unwrap();
+    let ticket = KeyFile::read(ticket).unwrap();
     Client::connect(&ticket.socket, ticket.key.expose(), defaults())
         .await
         .map(Arc::new)
@@ -73,30 +63,14 @@ async fn connect(ticket: &Path) -> Result<Arc<Client>, ConnectError> {
 
 type Answer = Result<String, ServiceError>;
 
-fn spawn_call(client: &Arc<Client>, call: ToolCall) -> JoinHandle<Answer> {
+fn spawn_client_call(client: &Arc<Client>, call: ToolCall) -> JoinHandle<Answer> {
     let client = Arc::clone(client);
     tokio::spawn(async move { client.call(call).await.map(|answer| answer.text) })
 }
 
-async fn resolve(
-    h: &Harness,
-    request: &AccessRequest,
-    allow: bool,
-) -> Result<Option<Grant>, ServiceError> {
-    let request = Request::ResolveAccess {
-        access_request_id: request.id.clone(),
-        allow,
-        denied_columns: vec![],
-    };
-    match h.req(request).await? {
-        Response::ResolveAccess { grant } => Ok(grant),
-        other => panic!("{other:?}"),
-    }
-}
-
 /// Runs a call that needs a person, and allows it.
 async fn allowed(h: &mut Harness, client: &Arc<Client>, call: ToolCall) -> (String, Grant) {
-    let call = spawn_call(client, call);
+    let call = spawn_client_call(client, call);
     let request = next_access_request(&mut h.rx).await;
     let grant = resolve(h, &request, true).await.unwrap().unwrap();
     (call.await.unwrap().unwrap(), grant)
@@ -116,15 +90,6 @@ async fn next<T>(
     tokio::time::timeout(PATIENCE, found)
         .await
         .expect("no such event came")
-}
-
-async fn wait_until(what: &str, mut done: impl AsyncFnMut() -> bool) {
-    let waited = async {
-        while !done().await {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    tokio::time::timeout(PATIENCE, waited).await.expect(what);
 }
 
 /// The word after `label` in an answer.
@@ -156,7 +121,7 @@ async fn pairing_waits_for_a_person_and_keeps_the_key_in_one_private_file() {
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(&ticket), 0o600);
     assert_eq!(mode(ticket.parent().unwrap()), 0o700);
-    let key = Ticket::read(&ticket).unwrap().key;
+    let key = KeyFile::read(&ticket).unwrap().key;
     assert!(!format!("{key:?}").contains(key.expose()));
 
     // Neither the window nor any other file gets it.
@@ -292,7 +257,7 @@ async fn a_program_asks_for_sharing_and_display_even_on_a_local_database() {
     let mut h = Harness::new().await;
     let client = pair(&h, "T3 Code").await;
     let session = connect(&ticket_of(&client)).await.unwrap();
-    let call = spawn_call(&session, run_call(LOCAL, "select id, name from events"));
+    let call = spawn_client_call(&session, run_call(LOCAL, "select id, name from events"));
     let request = next_access_request(&mut h.rx).await;
     for action in [
         GrantAction::ReadMetadata,
@@ -342,7 +307,7 @@ async fn each_connection_starts_without_access() {
         let foreign = second.call(call).await.unwrap_err();
         assert_eq!(foreign.code, ErrorCode::PermissionDenied);
     }
-    let asked = spawn_call(&second, read());
+    let asked = spawn_client_call(&second, read());
     let request = next_access_request(&mut h.rx).await;
     resolve(&h, &request, false).await.unwrap();
     let refused = asked.await.unwrap().unwrap_err();
@@ -574,7 +539,7 @@ async fn revoking_a_grant_stops_the_next_fetch() {
     };
     let ended = session.call(show).await.unwrap_err();
     assert_eq!(ended.code, ErrorCode::PermissionDenied);
-    let asked = spawn_call(&session, read());
+    let asked = spawn_client_call(&session, read());
     let request = next_access_request(&mut h.rx).await;
     resolve(&h, &request, false).await.unwrap();
     asked.await.unwrap().unwrap_err();
@@ -586,7 +551,7 @@ async fn removing_a_program_ends_its_queries_questions_and_connections_at_once()
     let mut h = Harness::new().await;
     let client = pair(&h, "Editor").await;
     let ticket = ticket_of(&client);
-    let key = Ticket::read(&ticket).unwrap();
+    let key = KeyFile::read(&ticket).unwrap();
     let (busy, asking) = (
         connect(&ticket).await.unwrap(),
         connect(&ticket).await.unwrap(),
@@ -594,12 +559,12 @@ async fn removing_a_program_ends_its_queries_questions_and_connections_at_once()
     let read = || run_call(PROD, "select id from events");
     allowed(&mut h, &busy, read()).await;
     h.db(PROD).set_behavior(|_| Behavior::Hang);
-    let running = spawn_call(&busy, read());
+    let running = spawn_client_call(&busy, read());
     wait_until("the second query runs", async || {
         h.db(PROD).executed().len() == 2
     })
     .await;
-    let waiting = spawn_call(&asking, read());
+    let waiting = spawn_client_call(&asking, read());
     let request = next_access_request(&mut h.rx).await;
 
     remove(&h, &client).await.unwrap();
@@ -644,13 +609,15 @@ async fn an_answer_counts_when_the_host_did_not_wait_for_it() {
     let client = pair(&h, "Editor").await;
     let session = connect(&ticket_of(&client)).await.unwrap();
     let read = || run_call(PROD, "select id from events");
-    let call = spawn_call(&session, read());
+    let call = spawn_client_call(&session, read());
     let request = next_access_request(&mut h.rx).await;
     call.abort();
     assert!(call.await.unwrap_err().is_cancelled());
     // A second try waits for the same question.
-    let again = spawn_call(&session, read());
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let again = spawn_client_call(&session, read());
+    // It waits for the question that is open and does not ask another.
+    let second = tokio::time::timeout(Duration::from_millis(50), next_access_request(&mut h.rx));
+    assert!(second.await.is_err(), "a second question was asked");
     resolve(&h, &request, true).await.unwrap();
     again.await.unwrap().unwrap();
     assert_eq!(h.confirm.prompt_count(), 1);
@@ -669,7 +636,7 @@ async fn a_call_the_host_gives_up_stops_its_query() {
     let read = || run_call(PROD, "select id from events");
     allowed(&mut h, &session, read()).await;
     h.db(PROD).set_behavior(|_| Behavior::Hang);
-    let call = spawn_call(&session, read());
+    let call = spawn_client_call(&session, read());
     wait_until("the second query runs", async || {
         h.db(PROD).executed().len() == 2
     })
@@ -729,7 +696,7 @@ async fn a_pairing_outlives_the_app_and_its_access_does_not() {
     assert_eq!(clients(&h).await, vec![client]);
     assert!(!stray.exists());
     let session = connect(&ticket).await.unwrap();
-    let asked = spawn_call(&session, run_call(PROD, "select id from events"));
+    let asked = spawn_client_call(&session, run_call(PROD, "select id from events"));
     let request = next_access_request(&mut h.rx).await;
     resolve(&h, &request, false).await.unwrap();
     asked.await.unwrap().unwrap_err();
@@ -780,7 +747,7 @@ async fn answer_without_asking(client: &Arc<Client>, call: ToolCall) -> ServiceE
 }
 
 async fn say_no(h: &mut Harness, client: &Arc<Client>, call: ToolCall) {
-    let asked = spawn_call(client, call);
+    let asked = spawn_client_call(client, call);
     let request = next_access_request(&mut h.rx).await;
     resolve(h, &request, false).await.unwrap();
     let refused = asked.await.unwrap().unwrap_err();
@@ -844,7 +811,10 @@ async fn a_no_also_answers_the_same_question_of_another_connection() {
         connect(&ticket).await.unwrap(),
     );
     let read = || run_call(PROD, "select id from events");
-    let (first, second) = (spawn_call(&one, read()), spawn_call(&two, read()));
+    let (first, second) = (
+        spawn_client_call(&one, read()),
+        spawn_client_call(&two, read()),
+    );
     let request = next_access_request(&mut h.rx).await;
     next_access_request(&mut h.rx).await;
     resolve(&h, &request, false).await.unwrap();
@@ -905,7 +875,9 @@ async fn a_person_never_waits_for_the_queries_of_a_program() {
             }
         }
     });
-    let waiting: Vec<_> = (0..4).map(|_| spawn_call(&session, read())).collect();
+    let waiting: Vec<_> = (0..4)
+        .map(|_| spawn_client_call(&session, read()))
+        .collect();
     wait_until("a query of the program runs", async || {
         h.db(PROD).executed().len() == 2
     })
@@ -928,7 +900,7 @@ async fn a_removal_that_could_not_be_stored_still_takes_the_key_away() {
     let h = Harness::new().await;
     let client = pair(&h, "Editor").await;
     let ticket = ticket_of(&client);
-    let key = Ticket::read(&ticket).unwrap();
+    let key = KeyFile::read(&ticket).unwrap();
     let raw = rusqlite::Connection::open(h.dir.join("mirno.sqlite3")).unwrap();
     raw.execute_batch("ALTER TABLE clients RENAME TO away")
         .unwrap();

@@ -2,10 +2,8 @@
 
 use super::{Db, json, label, unjson, unlabel};
 use crate::StoreError;
-use mirno_contracts::{
-    Message, MessageId, MessagePart, MessageRole, ProjectId, Target, ThreadId, ThreadSummary,
-};
-use rusqlite::{OptionalExtension, Row, params};
+use mirno_contracts::{Message, MessageId, MessagePart, ProjectId, ThreadId, ThreadSummary};
+use rusqlite::{Row, params};
 
 impl Db<'_> {
     pub fn insert_thread(
@@ -21,14 +19,11 @@ impl Db<'_> {
     }
 
     pub fn get_thread(&self, id: &ThreadId) -> Result<Option<ThreadSummary>, StoreError> {
-        Ok(self
-            .conn
-            .query_row(
-                &format!("{THREAD_SELECT} WHERE id = ?1"),
-                [id.as_str()],
-                thread_row,
-            )
-            .optional()?)
+        self.query_one(
+            &format!("{THREAD_SELECT} WHERE id = ?1"),
+            [id.as_str()],
+            thread,
+        )
     }
 
     /// Newest first. A search matches title text or message text.
@@ -37,31 +32,26 @@ impl Db<'_> {
         project: &ProjectId,
         search: Option<&str>,
     ) -> Result<Vec<ThreadSummary>, StoreError> {
-        let mut out = Vec::new();
         match search.map(str::trim).filter(|s| !s.is_empty()) {
-            Some(text) => {
-                let pattern = like_pattern(text);
-                let mut stmt = self.conn.prepare(&format!(
+            Some(text) => self.query(
+                &format!(
                     "{THREAD_SELECT} WHERE project_id = ?1 AND
                         (mirno_open('threads.title', id, title) LIKE ?2 ESCAPE '\\' OR EXISTS
                             (SELECT 1 FROM messages WHERE thread_id = threads.id AND
                              mirno_open('messages.parts_json', messages.id, parts_json) LIKE ?2 ESCAPE '\\'))
                      ORDER BY pinned DESC, updated_at DESC, id DESC"
-                ))?;
-                for row in stmt.query_map(params![project.as_str(), pattern], thread_row)? {
-                    out.push(row?);
-                }
-            }
-            None => {
-                let mut stmt = self.conn.prepare(&format!(
+                ),
+                params![project.as_str(), like_pattern(text)],
+                thread,
+            ),
+            None => self.query(
+                &format!(
                     "{THREAD_SELECT} WHERE project_id = ?1 ORDER BY pinned DESC, updated_at DESC, id DESC"
-                ))?;
-                for row in stmt.query_map([project.as_str()], thread_row)? {
-                    out.push(row?);
-                }
-            }
+                ),
+                [project.as_str()],
+                thread,
+            ),
         }
-        Ok(out)
     }
 
     pub fn update_thread(
@@ -108,7 +98,7 @@ impl Db<'_> {
 
     pub fn insert_message(&self, message: &Message) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, mirno_seal('messages.parts_json', ?1, ?6), ?7)",
+            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at, provider_id) VALUES (?1, ?2, ?3, ?4, ?5, mirno_seal('messages.parts_json', ?1, ?6), ?7, ?8)",
             params![
                 message.id.as_str(),
                 message.thread_id.as_str(),
@@ -116,7 +106,8 @@ impl Db<'_> {
                 message.author,
                 json(&message.target)?,
                 json(&message.parts)?,
-                message.created_at
+                message.created_at,
+                message.provider_id
             ],
         )?;
         Ok(())
@@ -138,75 +129,46 @@ impl Db<'_> {
     }
 
     pub fn get_message(&self, id: &MessageId) -> Result<Option<Message>, StoreError> {
-        let raw = self
-            .conn
-            .query_row(
-                &format!("{MESSAGE_SELECT} WHERE id = ?1"),
-                [id.as_str()],
-                message_raw,
-            )
-            .optional()?;
-        raw.map(message_from_raw).transpose()
+        self.query_one(
+            &format!("{MESSAGE_SELECT} WHERE id = ?1"),
+            [id.as_str()],
+            message,
+        )
     }
 
     pub fn list_messages(&self, thread: &ThreadId) -> Result<Vec<Message>, StoreError> {
-        let mut stmt = self.conn.prepare(&format!(
-            "{MESSAGE_SELECT} WHERE thread_id = ?1 ORDER BY seq"
-        ))?;
-        let raws = stmt
-            .query_map([thread.as_str()], message_raw)?
-            .collect::<Result<Vec<_>, _>>()?;
-        raws.into_iter().map(message_from_raw).collect()
+        self.query(
+            &format!("{MESSAGE_SELECT} WHERE thread_id = ?1 ORDER BY seq"),
+            [thread.as_str()],
+            message,
+        )
     }
 }
 
-const THREAD_SELECT: &str = "SELECT id, project_id, mirno_open('threads.title', id, title), pinned, updated_at FROM threads";
+const THREAD_SELECT: &str = "SELECT id, project_id, mirno_open('threads.title', id, title) AS title, pinned, updated_at FROM threads";
 
-fn thread_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
+fn thread(r: &Row<'_>) -> Result<ThreadSummary, StoreError> {
     Ok(ThreadSummary {
-        id: ThreadId::from(r.get::<_, String>(0)?),
-        project_id: ProjectId::from(r.get::<_, String>(1)?),
-        title: r.get(2)?,
-        pinned: r.get(3)?,
-        updated_at: r.get(4)?,
+        id: ThreadId::from(r.get::<_, String>("id")?),
+        project_id: ProjectId::from(r.get::<_, String>("project_id")?),
+        title: r.get("title")?,
+        pinned: r.get("pinned")?,
+        updated_at: r.get("updated_at")?,
     })
 }
 
-const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json), created_at FROM messages";
+const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json) AS parts_json, created_at, provider_id FROM messages";
 
-type MessageRaw = (
-    String,
-    String,
-    String,
-    Option<String>,
-    String,
-    String,
-    String,
-);
-
-fn message_raw(r: &Row<'_>) -> rusqlite::Result<MessageRaw> {
-    Ok((
-        r.get(0)?,
-        r.get(1)?,
-        r.get(2)?,
-        r.get(3)?,
-        r.get(4)?,
-        r.get(5)?,
-        r.get(6)?,
-    ))
-}
-
-fn message_from_raw(raw: MessageRaw) -> Result<Message, StoreError> {
-    let role: MessageRole = unlabel(&raw.2)?;
-    let target: Target = unjson(&raw.4)?;
+fn message(r: &Row<'_>) -> Result<Message, StoreError> {
     Ok(Message {
-        id: MessageId::from(raw.0),
-        thread_id: ThreadId::from(raw.1),
-        role,
-        author: raw.3,
-        target,
-        parts: unjson(&raw.5)?,
-        created_at: raw.6,
+        id: MessageId::from(r.get::<_, String>("id")?),
+        thread_id: ThreadId::from(r.get::<_, String>("thread_id")?),
+        role: unlabel(&r.get::<_, String>("role")?)?,
+        provider_id: r.get("provider_id")?,
+        author: r.get("author")?,
+        target: unjson(&r.get::<_, String>("target_json")?)?,
+        parts: unjson(&r.get::<_, String>("parts_json")?)?,
+        created_at: r.get("created_at")?,
     })
 }
 
