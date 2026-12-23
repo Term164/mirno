@@ -3,7 +3,7 @@
 
 use super::{
     catalog,
-    control::Control,
+    control::{Control, StuckGauge},
     guard::{self, Guard, Mode},
     identity::{self, Fingerprint},
     scope::ActiveScope,
@@ -79,12 +79,12 @@ pub(super) struct Ctx {
 }
 
 /// Opens the file on a new thread and waits for the result.
-pub(crate) async fn start(path: PathBuf) -> Result<Started, DriverError> {
+pub(crate) async fn start(path: PathBuf, stuck: Arc<StuckGauge>) -> Result<Started, DriverError> {
     let (ready_tx, ready_rx) = oneshot::channel();
     let (jobs_tx, jobs_rx) = mpsc::unbounded_channel();
     let spawned = std::thread::Builder::new()
         .name("mirno-sqlite".to_owned())
-        .spawn(move || match open(&path) {
+        .spawn(move || match open(&path, stuck) {
             Ok(worker) => {
                 let started = Started {
                     identity: ServerIdentity {
@@ -117,7 +117,7 @@ pub(crate) async fn start(path: PathBuf) -> Result<Started, DriverError> {
     })
 }
 
-fn open(path: &Path) -> Result<Worker, DriverError> {
+fn open(path: &Path, stuck: Arc<StuckGauge>) -> Result<Worker, DriverError> {
     let fingerprint = identity::probe(path)?;
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY
         | OpenFlags::SQLITE_OPEN_URI
@@ -148,7 +148,7 @@ fn open(path: &Path) -> Result<Worker, DriverError> {
             "The database file changed while it was being opened.",
         ));
     }
-    let control = Arc::new(Control::new(db.get_interrupt_handle()));
+    let control = Arc::new(Control::new(db.get_interrupt_handle(), stuck));
     Ok(Worker {
         db,
         ctx: Ctx { guard, control },

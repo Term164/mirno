@@ -24,7 +24,7 @@ use crate::{
     ServerIdentity, Session, read_only_capabilities,
 };
 use async_trait::async_trait;
-use control::Control;
+use control::{Control, StuckGauge};
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     path::Path,
@@ -39,8 +39,15 @@ use worker::Job;
 
 /// Opens a read-only session on the SQLite file at `path`. Never creates a file.
 pub(crate) async fn connect(path: &Path) -> Result<Box<dyn Session>, DriverError> {
-    refuse_when_saturated()?;
-    let started = worker::start(path.to_path_buf()).await?;
+    connect_counting(path, StuckGauge::process()).await
+}
+
+async fn connect_counting(
+    path: &Path,
+    stuck: Arc<StuckGauge>,
+) -> Result<Box<dyn Session>, DriverError> {
+    refuse_when_saturated(&stuck)?;
+    let started = worker::start(path.to_path_buf(), stuck).await?;
     Ok(Box::new(SqliteSession {
         identity: started.identity,
         jobs: started.jobs,
@@ -51,8 +58,8 @@ pub(crate) async fn connect(path: &Path) -> Result<Box<dyn Session>, DriverError
 }
 
 /// Too many worker threads are still inside one long engine call after being given up.
-fn refuse_when_saturated() -> Result<(), DriverError> {
-    if control::stuck_threads() >= guard::engine::MAX_STUCK_THREADS {
+fn refuse_when_saturated(stuck: &StuckGauge) -> Result<(), DriverError> {
+    if stuck.is_full() {
         return Err(DriverError::new(
             ErrorCode::Busy,
             "Earlier queries are still stopping inside the database engine. Try again in a moment.",
@@ -115,7 +122,7 @@ impl SqliteSession {
         if self.given_up.load(Ordering::SeqCst) {
             return Err(closed());
         }
-        refuse_when_saturated()?;
+        refuse_when_saturated(self.control.stuck())?;
         let id = self.control.next_job();
         let (reply, answer) = oneshot::channel();
         self.jobs.send(build(id, reply)).map_err(|_| closed())?;
@@ -223,13 +230,22 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
-    async fn session(dir: &tempfile::TempDir, name: &str) -> SqliteSession {
+    /// A gauge of its own, so tests that give threads up do not count each other's.
+    fn gauge() -> Arc<StuckGauge> {
+        StuckGauge::new(guard::engine::MAX_STUCK_THREADS)
+    }
+
+    async fn session(
+        dir: &tempfile::TempDir,
+        name: &str,
+        stuck: &Arc<StuckGauge>,
+    ) -> SqliteSession {
         let path = dir.path().join(name);
         rusqlite::Connection::open(&path)
             .expect("create")
             .execute_batch("CREATE TABLE t (x)")
             .expect("schema");
-        let started = worker::start(path).await.expect("start");
+        let started = worker::start(path, Arc::clone(stuck)).await.expect("start");
         SqliteSession {
             identity: started.identity,
             jobs: started.jobs,
@@ -254,28 +270,28 @@ mod tests {
             .await
     }
 
-    async fn wait_for_stuck(target: usize) {
+    async fn wait_for_stuck(stuck: &StuckGauge, target: usize) {
         let until = Instant::now() + Duration::from_secs(5);
-        while control::stuck_threads() != target {
+        while stuck.count() != target {
             assert!(
                 Instant::now() < until,
                 "stuck threads stayed at {}",
-                control::stuck_threads()
+                stuck.count()
             );
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
 
-    /// One test, because the count of given-up threads is shared by the whole process.
-    #[tokio::test]
-    async fn a_worker_that_will_not_stop_is_given_up_and_counted() {
-        let dir = tempfile::tempdir().expect("dir");
-        let hold = Duration::from_millis(600);
+    const HOLD: Duration = Duration::from_millis(600);
 
-        // A deadline: the caller is answered shortly after timeout plus grace, not after `hold`.
-        let first = session(&dir, "a.sqlite").await;
+    #[tokio::test]
+    async fn a_deadline_answers_the_caller_and_counts_the_worker_until_it_returns() {
+        let dir = tempfile::tempdir().expect("dir");
+        let stuck = gauge();
+        // The caller is answered shortly after timeout plus grace, not after `HOLD`.
+        let first = session(&dir, "a.sqlite", &stuck).await;
         let started = Instant::now();
-        let error = stall(&first, Duration::from_millis(100), hold)
+        let error = stall(&first, Duration::from_millis(100), HOLD)
             .await
             .expect_err("given up");
         assert!(
@@ -285,19 +301,23 @@ mod tests {
         );
         assert_eq!(error.code, ErrorCode::TimedOut);
         assert!(error.session_lost);
-        assert_eq!(control::stuck_threads(), 1);
+        assert_eq!(stuck.count(), 1);
         // The session is finished; nothing more is queued behind the stuck thread.
         let again = stall(&first, Duration::from_secs(1), Duration::ZERO)
             .await
             .expect_err("closed");
         assert_eq!(again.code, ErrorCode::Disconnected);
         // The thread ends when the call returns, and stops being counted.
-        wait_for_stuck(0).await;
+        wait_for_stuck(&stuck, 0).await;
+    }
 
-        // A cancel: the caller is answered grace after the cancel.
-        let second = session(&dir, "b.sqlite").await;
+    #[tokio::test]
+    async fn a_cancel_answers_the_caller_one_grace_later() {
+        let dir = tempfile::tempdir().expect("dir");
+        let stuck = gauge();
+        let second = session(&dir, "b.sqlite", &stuck).await;
         let handle = second.cancel_handle();
-        let (result, at) = tokio::join!(stall(&second, Duration::from_secs(60), hold), async {
+        let (result, at) = tokio::join!(stall(&second, Duration::from_secs(60), HOLD), async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             assert!(handle.cancel().await);
             Instant::now()
@@ -308,10 +328,15 @@ mod tests {
             "{:?}",
             at.elapsed()
         );
-        wait_for_stuck(0).await;
+        wait_for_stuck(&stuck, 0).await;
+    }
 
-        // A job that finishes in time is not touched, and a stale cancel does not shorten the next.
-        let third = session(&dir, "c.sqlite").await;
+    #[tokio::test]
+    async fn a_job_that_finishes_in_time_is_not_touched_and_a_stale_cancel_does_not_shorten_the_next()
+     {
+        let dir = tempfile::tempdir().expect("dir");
+        let stuck = gauge();
+        let third = session(&dir, "c.sqlite", &stuck).await;
         stall(
             &third,
             Duration::from_millis(500),
@@ -327,44 +352,53 @@ mod tests {
         )
         .await
         .expect("not shortened");
-        assert_eq!(control::stuck_threads(), 0);
+        assert_eq!(stuck.count(), 0);
+    }
 
-        // A worker that panics after being given up stops being counted too.
-        let fourth = session(&dir, "d.sqlite").await;
+    #[tokio::test]
+    async fn a_worker_that_panics_after_being_given_up_stops_being_counted() {
+        let dir = tempfile::tempdir().expect("dir");
+        let stuck = gauge();
+        let fourth = session(&dir, "d.sqlite", &stuck).await;
         fourth
             .submit(Some(Duration::from_millis(10)), |id, reply| Job::Stall {
                 id,
-                duration: hold,
+                duration: HOLD,
                 panics: true,
                 reply,
             })
             .await
             .expect_err("given up");
-        assert_eq!(control::stuck_threads(), 1);
-        wait_for_stuck(0).await;
+        assert_eq!(stuck.count(), 1);
+        wait_for_stuck(&stuck, 0).await;
+    }
 
-        // The bound: past it, new work and new connections are refused with a readable reason.
+    /// Past the bound, new work and new connections are refused with a readable reason.
+    #[tokio::test]
+    async fn past_the_bound_work_and_connections_are_refused_until_threads_return() {
+        let dir = tempfile::tempdir().expect("dir");
+        let stuck = gauge();
         let mut held = Vec::new();
         for index in 0..guard::engine::MAX_STUCK_THREADS {
-            let stuck = session(&dir, &format!("s{index}.sqlite")).await;
-            let _ = stall(&stuck, Duration::from_millis(10), hold)
+            let given_up = session(&dir, &format!("s{index}.sqlite"), &stuck).await;
+            let _ = stall(&given_up, Duration::from_millis(10), HOLD)
                 .await
                 .expect_err("given up");
-            held.push(stuck);
+            held.push(given_up);
         }
-        assert_eq!(control::stuck_threads(), guard::engine::MAX_STUCK_THREADS);
-        let live = session(&dir, "live.sqlite").await;
+        assert_eq!(stuck.count(), guard::engine::MAX_STUCK_THREADS);
+        let live = session(&dir, "live.sqlite", &stuck).await;
         let refused = stall(&live, Duration::from_secs(1), Duration::ZERO)
             .await
             .expect_err("busy");
         assert_eq!(refused.code, ErrorCode::Busy);
         assert!(!refused.session_lost);
-        let connect_refused = connect(&dir.path().join("live.sqlite"))
+        let connect_refused = connect_counting(&dir.path().join("live.sqlite"), Arc::clone(&stuck))
             .await
             .err()
             .expect("busy");
         assert_eq!(connect_refused.code, ErrorCode::Busy);
-        wait_for_stuck(0).await;
+        wait_for_stuck(&stuck, 0).await;
         stall(&live, Duration::from_secs(1), Duration::ZERO)
             .await
             .expect("works again");

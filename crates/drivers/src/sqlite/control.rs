@@ -1,10 +1,11 @@
 //! Shared stop flags for the worker thread, usable from any thread while a job runs.
 
+use super::guard::engine;
 use crate::stop::{Stop, StopCell};
 use rusqlite::InterruptHandle;
 use std::{
     sync::{
-        Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
@@ -13,10 +14,35 @@ use tokio::sync::Notify;
 
 /// Worker threads that were given up on and have not returned yet. A thread inside one long
 /// engine call cannot be stopped, so these are counted and new work is refused past a bound.
-static STUCK: AtomicUsize = AtomicUsize::new(0);
+///
+/// Connections in one process share one gauge, so the bound holds for all of them together.
+pub(crate) struct StuckGauge {
+    count: AtomicUsize,
+    limit: usize,
+}
 
-pub(crate) fn stuck_threads() -> usize {
-    STUCK.load(Ordering::SeqCst)
+impl StuckGauge {
+    pub fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            count: AtomicUsize::new(0),
+            limit,
+        })
+    }
+
+    /// The gauge every connection of the process uses.
+    pub fn process() -> Arc<Self> {
+        static PROCESS: LazyLock<Arc<StuckGauge>> =
+            LazyLock::new(|| StuckGauge::new(engine::MAX_STUCK_THREADS));
+        Arc::clone(&PROCESS)
+    }
+
+    pub fn count(&self) -> usize {
+        self.count.load(Ordering::SeqCst)
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.count() >= self.limit
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,10 +60,11 @@ pub(crate) struct Control {
     life: Mutex<Life>,
     /// Wakes the caller waiting on a job when that job is cancelled.
     cancelled: Notify,
+    stuck: Arc<StuckGauge>,
 }
 
 impl Control {
-    pub fn new(interrupt: InterruptHandle) -> Self {
+    pub fn new(interrupt: InterruptHandle, stuck: Arc<StuckGauge>) -> Self {
         Self {
             active: Mutex::new(None),
             stop: StopCell::new(),
@@ -45,7 +72,12 @@ impl Control {
             interrupt,
             life: Mutex::new(Life::Running),
             cancelled: Notify::new(),
+            stuck,
         }
+    }
+
+    pub fn stuck(&self) -> &StuckGauge {
+        &self.stuck
     }
 
     /// Completes when a cancel reaches the running job.
@@ -60,7 +92,7 @@ impl Control {
             && *life == Life::Running
         {
             *life = Life::Abandoned;
-            STUCK.fetch_add(1, Ordering::SeqCst);
+            self.stuck.count.fetch_add(1, Ordering::SeqCst);
         }
         self.shutdown();
     }
@@ -69,7 +101,7 @@ impl Control {
     pub fn finished(&self) {
         if let Ok(mut life) = self.life.lock() {
             if *life == Life::Abandoned {
-                STUCK.fetch_sub(1, Ordering::SeqCst);
+                self.stuck.count.fetch_sub(1, Ordering::SeqCst);
             }
             *life = Life::Finished;
         }
