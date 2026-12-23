@@ -13,6 +13,7 @@ use sqlparser::ast::{
     TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
 };
 
+use crate::ast_identity::node_key;
 use crate::builders;
 use crate::dialect::{DialectRules, is_catalog_type};
 use crate::functions::{self, Position};
@@ -453,7 +454,7 @@ impl Walker {
                     if ident_name(self.dialect, alias) == wanted)
             };
             if select.projection.iter().any(names_it) {
-                self.outputs.insert(std::ptr::from_ref(&term.expr) as usize);
+                self.outputs.insert(node_key(&term.expr));
             }
         }
     }
@@ -496,7 +497,7 @@ impl Visitor for Walker {
     type Break = ServiceError;
 
     fn pre_visit_query(&mut self, query: &Query) -> Flow {
-        let address = std::ptr::from_ref(query) as usize;
+        let address = node_key(query);
         let base = self
             .pending
             .remove(&address)
@@ -538,10 +539,8 @@ impl Visitor for Walker {
                         limit,
                         parent: base.clone(),
                     };
-                    self.pending.insert(
-                        std::ptr::from_ref(cte.query.as_ref()) as usize,
-                        Rc::new(view),
-                    );
+                    self.pending
+                        .insert(node_key(cte.query.as_ref()), Rc::new(view));
                 }
                 Some(Rc::new(View {
                     limit: with.cte_tables.len(),
@@ -610,8 +609,7 @@ impl Visitor for Walker {
                 args: Some(_),
                 ..
             } => {
-                self.function_names
-                    .insert(std::ptr::from_ref(name) as usize);
+                self.function_names.insert(node_key(name));
                 self.table_function(name)
             }
             TableFactor::Function { name, .. } => self.table_function(name),
@@ -637,10 +635,7 @@ impl Visitor for Walker {
     }
 
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> Flow {
-        if self
-            .function_names
-            .remove(&(std::ptr::from_ref(relation) as usize))
-        {
+        if self.function_names.remove(&node_key(relation)) {
             return ControlFlow::Continue(());
         }
         self.base_table(relation)
@@ -658,7 +653,7 @@ impl Visitor for Walker {
     fn pre_visit_expr(&mut self, expr: &Expr) -> Flow {
         match expr {
             Expr::Identifier(ident) => {
-                let is_output = self.outputs.contains(&(std::ptr::from_ref(expr) as usize));
+                let is_output = self.outputs.contains(&node_key(expr));
                 let name = ident.value.to_lowercase();
                 let is_word = ident.quote_style.is_none()
                     && DialectRules::of(self.dialect).reveals_session(&name);
@@ -675,8 +670,7 @@ impl Visitor for Walker {
                 // SQLite reads `x IN table` as a subquery over every column of the table.
                 self.star();
                 if args.is_some() {
-                    self.function_names
-                        .insert(std::ptr::from_ref(name) as usize);
+                    self.function_names.insert(node_key(name));
                     return self.table_function(name);
                 }
             }

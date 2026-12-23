@@ -8,6 +8,7 @@ use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 use std::collections::HashSet;
 
 use crate::SpelledNames;
+use crate::ast_identity::error_place;
 use crate::dialect::DialectRules;
 use crate::dialect::is_catalog_type;
 use crate::functions;
@@ -50,10 +51,7 @@ fn parse_failure(error: &ParserError) -> ServiceError {
         }
         other => {
             let text = other.to_string();
-            let place = text
-                .rfind(" at Line: ")
-                .map(|at| text[at + 4..].trim().to_owned());
-            match place {
+            match error_place(&text) {
                 Some(place) => {
                     not_understood(format!("The SQL could not be understood ({place})."))
                 }

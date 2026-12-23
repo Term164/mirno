@@ -4,6 +4,7 @@
 //! controls enforce the same rules independently.
 
 mod analyze;
+mod ast_identity;
 mod builders;
 mod classify;
 mod dialect;
