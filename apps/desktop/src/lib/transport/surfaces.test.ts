@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Request, SetupRequest, Transport } from "@mirno/contracts";
+import type { Request, SetupRequest, SetupTransport, Transport } from "@mirno/contracts";
 import { BridgeSetupTransport } from "./setup-bridge";
 import { BridgeTransport } from "./bridge";
-import type { SetupTransport } from "../setup/client";
 
 class FakeSocket {
   static last: FakeSocket | null = null;

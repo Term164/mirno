@@ -14,9 +14,12 @@ import {
   type SecureStorage,
   type ServiceError,
   type SetupLimits,
+  type SetupRequestKind,
+  type SetupRequestOf,
+  type SetupResponseOf,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
-import type { SetupClient, SetupRequestKind, SetupRequestOf, SetupResponseOf } from "./client";
+import type { SetupClient } from "./client";
 import { CheckSession } from "./check.svelte";
 import { HostKeyPins } from "./pins.svelte";
 import { SecretFields } from "./secrets.svelte";

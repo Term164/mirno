@@ -10,8 +10,8 @@ import {
   type SetupOutcome,
   type SetupRequest,
   type SetupResponse,
+  type SetupTransport,
 } from "@mirno/contracts";
-import type { SetupTransport } from "../setup/client";
 import { sleep } from "./memory/failure";
 
 /**

@@ -1,5 +1,6 @@
 import {
   assertNever,
+  envelopeOf,
   type Outcome,
   type Request,
   type ResponseEnvelope,
@@ -7,13 +8,8 @@ import {
   type Transport,
 } from "@mirno/contracts";
 import { SocketLink, bridgeSettingsFromEnv, type LinkSettings } from "./socket-link";
-import {
-  envelopeFor,
-  errorOutcome,
-  Listeners,
-  type ConnectionObserver,
-  type ConnectionState,
-} from "./shared";
+import { PendingRequests } from "./pending";
+import { errorOutcome, Listeners, type ConnectionObserver, type ConnectionState } from "./shared";
 
 export type BridgeSettings = Omit<LinkSettings, "surface">;
 
@@ -32,7 +28,7 @@ type Inbound =
 export class BridgeTransport implements Transport, ConnectionObserver {
   readonly #link: SocketLink<Inbound>;
   readonly #listeners = new Listeners();
-  readonly #pending = new Map<string, (outcome: Outcome) => void>();
+  readonly #pending = new PendingRequests<Outcome>();
   #subscribed = false;
   #ack: Array<() => void> = [];
 
@@ -44,15 +40,9 @@ export class BridgeTransport implements Transport, ConnectionObserver {
         if (this.#subscribed) void this.#requestSubscription();
       },
       closed: () => {
-        for (const [id, resolve] of this.#pending) {
-          this.#pending.delete(id);
-          resolve(
-            errorOutcome(
-              "DISCONNECTED",
-              "The development bridge disconnected. Ask again to retry.",
-            ),
-          );
-        }
+        this.#pending.failAll(
+          errorOutcome("DISCONNECTED", "The development bridge disconnected. Ask again to retry."),
+        );
         for (const done of this.#ack.splice(0)) done();
       },
     });
@@ -79,14 +69,15 @@ export class BridgeTransport implements Transport, ConnectionObserver {
     if (this.#link.state !== "connected") {
       return errorOutcome("DISCONNECTED", "The development bridge is not connected. Reconnecting.");
     }
-    const envelope = envelopeFor(request);
-    return new Promise<Outcome>((resolve) => {
-      this.#pending.set(envelope.requestId, resolve);
-      if (!this.#link.send({ type: "request", envelope })) {
-        this.#pending.delete(envelope.requestId);
-        resolve(errorOutcome("DISCONNECTED", "The development bridge is not connected."));
-      }
-    });
+    const envelope = envelopeOf(request);
+    const answer = this.#pending.add(envelope.requestId);
+    if (!this.#link.send({ type: "request", envelope })) {
+      this.#pending.resolve(
+        envelope.requestId,
+        errorOutcome("DISCONNECTED", "The development bridge is not connected."),
+      );
+    }
+    return answer;
   }
 
   async subscribe(listener: (event: ServiceEvent) => void): Promise<() => void> {
@@ -113,11 +104,7 @@ export class BridgeTransport implements Transport, ConnectionObserver {
         this.#ack.shift()?.();
         break;
       case "response": {
-        const resolve = this.#pending.get(inbound.envelope.requestId);
-        if (resolve) {
-          this.#pending.delete(inbound.envelope.requestId);
-          resolve(inbound.envelope.outcome);
-        }
+        this.#pending.resolve(inbound.envelope.requestId, inbound.envelope.outcome);
         break;
       }
       case "event":

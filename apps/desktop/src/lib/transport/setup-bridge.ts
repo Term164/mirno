@@ -1,19 +1,20 @@
 import {
   assertNever,
+  envelopeOf,
   type SetupOutcome,
   type SetupRequest,
   type SetupResponseEnvelope,
+  type SetupTransport,
 } from "@mirno/contracts";
-import { setupEnvelopeFor, type SetupTransport } from "../setup/client";
+import { PendingRequests } from "./pending";
+import { errorOutcome } from "./shared";
 import { SocketLink, bridgeSettingsFromEnv, type LinkSettings } from "./socket-link";
 
 export type SetupBridgeSettings = Omit<LinkSettings, "surface">;
 
 type Inbound = { type: "ready" } | { type: "setupResponse"; envelope: SetupResponseEnvelope };
 
-function disconnected(message: string): SetupOutcome {
-  return { kind: "error", error: { code: "DISCONNECTED", message } };
-}
+const disconnected = (message: string): SetupOutcome => errorOutcome("DISCONNECTED", message);
 
 /**
  * Development only. Carries setup envelopes to `mirno-bridge` over a WebSocket that asked for the
@@ -25,7 +26,7 @@ function disconnected(message: string): SetupOutcome {
  */
 export class BridgeSetupTransport implements SetupTransport {
   readonly #link: SocketLink<Inbound>;
-  readonly #pending = new Map<string, (outcome: SetupOutcome) => void>();
+  readonly #pending = new PendingRequests<SetupOutcome>();
 
   constructor(settings: SetupBridgeSettings) {
     this.#link = new SocketLink<Inbound>(
@@ -34,10 +35,9 @@ export class BridgeSetupTransport implements SetupTransport {
         message: (inbound) => this.#receive(inbound),
         ready: () => undefined,
         closed: () => {
-          for (const [id, resolve] of this.#pending) {
-            this.#pending.delete(id);
-            resolve(disconnected("The development bridge disconnected. Ask again to retry."));
-          }
+          this.#pending.failAll(
+            disconnected("The development bridge disconnected. Ask again to retry."),
+          );
         },
       },
     );
@@ -60,14 +60,15 @@ export class BridgeSetupTransport implements SetupTransport {
     if (this.#link.state !== "connected") {
       return disconnected("The development bridge is not connected. Reconnecting.");
     }
-    const envelope = setupEnvelopeFor(request);
-    return new Promise<SetupOutcome>((resolve) => {
-      this.#pending.set(envelope.requestId, resolve);
-      if (!this.#link.send({ type: "setupRequest", envelope })) {
-        this.#pending.delete(envelope.requestId);
-        resolve(disconnected("The development bridge is not connected."));
-      }
-    });
+    const envelope = envelopeOf(request);
+    const answer = this.#pending.add(envelope.requestId);
+    if (!this.#link.send({ type: "setupRequest", envelope })) {
+      this.#pending.resolve(
+        envelope.requestId,
+        disconnected("The development bridge is not connected."),
+      );
+    }
+    return answer;
   }
 
   #receive(inbound: Inbound): void {
@@ -75,11 +76,7 @@ export class BridgeSetupTransport implements SetupTransport {
       case "ready":
         break;
       case "setupResponse": {
-        const resolve = this.#pending.get(inbound.envelope.requestId);
-        if (resolve) {
-          this.#pending.delete(inbound.envelope.requestId);
-          resolve(inbound.envelope.outcome);
-        }
+        this.#pending.resolve(inbound.envelope.requestId, inbound.envelope.outcome);
         break;
       }
       default:
