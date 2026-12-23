@@ -1,94 +1,40 @@
-/** Display helpers. Every string that came from a database passes through `inert` first. */
+/** Display helpers. Cells, counts and times come from the same formatters as the window. */
 
-import { unknownKind, type Cell, type ResultColumn } from "@mirno/contracts";
-import { inert } from "@mirno/views/plain";
+import type { Cell, ResultColumn } from "@mirno/contracts";
+import { alignmentFor, displayCell, shortUtcDate } from "@mirno/views/plain";
 
 export interface CellView {
-  /** Text to show. Empty for NULL, which is drawn as a marker. */
+  /** Text to show, already escaped. Empty for NULL and for empty text, which are drawn as markers. */
   text: string;
   kind: "null" | "empty" | "value";
   /** Quantities align right. Identifiers and text align left. */
   numeric: boolean;
   truncated: boolean;
-  /** Spoken form for markers. */
+  /** Spoken form for markers and cut values. */
   label: string | null;
 }
 
-const NUMERIC_TAGS = new Set(["int", "decimal", "float"]);
-
-function identifierLike(column: ResultColumn): boolean {
-  const name = column.name.toLowerCase();
-  return name === "id" || name.endsWith("_id") || name === "uuid" || column.type === "uuid";
-}
-
 export function describeCell(cell: Cell, column: ResultColumn): CellView {
-  const numeric = NUMERIC_TAGS.has(cell.t) && !identifierLike(column);
-  const kind = cell.t;
-  switch (kind) {
+  const shown = displayCell(cell);
+  switch (shown.kind) {
     case "null":
       return { text: "", kind: "null", numeric: false, truncated: false, label: "NULL" };
-    case "bool":
-      return value(cell.v ? "true" : "false", false);
-    case "bytes":
-      return value(`${cell.size.toLocaleString("en-US")} bytes`, false);
-    case "unsupported":
-      return value(`unsupported ${inert(cell.type)}`, false);
-    case "text":
-      if (cell.v === "" && !cell.truncated) {
-        return { text: "", kind: "empty", numeric: false, truncated: false, label: "empty text" };
-      }
-      return {
-        text: inert(cell.v),
-        kind: "value",
-        numeric: false,
-        truncated: cell.truncated,
-        label: cell.truncated
-          ? `truncated, ${cell.bytes.toLocaleString("en-US")} bytes in all`
-          : null,
-      };
-    case "int":
-    case "decimal":
-    case "float":
-    case "json":
-    case "date":
-    case "time":
-    case "timestamp":
-    case "uuid":
-      return value(inert(cell.v), numeric);
+    case "empty":
+      return { text: "", kind: "empty", numeric: false, truncated: false, label: "empty text" };
     default:
-      return unknownKind(kind, value("unknown value", false), "cell");
+      return {
+        text: shown.text,
+        kind: "value",
+        numeric: shown.kind === "number" && alignmentFor(column) === "end",
+        truncated: shown.truncated,
+        label: shown.truncated ? shown.description : null,
+      };
   }
-}
-
-function value(text: string, numeric: boolean): CellView {
-  return { text, kind: "value", numeric, truncated: false, label: null };
 }
 
 /** Plain text for a value the statement ran with. */
 export function cellText(cell: Cell): string {
-  const kind = cell.t;
-  switch (kind) {
-    case "null":
-      return "NULL";
-    case "bool":
-      return cell.v ? "true" : "false";
-    case "bytes":
-      return `${cell.size} bytes`;
-    case "unsupported":
-      return inert(cell.type);
-    case "int":
-    case "decimal":
-    case "float":
-    case "json":
-    case "text":
-    case "date":
-    case "time":
-    case "timestamp":
-    case "uuid":
-      return inert(cell.v);
-    default:
-      return unknownKind(kind, "unknown value", "cell");
-  }
+  return displayCell(cell).text;
 }
 
 const COMPACT = new Intl.NumberFormat("en-US", {
@@ -101,30 +47,7 @@ export function axisNumber(value: number): string {
   return COMPACT.format(value).replace("-", "\u2212");
 }
 
-/** "26 Oct" from a date or timestamp text, in UTC. Other text is returned as it is. */
-export function shortDate(text: string, locale: string | undefined): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(text);
-  if (match === null) return text;
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  if (Number.isNaN(date.getTime())) return text;
-  return new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    timeZone: "UTC",
-  }).format(date);
-}
-
-export function executedText(iso: string, locale: string | undefined): string | null {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  const text = new Intl.DateTimeFormat(locale, {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "UTC",
-    hour12: false,
-  }).format(date);
-  return `${text} UTC`;
+/** "26 Oct" for a date or timestamp text, in UTC. Other text is returned as it is. */
+export function axisDate(text: string): string {
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? (shortUtcDate(text) ?? text) : text;
 }

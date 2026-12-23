@@ -11,6 +11,10 @@
       "default": "./src/index.ts"
     },
     "./plain": "./src/plain.ts",
+    "./light": {
+      "svelte": "./src/light.ts",
+      "default": "./src/light.ts"
+    },
     "./theme.css": "./src/theme/tokens.css",
     "./fonts.css": "./src/theme/fonts.css"
   },

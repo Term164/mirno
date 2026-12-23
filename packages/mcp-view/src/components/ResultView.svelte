@@ -3,8 +3,8 @@
   import ChartLine from "@lucide/svelte/icons/chart-line";
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import Table from "@lucide/svelte/icons/table";
-  import { inert } from "@mirno/views/plain";
-  import { cellText, executedText } from "../format";
+  import { formatCount, formatUtc, inert } from "@mirno/views/plain";
+  import { cellText } from "../format";
   import type { ViewResult } from "../load";
   import BarChart from "./BarChart.svelte";
   import DataGrid from "./DataGrid.svelte";
@@ -13,12 +13,10 @@
 
   let {
     result,
-    locale,
     rowLimit,
     openInMirno,
   }: {
     result: ViewResult;
-    locale: string | undefined;
     rowLimit: number;
     /** Brings Mirno forward with the tab. Null when there is no tab. Resolves to what went wrong. */
     openInMirno: (() => Promise<string | null>) | null;
@@ -28,10 +26,8 @@
   const refused = $derived(result.chart?.kind === "refused" ? result.chart.reason : null);
   let chosen = $state<"table" | "chart" | null>(null);
   const mode = $derived(model === null ? "table" : (chosen ?? result.view));
-  const executed = $derived(
-    result.executedAt === null ? null : executedText(result.executedAt, locale),
-  );
-  const count = $derived(result.rowCount.toLocaleString("en-US"));
+  const executed = $derived(result.executedAt === null ? null : formatUtc(result.executedAt));
+  const count = $derived(formatCount(result.rowCount));
 
   let opening = $state(false);
   let openFailure = $state<string | null>(null);
@@ -104,7 +100,7 @@
       {#if model.type === "bar"}
         <BarChart {model} />
       {:else}
-        <LineChart {model} {locale} />
+        <LineChart {model} />
       {/if}
       {#each model.notes as note (note)}
         <p class="measure below">{note}</p>

@@ -21,7 +21,6 @@
   const rowLimit = AGENT_SUMMARY_ROWS;
 
   let phase = $state<Phase>({ kind: "waiting" });
-  let locale = $state<string | undefined>(undefined);
   let bridge: HostBridge | null = null;
   /** Counts what the host sent, so that late rows of an earlier result are left out. */
   let turn = 0;
@@ -68,7 +67,6 @@
     } else {
       delete root.dataset["theme"];
     }
-    locale = typeof context.locale === "string" ? context.locale : undefined;
   }
 
   onMount(() => {
@@ -115,7 +113,6 @@
     {const { artifactId } = $derived(phase.result)}
     <ResultView
       result={phase.result}
-      {locale}
       {rowLimit}
       openInMirno={artifactId === null ? null : () => openTab(artifactId)}
     />

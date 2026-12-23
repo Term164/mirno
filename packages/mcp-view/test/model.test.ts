@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { axisFor } from "../src/axis";
-import { axisNumber, describeCell, shortDate } from "../src/format";
+import { axisDate, axisNumber, describeCell } from "../src/format";
 import { failureOf, parseAnswer, parsePage } from "../src/model";
 import { answer, columns, envelope, failed, rows, text } from "./fixtures";
 
@@ -95,6 +95,13 @@ describe("display text", () => {
     ).toBe(true);
   });
 
+  it("shows the same cell text as the window", () => {
+    const column = { id: "a", name: "blob", type: "bytes" as const, databaseType: "" };
+    expect(describeCell({ t: "bytes", size: 2048 }, column).text).toBe("binary \u00b7 2.00 KiB");
+    const sku = { id: "s", name: "sku", type: "int" as const, databaseType: "" };
+    expect(describeCell({ t: "int", v: "5" }, sku).numeric).toBe(false);
+  });
+
   it("right-aligns quantities and left-aligns identifiers", () => {
     const quantity = { id: "q", name: "signups", type: "int" as const, databaseType: "" };
     const identifier = { id: "i", name: "account_id", type: "int" as const, databaseType: "" };
@@ -104,7 +111,7 @@ describe("display text", () => {
 
   it("keeps numbers on an axis short, and dates in UTC", () => {
     expect([1_500_000, -3, 0, 0.25].map(axisNumber)).toEqual(["1.5M", "\u22123", "0", "0.25"]);
-    expect(shortDate("2026-10-26", "en-GB")).toBe("26 Oct");
-    expect(shortDate("not a date", undefined)).toBe("not a date");
+    expect(axisDate("2026-10-26")).toBe("26 Oct");
+    expect(axisDate("not a date")).toBe("not a date");
   });
 });

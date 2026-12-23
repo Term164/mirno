@@ -2,9 +2,9 @@
   import type { ChartModel } from "@mirno/views/plain";
   import { axisFor } from "../axis";
   import { inert } from "@mirno/views/plain";
-  import { axisNumber, shortDate } from "../format";
+  import { axisDate, axisNumber } from "../format";
 
-  let { model, locale }: { model: ChartModel; locale: string | undefined } = $props();
+  let { model }: { model: ChartModel } = $props();
 
   const COLORS = [
     "var(--mirno-accent)",
@@ -165,7 +165,7 @@
     {#each model.categories as label, i (i)}
       {#if i % step === 0}
         <text class="tick" x={x(i)} y={HEIGHT - 8} text-anchor="middle">
-          {shortDate(inert(label), locale)}
+          {axisDate(inert(label))}
         </text>
       {/if}
     {/each}

@@ -65,6 +65,11 @@ export function environmentTone(environment: Environment): TargetTone {
   }
 }
 
+/** A name that only repeats the environment adds nothing next to it. */
+export function repeatsEnvironment(environment: Environment, name: string): boolean {
+  return name.trim().toLowerCase() === environmentLabel(environment).toLowerCase();
+}
+
 /** "18 Dec" in UTC, so a snapshot reads the same everywhere. */
 export function shortUtcDate(iso: string): string | null {
   const time = Date.parse(iso);

@@ -10,12 +10,14 @@ export {
   alignmentFor,
   type CellDisplay,
 } from "./format/cell";
+export { formatCountdown, formatDuration, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,
   environmentLabel,
   permissionLabel,
+  repeatsEnvironment,
   shortUtcDate,
   type TargetPresentation,
 } from "./format/target";

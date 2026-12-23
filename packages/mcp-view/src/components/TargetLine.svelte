@@ -1,22 +1,14 @@
 <script lang="ts">
-  import Archive from "@lucide/svelte/icons/archive";
-  import FlaskConical from "@lucide/svelte/icons/flask-conical";
-  import Laptop from "@lucide/svelte/icons/laptop";
-  import Lock from "@lucide/svelte/icons/lock";
-  import ShieldQuestionMark from "@lucide/svelte/icons/shield-question-mark";
   import type { ViewTarget } from "@mirno/contracts";
-  import { presentTarget } from "@mirno/views/plain";
-  import { inert } from "@mirno/views/plain";
+  import { inert, presentTarget, repeatsEnvironment } from "@mirno/views/plain";
+  import { TargetIcon } from "@mirno/views/light";
 
   let { target, sample }: { target: ViewTarget; sample: boolean } = $props();
 
   const shown = $derived(presentTarget(target));
   // The connection name is shown unless it only repeats the environment.
   const name = $derived(
-    [
-      target.project,
-      shown.environment.toLowerCase() === target.name.toLowerCase() ? null : target.name,
-    ]
+    [target.project, repeatsEnvironment(target.environment, target.name) ? null : target.name]
       .filter((part): part is string => part !== null && part !== "")
       .map(inert)
       .join(" / "),
@@ -25,19 +17,7 @@
 
 <div class="line">
   <span class="target" data-tone={shown.tone}>
-    <span class="icon" aria-hidden="true">
-      {#if target.environment === "production"}
-        <Lock size={16} />
-      {:else if target.environment === "local"}
-        <Laptop size={16} />
-      {:else if target.environment === "sandbox"}
-        <FlaskConical size={16} />
-      {:else if target.environment === "productionDump"}
-        <Archive size={16} />
-      {:else}
-        <ShieldQuestionMark size={16} />
-      {/if}
-    </span>
+    <TargetIcon environment={target.environment} />
     <span class="text">{shown.text}</span>
   </span>
   {#if name !== ""}
@@ -66,9 +46,6 @@
     border-radius: var(--mirno-radius-control);
     font-weight: 600;
     white-space: nowrap;
-  }
-  .icon {
-    display: inline-flex;
   }
   .target[data-tone="production"] {
     color: var(--mirno-production);

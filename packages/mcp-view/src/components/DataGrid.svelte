@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Cell } from "@mirno/contracts";
-  import { inert } from "@mirno/views/plain";
+  import { formatCount, inert } from "@mirno/views/plain";
   import type { ViewResult } from "../load";
   import DataCell from "./DataCell.svelte";
 
@@ -18,7 +18,7 @@
   <div class="scroll" role="region" aria-label="Result table" tabindex="0">
     <table>
       <caption class="mirno-sr-only">
-        {inert(result.title)}. {result.rowCount.toLocaleString("en-US")}
+        {inert(result.title)}. {formatCount(result.rowCount)}
         {result.rowCount === 1 ? "row" : "rows"}.
       </caption>
       <thead>
@@ -43,7 +43,7 @@
     <p class="note">No rows matched.</p>
   {:else if hidden > 0}
     <p class="note">
-      Showing {shown.length.toLocaleString("en-US")} of {result.rowCount.toLocaleString("en-US")} rows.
+      Showing {formatCount(shown.length)} of {formatCount(result.rowCount)} rows.
       {#if result.truncated}The query stopped at its row limit.{/if}
     </p>
   {/if}
