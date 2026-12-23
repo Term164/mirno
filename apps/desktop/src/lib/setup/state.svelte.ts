@@ -23,6 +23,7 @@ import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
 import { CheckSession } from "./check.svelte";
 import { HostKeyPins } from "./pins.svelte";
+import { ProjectEditor, type ProjectForm } from "./projects.svelte";
 import { SecretFields } from "./secrets.svelte";
 import { checkedNote, checkSummary } from "./text";
 import {
@@ -51,12 +52,6 @@ export interface SetupTarget {
 export type SetupPhase = "loading" | "ready" | "failed";
 /** What the page is waiting for the host to ask the person, in a dialog of its own. */
 export type NativeWait = "none" | "lowering" | "removal";
-
-export interface ProjectEditor {
-  mode: "create" | "rename";
-  name: string;
-  busy: boolean;
-}
 
 export interface SavedNotice {
   connection: Connection;
@@ -116,7 +111,7 @@ export class SetupState {
   /** Errors from a request that concerned one field, such as a file chooser. */
   fieldProblems = $state<Record<string, string>>({});
 
-  projectEditor = $state<ProjectEditor | null>(null);
+  readonly projectEdit = new ProjectEditor(this);
 
   saving = $state(false);
   removing = $state(false);
@@ -208,7 +203,7 @@ export class SetupState {
   async load(): Promise<void> {
     this.phase = "loading";
     this.failure = null;
-    const sent = await this.#send({
+    const sent = await this.send({
       kind: "loadDraft",
       projectId: this.target.projectId,
       connectionId: this.target.connectionId,
@@ -231,7 +226,7 @@ export class SetupState {
     this.#adopt(values);
     this.phase = "ready";
     if (this.userProjects.length === 0 && values.connectionId === null) {
-      this.projectEditor = { mode: "create", name: "", busy: false };
+      this.projectEdit.begin("create");
     }
   }
 
@@ -253,7 +248,7 @@ export class SetupState {
    * Sends a setup request. A failure comes back as the error to show, and one that means the
    * service is gone is remembered so the window can offer to retry.
    */
-  async #send<K extends SetupRequestKind>(
+  async send<K extends SetupRequestKind>(
     request: SetupRequestOf<K>,
   ): Promise<{ ok: true; response: SetupResponseOf<K> } | { ok: false; error: ServiceError }> {
     try {
@@ -453,67 +448,30 @@ export class SetupState {
 
   /* ---------- projects ---------- */
 
+  get projectEditor(): ProjectForm | null {
+    return this.projectEdit.form;
+  }
+
   beginProject(mode: "create" | "rename"): void {
-    this.projectEditor = {
-      mode,
-      name: mode === "rename" ? (this.project?.name ?? "") : "",
-      busy: false,
-    };
-    this.clearProblem("projectName");
+    this.projectEdit.begin(mode);
   }
 
   cancelProject(): void {
-    this.projectEditor = null;
-    this.clearProblem("projectName");
+    this.projectEdit.cancel();
   }
 
-  async submitProject(): Promise<void> {
-    const editor = this.projectEditor;
-    if (!editor || editor.busy) return;
-    const name = editor.name.trim();
-    if (name === "") {
-      this.fieldProblems = { ...this.fieldProblems, projectName: "Enter a name for the project." };
-      this.touched["projectName"] = true;
-      return;
-    }
-    if ([...name].length > this.limits.projectNameMaxChars) {
-      this.fieldProblems = {
-        ...this.fieldProblems,
-        projectName: `Use at most ${this.limits.projectNameMaxChars} characters for the name.`,
-      };
-      this.touched["projectName"] = true;
-      return;
-    }
-    this.clearProblem("projectName");
-    editor.busy = true;
-    if (editor.mode === "create") {
-      const sent = await this.#send({ kind: "createProject", name });
-      if (!sent.ok) return this.#projectFailed(editor, sent.error);
-      this.projects = [...this.projects, sent.response.project];
-      if (!this.editing) this.values.projectId = sent.response.project.id;
-      announcer.say(`Created the project ${sent.response.project.name}.`);
-    } else if (this.values.projectId) {
-      const sent = await this.#send({
-        kind: "renameProject",
-        projectId: this.values.projectId,
-        name,
-      });
-      if (!sent.ok) return this.#projectFailed(editor, sent.error);
-      const { project } = sent.response;
-      this.projects = this.projects.map((p) => (p.id === project.id ? project : p));
-      announcer.say(`Renamed the project to ${project.name}.`);
-    }
-    this.projectEditor = null;
-    this.focusName.request();
+  submitProject(): Promise<void> {
+    return this.projectEdit.submit();
   }
 
-  #projectFailed(editor: ProjectEditor, detail: ServiceError): void {
-    this.#problemFor("projectName", detail);
-    editor.busy = false;
+  /** Puts a message beside a field without saying it aloud. */
+  setProblem(field: string, message: string): void {
+    this.fieldProblems = { ...this.fieldProblems, [field]: message };
+    this.touched[field] = true;
   }
 
   /** Shows a failure beside the field it concerned and says it aloud. */
-  #problemFor(field: string, detail: ServiceError): void {
+  problemFor(field: string, detail: ServiceError): void {
     this.fieldProblems = { ...this.fieldProblems, [field]: detail.message };
     this.touched[field] = true;
     announcer.say(detail.message, "assertive");
@@ -527,9 +485,9 @@ export class SetupState {
     this.choosing = purpose;
     this.clearProblem(field);
     try {
-      const sent = await this.#send({ kind: "chooseFile", purpose });
+      const sent = await this.send({ kind: "chooseFile", purpose });
       if (!sent.ok) {
-        this.#problemFor(field, sent.error);
+        this.problemFor(field, sent.error);
         return;
       }
       const { path } = sent.response;
@@ -596,7 +554,7 @@ export class SetupState {
     this.saveError = null;
     const key = this.formKey;
     try {
-      const sent = await this.#send({
+      const sent = await this.send({
         kind: "checkDraft",
         draft: this.draft,
         secrets: this.secrets.changes(this.values),
@@ -656,7 +614,7 @@ export class SetupState {
     const sentSecrets = this.secrets.snapshot();
     const sentKey = this.formKey;
     try {
-      const sent = await this.#send({
+      const sent = await this.send({
         kind: "saveDraft",
         draft: this.draft,
         secrets: this.secrets.changes(sentValues, sentSecrets),
@@ -719,7 +677,7 @@ export class SetupState {
     this.wait = "removal";
     this.saveError = null;
     try {
-      const sent = await this.#send({ kind: "removeConnection", connectionId: id });
+      const sent = await this.send({ kind: "removeConnection", connectionId: id });
       if (!sent.ok) {
         this.saveError = sent.error;
         this.focusAlert.request();
