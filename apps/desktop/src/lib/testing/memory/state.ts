@@ -69,6 +69,8 @@ export class MemoryState {
   projects: Project[];
   connections: Connection[];
   providers: Provider[];
+  /** Where the simulated Mirno finds the program of each agent. */
+  readonly foundPrograms: ReadonlyMap<string, string | null>;
   threads: ThreadSummary[];
   messages: Map<string, Message[]>;
   artifacts: Map<string, Artifact>;
@@ -87,6 +89,7 @@ export class MemoryState {
     this.projects = seed.projects;
     this.connections = seed.connections;
     this.providers = seed.providers;
+    this.foundPrograms = new Map(seed.providers.map((p) => [p.id, p.program?.path ?? null]));
     this.threads = seed.threads ?? [];
     this.messages = new Map(Object.entries(seed.messages ?? {}));
     this.artifacts = new Map((seed.artifacts ?? []).map((a) => [a.id, a]));

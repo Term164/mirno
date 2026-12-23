@@ -59,6 +59,10 @@ contract! {
         DeleteSavedQuery { saved_query_id: SavedQueryId },
 
         ListProviders { refresh: bool },
+        /// Only asks: the program is picked in a file dialog of the host, and no path is taken from here.
+        ChooseProgram { provider_id: String },
+        /// Lets Mirno look for the program again.
+        ForgetProgram { provider_id: String },
         SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId> },
         /// What a provider has not seen of a thread, because another one answered it.
         DraftSummary { thread_id: ThreadId, provider_id: String },
@@ -143,6 +147,9 @@ contract! {
         DeleteSavedQuery,
 
         ListProviders { providers: Vec<Provider> },
+        /// `None` when the person closed the dialog.
+        ChooseProgram { provider: Option<Provider> },
+        ForgetProgram { provider: Provider },
         SendPrompt { message: Message },
         DraftSummary { draft: Option<SummaryDraft> },
         StopTurn,

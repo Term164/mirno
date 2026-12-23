@@ -59,6 +59,8 @@ export type Request =
   | { kind: "saveQuery"; artifactId: ArtifactId; title: string }
   | { kind: "deleteSavedQuery"; savedQueryId: SavedQueryId }
   | { kind: "listProviders"; refresh: boolean }
+  | { kind: "chooseProgram"; providerId: string }
+  | { kind: "forgetProgram"; providerId: string }
   | {
       kind: "sendPrompt";
       threadId: ThreadId;

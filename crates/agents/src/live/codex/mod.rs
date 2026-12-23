@@ -9,7 +9,7 @@ mod wire;
 use super::{
     Surroundings, briefing, installation::Installation, process::Running, trouble::failed,
 };
-use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use calls::Calls;
 use mirno_contracts::{
@@ -296,8 +296,8 @@ impl Codex {
     }
 
     async fn status(&self) -> ProviderStatus {
-        if !self.installation.is_installed() {
-            return ProviderStatus::NotInstalled;
+        if let Err(status) = self.installation.installed() {
+            return status;
         }
         let folder = match self.surroundings.folder() {
             Ok(folder) => folder,
@@ -356,6 +356,10 @@ impl AgentProvider for Codex {
             self.installation
                 .described(ProviderStatus::Checking, self.models()),
         )
+    }
+
+    fn program_choice(&self) -> Option<&ProgramChoice> {
+        self.installation.choice()
     }
 
     async fn discover(&self) -> Provider {

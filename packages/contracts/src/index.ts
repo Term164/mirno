@@ -65,6 +65,7 @@ export type { ProjectId } from "./generated/ProjectId";
 export type { Proposal } from "./generated/Proposal";
 export type { ProposalId } from "./generated/ProposalId";
 export type { ProposalState } from "./generated/ProposalState";
+export type { AgentProgram } from "./generated/AgentProgram";
 export type { Provider } from "./generated/Provider";
 export type { ProviderCapabilities } from "./generated/ProviderCapabilities";
 export type { ProviderStatus } from "./generated/ProviderStatus";

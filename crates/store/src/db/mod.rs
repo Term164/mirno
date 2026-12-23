@@ -1,5 +1,6 @@
 //! Typed access to the metadata tables, one module per area.
 
+mod agent_programs;
 mod artifacts;
 mod audit;
 mod clients;

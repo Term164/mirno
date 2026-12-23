@@ -311,7 +311,8 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
              VALUES ('msg', 'thr', 'user', '{target}', '{parts}', '{NOW}');
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
-         DROP TABLE content_key; DROP TABLE clients; PRAGMA user_version = 3;"
+         DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs;
+         PRAGMA user_version = 3;"
     ))
     .unwrap();
     drop(raw);

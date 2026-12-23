@@ -2,13 +2,14 @@
 // Starts the development bridge and the Vite dev server together, and stops both on exit.
 //
 //   pnpm dev:web [--port <n>] [--web-port <n>] [--fresh] [--engine sqlite|postgres|mysql]
-//                [--live-agents]
+//                [--live-agents] [--program-file <path>]
 //
 // --port     Port for the bridge. Default: any free port.
 // --web-port Port for the Vite page. Default: devServer.webPort in config/defaults.json.
 // --fresh    Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
 // --live-agents  Also offer the agents installed here, Claude Code and Codex. They send what you
 //            allow to their own service, so this is off unless you ask for it.
+// --program-file  What the file dialog for the program of an agent answers. A browser has none.
 // --engine   Where the sample databases live. Default: sqlite. The others need `pnpm servers up`.
 //
 // The bridge token is made here for each run and handed to both programs through their
@@ -40,11 +41,13 @@ function parseArgs(argv) {
     fresh: false,
     engine: "sqlite",
     live: false,
+    program: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const [name, inline] = argv[i].split("=", 2);
     if (name === "--fresh") options.fresh = true;
     else if (name === "--live-agents") options.live = true;
+    else if (name === "--program-file") options.program = inline ?? argv[(i += 1)];
     else if (name === "--port" || name === "--web-port") {
       const value = inline ?? argv[(i += 1)];
       const port = Number(value);
@@ -132,6 +135,7 @@ const bridge = run(
     "--engine",
     options.engine,
     ...(options.live ? ["--live-agents"] : []),
+    ...(options.program ? ["--program-file", options.program] : []),
   ],
   {
     env: { ...process.env, MIRNO_BRIDGE_TOKEN: token, MIRNO_SERVERS: SERVERS },

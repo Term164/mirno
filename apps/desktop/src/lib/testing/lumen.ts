@@ -90,6 +90,7 @@ export function providers(): Provider[] {
       name: "Codex",
       status: { kind: "ready", version: "0.1.0" },
       capabilities: { resume: true, partialText: true, interrupt: true, isolated: true },
+      program: { path: "/opt/homebrew/bin/codex", chosen: false },
       leavesDevice: true,
       models: ["Default model", "Fast model"],
       disclosure: null,
@@ -100,6 +101,7 @@ export function providers(): Provider[] {
       name: "Claude Code",
       status: { kind: "ready", version: "1.0.0" },
       capabilities: { resume: true, partialText: true, interrupt: true, isolated: false },
+      program: { path: "/opt/homebrew/bin/claude", chosen: false },
       leavesDevice: true,
       models: ["Default model"],
       disclosure:
@@ -111,6 +113,7 @@ export function providers(): Provider[] {
       name: "Local CLI",
       status: { kind: "notInstalled" },
       capabilities: { resume: false, partialText: true, interrupt: true, isolated: true },
+      program: { path: null, chosen: false },
       leavesDevice: false,
       models: [],
       disclosure: null,

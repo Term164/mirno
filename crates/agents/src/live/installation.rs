@@ -1,9 +1,10 @@
 //! A program a person installed: where it is, which version it is, and how it is shown.
 
 use super::{process::Launch, program};
+use crate::{ProgramChoice, choice::can_run};
 use mirno_contracts::{
-    ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus, ServiceError, defaults,
-    defaults::LiveAgent,
+    AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus,
+    ServiceError, defaults, defaults::LiveAgent,
 };
 use std::{
     ffi::OsString,
@@ -13,6 +14,7 @@ use std::{
 pub(super) struct Installation {
     pub settings: &'static LiveAgent,
     pub folders: Vec<PathBuf>,
+    pub choice: ProgramChoice,
 }
 
 /// A program that is there and recent enough.
@@ -26,6 +28,7 @@ impl Installation {
         Self {
             settings,
             folders: program::folders(&defaults().agents.search_folders),
+            choice: ProgramChoice::default(),
         }
     }
 
@@ -44,26 +47,53 @@ impl Installation {
         }
     }
 
-    pub(super) fn is_installed(&self) -> bool {
-        program::find(&self.settings.program, &self.folders).is_some()
+    /// The one a person picked, or else the first one in the folders. One that was picked and is
+    /// gone is not replaced by another.
+    fn find(&self, picked: Option<PathBuf>) -> Option<PathBuf> {
+        match picked {
+            Some(picked) => can_run(&picked).then_some(picked),
+            None => program::find(&self.settings.program, &self.folders),
+        }
     }
 
-    /// The program for one answer.
+    /// The program, or what to say when there is none.
+    pub(super) fn installed(&self) -> Result<PathBuf, ProviderStatus> {
+        let picked = self.choice.get();
+        let missing = if picked.is_some() {
+            ProviderStatus::Unavailable {
+                reason: "The program you chose is not there any more, or cannot be started. Choose it again, or let Mirno find it.".to_owned(),
+            }
+        } else {
+            ProviderStatus::NotInstalled
+        };
+        self.find(picked).ok_or(missing)
+    }
+
+    /// The program for one answer. A choice that changed after the question was let through is
+    /// refused here until Mirno has looked at the program.
     pub(super) fn program(&self) -> Result<PathBuf, ServiceError> {
-        program::find(&self.settings.program, &self.folders).ok_or_else(|| {
-            ServiceError::new(
-                ErrorCode::ProviderUnavailable,
-                format!("{} is not installed any more.", self.settings.name),
-            )
-            .with_action(NextAction::OpenProviderSetup)
-        })
+        let choice = self.choice.current();
+        let name = &self.settings.name;
+        let refused = |message: String| {
+            ServiceError::new(ErrorCode::ProviderUnavailable, message)
+                .with_action(NextAction::OpenProviderSetup)
+        };
+        if choice.unchecked {
+            return Err(refused(format!(
+                "The program of {name} was changed and is not checked yet. Ask again when it is ready."
+            )));
+        }
+        let missing = if choice.program.is_some() {
+            format!("The program you chose for {name} is not there any more.")
+        } else {
+            format!("{name} is not installed any more.")
+        };
+        self.find(choice.program).ok_or_else(|| refused(missing))
     }
 
     /// Finds the program and asks for its version, or says what is wrong with it.
     pub(super) async fn look(&self, folder: &Path) -> Result<Found, ProviderStatus> {
-        let Some(program) = program::find(&self.settings.program, &self.folders) else {
-            return Err(ProviderStatus::NotInstalled);
-        };
+        let program = self.installed()?;
         let asked = self
             .launch(&program, folder, vec!["--version".into()])
             .ask()
@@ -90,6 +120,23 @@ impl Installation {
         }
     }
 
+    /// `None` where no agent can work, because a choice would change nothing there.
+    pub(super) fn choice(&self) -> Option<&ProgramChoice> {
+        cfg!(unix).then_some(&self.choice)
+    }
+
+    fn described_program(&self) -> Option<AgentProgram> {
+        let chosen = self.choice()?.get();
+        let (path, chosen) = match chosen {
+            Some(path) => (Some(path), true),
+            None => (self.find(None), false),
+        };
+        Some(AgentProgram {
+            path: path.map(|path| path.display().to_string()),
+            chosen,
+        })
+    }
+
     pub(super) fn described(&self, status: ProviderStatus, models: Vec<String>) -> Provider {
         Provider {
             id: self.settings.id.clone(),
@@ -101,6 +148,7 @@ impl Installation {
                 interrupt: true,
                 isolated: true,
             },
+            program: self.described_program(),
             leaves_device: true,
             models,
             disclosure: Some(
@@ -109,5 +157,49 @@ impl Installation {
             ),
             examples: Vec::new(),
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn install(folder: &Path) -> PathBuf {
+        let program = folder.join(&defaults().agents.codex.program);
+        std::fs::write(&program, "").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        program
+    }
+
+    /// Another one that lies in the usual folders is not what the person picked.
+    #[test]
+    fn a_picked_program_waits_for_a_check_and_is_not_replaced_when_it_is_gone() {
+        let (usual, own) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (found, picked) = (install(usual.path()), install(own.path()));
+        let mut installation = Installation::new(&defaults().agents.codex);
+        installation.folders = vec![usual.path().to_path_buf()];
+        assert_eq!(installation.program().unwrap(), found);
+
+        installation.choice.set(Some(picked.clone()));
+        let error = installation.program().unwrap_err();
+        assert!(error.message.contains("not checked yet"));
+        installation.choice.found_ready();
+        assert_eq!(installation.program().unwrap(), picked);
+        std::fs::remove_file(&picked).unwrap();
+        let error = installation.program().unwrap_err();
+        assert_eq!(error.code, ErrorCode::ProviderUnavailable);
+        assert!(!error.message.contains(picked.to_str().unwrap()));
+        let status = installation.installed().unwrap_err();
+        assert!(matches!(status, ProviderStatus::Unavailable { .. }));
+        let shown = installation.described(status, Vec::new()).program.unwrap();
+        assert!(shown.chosen);
+        assert_eq!(shown.path.as_deref(), picked.to_str());
+
+        installation.choice.set(None);
+        assert!(installation.program().is_err());
+        installation.choice.found_ready();
+        assert_eq!(installation.program().unwrap(), found);
     }
 }

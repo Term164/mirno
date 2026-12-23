@@ -59,6 +59,8 @@ export type Response =
   | { kind: "saveQuery"; savedQuery: SavedQuery }
   | { kind: "deleteSavedQuery" }
   | { kind: "listProviders"; providers: Array<Provider> }
+  | { kind: "chooseProgram"; provider: Provider | null }
+  | { kind: "forgetProgram"; provider: Provider }
   | { kind: "sendPrompt"; message: Message }
   | { kind: "draftSummary"; draft: SummaryDraft | null }
   | { kind: "stopTurn" }

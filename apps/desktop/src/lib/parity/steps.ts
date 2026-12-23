@@ -405,6 +405,14 @@ export const STEPS: Step[] = [
     settleMs: SETTLE_MS,
     compareEvents: true,
   },
+  {
+    name: "choose the program of an unknown agent",
+    request: () => ({ kind: "chooseProgram", providerId: MISSING }),
+  },
+  {
+    name: "forget the program of an unknown agent",
+    request: () => ({ kind: "forgetProgram", providerId: MISSING }),
+  },
   { name: "list paired programs", request: () => ({ kind: "listClients" }) },
   {
     name: "pair a second program with the same name",

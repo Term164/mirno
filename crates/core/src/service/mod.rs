@@ -55,6 +55,8 @@ pub struct Service {
     pub(crate) connections: Connections,
     pub(crate) clients: Clients,
     pub(crate) providers: Providers,
+    /// Held while a person picks the program of an agent.
+    pub(crate) choosing_program: tokio::sync::Mutex<()>,
     pub(crate) queries: ActiveQueries,
     pub(crate) turns: Turns,
     pub(crate) pending_access: PendingAccess,

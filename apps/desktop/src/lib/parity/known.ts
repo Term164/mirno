@@ -28,6 +28,11 @@ export const KNOWN_DIFFERENCES: readonly KnownDifference[] = [
     reason:
       "This build of the real service has reviewed changes disabled. The in-memory service keeps them on so proposals can be shown.",
   },
+  {
+    path: "$.providers[].program",
+    reason:
+      "The real service offers only the simulator here, which has no program. The in-memory sample shows agents that have one.",
+  },
 ];
 
 export function isKnown(path: string): KnownDifference | undefined {

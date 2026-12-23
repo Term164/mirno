@@ -1,6 +1,7 @@
 import type { Request, RequestKind, Response } from "@mirno/contracts";
 import type { MemoryService } from "../../memory-transport";
 import { Failure } from "../failure";
+import { agentProgramHandlers } from "./agent-programs";
 import { artifactHandlers } from "./artifacts";
 import { clientHandlers } from "./clients";
 import { reviewHandlers } from "./review";
@@ -14,6 +15,7 @@ const handlers: Handlers = {
   ...artifactHandlers,
   ...reviewHandlers,
   ...clientHandlers,
+  ...agentProgramHandlers,
 };
 
 /** Answers one request. A kind this service does not know is refused, never thrown at the page. */

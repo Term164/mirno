@@ -423,7 +423,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+        "DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -505,6 +505,7 @@ const READABLE: &[&str] = &[
     "user_connections.passphrase_home",
     "clients.name",
     "clients.key_digest",
+    "agent_programs.path",
 ];
 
 fn is_id_or_time(column: &str) -> bool {

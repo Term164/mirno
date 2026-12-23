@@ -4,6 +4,16 @@ Mirno can answer with an agent a person has installed and signed in to. It start
 
 Claude Code and Codex can answer. Programs that Mirno does not start are [paired](programs.md) instead.
 
+## Which program
+
+Mirno looks for each agent in the search path and in the folders under `agents.searchFolders`. A person can pick another program in Settings → Providers.
+
+- The path comes from the file dialog of the system. The window only names the agent, so nothing that runs in the window can point Mirno at a program.
+- A picked program is checked like one that was found: it has to tell its version and its sign-in. Until then no question goes to it.
+- It stays picked until the person picks another one or lets Mirno look again, also when the check shows that it cannot answer. If it is gone, Mirno says so and starts no other one in its place.
+- An answer that is being written keeps the program it began with. Access that was granted to the agent stays.
+- The path is kept readable in Mirno's own file.
+
 ## One answer
 
 A program runs for one answer, in an empty folder, with the listed environment variables only. Mirno sends the question only to a session that has said it has Mirno's tools and nothing else, or lets no tool call pass until it has. Otherwise it stops the program.
@@ -54,6 +64,7 @@ The models are the ones Codex lists. The first one is its own choice.
 ```sh
 pnpm dev:web --live-agents   # the app in a browser, on sample data
 pnpm test:agents             # scripted stand-ins for both agents
+pnpm dev:web --live-agents --program-file /path/to/program   # what the file dialog answers; a browser has none
 pnpm test:agents:codex       # the Codex installed here, with a script as its model; no account, no usage
 pnpm test:agents:views       # the Claude Code and Codex installed here as paired programs with views; no account, no usage
 pnpm test:agents:live        # the real Claude Code; uses your sign-in and counts towards your usage
@@ -64,6 +75,8 @@ pnpm test:agents:live        # the real Claude Code; uses your sign-in and count
 ## Limits
 
 - Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
+- On a Mac the file dialog may give the file a link points to. An update that puts the program in a new file then leaves the picked one behind or removes it, and it has to be picked again. This was not tried.
+- Mirno does not check who made a picked program. It runs with the rights of the person, like one started from a terminal.
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.
 - A service that Codex reaches with a key from the environment does not work, because Mirno passes on only the listed variables.

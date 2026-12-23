@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { providerObstacle, providerStatusText } from "../lib/rules/provider";
   import { X } from "@lucide/svelte";
   import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
   import { Dialog } from "bits-ui";
@@ -7,6 +6,7 @@
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
   import ProgramsSection from "./settings/ProgramsSection.svelte";
+  import ProvidersSection from "./settings/ProvidersSection.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
   const app = useApp();
@@ -157,46 +157,7 @@
               </ul>
             {/if}
           {:else if ui.settingsSection === "providers"}
-            <div class="row">
-              <p class="muted">
-                Mirno uses agents that are already on this device. It does not sell model credits.
-              </p>
-              <button
-                type="button"
-                class="m-btn"
-                disabled={app.providersRefreshing}
-                onclick={() => void app.refreshProviders()}
-              >
-                {app.providersRefreshing ? "Checking" : "Check again"}
-              </button>
-            </div>
-            <ul class="providers">
-              {#each app.providers as provider (provider.id)}
-                <li>
-                  <div class="name">
-                    <strong>{provider.name}</strong>
-                    <span class="st">
-                      {providerStatusText(provider.status)}{"version" in provider.status
-                        ? ` · ${provider.status.version}`
-                        : ""}
-                    </span>
-                  </div>
-                  <p class="detail">
-                    {provider.leavesDevice
-                      ? "Sends the data you allow to a remote service."
-                      : "Stays on this device."}
-                  </p>
-                  {#if provider.disclosure}<p class="detail">{provider.disclosure}</p>{/if}
-                  {#if providerObstacle(provider.status)}<p class="detail">
-                      {providerObstacle(provider.status)}
-                    </p>{/if}
-                </li>
-              {/each}
-            </ul>
-            {#if app.providers.length === 0}<StateNotice
-                tone="neutral"
-                title="No providers were found"
-              />{/if}
+            <ProvidersSection />
           {:else if ui.settingsSection === "programs"}
             <ProgramsSection />
           {:else}
@@ -348,24 +309,6 @@
   }
   .grants.past li {
     border-style: dashed;
-  }
-  .providers li {
-    padding: 8px 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-  }
-  .name {
-    display: flex;
-    justify-content: space-between;
-  }
-  .st {
-    color: var(--mirno-muted);
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
   }
   .m-btn {
     align-self: start;

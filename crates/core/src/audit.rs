@@ -7,6 +7,8 @@ use std::{fmt, time::Duration};
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum AuditKind {
+    /// The program of an agent.
+    AgentProgram,
     /// A paired program.
     Client,
     Connection,
@@ -20,6 +22,7 @@ impl AuditKind {
     /// As stored. Existing records use these words.
     fn as_str(self) -> &'static str {
         match self {
+            Self::AgentProgram => "agent_program",
             Self::Client => "client",
             Self::Connection => "connection",
             Self::Explain => "explain",
@@ -47,6 +50,8 @@ pub(crate) enum Outcome {
     Unpaired,
     Connected,
     Left,
+    ProgramChosen,
+    ProgramForgotten,
 }
 
 impl fmt::Display for Outcome {
@@ -69,6 +74,8 @@ impl fmt::Display for Outcome {
             Self::Paired => "paired",
             Self::Connected => "connected",
             Self::Left => "left",
+            Self::ProgramChosen => "chosen",
+            Self::ProgramForgotten => "forgotten",
         })
     }
 }

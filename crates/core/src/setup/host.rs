@@ -20,6 +20,18 @@ pub trait SetupHost: Send + Sync {
     async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError>;
     /// A native file dialog. `None` when the person closes it. The window gets the path only.
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError>;
+    /// The same over the main window, for the program of the agent called `name`. `near` is the
+    /// one in use now. A host that does not implement it lets nobody pick one.
+    async fn choose_program(
+        &self,
+        _name: &str,
+        _near: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, ServiceError> {
+        Err(ServiceError::new(
+            ErrorCode::CapabilityDisabled,
+            "This build cannot open a file dialog.",
+        ))
+    }
 }
 
 /// For hosts without a setup window, such as tests that do not exercise one.

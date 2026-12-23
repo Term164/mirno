@@ -155,6 +155,13 @@ CREATE TABLE clients (
     created_at TEXT NOT NULL
 );
 "#,
+    // The program a person picked for an agent, instead of the one Mirno finds.
+    r#"
+CREATE TABLE agent_programs (
+    provider_id TEXT PRIMARY KEY,
+    path TEXT NOT NULL
+);
+"#,
 ];
 
 /// The newest schema this build understands.

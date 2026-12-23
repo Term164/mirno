@@ -2613,6 +2613,17 @@
         "capabilities": {
           "$ref": "#/$defs/ProviderCapabilities"
         },
+        "program": {
+          "description": "`None` for a provider without a program a person could pick.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentProgram"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "leavesDevice": {
           "description": "True when prompts and shared rows are sent to a remote service.",
           "type": "boolean"
@@ -2774,6 +2785,27 @@
         "partialText",
         "interrupt",
         "isolated"
+      ]
+    },
+    "AgentProgram": {
+      "description": "The program Mirno starts for a provider.",
+      "type": "object",
+      "properties": {
+        "path": {
+          "description": "`None` when Mirno looked for it and found none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chosen": {
+          "description": "The person picked it. Otherwise Mirno looks for it.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "chosen"
       ]
     }
   }

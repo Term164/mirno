@@ -616,6 +616,42 @@
           ]
         },
         {
+          "description": "Only asks: the program is picked in a file dialog of the host, and no path is taken from here.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "chooseProgram"
+            },
+            "providerId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providerId"
+          ]
+        },
+        {
+          "description": "Lets Mirno look for the program again.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "forgetProgram"
+            },
+            "providerId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providerId"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
