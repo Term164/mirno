@@ -1,17 +1,20 @@
 import { MirnoClient, defaults } from "@mirno/contracts";
 import { mount } from "svelte";
 import App from "../../App.svelte";
+import ReviewApp from "../../components/review/ReviewApp.svelte";
 import Components from "./Components.svelte";
 import Gallery from "./Gallery.svelte";
 import { FIXTURE_NAMES, fixture, type FixtureName } from "./fixtures";
+import { sleep } from "./memory/failure";
 import { createMemoryTransport } from "./memory-transport";
+import { createMemoryReview } from "./review-memory";
 
 const isFixtureName = (name: string): name is FixtureName =>
   (FIXTURE_NAMES as readonly string[]).includes(name);
 
 /**
  * Mounts a development fixture. `gallery` lists them, `components` shows the shared views on their
- * own, and any fixture name opens the whole window on an in-memory service.
+ * own, `review` the review window, and any fixture name opens the whole window on an in-memory service.
  */
 export async function mountFixture(target: HTMLElement, name: string): Promise<void> {
   if (name === "gallery") {
@@ -20,6 +23,18 @@ export async function mountFixture(target: HTMLElement, name: string): Promise<v
   }
   if (name === "components") {
     mount(Components, { target });
+    return;
+  }
+  if (name === "review") {
+    const dialogMs = defaults.memoryService.gallery.confirmDelayMs;
+    mount(ReviewApp, {
+      target,
+      props: {
+        transport: createMemoryReview({ dialog: () => sleep(dialogMs) }),
+        startupError: null,
+        proposalId: "prp_accounts",
+      },
+    });
     return;
   }
   if (!isFixtureName(name)) {

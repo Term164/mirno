@@ -1,4 +1,5 @@
 import type { Connection, ConnectionId, MirnoClient, Project, ProjectId } from "@mirno/contracts";
+import type { openSurfacePage } from "../surface-page";
 import type { AccessState } from "./access.svelte";
 import type { Ticket } from "./latest";
 import type { ConnectionsState } from "./connections.svelte";
@@ -40,6 +41,8 @@ export interface StateHost {
   /** The connection a prompt would read from. */
   readonly promptConnection: Connection | null;
   readonly linkUp: boolean;
+  /** Shows a second window once the service agreed. False when the browser blocked it. */
+  readonly pageOpener: typeof openSurfacePage;
   /** Shows a problem from an action where `place` says. `AppState.report` is the one place that decides. */
   report(error: unknown, place?: ErrorPlace): void;
   readonly connections: ConnectionsState;

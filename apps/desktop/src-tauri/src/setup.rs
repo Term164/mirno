@@ -1,4 +1,4 @@
-//! The setup window and the native things only the host can do for it.
+//! The setup window and the native things only the host can do for the service.
 //!
 //! The window is labelled `setup` and has its own capability, so it can call `setup_request` and
 //! nothing else. It loads the same bundle as the main window with `?surface=setup`, which is how
@@ -7,39 +7,32 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
+use mirno_contracts::{ErrorCode, FilePurpose, ProposalId, ServiceError};
 use mirno_core::{SetupHost, SetupTarget};
 use rfd::AsyncFileDialog;
-use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
 
 use crate::open_panel::keep_links;
-use crate::windows::{bring_forward, guarded};
+use crate::review;
+use crate::windows::{bring_forward, open_child, page_query};
 use crate::{MAIN_WINDOW, SETUP_WINDOW};
 
 /// The page address the setup window opens: the app's own page plus its surface and target.
 fn setup_query(target: &SetupTarget) -> String {
-    let mut query = String::from("surface=setup");
-    let mut add = |key: &str, value: &str| {
-        let encoded: String = Url::parse("http://x/")
-            .map(|mut url| {
-                url.query_pairs_mut().append_pair(key, value);
-                url.query().unwrap_or_default().to_owned()
-            })
-            .unwrap_or_default();
-        query.push('&');
-        query.push_str(&encoded);
-    };
-    if let Some(project) = &target.project_id {
-        add("projectId", project.as_str());
-    }
-    if let Some(connection) = &target.connection_id {
-        add("connectionId", connection.as_str());
-    }
-    query
+    let project = target
+        .project_id
+        .as_ref()
+        .map(|id| ("projectId", id.as_str()));
+    let connection = target
+        .connection_id
+        .as_ref()
+        .map(|id| ("connectionId", id.as_str()));
+    let named: Vec<(&str, &str)> = project.into_iter().chain(connection).collect();
+    page_query("setup", &named)
 }
 
-fn disabled(message: &str) -> ServiceError {
+pub(crate) fn disabled(message: &str) -> ServiceError {
     ServiceError::new(ErrorCode::CapabilityDisabled, message)
 }
 
@@ -54,6 +47,22 @@ impl<R: Runtime> NativeSetupHost<R> {
 }
 
 impl<R: Runtime> NativeSetupHost<R> {
+    /// Windows are created on the main thread.
+    async fn on_main_thread(
+        &self,
+        failure: &'static str,
+        work: impl FnOnce(&AppHandle<R>) -> Result<(), ServiceError> + Send + 'static,
+    ) -> Result<(), ServiceError> {
+        let app = self.app.clone();
+        let (answer, answered) = oneshot::channel();
+        self.app
+            .run_on_main_thread(move || {
+                let _ = answer.send(work(&app));
+            })
+            .map_err(|_| disabled(failure))?;
+        answered.await.map_err(|_| disabled(failure))?
+    }
+
     /// Shows a file dialog over a window. `None` when the person closes it. `opened` runs once
     /// the dialog is on screen.
     async fn pick(
@@ -106,17 +115,17 @@ fn dialog_extensions(purpose: FilePurpose) -> Option<&'static [String]> {
 #[async_trait]
 impl<R: Runtime> SetupHost for NativeSetupHost<R> {
     async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
-        let app = self.app.clone();
-        let (answer, answered) = oneshot::channel();
-        // Windows are created on the main thread.
-        self.app
-            .run_on_main_thread(move || {
-                let _ = answer.send(open_or_focus(&app, &target));
-            })
-            .map_err(|_| disabled("The setup window could not be opened."))?;
-        answered
-            .await
-            .map_err(|_| disabled("The setup window could not be opened."))?
+        self.on_main_thread("The setup window could not be opened.", move |app| {
+            open_or_focus(app, &target)
+        })
+        .await
+    }
+
+    async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {
+        self.on_main_thread(review::NOT_OPENED, move |app| {
+            review::open_or_point(app, &proposal)
+        })
+        .await
     }
 
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
@@ -163,10 +172,6 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
 
 fn open_or_focus<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result<(), ServiceError> {
     let query = setup_query(target);
-    let failed = |error: &dyn std::fmt::Display| {
-        tracing::error!(%error, "the setup window could not be opened");
-        disabled("The setup window could not be opened.")
-    };
     if let Some(window) = app.get_webview_window(SETUP_WINDOW) {
         // It may hold input nobody saved, so it is brought forward and never pointed elsewhere.
         let same = window
@@ -183,25 +188,16 @@ fn open_or_focus<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result
         };
     }
     let size = mirno_contracts::defaults().setup.window;
-    let builder = WebviewWindowBuilder::new(
-        app,
-        SETUP_WINDOW,
-        WebviewUrl::App(format!("index.html?{query}").into()),
-    )
-    .title("Connection")
-    .inner_size(f64::from(size.width_px), f64::from(size.height_px))
-    .min_inner_size(f64::from(size.min_width_px), f64::from(size.min_height_px));
-    let mut builder = guarded(builder, app);
-    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
-        builder = builder.parent(&main).map_err(|e| failed(&e))?;
-    }
-    builder.build().map_err(|e| failed(&e))?;
-    Ok(())
+    open_child(app, SETUP_WINDOW, "Connection", size, &query).map_err(|error| {
+        tracing::error!(%error, "the setup window could not be opened");
+        disabled("The setup window could not be opened.")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tauri::Url;
 
     #[test]
     fn the_address_names_the_surface_and_encodes_the_target() {

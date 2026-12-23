@@ -1,6 +1,13 @@
 /**
  * The caller has to choose how a change review behaves, so a window that forgets the choice fails
- * the type check. The only choice is "inspect": the same facts with no approve button. Approval
- * happens in a window that holds that authority, never in one that only shows the change.
+ * the type check. "inspect" shows the same facts with no approve button. "ask" is for the review
+ * window only: its button asks for the system dialog, and that dialog approves.
  */
-export type ReviewMode = { mode: "inspect"; onOpenReview?: () => void };
+export type ReviewMode =
+  | { mode: "inspect"; onOpenReview?: () => void }
+  | {
+      mode: "ask";
+      onAsk: () => void;
+      /** The system dialog is open or the change is being applied. */
+      waiting: boolean;
+    };

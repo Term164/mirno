@@ -18,7 +18,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
-import { parametersAt, type Caret, type LocatedStatement } from "../statements";
+import { parametersAt, statementAt, type Caret, type LocatedStatement } from "../statements";
 import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
@@ -218,6 +218,12 @@ export class QueryTab implements TabBase {
   /** The values the statement at the caret needs, with empty ones where the tab has none yet. */
   get statementParams(): QueryParam[] {
     return bindingsFor(this.params, parametersAt(this.statements, this.caret));
+  }
+
+  /** The statement at the caret when it would change data. It can be proposed, never run here. */
+  get writeAtCaret(): string | null {
+    const statement = statementAt(this.statements, this.caret.cursor);
+    return statement?.classification.kind === "write" ? statement.sql : null;
   }
 
   setSql(sql: string): void {

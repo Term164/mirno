@@ -1,0 +1,313 @@
+//! Finding out what a proposal means right now, and fixing it for the review.
+
+use super::{Preview, words};
+use crate::{
+    Service,
+    audit::{Audit, AuditKind, Outcome},
+    query::denied_columns,
+    runtime::ConnRuntime,
+    util::{not_found, stamp},
+};
+use chrono::Duration as Span;
+use mirno_contracts::{
+    Actor, ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState, RecoveryCoverage,
+    ServiceError,
+};
+use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, SessionRole};
+use mirno_policy::ChangeStatement;
+use mirno_store::Moved;
+use std::{sync::Arc, time::Instant};
+
+/// Whether the rows of a proposal may be looked up. One that was or may have been applied is the
+/// record of that. The ones that ended without a change can be tried again.
+fn can_be_previewed(state: &ProposalState) -> bool {
+    match state {
+        ProposalState::Draft
+        | ProposalState::Previewed { .. }
+        | ProposalState::Expired
+        | ProposalState::Ineligible { .. }
+        | ProposalState::Conflict { .. }
+        | ProposalState::Failed { .. } => true,
+        ProposalState::Discarded
+        | ProposalState::Executing
+        | ProposalState::Committed { .. }
+        | ProposalState::OutcomeUnknown { .. } => false,
+    }
+}
+
+fn acted_on() -> ServiceError {
+    ServiceError::new(
+        ErrorCode::Conflict,
+        "This proposal has already been acted on and cannot be reviewed again.",
+    )
+}
+
+fn ineligible(reason: impl Into<String>) -> Found {
+    Found::Not(Box::new(ProposalState::Ineligible {
+        reason: reason.into(),
+    }))
+}
+
+/// What looking up a proposal gave.
+enum Found {
+    Ready {
+        preview: Arc<Preview>,
+        warnings: Vec<String>,
+    },
+    /// It cannot be approved, and this state says why.
+    Not(Box<ProposalState>),
+}
+
+impl Service {
+    /// The connection a proposal was written for, as long as it is still the same one.
+    fn reviewed_runtime(&self, proposal: &Proposal) -> Result<Arc<ConnRuntime>, ServiceError> {
+        let rt = self.runtime(&proposal.target.connection_id)?;
+        if rt.revision() != proposal.target.revision {
+            return Err(ServiceError::new(
+                ErrorCode::TargetChanged,
+                format!(
+                    "{} was reconfigured after this change was written. Copy the change to use it there.",
+                    rt.name()
+                ),
+            )
+            .with_action(NextAction::CopyToCurrentRevision));
+        }
+        Ok(rt)
+    }
+
+    /// Reads the rows the proposal would change and keeps them for one approval. An earlier
+    /// preview of it ends, whatever comes out.
+    pub(super) async fn preview_change(
+        &self,
+        request_id: &str,
+        id: &ProposalId,
+    ) -> Result<Proposal, ServiceError> {
+        let _work = self.begin_work()?;
+        let started = Instant::now();
+        let proposal = self.proposal(id).await?;
+        if !can_be_previewed(&proposal.state) {
+            return Err(acted_on());
+        }
+        self.expire(id).await?;
+        let rt = self.reviewed_runtime(&proposal)?;
+        let found = self.look_up(&rt, &proposal).await?;
+        let (next, preview) = match found {
+            Found::Not(state) => (*state, None),
+            Found::Ready { preview, warnings } => {
+                let state = ProposalState::Previewed {
+                    preview_id: preview.id.clone(),
+                    plan: words::plan(&preview.set, warnings),
+                    recovery: RecoveryCoverage::Revert {
+                        retention_days: self.changes.limits.retention_days,
+                    },
+                    server: preview.identity.server_version.clone(),
+                    previewed_at: stamp(self.clock.now()),
+                    expires_at: stamp(preview.expires_at),
+                };
+                (state, Some(preview))
+            }
+        };
+        let key = id.clone();
+        let moved = self
+            .db(move |db| db.move_proposal(&key, |state| can_be_previewed(state).then_some(next)))
+            .await?
+            .ok_or_else(|| not_found("proposal"))?;
+        let Moved::Done(proposal) = moved else {
+            return Err(acted_on());
+        };
+        let rows = preview.as_ref().map(|p| p.set.rows.len());
+        if let Some(preview) = preview {
+            self.changes.keep_preview(id.clone(), preview);
+        }
+        self.record(Audit {
+            kind: AuditKind::Change,
+            actor: &Actor::Person,
+            rt: Some(&rt),
+            request_id,
+            authorization: &format!("person:{id}"),
+            elapsed: started.elapsed(),
+            rows: rows.and_then(|n| u32::try_from(n).ok()),
+            outcome: Outcome::Previewed,
+        })
+        .await;
+        self.publish_proposal(&proposal).await;
+        Ok(proposal)
+    }
+
+    /// Ends the preview of a proposal. It has to be looked up again before an approval.
+    pub(super) async fn expire(&self, id: &ProposalId) -> Result<(), ServiceError> {
+        self.changes.end_preview(id);
+        let key = id.clone();
+        let moved = self
+            .db(move |db| {
+                db.move_proposal(&key, |state| {
+                    matches!(state, ProposalState::Previewed { .. })
+                        .then_some(ProposalState::Expired)
+                })
+            })
+            .await?;
+        if let Some(Moved::Done(proposal)) = moved {
+            self.publish_proposal(&proposal).await;
+        }
+        Ok(())
+    }
+
+    async fn look_up(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        proposal: &Proposal,
+    ) -> Result<Found, ServiceError> {
+        if let Some(reason) = self.changes_off() {
+            return Ok(ineligible(reason));
+        }
+        // A session of its own, so that none of what it learns is left in one that is reused.
+        let _place = rt.place(SessionRole::Console).await?;
+        let mut session = self.open_db_session(rt, SessionRole::Console).await?;
+        if let Some(reason) = session.capabilities().transactional_writes.reason() {
+            return Ok(ineligible(reason));
+        }
+        match &proposal.reverts {
+            Some(receipt) => {
+                self.look_up_revert(rt, proposal, receipt, session.as_mut())
+                    .await
+            }
+            None => self.look_up_draft(rt, proposal, session.as_mut()).await,
+        }
+    }
+
+    fn preview_of(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        proposal: &Proposal,
+        session: &dyn Session,
+        set: mirno_drivers::ChangeSet,
+    ) -> Arc<Preview> {
+        let lasts = Span::seconds(i64::from(self.changes.limits.preview_seconds));
+        Arc::new(Preview {
+            id: PreviewId::generate(),
+            rt: Arc::clone(rt),
+            identity: session.identity().clone(),
+            set,
+            reverts: proposal.reverts.clone(),
+            expires_at: self.clock.now() + lasts,
+        })
+    }
+
+    async fn look_up_draft(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        proposal: &Proposal,
+        session: &mut dyn Session,
+    ) -> Result<Found, ServiceError> {
+        let statement = match mirno_policy::read_change(rt.seed.dialect, &proposal.proposed_sql) {
+            Ok(statement) => statement,
+            // The text cannot change any more, so this is what stays true of the proposal.
+            Err(error) => return Ok(ineligible(error.message)),
+        };
+        let restricted = statement
+            .assignments
+            .iter()
+            .find(|(column, _)| rt.restricted.contains(&statement.table.name, column));
+        if let Some((column, _)) = restricted {
+            return Ok(ineligible(format!(
+                "{column} is a restricted column. Mirno does not change it."
+            )));
+        }
+        let limits = &self.changes.limits;
+        let request = ChangeRequest {
+            scope: change_scope(rt),
+            rows_max: limits.rows_max,
+            value_max_bytes: limits.value_max_bytes,
+            timeout: self.changes.read_timeout(),
+            statement: statement.clone(),
+        };
+        Ok(match session.resolve_change(request).await {
+            Ok(Resolved::Ready { set, unchanged }) => Found::Ready {
+                warnings: warnings(&statement, unchanged),
+                preview: self.preview_of(rt, proposal, session, set),
+            },
+            Ok(Resolved::Refused { reason }) => ineligible(reason),
+            // Nothing outside can change these two, so they are properties of the text.
+            Err(error)
+                if matches!(
+                    error.code,
+                    ErrorCode::DatabaseError | ErrorCode::PermissionDenied
+                ) =>
+            {
+                ineligible(error.message)
+            }
+            Err(error) => return Err(error.into()),
+        })
+    }
+
+    /// The rows of a revert are known. It is only checked that nobody changed them since.
+    async fn look_up_revert(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        proposal: &Proposal,
+        receipt: &mirno_contracts::ReceiptId,
+        session: &mut dyn Session,
+    ) -> Result<Found, ServiceError> {
+        let Some(way_back) = self.way_back(receipt).await? else {
+            return Ok(ineligible(
+                "The old values are not kept any more, so Mirno cannot revert this change.",
+            ));
+        };
+        way_back.check_database(&session.identity().fingerprint, rt)?;
+        let set = way_back.set.inverse();
+        let limits = &self.changes.limits;
+        let compared = session
+            .compare_change(
+                set.clone(),
+                limits.value_max_bytes,
+                self.changes.read_timeout(),
+            )
+            .await?;
+        Ok(match compared {
+            Compared::TableChanged => ineligible(format!(
+                "The table {} was altered after this change, so its old rows do not fit any more.",
+                set.table.name
+            )),
+            Compared::Rows(rows) => match words::differences(&set, rows, true) {
+                Some(found) => Found::Not(Box::new(ProposalState::Conflict {
+                    summary: found.summary,
+                    rows: found.rows,
+                })),
+                None => Found::Ready {
+                    warnings: Vec::new(),
+                    preview: self.preview_of(rt, proposal, session, set),
+                },
+            },
+        })
+    }
+}
+
+/// What the conditions and new values may read. A person may see restricted columns, but the text
+/// can come from an agent, which would learn from the outcome.
+fn change_scope(rt: &ConnRuntime) -> ReadScope {
+    let catalog = rt.cached_catalog();
+    let known = catalog
+        .as_ref()
+        .map(|catalog| catalog.tables.as_slice())
+        .unwrap_or_default();
+    ReadScope {
+        tables: None,
+        denied_columns: denied_columns(&rt.default_schema(), known, &rt.restricted, &[]),
+    }
+}
+
+fn warnings(statement: &ChangeStatement, unchanged: u32) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if statement.condition.is_none() {
+        warnings
+            .push("The change has no condition, so it is for every row of the table.".to_owned());
+    }
+    match unchanged {
+        0 => {}
+        1 => warnings.push("1 more row matches and has the new values already.".to_owned()),
+        many => warnings.push(format!(
+            "{many} more rows match and have the new values already."
+        )),
+    }
+    warnings
+}

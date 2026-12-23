@@ -1,4 +1,4 @@
-//! The native shell. It owns the window and the service and exposes two commands to the webview.
+//! The native shell. It owns the windows and the service. Each window has commands of its own.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::unwrap_used))]
 
 mod closing;
@@ -8,6 +8,7 @@ mod logging;
 #[cfg(target_os = "macos")]
 mod menu;
 mod open_panel;
+mod review;
 mod sanitize;
 mod setup;
 mod startup;
@@ -29,6 +30,10 @@ pub const MAIN_WINDOW: &str = "main";
 /// Label of the setup window, created by the host when the service asks for it. It has its own
 /// capability and its own command.
 pub const SETUP_WINDOW: &str = "setup";
+
+/// Label of the window that shows one change before it is approved. Created by the host when the
+/// service asks for it, with its own capability and its own command.
+pub const REVIEW_WINDOW: &str = "review";
 
 /// Starts the app. Returns when the app has exited.
 pub fn run() {
@@ -52,6 +57,7 @@ pub fn run() {
             host::request,
             host::subscribe,
             host::setup_request,
+            host::review_request,
             host::watch_close,
             host::answer_close
         ])

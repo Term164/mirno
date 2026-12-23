@@ -16,7 +16,7 @@
 //! 5. `TurnCtx::store_in_order`: a message is written.
 //! 6. `Providers`: a program is looked at.
 //!
-//! `Service::choosing_program` is only tried, never waited for. The metadata session of a
+//! `Service::choosing_program` and `ChangesState::begin_asking` are only tried, never waited for. The metadata session of a
 //! connection is taken last.
 
 mod asking;

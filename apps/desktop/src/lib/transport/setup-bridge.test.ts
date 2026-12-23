@@ -99,7 +99,7 @@ describe("BridgeSetupTransport", () => {
   });
 });
 
-describe("the two transports stay apart", () => {
+describe("the transports stay apart", () => {
   const sources = import.meta.glob<string>("./*.ts", {
     query: "?raw",
     import: "default",
@@ -111,15 +111,24 @@ describe("the two transports stay apart", () => {
     return text;
   };
 
-  it("keeps setup requests out of the main window's transport", () => {
+  it("keeps setup and review requests out of the main window's transport", () => {
     for (const file of ["bridge.ts", "tauri.ts", "index.ts", "shared.ts"]) {
       const text = read(file);
       expect(text, file).not.toMatch(/setup_request|setupRequest|SetupTransport/);
+      expect(text, file).not.toMatch(/review_request|reviewRequest|ReviewTransport/);
     }
   });
 
-  it("keeps ordinary requests and events out of the setup transport", () => {
-    for (const file of ["setup-bridge.ts", "setup-tauri.ts", "setup.ts"]) {
+  it("keeps ordinary requests and events out of the setup and the review transport", () => {
+    for (const file of [
+      "setup-bridge.ts",
+      "setup-tauri.ts",
+      "setup.ts",
+      "review-bridge.ts",
+      "review-tauri.ts",
+      "review.ts",
+      "surface-bridge.ts",
+    ]) {
       const text = read(file);
       expect(text, file).not.toMatch(/invoke\(\s*["'](request|subscribe)["']/);
       expect(text, file).not.toMatch(/type:\s*["'](request|subscribe)["']/);

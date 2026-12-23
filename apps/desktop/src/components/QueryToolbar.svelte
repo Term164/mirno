@@ -18,6 +18,8 @@
   const runScript = $derived(commands.get("runScript"));
   const cancelQuery = $derived(commands.get("cancelQuery"));
 
+  const proposeChange = $derived(commands.get("proposeChange"));
+
   const connection = $derived(app.connection(tab.connectionId));
   const blocked = $derived(app.runner.blockReason(tab));
   const runDisabled = $derived(blocked !== null);
@@ -128,6 +130,17 @@
           Reconnect
         </button>
       {/if}
+    {/if}
+    {#if tab.writeAtCaret}
+      <button
+        type="button"
+        class="tool secondary"
+        disabled={proposeChange.disabled !== undefined}
+        onclick={() => void proposeChange.run()}
+        title="Keeps this statement as a draft to review. Nothing runs."
+      >
+        Propose change
+      </button>
     {/if}
     <button
       type="button"

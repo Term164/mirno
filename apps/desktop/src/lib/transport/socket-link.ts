@@ -5,7 +5,7 @@ export interface LinkSettings {
   url: string;
   token: string;
   /** Names the surface in the hello message. The ordinary surface sends none. */
-  surface?: "setup";
+  surface?: "setup" | "review";
   /** Replaces the browser WebSocket in tests. */
   socket?: new (url: string) => WebSocket;
   reconnectDelaysMs?: readonly number[];
@@ -152,7 +152,7 @@ export class SocketLink<In extends { type: string }> {
   }
 }
 
-/** The settings the two bridge surfaces read from the environment `pnpm dev:web` sets. */
+/** The settings every bridge surface reads from the environment `pnpm dev:web` sets. */
 export function bridgeSettingsFromEnv(): { url: string; token: string } {
   const url = import.meta.env.VITE_MIRNO_BRIDGE_URL;
   const token = import.meta.env.VITE_MIRNO_BRIDGE_TOKEN;

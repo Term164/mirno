@@ -1,0 +1,116 @@
+import {
+  requestOf,
+  toServiceError,
+  type PreviewId,
+  type ProposalId,
+  type ReviewRequest,
+  type ReviewRequestKind,
+  type ReviewRequestOf,
+  type ReviewResponseOf,
+  type ReviewSubject,
+  type ReviewTransport,
+  type ServiceError,
+} from "@mirno/contracts";
+import { secondsUntil } from "../rules/preview";
+import { Clock } from "../state/clock.svelte";
+
+/**
+ * What the review window shows and asks. It can look at one change, fetch current values and ask
+ * for a system dialog. It cannot approve, and it sends no request a second time by itself.
+ */
+export class ReviewState {
+  readonly #transport: ReviewTransport;
+  readonly #proposalId: ProposalId;
+  readonly #stopLink: (() => void) | undefined;
+  readonly clock = new Clock();
+  subject = $state.raw<ReviewSubject | null>(null);
+  /** Why the last request did not work. */
+  failure = $state.raw<ServiceError | null>(null);
+  busy = $state<ReviewRequestKind | null>(null);
+  /** The person said no in the system dialog. */
+  declined = $state(false);
+  linkUp = $state(true);
+
+  constructor(transport: ReviewTransport, proposalId: ProposalId) {
+    this.#transport = transport;
+    this.#proposalId = proposalId;
+    this.#stopLink = transport.onLink?.((up) => (this.linkUp = up));
+    this.clock.start();
+  }
+
+  dispose(): void {
+    this.clock.stop();
+    this.#stopLink?.();
+    this.#transport.close?.();
+  }
+
+  /** Null while no preview is shown. */
+  get secondsRemaining(): number | null {
+    const state = this.subject?.proposal.state;
+    return state?.kind === "previewed" ? secondsUntil(state.expiresAt, this.clock.now) : null;
+  }
+
+  /** Shows the proposal. A draft was opened to be reviewed, so its rows are looked up at once. */
+  async load(): Promise<void> {
+    await this.#show("loadReview");
+    if (this.subject?.proposal.state.kind === "draft") await this.preview();
+  }
+
+  async preview(): Promise<void> {
+    await this.#show("preview");
+  }
+
+  async askApproval(previewId: PreviewId): Promise<void> {
+    if (this.busy) return;
+    this.busy = "askApproval";
+    this.failure = null;
+    this.declined = false;
+    try {
+      const answer = await this.#request({
+        kind: "askApproval",
+        proposalId: this.#proposalId,
+        previewId,
+      });
+      this.subject = answer.subject;
+      this.declined = !answer.approved;
+    } catch (error) {
+      const failure = toServiceError(error);
+      // The proposal says what happened, for example that the preview is over.
+      await this.#reload();
+      this.failure = failure;
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  async #show(kind: "loadReview" | "preview"): Promise<void> {
+    if (this.busy) return;
+    this.busy = kind;
+    this.failure = null;
+    this.declined = false;
+    try {
+      this.subject = (await this.#request({ kind, proposalId: this.#proposalId })).subject;
+    } catch (error) {
+      this.failure = toServiceError(error);
+    } finally {
+      this.busy = null;
+    }
+  }
+
+  async #reload(): Promise<void> {
+    try {
+      const { subject } = await this.#request({ kind: "loadReview", proposalId: this.#proposalId });
+      this.subject = subject;
+    } catch {
+      // What is shown may be out of date, so it is not shown.
+      this.subject = null;
+    }
+  }
+
+  async #request<K extends ReviewRequestKind>(
+    request: ReviewRequestOf<K>,
+  ): Promise<ReviewResponseOf<K>> {
+    const response = await requestOf((r) => this.#transport.send(r), request as ReviewRequest);
+    return response as ReviewResponseOf<K>;
+  }
+}

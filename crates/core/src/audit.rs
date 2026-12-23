@@ -9,6 +9,8 @@ use std::{fmt, time::Duration};
 pub(crate) enum AuditKind {
     /// The program of an agent.
     AgentProgram,
+    /// A change to data, from its preview to what became of it.
+    Change,
     /// A paired program.
     Client,
     Connection,
@@ -23,6 +25,7 @@ impl AuditKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::AgentProgram => "agent_program",
+            Self::Change => "change",
             Self::Client => "client",
             Self::Connection => "connection",
             Self::Explain => "explain",
@@ -35,8 +38,12 @@ impl AuditKind {
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Outcome {
-    Finished { truncated: bool },
-    Cancelled { confirmed: bool },
+    Finished {
+        truncated: bool,
+    },
+    Cancelled {
+        confirmed: bool,
+    },
     Failed(ErrorCode),
     Refused(ErrorCode),
     Planned,
@@ -52,6 +59,14 @@ pub(crate) enum Outcome {
     Left,
     ProgramChosen,
     ProgramForgotten,
+    Previewed,
+    Committed,
+    NotCommitted(ErrorCode),
+    /// The answer to a commit was lost.
+    Unanswered,
+    SettledSaved,
+    SettledNotSaved,
+    WayBackDeleted,
 }
 
 impl fmt::Display for Outcome {
@@ -76,6 +91,13 @@ impl fmt::Display for Outcome {
             Self::Left => "left",
             Self::ProgramChosen => "chosen",
             Self::ProgramForgotten => "forgotten",
+            Self::Previewed => "previewed",
+            Self::Committed => "committed",
+            Self::NotCommitted(code) => return write!(f, "not_committed:{code:?}"),
+            Self::Unanswered => "outcome_unknown",
+            Self::SettledSaved => "settled_saved",
+            Self::SettledNotSaved => "settled_not_saved",
+            Self::WayBackDeleted => "way_back_deleted",
         })
     }
 }

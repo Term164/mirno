@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { presentTarget } from "../src/format/target";
-import { changeVerb, daysInWords, recoverySentence, reviewHeading } from "../src/format/review";
+import {
+  approveLabel,
+  changeVerb,
+  daysInWords,
+  recoverySentence,
+  reviewColumns,
+  reviewHeading,
+} from "../src/format/review";
 import type { ChangePlan } from "@mirno/contracts";
 
 describe("target grammar", () => {
@@ -47,13 +54,26 @@ describe("review copy", () => {
     changedColumns: ["status"],
     rows: [{}, {}, {}],
     sql: "-- deactivate\nUPDATE core.accounts SET status = 'inactive' WHERE id IN (104,118,203)",
-    bindings: [],
     warnings: [],
   } as unknown as ChangePlan;
 
   it("words the heading and the final action from the plan", () => {
     expect(changeVerb(plan.sql)).toBe("Update");
+    expect(approveLabel(3)).toBe("Approve 3 updates once");
+    expect(approveLabel(1)).toBe("Approve 1 update once");
     expect(reviewHeading(plan, "Production")).toBe("Update 3 rows in accounts on Production?");
+  });
+
+  it("names both values of each changed column after the key", () => {
+    const cell = (column: string) => ({ column, value: { t: "null" as const } });
+    const rows = [{ key: [cell("id")], before: [cell("status")], after: [] }];
+    const words = { before: "Expected", after: "Now" };
+    expect(reviewColumns(rows, words).map((c) => c.header)).toEqual([
+      "id",
+      "Expected status",
+      "Now status",
+    ]);
+    expect(reviewColumns([], words)).toEqual([]);
   });
 
   it("states recovery truthfully", () => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { changeTitle } from "../lib/text";
   import { defaults } from "@mirno/contracts";
   import { Tooltip } from "bits-ui";
   import { onMount } from "svelte";
@@ -29,6 +30,7 @@
     runBlockReason: (tab) => app.runner.blockReason(tab),
     run: (tab, scope) => app.runner.run(tab, scope),
     cancel: (tab) => app.runner.cancel(tab),
+    proposeChange: (tab, sql) => app.proposals.draft(tab.connectionId, changeTitle(sql), sql),
     newTab: async () => void (await app.queries.newQueryTab()),
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),

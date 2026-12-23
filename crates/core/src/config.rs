@@ -5,10 +5,14 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequest, ConnectionId, Dialect, Environment, Project, ProjectId,
-    defaults::{Grants, Limits, Pairing, Setup, defaults},
+    AccessRequest, ConnectionId, Dialect, Environment, OutcomeEvidence, Project, ProjectId,
+    RowChange, TableRef,
+    defaults::{Changes, Grants, Limits, Pairing, Setup, defaults},
 };
-use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
+use mirno_drivers::{
+    ChangeSet, ChangeWriter, Credentials, Endpoint, ServerIdentity, Session, SessionRole,
+    WriteLimits,
+};
 use mirno_link::Gateway;
 use std::{
     path::{Path, PathBuf},
@@ -118,6 +122,48 @@ pub struct PairingPrompt {
     pub client_name: String,
 }
 
+/// What the person is asked before a change is written. The rows and values are exactly the ones
+/// that are applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChangePrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    pub endpoint_label: String,
+    pub database: String,
+    pub table: TableRef,
+    /// All of them. A host shows as many as fit and says how many more there are.
+    pub rows: Vec<RowChange>,
+    pub retention_days: u32,
+    /// Whether this takes an earlier change back.
+    pub is_revert: bool,
+}
+
+/// What the person is asked before an unknown outcome counts as known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettlePrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    pub title: String,
+    pub rows: u32,
+    /// What it will count as: saved, or not saved.
+    pub saved: bool,
+    pub evidence: Option<OutcomeEvidence>,
+}
+
+/// What the person is asked before the old and new values of a change are deleted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgetPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    pub title: String,
+    pub rows: u32,
+    /// Then nothing is left to compare the rows with.
+    pub outcome_unknown: bool,
+}
+
 /// A surface the renderer cannot reach, such as a native dialog. Only `true` allows the change.
 ///
 /// The questions added after access have a default of "no", so a host that does not implement
@@ -137,9 +183,22 @@ pub trait TrustedConfirmation: Send + Sync {
     async fn confirm_pairing(&self, _prompt: PairingPrompt) -> bool {
         false
     }
+
+    async fn confirm_change(&self, _prompt: ChangePrompt) -> bool {
+        false
+    }
+
+    async fn confirm_settlement(&self, _prompt: SettlePrompt) -> bool {
+        false
+    }
+
+    async fn confirm_forgetting(&self, _prompt: ForgetPrompt) -> bool {
+        false
+    }
 }
 
-/// Opens read-only sessions. The default is `mirno_drivers::connect`; tests substitute their own.
+/// Opens read-only sessions, and the writer of one approved change. The default is
+/// `mirno_drivers`; tests substitute their own.
 #[async_trait]
 pub trait Connector: Send + Sync {
     async fn connect(
@@ -148,6 +207,22 @@ pub trait Connector: Send + Sync {
         credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError>;
+
+    /// See [`mirno_drivers::open_writer`]. Only an approved change gets here.
+    async fn open_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        set: ChangeSet,
+        limits: WriteLimits,
+    ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError>;
+
+    /// See [`mirno_drivers::finish_interrupted_write`].
+    async fn finish_interrupted_write(
+        &self,
+        endpoint: &Endpoint,
+    ) -> Result<(), mirno_drivers::DriverError>;
 }
 
 pub struct DriverConnector;
@@ -162,6 +237,25 @@ impl Connector for DriverConnector {
     ) -> Result<Box<dyn Session>, mirno_drivers::DriverError> {
         mirno_drivers::connect(endpoint, credentials, role).await
     }
+
+    /// No engine that needs an account can write yet, so the credentials are not used.
+    async fn open_writer(
+        &self,
+        endpoint: &Endpoint,
+        _credentials: &Credentials,
+        expected: &ServerIdentity,
+        set: ChangeSet,
+        limits: WriteLimits,
+    ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError> {
+        mirno_drivers::open_writer(endpoint, expected, set, limits).await
+    }
+
+    async fn finish_interrupted_write(
+        &self,
+        endpoint: &Endpoint,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_drivers::finish_interrupted_write(endpoint).await
+    }
 }
 
 /// Behaviour that normally comes from `config/defaults.json` and the real drivers.
@@ -171,6 +265,7 @@ pub struct ServiceOptions {
     pub grants: Grants,
     pub setup: Setup,
     pub pairing: Pairing,
+    pub changes: Changes,
     pub connector: Arc<dyn Connector>,
     /// Reads an SSH host's key for a check. See [`DriverHostKeyProbe`].
     pub host_keys: Arc<dyn HostKeyProbe>,
@@ -185,6 +280,7 @@ impl ServiceOptions {
             grants: defaults.grants,
             setup: defaults.setup,
             pairing: defaults.pairing,
+            changes: defaults.changes,
             connector: Arc::new(DriverConnector),
             host_keys: Arc::new(DriverHostKeyProbe),
         }

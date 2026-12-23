@@ -1,0 +1,320 @@
+//! Whether a table can take part in a change, and what it looks like.
+
+use super::super::catalog::SCHEMA;
+use super::quoted;
+use mirno_contracts::TableRef;
+use rusqlite::{Connection, OptionalExtension, params};
+use sha2::{Digest, Sha256};
+use std::fmt::Write;
+
+/// Why a table or a column cannot take part. A sentence for people.
+pub(super) struct Unfit(pub String);
+
+fn unfit<T>(reason: impl Into<String>) -> rusqlite::Result<Result<T, Unfit>> {
+    Ok(Err(Unfit(reason.into())))
+}
+
+/// What a column does to a value that is written into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Affinity {
+    Integer,
+    Text,
+    Blob,
+    Real,
+    Numeric,
+}
+
+impl Affinity {
+    /// The rules of SQLite, in its order.
+    fn of(declared: &str, strict: bool) -> Self {
+        let upper = declared.to_ascii_uppercase();
+        let has = |part: &str| upper.contains(part);
+        if strict && upper == "ANY" {
+            Self::Blob
+        } else if has("INT") {
+            Self::Integer
+        } else if has("CHAR") || has("CLOB") || has("TEXT") {
+            Self::Text
+        } else if has("BLOB") || upper.is_empty() {
+            Self::Blob
+        } else if has("REAL") || has("FLOA") || has("DOUB") {
+            Self::Real
+        } else {
+            Self::Numeric
+        }
+    }
+
+    /// A declared type that has this affinity.
+    pub(super) const fn declared(self) -> &'static str {
+        match self {
+            Self::Integer => "INTEGER",
+            Self::Text => "TEXT",
+            Self::Blob => "BLOB",
+            Self::Real => "REAL",
+            Self::Numeric => "NUMERIC",
+        }
+    }
+}
+
+struct Column {
+    name: String,
+    affinity: Affinity,
+}
+
+/// An ordinary table with a primary key and nothing that changes data on its own.
+pub(super) struct Shape {
+    pub table: TableRef,
+    columns: Vec<Column>,
+    /// Positions in `columns`, in the order of the key.
+    keys: Vec<usize>,
+    /// Stands for the text the table was created with.
+    pub definition: String,
+}
+
+/// Some columns of a table by position.
+pub(super) struct Chosen(Vec<usize>);
+
+impl Shape {
+    /// Reads the table as it is now. Call in internal mode.
+    pub(super) fn load(
+        db: &Connection,
+        wanted: &TableRef,
+    ) -> rusqlite::Result<Result<Self, Unfit>> {
+        if !(wanted.schema.is_empty() || wanted.schema.eq_ignore_ascii_case(SCHEMA)) {
+            return unfit("Only tables of the main database file can be changed.");
+        }
+        let found: Option<(String, String, bool)> = db
+            .query_row(
+                "SELECT name, type, strict FROM pragma_table_list \
+                 WHERE schema = 'main' AND name = ?1 COLLATE NOCASE",
+                params![wanted.name],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((name, kind, strict)) = found else {
+            return unfit("The table was not found in this database.");
+        };
+        if name.to_ascii_lowercase().starts_with("sqlite_") {
+            return unfit("Tables that belong to SQLite itself cannot be changed here.");
+        }
+        match kind.as_str() {
+            "table" => {}
+            "view" => return unfit(format!("{name} is a view. Change the table behind it.")),
+            _ => {
+                return unfit(format!(
+                    "{name} is a virtual table. What a change of it does cannot be checked."
+                ));
+            }
+        }
+        let triggers: i64 = db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = ?1 COLLATE NOCASE",
+            params![name],
+            |row| row.get(0),
+        )?;
+        if triggers > 0 {
+            return unfit(format!(
+                "{name} has a trigger. What it does to other data could not be undone."
+            ));
+        }
+        let mut columns = Vec::new();
+        let mut keys: Vec<(i64, usize)> = Vec::new();
+        let mut statement =
+            db.prepare("SELECT name, type, pk, hidden FROM pragma_table_xinfo(?1) ORDER BY cid")?;
+        let mut rows = statement.query(params![name])?;
+        while let Some(row) = rows.next()? {
+            let (column, declared): (String, String) = (row.get(0)?, row.get(1)?);
+            let (key, hidden): (i64, i64) = (row.get(2)?, row.get(3)?);
+            if hidden != 0 {
+                return unfit(format!(
+                    "{name} has a generated column, which would change along with the others."
+                ));
+            }
+            if key > 0 {
+                keys.push((key, columns.len()));
+            }
+            columns.push(Column {
+                name: column,
+                affinity: Affinity::of(&declared, strict),
+            });
+        }
+        if keys.is_empty() {
+            return unfit(format!(
+                "{name} has no primary key, so its rows cannot be told apart."
+            ));
+        }
+        keys.sort_unstable();
+        let text: String = db.query_row(
+            "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
+            params![name],
+            |row| row.get(0),
+        )?;
+        Ok(Ok(Self {
+            definition: hex(&Sha256::digest(text.as_bytes())),
+            table: TableRef {
+                schema: SCHEMA.to_owned(),
+                name,
+            },
+            columns,
+            keys: keys.into_iter().map(|(_, position)| position).collect(),
+        }))
+    }
+
+    /// Finds the columns a change sets, and refuses those that identify rows here or elsewhere.
+    pub(super) fn changeable(
+        &self,
+        db: &Connection,
+        names: &[String],
+    ) -> rusqlite::Result<Result<Chosen, Unfit>> {
+        let mut chosen = Vec::with_capacity(names.len());
+        for name in names {
+            let Some(position) = self
+                .columns
+                .iter()
+                .position(|column| column.name.eq_ignore_ascii_case(name))
+            else {
+                return unfit("The change sets a column that the table does not have.");
+            };
+            let column = &self.columns[position].name;
+            if self.keys.contains(&position) {
+                return unfit(format!(
+                    "{column} is part of the primary key. A change of a key cannot be reviewed."
+                ));
+            }
+            if let Some(other) = self.referenced_by(db, column)? {
+                return unfit(format!(
+                    "{other} refers to {column}, so a change could reach its rows as well."
+                ));
+            }
+            chosen.push(position);
+        }
+        Ok(Ok(Chosen(chosen)))
+    }
+
+    /// A table with a foreign key to this column.
+    fn referenced_by(&self, db: &Connection, column: &str) -> rusqlite::Result<Option<String>> {
+        db.query_row(
+            "SELECT t.name FROM pragma_table_list AS t, pragma_foreign_key_list(t.name) AS f \
+             WHERE t.schema = 'main' AND t.type = 'table' \
+               AND f.\"table\" = ?1 COLLATE NOCASE AND f.\"to\" = ?2 COLLATE NOCASE \
+             LIMIT 1",
+            params![self.table.name, column],
+            |row| row.get(0),
+        )
+        .optional()
+    }
+
+    fn quoted_table(&self) -> String {
+        format!(
+            "{}.{}",
+            quoted(&self.table.schema),
+            quoted(&self.table.name)
+        )
+    }
+
+    pub(super) fn key_names(&self) -> Vec<String> {
+        self.names(&self.keys)
+    }
+
+    pub(super) fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
+        self.names(&chosen.0)
+    }
+
+    fn names(&self, positions: &[usize]) -> Vec<String> {
+        positions
+            .iter()
+            .map(|&position| self.columns[position].name.clone())
+            .collect()
+    }
+
+    pub(super) fn affinities(&self, chosen: &Chosen) -> Vec<Affinity> {
+        chosen
+            .0
+            .iter()
+            .map(|&position| self.columns[position].affinity)
+            .collect()
+    }
+
+    /// Reads one whole row by its key.
+    pub(super) fn select_row(&self) -> String {
+        let columns: Vec<String> = self.columns.iter().map(|c| quoted(&c.name)).collect();
+        format!(
+            "SELECT {} FROM {} WHERE {}",
+            columns.join(", "),
+            self.quoted_table(),
+            self.key_condition(1)
+        )
+    }
+
+    /// Writes the chosen columns of one row, new values first and then the key.
+    pub(super) fn update_row(&self, chosen: &Chosen) -> String {
+        let values: Vec<String> = chosen
+            .0
+            .iter()
+            .enumerate()
+            .map(|(at, &position)| {
+                format!("{} = ?{}", quoted(&self.columns[position].name), at + 1)
+            })
+            .collect();
+        format!(
+            "UPDATE {} SET {} WHERE {}",
+            self.quoted_table(),
+            values.join(", "),
+            self.key_condition(chosen.0.len() + 1)
+        )
+    }
+
+    fn key_condition(&self, first: usize) -> String {
+        let parts: Vec<String> = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, &position)| {
+                format!("{} = ?{}", quoted(&self.columns[position].name), first + at)
+            })
+            .collect();
+        parts.join(" AND ")
+    }
+}
+
+impl Chosen {
+    pub(super) fn positions(&self) -> &[usize] {
+        &self.0
+    }
+}
+
+pub(super) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn affinity_follows_the_declared_type() {
+        for (declared, expected) in [
+            ("INTEGER", Affinity::Integer),
+            ("BIGINT UNSIGNED", Affinity::Integer),
+            ("CHARINT", Affinity::Integer),
+            ("VARCHAR(20)", Affinity::Text),
+            ("DECIMAL TEXT(38,18)", Affinity::Text),
+            ("BLOB", Affinity::Blob),
+            ("", Affinity::Blob),
+            ("DOUBLE PRECISION", Affinity::Real),
+            ("BOOLEAN", Affinity::Numeric),
+            ("TIMESTAMPTZ", Affinity::Numeric),
+            ("ANY", Affinity::Numeric),
+        ] {
+            assert_eq!(Affinity::of(declared, false), expected, "{declared}");
+            assert_eq!(
+                Affinity::of(expected.declared(), false),
+                expected,
+                "{expected:?}"
+            );
+        }
+        assert_eq!(Affinity::of("ANY", true), Affinity::Blob);
+    }
+}

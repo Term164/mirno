@@ -10,7 +10,7 @@ use crate::stop::{self, closed};
 use crate::{
     CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
-    read_only_capabilities,
+    change::NOT_ON_THIS_ENGINE, session_capabilities,
 };
 use async_trait::async_trait;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
@@ -227,7 +227,7 @@ pub(crate) async fn connect(
             server_version: format!("PostgreSQL {}", error::label(&version_text)),
             database: identity.database,
         },
-        capabilities: read_only_capabilities(safe_reads),
+        capabilities: session_capabilities(safe_reads, Capability::disabled(NOT_ON_THIS_ENGINE)),
         role,
         dial,
         shared,

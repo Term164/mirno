@@ -1,33 +1,23 @@
 <script lang="ts">
-  import type {
-    ChangePlan,
-    Dialect,
-    Environment,
-    Permission,
-    RecoveryCoverage,
-  } from "@mirno/contracts";
+  import type { ChangePlan, Dialect, Environment, RecoveryCoverage } from "@mirno/contracts";
   import { onMount } from "svelte";
-  import { displayCell } from "../format/cell";
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
-  import {
-    recoverySentence,
-    reviewCell,
-    reviewColumns,
-    reviewHeading,
-    reviewTone,
-  } from "../format/review";
+  import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
   import { environmentLabel } from "../format/target";
   import type { ReviewMode } from "./review";
-  import TargetBadge from "./TargetBadge.svelte";
+  import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
   import StateNotice from "./StateNotice.svelte";
 
   interface Props {
     projectName: string;
     environment: Environment;
-    permission: Permission;
+    connectionName: string;
+    endpoint: string;
     database: string;
+    /** The engine and its version, as the preview found it. */
+    server: string;
     dialect: Dialect;
     plan: ChangePlan;
     recovery: RecoveryCoverage;
@@ -41,8 +31,10 @@
   let {
     projectName,
     environment,
-    permission,
+    connectionName,
+    endpoint,
     database,
+    server,
     dialect,
     plan,
     recovery,
@@ -57,116 +49,112 @@
 
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, envText));
-  const columns = $derived(reviewColumns(plan));
   const tone = $derived(reviewTone(environment));
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
   onMount(() => cancelButton.focus());
 </script>
 
-<section class="card" aria-labelledby="review-heading" data-tone={tone}>
-  <p class="crumbs">
-    <span class="env">{envText}</span><span aria-hidden="true">/</span><span>
-      {projectName}
-    </span><span aria-hidden="true">/</span>
-    <span>{inert(plan.table.schema)}</span><span aria-hidden="true">/</span><span>
-      {inert(plan.table.name)}
-    </span>
-  </p>
-  <h2 id="review-heading">{heading}</h2>
-  <div class="subline">
+<section class="card" aria-labelledby="review-heading" data-tone={tone} data-mode={review.mode}>
+  <header class="target">
+    <p class="crumbs">
+      <span class="env">{envText}</span><span aria-hidden="true">/</span><span>
+        {projectName}
+      </span><span aria-hidden="true">/</span>
+      <span>{inert(plan.table.schema)}</span><span aria-hidden="true">/</span><span>
+        {inert(plan.table.name)}
+      </span>
+    </p>
+    <h2 id="review-heading">{heading}</h2>
     <p class="nowrite">No changes have been made.</p>
-    <button type="button" class="link" aria-expanded={sqlOpen} onclick={() => (sqlOpen = !sqlOpen)}>
-      View SQL and bindings
-    </button>
-  </div>
-  <p class="meta">
-    <TargetBadge {environment} {permission} variant="text" /> <span aria-hidden="true">/</span>
-    <span>Database {database}</span>
-  </p>
+  </header>
 
-  {#if sqlOpen}
-    <div class="sql">
-      <SqlView sql={plan.sql} {dialect} label="Proposed SQL" />
-      {#if plan.bindings.length > 0}
-        <table class="bindings">
-          <caption>Bindings</caption>
-          <tbody>
-            {#each plan.bindings as binding, index (index)}
-              <tr>
-                <th scope="row">{inert(binding.column)}</th>
-                {const shown = $derived(displayCell(binding.value))}
-                <td>
-                  {shown.text}{#if shown.truncated && shown.description}<span class="cut">
-                      {shown.description}
-                    </span>{/if}
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
+  <div class="body">
+    <dl class="facts">
+      <div>
+        <dt>Connection</dt>
+        <dd>{connectionName}</dd>
+      </div>
+      <div>
+        <dt>Endpoint</dt>
+        <dd>{endpoint}</dd>
+      </div>
+      <div>
+        <dt>Database</dt>
+        <dd>{database}</dd>
+      </div>
+      <div>
+        <dt>Server</dt>
+        <dd>{server}</dd>
+      </div>
+    </dl>
+
+    <RowChanges
+      rows={plan.rows}
+      words={{ before: "Current", after: "Proposed" }}
+      label="Rows that would change"
+    />
+
+    {#if plan.warnings.length > 0}
+      <div class="warnings">
+        {#each plan.warnings as warning (warning)}
+          <StateNotice tone="review" title={warning} compact />
+        {/each}
+      </div>
+    {/if}
+
+    <button type="button" class="link" aria-expanded={sqlOpen} onclick={() => (sqlOpen = !sqlOpen)}>
+      {sqlOpen ? "Hide SQL" : "View SQL"}
+    </button>
+    {#if sqlOpen}
+      <div class="sql">
+        <SqlView sql={plan.sql} {dialect} label="SQL that would run" />
+        <p>
+          Runs once for each row. The values are the proposed ones of that row, then its key, in the
+          order of the table above.
+        </p>
+      </div>
+    {/if}
+
+    <p class="recovery">{recoverySentence(recovery)}</p>
+  </div>
+
+  <footer>
+    {#if secondsRemaining !== null}
+      <p class="expiry" role="timer" aria-live="off">
+        Preview expires in {formatCountdown(secondsRemaining)}
+      </p>
+    {/if}
+    <p class="note" role="status">
+      {#if review.mode === "inspect"}
+        Approval happens only in the Mirno review window. Nothing here can approve this change.
+      {:else if review.waiting}
+        Waiting for your answer in the system dialog.
+      {:else}
+        A system dialog asks once more. Only that dialog approves.
+      {/if}
+    </p>
+    <div class="actions">
+      <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
+        {cancelLabel}
+      </button>
+      <span class="spacer"></span>
+      {#if review.mode === "ask"}
+        <button
+          type="button"
+          class="btn final"
+          disabled={review.waiting || secondsRemaining === 0}
+          onclick={review.onAsk}
+        >
+          {approveLabel(plan.rows.length)}
+        </button>
+      {:else if review.onOpenReview}
+        <button type="button" class="btn final" onclick={review.onOpenReview}>
+          Open review window
+        </button>
       {/if}
     </div>
-  {/if}
-
-  <div class="table-wrap">
-    <table class="rows">
-      <thead>
-        <tr>
-          {#each columns as column (column.id)}
-            <th scope="col">{inert(column.header)}</th>
-          {/each}
-        </tr>
-      </thead>
-      <tbody>
-        {#each plan.rows as row, index (index)}
-          <tr>
-            {#each columns as column (column.id)}
-              {const cell = $derived(reviewCell(row, column))}
-              {const shown = $derived(cell ? displayCell(cell) : null)}
-              <td class={[column.role, shown?.kind === "null" && "null"]}>
-                {shown?.text ?? ""}{#if shown?.truncated && shown.description}<span class="cut">
-                    {shown.description}
-                  </span>{/if}
-              </td>
-            {/each}
-          </tr>
-        {/each}
-      </tbody>
-    </table>
-  </div>
-
-  {#if plan.warnings.length > 0}
-    <div class="warnings">
-      {#each plan.warnings as warning (warning)}
-        <StateNotice tone="review" title={warning} compact />
-      {/each}
-    </div>
-  {/if}
-
-  <p class="recovery">{recoverySentence(recovery)}</p>
-
-  {#if secondsRemaining !== null}
-    <p class="expiry" role="timer" aria-live="off">
-      Preview expires in {formatCountdown(secondsRemaining)}
-    </p>
-  {/if}
-
-  <p class="inspect-note">
-    Approval happens only in the Mirno review window. Nothing here can approve this change.
-  </p>
-
-  <div class="actions">
-    <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
-      {cancelLabel}
-    </button>
-    <span class="spacer"></span>
-    {#if review.onOpenReview}
-      <button type="button" class="btn final" onclick={review.onOpenReview}>
-        Open review window
-      </button>
-    {/if}
-  </div>
+  </footer>
 </section>
 
 <style>
@@ -185,6 +173,31 @@
   }
   .card[data-tone="production"] {
     --tone: var(--mirno-production);
+  }
+  /* In a window of its own the target and the actions stay in sight while the rows scroll. */
+  .card[data-mode="ask"] {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .card[data-mode="ask"] > * {
+    padding: var(--mirno-space-4) var(--mirno-space-5);
+  }
+  .card[data-mode="ask"] > .target {
+    border-bottom: 1px solid var(--mirno-rule);
+  }
+  .card[data-mode="ask"] > .body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding-block: 0 var(--mirno-space-3);
+  }
+  .card[data-mode="ask"] > footer {
+    border-top: 1px solid var(--mirno-rule);
   }
   .crumbs {
     display: flex;
@@ -208,24 +221,28 @@
     line-height: 32px;
     letter-spacing: var(--mirno-tracking-section);
   }
-  .subline {
-    display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: var(--mirno-space-3);
-  }
   .nowrite {
     margin: 0;
     font-size: var(--mirno-text-chat);
     color: var(--mirno-muted);
   }
-  .meta {
+  .facts {
     display: flex;
-    align-items: center;
-    gap: var(--mirno-space-2);
-    margin: var(--mirno-space-1) 0 var(--mirno-space-3);
-    color: var(--mirno-muted);
+    flex-wrap: wrap;
+    gap: var(--mirno-space-1) var(--mirno-space-4);
+    margin: var(--mirno-space-3) 0;
     font-size: var(--mirno-text-meta);
+  }
+  .facts div {
+    display: flex;
+    gap: var(--mirno-space-2);
+  }
+  .facts dt {
+    color: var(--mirno-muted);
+  }
+  .facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .link {
     min-height: var(--mirno-hit);
@@ -247,66 +264,12 @@
     border-radius: var(--mirno-radius-control);
     background: var(--mirno-canvas);
   }
-  .bindings {
-    width: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
+  .sql p {
+    margin: 0;
+    padding: var(--mirno-space-2) var(--mirno-space-3);
     border-top: 1px solid var(--mirno-rule);
-    font-family: var(--mirno-font-mono);
+    color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-  }
-  .bindings caption {
-    text-align: left;
-    padding: 4px 12px;
-    color: var(--mirno-muted);
-    font-family: var(--mirno-font-sans);
-  }
-  .bindings th,
-  .bindings td {
-    padding: 2px 12px;
-    text-align: left;
-    vertical-align: top;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
-  .table-wrap {
-    border-radius: var(--mirno-radius-control);
-  }
-  .rows {
-    width: 100%;
-    table-layout: fixed;
-    overflow-wrap: anywhere;
-    border-collapse: collapse;
-  }
-  .rows th {
-    padding: var(--mirno-space-2) var(--mirno-space-3);
-    background: var(--mirno-header-fill);
-    color: var(--mirno-muted);
-    font-weight: 600;
-    text-align: left;
-    vertical-align: bottom;
-    white-space: pre-wrap;
-  }
-  .rows td {
-    padding: var(--mirno-space-2) var(--mirno-space-3);
-    border-bottom: 1px solid var(--mirno-rule);
-    font-family: var(--mirno-font-mono);
-    vertical-align: top;
-    white-space: pre-wrap;
-  }
-  .cut {
-    display: block;
-    color: var(--mirno-review);
-    font-family: var(--mirno-font-sans);
-    font-size: var(--mirno-text-meta);
-    font-weight: 600;
-  }
-  .rows td.after {
-    font-weight: 700;
-  }
-  .rows td.null {
-    font-style: italic;
-    color: var(--mirno-muted);
   }
   .warnings {
     display: grid;
@@ -322,7 +285,7 @@
     font-family: var(--mirno-font-mono);
     color: var(--mirno-review);
   }
-  .inspect-note {
+  .note {
     margin: 0 0 var(--mirno-space-2);
     color: var(--mirno-muted);
   }

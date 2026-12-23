@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ReviewRequestEnvelope",
+  "type": "object",
+  "properties": {
+    "protocol": {
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "requestId": {
+      "type": "string"
+    },
+    "request": {
+      "$ref": "#/$defs/ReviewRequest"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "requestId",
+    "request"
+  ],
+  "$defs": {
+    "ReviewRequest": {
+      "description": "Everything the review window may ask for.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "loadReview"
+            },
+            "proposalId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId"
+          ]
+        },
+        {
+          "description": "Reads the rows the change would touch, on a read-only session. An earlier preview ends.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "preview"
+            },
+            "proposalId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId"
+          ]
+        },
+        {
+          "description": "Asks for a native confirmation of exactly this preview. A yes applies it once.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "askApproval"
+            },
+            "proposalId": {
+              "type": "string"
+            },
+            "previewId": {
+              "$ref": "#/$defs/PreviewId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId",
+            "previewId"
+          ]
+        }
+      ]
+    },
+    "PreviewId": {
+      "description": "One look at what a proposal would change. An approval names it and works once.",
+      "type": "string"
+    }
+  }
+}

@@ -5,14 +5,17 @@ use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    AppHandle, Manager, Runtime, Url, WebviewWindow, WebviewWindowBuilder, Window, WindowEvent,
+    AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
+    WindowEvent,
 };
 
 use crate::closing::{CloseDesk, Step};
-use crate::{MAIN_WINDOW, SETUP_WINDOW};
+use mirno_contracts::defaults::WindowSize;
+
+use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
 
 fn is_ours(label: &str) -> bool {
-    label == MAIN_WINDOW || label == SETUP_WINDOW
+    [MAIN_WINDOW, SETUP_WINDOW, REVIEW_WINDOW].contains(&label)
 }
 
 /// The host holds every close, asks the page, and closes the window only when the page says so,
@@ -28,6 +31,12 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
             request_close(window.app_handle(), label);
         }
         WindowEvent::Destroyed => {
+            // Nothing is typed in the review window, so it goes with the main window.
+            if label == MAIN_WINDOW
+                && let Some(review) = window.app_handle().get_webview_window(REVIEW_WINDOW)
+            {
+                let _ = review.destroy();
+            }
             // Closing the main window waited for the setup window. Now it can go on.
             if let Some(next) = window.state::<CloseDesk>().gone(label) {
                 request_close(window.app_handle(), &next);
@@ -94,6 +103,46 @@ pub(crate) fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
         (url.scheme(), url.host_str()),
         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
     )
+}
+
+/// The page address of a second window: the app's own page, the surface it is and what to show.
+pub(crate) fn page_query(surface: &str, target: &[(&str, &str)]) -> String {
+    let mut query = format!("surface={surface}");
+    for (key, value) in target {
+        let encoded = Url::parse("http://x/")
+            .map(|mut url| {
+                url.query_pairs_mut().append_pair(key, value);
+                url.query().unwrap_or_default().to_owned()
+            })
+            .unwrap_or_default();
+        query.push('&');
+        query.push_str(&encoded);
+    }
+    query
+}
+
+/// Makes a second window that belongs to the main one. Has to run on the main thread.
+pub(crate) fn open_child<R: Runtime>(
+    app: &AppHandle<R>,
+    label: &str,
+    title: &str,
+    size: WindowSize,
+    query: &str,
+) -> tauri::Result<()> {
+    let builder = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App(format!("index.html?{query}").into()),
+    )
+    .title(title)
+    .inner_size(f64::from(size.width_px), f64::from(size.height_px))
+    .min_inner_size(f64::from(size.min_width_px), f64::from(size.min_height_px));
+    let mut builder = guarded(builder, app);
+    if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
+        builder = builder.parent(&main)?;
+    }
+    builder.build()?;
+    Ok(())
 }
 
 /// A window that cannot be pointed anywhere but at the app, and cannot open another one. Every

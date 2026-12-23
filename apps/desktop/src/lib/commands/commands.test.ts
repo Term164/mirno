@@ -21,6 +21,7 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     runBlockReason: () => null,
     run: (_tab, scope) => note("run")(scope),
     cancel: note("cancel"),
+    proposeChange: (_tab, sql) => note("propose")(sql),
     newTab: note("newTab"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
@@ -88,6 +89,17 @@ describe("the command list", () => {
     );
     expect(commands.runScript.disabled).toBe("Production is disconnected.");
     expect(commands.runStatement.disabled).toBe("Production is disconnected.");
+  });
+
+  it("proposes only a statement that would change something, and never runs it", async () => {
+    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(/changes nothing/);
+    expect(buildCommands(fake({}, null).context).proposeChange.disabled).toMatch(/SQL tab/);
+    const { context, calls } = fake({}, { writeAtCaret: "UPDATE a SET b = 1" });
+    const command = buildCommands(context).proposeChange;
+    expect(command.disabled).toBeUndefined();
+    expect(command.shortcut).toBeNull();
+    await command.run();
+    expect(calls).toEqual(["propose UPDATE a SET b = 1"]);
   });
 
   it("can stop only what runs", () => {

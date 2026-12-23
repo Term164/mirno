@@ -15,6 +15,10 @@
       <li><a href="?fixture={name}">{name}</a> <span>{FIXTURE_TITLES[name]}</span></li>
     {/each}
     <li>
+      <a href="?fixture=review">review</a>
+      <span>The review window with a change of three rows</span>
+    </li>
+    <li>
       <a href="?fixture=components">components</a>
       <span>Shared views on their own, including a one million row grid</span>
     </li>

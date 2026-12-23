@@ -3,6 +3,7 @@ import type { MemoryService } from "../../memory-transport";
 import { Failure } from "../failure";
 import { agentProgramHandlers } from "./agent-programs";
 import { artifactHandlers } from "./artifacts";
+import { changeHandlers } from "./changes";
 import { clientHandlers } from "./clients";
 import { reviewHandlers } from "./review";
 import { threadHandlers } from "./threads";
@@ -14,6 +15,7 @@ const handlers: Handlers = {
   ...threadHandlers,
   ...artifactHandlers,
   ...reviewHandlers,
+  ...changeHandlers,
   ...clientHandlers,
   ...agentProgramHandlers,
 };

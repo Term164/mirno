@@ -11,17 +11,20 @@
 mod calls;
 mod db;
 mod events;
+mod files;
 mod people;
 
 pub use calls::*;
 pub use db::*;
 pub use events::*;
+pub use files::*;
 pub use people::*;
 
 use mirno_agents::{ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
     Actor, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project, Request,
-    RequestEnvelope, Response, ServiceError, ServiceEvent, ThreadId, TurnOutcome,
+    RequestEnvelope, Response, ReviewOutcome, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
+    ServiceError, ServiceEvent, ThreadId, TurnOutcome,
 };
 use mirno_core::{
     ClientSession, ConnectionSeed, Connector, Gateway, MemorySecrets, Service, ServiceConfig,
@@ -134,7 +137,11 @@ impl Harness {
     }
 
     /// Stops the service and starts a new one on the same data directory and credential store.
-    pub async fn restart(mut self) -> Self {
+    pub async fn restart(self) -> Self {
+        self.restart_with(|_| {}).await
+    }
+
+    pub async fn restart_with(mut self, tune: impl FnOnce(&mut ServiceOptions)) -> Self {
         let tmp = self._tmp.take();
         let (dir, secrets) = (self.dir.clone(), Arc::clone(&self.secrets));
         let extra: Vec<(String, Arc<FakeDb>)> = self
@@ -146,7 +153,7 @@ impl Harness {
             .map(|(k, v)| (k.clone(), Arc::clone(v)))
             .collect();
         drop(self);
-        let mut next = Self::build_with(Some(dir), |_| {}, false, Some(secrets)).await;
+        let mut next = Self::build_with(Some(dir), tune, false, Some(secrets)).await;
         for (key, db) in extra {
             next.connector.add(&key, db);
         }
@@ -263,6 +270,20 @@ impl Harness {
         match self.session.handle(envelope).await.outcome {
             Outcome::Ok { response } => Ok(*response),
             Outcome::Error { error } => Err(error),
+        }
+    }
+
+    /// As the review window asks.
+    pub async fn review(&self, request: ReviewRequest) -> Result<ReviewResponse, ServiceError> {
+        let envelope = ReviewRequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: format!("rev-{}", next_number()),
+            request,
+        };
+        let answer = self.service.open_review_session().handle(envelope).await;
+        match answer.outcome {
+            ReviewOutcome::Ok { response } => Ok(*response),
+            ReviewOutcome::Error { error } => Err(error),
         }
     }
 

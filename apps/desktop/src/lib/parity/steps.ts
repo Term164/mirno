@@ -74,6 +74,11 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   copyProposal: "step",
   openReview: "step",
   listReceipts: "step",
+  draftChange: "step",
+  revertReceipt: "step",
+  checkOutcome: "step",
+  settleOutcome: "step",
+  forgetRecovery: "step",
   openSetup: {
     exempt:
       "The real service opens a window of the desktop app, which the bridge has no screen for.",
@@ -507,6 +512,38 @@ export const STEPS: Step[] = [
       allow: false,
       deniedColumns: [],
     }),
+  },
+  {
+    name: "draft a change",
+    request: () => ({
+      kind: "draftChange",
+      connectionId: LOCAL,
+      title: "Disable an account",
+      sql: "UPDATE accounts SET status = 'inactive' WHERE id = 1",
+    }),
+    settleMs: SETTLE_MS,
+    compareEvents: true,
+  },
+  {
+    name: "draft a change that only reads",
+    request: () => ({ kind: "draftChange", connectionId: LOCAL, title: "Read", sql: SELECT }),
+  },
+  {
+    name: "draft a change without a name",
+    request: () => ({
+      kind: "draftChange",
+      connectionId: LOCAL,
+      title: " ",
+      sql: "UPDATE accounts SET status = 'inactive' WHERE id = 1",
+    }),
+  },
+  ...(["revertReceipt", "checkOutcome", "forgetRecovery"] as const).map((kind) => ({
+    name: `${kind} of an unknown receipt`,
+    request: () => ({ kind, receiptId: MISSING }),
+  })),
+  {
+    name: "settle an unknown receipt",
+    request: () => ({ kind: "settleOutcome", receiptId: MISSING, saved: true }),
   },
   {
     name: "read an unknown proposal",

@@ -6,7 +6,7 @@ mod pages;
 mod prepare;
 mod run;
 
-pub(crate) use prepare::{Prepared, ReadRequest};
+pub(crate) use prepare::{Prepared, ReadRequest, denied_columns};
 pub(crate) use run::{Launch, Terminal};
 
 use crate::{

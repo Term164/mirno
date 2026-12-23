@@ -2,7 +2,8 @@
 
 use crate::{Service, runtime::ConnRuntime};
 use mirno_contracts::{
-    AgentEvent, Artifact, Grant, Project, Proposal, QueryEvent, ServiceEvent, ThreadSummary,
+    AgentEvent, Artifact, Grant, Project, Proposal, QueryEvent, Receipt, ServiceEvent,
+    ThreadSummary,
 };
 
 impl Service {
@@ -58,6 +59,11 @@ impl Service {
 
     pub(crate) async fn publish_query(&self, event: QueryEvent) {
         self.hub.broadcast(ServiceEvent::Query { event }).await;
+    }
+
+    pub(crate) async fn publish_receipt(&self, receipt: &Receipt) {
+        let receipt = receipt.clone();
+        self.hub.broadcast(ServiceEvent::Receipt { receipt }).await;
     }
 
     pub(crate) async fn publish_thread(&self, thread: &ThreadSummary) {

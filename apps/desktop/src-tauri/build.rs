@@ -2,13 +2,14 @@ use tauri_build::{AppManifest, Attributes};
 
 /// The only commands a webview can call. Each one gets an `allow-<name>` permission. The
 /// capability in `capabilities/main.json` grants `request` and `subscribe` to the main window,
-/// and `capabilities/setup.json` grants `setup_request` to the setup window. No window gets both
-/// of those. Both get `watch_close` and `answer_close`, which only ever concern the window that
-/// calls them.
+/// `capabilities/setup.json` grants `setup_request` to the setup window, and
+/// `capabilities/review.json` grants `review_request` to the review window. No window gets two of
+/// those. `watch_close` and `answer_close` only ever concern the window that calls them.
 const COMMANDS: &[&str] = &[
     "request",
     "subscribe",
     "setup_request",
+    "review_request",
     "watch_close",
     "answer_close",
 ];

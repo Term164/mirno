@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Request, SetupRequest, SetupTransport, Transport } from "@mirno/contracts";
+import type {
+  Request,
+  ReviewRequest,
+  ReviewTransport,
+  SetupRequest,
+  SetupTransport,
+  Transport,
+} from "@mirno/contracts";
+import { BridgeReviewTransport } from "./review-bridge";
 import { BridgeSetupTransport } from "./setup-bridge";
 import { BridgeTransport } from "./bridge";
 
@@ -34,21 +42,32 @@ async function ready<T extends { connect(): Promise<void> }>(transport: T): Prom
 }
 
 const setupRequest: SetupRequest = { kind: "createProject", name: "x" };
+const reviewRequest: ReviewRequest = { kind: "loadReview", proposalId: "prp" };
 const ordinaryRequest: Request = { kind: "bootstrap" };
 
-describe("the ordinary and the setup surface are different types", () => {
+describe("the ordinary, the setup and the review surface are different types", () => {
   it("refuses a request of the other surface at compile time", () => {
     // Never called: svelte-check fails if one of these lines stops being an error.
-    const crossings = (ordinary: Transport, setup: SetupTransport): void => {
+    const crossings = (
+      ordinary: Transport,
+      setup: SetupTransport,
+      review: ReviewTransport,
+    ): void => {
       // @ts-expect-error A setup request is not an ordinary request.
       void ordinary.send(setupRequest);
       // @ts-expect-error An ordinary request is not a setup request.
       void setup.send(ordinaryRequest);
+      // @ts-expect-error A review request is not an ordinary request.
+      void ordinary.send(reviewRequest);
+      // @ts-expect-error A review request is not a setup request.
+      void setup.send(reviewRequest);
+      // @ts-expect-error An ordinary request is not a review request.
+      void review.send(ordinaryRequest);
     };
     expect(crossings).toBeTypeOf("function");
   });
 
-  it("sends a request as `request` and a setup request as `setupRequest`, on separate sockets", async () => {
+  it("sends the requests of each surface under their own name, on separate sockets", async () => {
     const ordinary = new BridgeTransport(settings);
     const first = await ready(ordinary);
     void ordinary.send(ordinaryRequest);
@@ -60,5 +79,11 @@ describe("the ordinary and the setup surface are different types", () => {
     void setup.send(setupRequest);
     expect(second.sent.map((m) => m["type"])).toEqual(["hello", "setupRequest"]);
     expect(second.sent[0]).toMatchObject({ surface: "setup" });
+
+    const review = new BridgeReviewTransport(settings);
+    const third = await ready(review);
+    void review.send(reviewRequest);
+    expect(third.sent.map((m) => m["type"])).toEqual(["hello", "reviewRequest"]);
+    expect(third.sent[0]).toMatchObject({ surface: "review" });
   });
 });

@@ -5,6 +5,9 @@ use crate::DriverError;
 use crate::stop;
 use mirno_contracts::ErrorCode;
 
+/// Another program holds the file.
+pub(super) const LOCKED: &str = "The database file is locked by another program. Try again.";
+
 impl Ctx {
     /// Errors raised while stepping or reading values. The text is always one of a few fixed
     /// sentences: engine messages at this stage can quote stored values.
@@ -36,10 +39,9 @@ impl Ctx {
                     None => stop::interrupted(),
                 },
                 Sq::AuthorizationForStatementDenied => self.denied(),
-                Sq::DatabaseBusy | Sq::DatabaseLocked => DriverError::new(
-                    ErrorCode::DatabaseError,
-                    "The database file is locked by another program. Try again.",
-                ),
+                Sq::DatabaseBusy | Sq::DatabaseLocked => {
+                    DriverError::new(ErrorCode::DatabaseError, LOCKED)
+                }
                 Sq::NotADatabase
                 | Sq::DatabaseCorrupt
                 | Sq::SystemIoFailure

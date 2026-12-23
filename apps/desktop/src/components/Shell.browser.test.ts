@@ -5,7 +5,7 @@ import { render } from "vitest-browser-svelte";
 import App from "../App.svelte";
 import { defaultLayout } from "../lib/layout";
 import { prefs } from "../lib/prefs.svelte";
-import { fixture } from "../lib/testing/fixtures";
+import { fixture, type FixtureName } from "../lib/testing/fixtures";
 import { createMemoryTransport } from "../lib/testing/memory-transport";
 
 beforeEach(async () => {
@@ -17,8 +17,8 @@ afterEach(() => {
   prefs.setLayout(defaultLayout());
 });
 
-function mountWindow() {
-  const transport = createMemoryTransport(fixture("fresh").seed, { agentDelayMs: 0 });
+function mountWindow(name: FixtureName = "fresh") {
+  const transport = createMemoryTransport(fixture(name).seed, { agentDelayMs: 0 });
   return render(App, {
     client: new MirnoClient(transport),
     transport,
@@ -138,5 +138,18 @@ describe("the settings dialog", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(dialog).not.toBeInTheDocument();
     await expect.poll(() => document.activeElement).toBe(opener.element());
+  });
+});
+
+describe("the list of changes", () => {
+  it("leads back to the receipt of a saved change, and to its revert", async () => {
+    const screen = await mountWindow("receipt");
+    const rail = screen.getByRole("complementary", { name: "Project" });
+    await rail.getByRole("tab", { name: "Changes" }).click();
+    await rail.getByRole("button", { name: /Deactivate 3 test accounts.*Saved/ }).click();
+    await screen.getByRole("button", { name: "Revert", exact: true }).click();
+    await expect
+      .element(rail.getByRole("button", { name: /Revert: Deactivate 3 test accounts.*Draft/ }))
+      .toBeVisible();
   });
 });

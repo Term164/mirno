@@ -1,7 +1,7 @@
 //! What the host plugs into setup: windows, file dialogs, the credential store, the SSH probe.
 
 use async_trait::async_trait;
-use mirno_contracts::{ConnectionId, ErrorCode, FilePurpose, ProjectId, ServiceError};
+use mirno_contracts::{ConnectionId, ErrorCode, FilePurpose, ProjectId, ProposalId, ServiceError};
 use mirno_drivers::{DriverError, Endpoint};
 use mirno_store::{MemorySecrets, SecretStore};
 use std::{path::PathBuf, sync::Arc};
@@ -30,6 +30,13 @@ pub trait SetupHost: Send + Sync {
         Err(ServiceError::new(
             ErrorCode::CapabilityDisabled,
             "This build cannot open a file dialog.",
+        ))
+    }
+    /// Opens the window labelled `review`, or brings it forward and points it at this proposal.
+    async fn open_review_window(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
+        Err(ServiceError::new(
+            ErrorCode::CapabilityDisabled,
+            "This build cannot open the review window.",
         ))
     }
 }

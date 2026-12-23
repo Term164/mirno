@@ -1,8 +1,8 @@
-//! Proposed changes and the receipts of those that were made.
+//! Proposed changes.
 
 use super::{Db, json, unjson};
 use crate::StoreError;
-use mirno_contracts::{ProjectId, Proposal, ProposalId, ProposalState, Receipt};
+use mirno_contracts::{ProjectId, Proposal, ProposalId, ProposalState};
 use rusqlite::{OptionalExtension, params};
 
 /// What became of a proposal somebody wanted to change.
@@ -35,20 +35,27 @@ impl Db<'_> {
         id: &ProposalId,
         next: impl FnOnce(&ProposalState) -> Option<ProposalState>,
     ) -> Result<Option<Moved>, StoreError> {
-        self.transaction(|db| {
-            let Some(mut proposal) = db.get_proposal(id)? else {
-                return Ok(None);
-            };
-            let Some(state) = next(&proposal.state) else {
-                return Ok(Some(Moved::Refused(proposal)));
-            };
-            proposal.state = state;
-            db.conn.execute(
-                "UPDATE proposals SET json = mirno_seal('proposals.json', ?1, ?2) WHERE id = ?1",
-                params![id.as_str(), json(&proposal)?],
-            )?;
-            Ok(Some(Moved::Done(proposal)))
-        })
+        self.transaction(|db| db.move_proposal_within(id, next))
+    }
+
+    /// [`Self::move_proposal`] inside a transaction of the caller, together with other records.
+    pub fn move_proposal_within(
+        &self,
+        id: &ProposalId,
+        next: impl FnOnce(&ProposalState) -> Option<ProposalState>,
+    ) -> Result<Option<Moved>, StoreError> {
+        let Some(mut proposal) = self.get_proposal(id)? else {
+            return Ok(None);
+        };
+        let Some(state) = next(&proposal.state) else {
+            return Ok(Some(Moved::Refused(proposal)));
+        };
+        proposal.state = state;
+        self.conn.execute(
+            "UPDATE proposals SET json = mirno_seal('proposals.json', ?1, ?2) WHERE id = ?1",
+            params![id.as_str(), json(&proposal)?],
+        )?;
+        Ok(Some(Moved::Done(proposal)))
     }
 
     pub fn get_proposal(&self, id: &ProposalId) -> Result<Option<Proposal>, StoreError> {
@@ -73,13 +80,12 @@ impl Db<'_> {
         rows.iter().map(|t| unjson(t)).collect()
     }
 
-    pub fn list_receipts(&self, project: &ProjectId) -> Result<Vec<Receipt>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT mirno_open('receipts.json', id, json) FROM receipts WHERE project_id = ?1 ORDER BY id DESC")?;
-        let rows = stmt
-            .query_map([project.as_str()], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.iter().map(|t| unjson(t)).collect()
+    /// The proposals of every project.
+    pub fn all_proposals(&self) -> Result<Vec<Proposal>, StoreError> {
+        self.query(
+            "SELECT mirno_open('proposals.json', id, json) AS json FROM proposals",
+            [],
+            |row| unjson(&row.get::<_, String>("json")?),
+        )
     }
 }

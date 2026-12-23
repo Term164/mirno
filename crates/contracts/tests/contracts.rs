@@ -118,6 +118,7 @@ fn nothing_new_can_be_called_without_being_named_here() {
     };
     assert_eq!(kinds::<ToolCall>(), named(TOOL_CALLS));
     assert_eq!(kinds::<Request>(), named(REQUESTS));
+    assert_eq!(kinds::<ReviewRequest>(), named(REVIEW_REQUESTS));
 }
 
 const SECRET_WORDS: [&str; 5] = ["password", "secret", "passphrase", "credential", "keychain"];
@@ -177,6 +178,7 @@ fn no_response_or_event_can_carry_a_secret() {
     assert_only_secret_states::<ToolOutput>("ToolOutput");
     assert_only_secret_states::<SetupResponse>("SetupResponse");
     assert_only_secret_states::<SetupResponseEnvelope>("SetupResponseEnvelope");
+    assert_only_secret_states::<ReviewResponseEnvelope>("ReviewResponseEnvelope");
     // The check is not vacuous: the setup request really does carry both secrets.
     let names: Vec<String> = secret_properties::<SetupRequest>()
         .into_iter()
@@ -196,6 +198,7 @@ fn only_setup_requests_can_carry_a_secret() {
     assert!(secret_properties::<Request>().is_empty());
     assert!(secret_properties::<RequestEnvelope>().is_empty());
     assert!(secret_properties::<ToolCall>().is_empty());
+    assert!(secret_properties::<ReviewRequestEnvelope>().is_empty());
     assert!(!secret_properties::<SetupRequestEnvelope>().is_empty());
 }
 
@@ -230,6 +233,30 @@ fn setup_and_ordinary_requests_do_not_overlap() {
     }
     // The ordinary window can only ask for the setup window to open.
     assert!(ordinary.contains(&"opensetup".to_owned()));
+}
+
+/// An approval names one preview. The values it approves are never taken from the window.
+#[test]
+fn the_review_window_can_only_name_what_the_service_holds() {
+    let mut fields = Vec::new();
+    field_names(schemars::schema_for!(ReviewRequest).as_value(), &mut fields);
+    fields.sort();
+    fields.dedup();
+    assert_eq!(fields, ["kind", "previewId", "proposalId"]);
+    let approval = r#"{"kind":"askApproval","proposalId":"p","previewId":"v"}"#;
+    assert!(serde_json::from_str::<ReviewRequest>(approval).is_ok());
+    assert!(serde_json::from_str::<Request>(approval).is_err());
+    assert!(serde_json::from_str::<SetupRequest>(approval).is_err());
+}
+
+#[test]
+fn a_change_is_bounded_by_the_defaults() {
+    let c = &defaults().changes;
+    assert_eq!(
+        (c.preview_seconds, c.rows_max, c.retention_days),
+        (300, 100, 7)
+    );
+    assert!(c.lock_timeout_ms < c.write_timeout_ms);
 }
 
 #[test]
@@ -301,6 +328,14 @@ fn schemas() -> Vec<(&'static str, schemars::Schema)> {
             "setup-response-envelope",
             schemars::schema_for!(SetupResponseEnvelope),
         ),
+        (
+            "review-request-envelope",
+            schemars::schema_for!(ReviewRequestEnvelope),
+        ),
+        (
+            "review-response-envelope",
+            schemars::schema_for!(ReviewResponseEnvelope),
+        ),
     ]
 }
 
@@ -343,13 +378,15 @@ fn every_field_is_camel_case_on_the_wire() {
 
 const TOOL_CALLS: &str = "describe_table explain_query list_targets open_workspace propose_change \
     run_read_query search_schema show_result";
+/// The review window asks for an approval. None of these gives one.
+const REVIEW_REQUESTS: &str = "loadReview preview askApproval";
 const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog listThreads \
     createThread getThread updateThread deleteThread listArtifacts getArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal \
-    openReview listReceipts openSetup";
+    openReview listReceipts draftChange revertReceipt checkOutcome settleOutcome forgetRecovery openSetup";
 
 #[test]
 fn a_tool_is_called_by_its_name_on_the_wire() {

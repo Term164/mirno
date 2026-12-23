@@ -4,6 +4,7 @@
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { RailView } from "../lib/state/ui.svelte";
+  import ChangeList from "./ChangeList.svelte";
   import Explorer from "./Explorer.svelte";
   import IconButton from "./IconButton.svelte";
   import ProjectPicker from "./ProjectPicker.svelte";
@@ -27,6 +28,7 @@
     { id: "threads", label: "Threads" },
     { id: "explorer", label: "Explorer" },
     { id: "saved", label: "Saved" },
+    { id: "changes", label: "Changes" },
   ];
 </script>
 
@@ -104,8 +106,10 @@
       <ThreadList />
     {:else if ui.railView === "explorer"}
       <Explorer />
-    {:else}
+    {:else if ui.railView === "saved"}
       <SavedList />
+    {:else}
+      <ChangeList />
     {/if}
   </div>
 
@@ -154,13 +158,14 @@
   }
   .switcher {
     display: flex;
-    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: space-between;
     margin: 4px 8px 0;
     border-bottom: 1px solid var(--mirno-rule);
   }
   .tab {
     min-height: var(--mirno-row-height);
-    padding: 0 8px;
+    padding: 0 2px;
     border: 0;
     border-bottom: 2px solid transparent;
     background: none;

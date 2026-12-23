@@ -7,8 +7,8 @@ use mirno_contracts::{
 };
 use mirno_core::Connector;
 use mirno_drivers::{
-    CancelHandle, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
-    ServerIdentity, Session, SessionRole,
+    CancelHandle, ChangeSet, ChangeWriter, Credentials, DriverError, DriverEvent, Endpoint,
+    QueryStats, ReadQuery, ServerIdentity, Session, SessionRole, WriteLimits,
 };
 use std::{
     collections::HashMap,
@@ -435,5 +435,20 @@ impl Connector for FakeConnector {
                 flag: AtomicBool::new(false),
             }),
         }))
+    }
+
+    async fn open_writer(
+        &self,
+        _endpoint: &Endpoint,
+        _credentials: &Credentials,
+        _expected: &ServerIdentity,
+        _set: ChangeSet,
+        _limits: WriteLimits,
+    ) -> Result<Box<dyn ChangeWriter>, DriverError> {
+        panic!("a fake database is never written")
+    }
+
+    async fn finish_interrupted_write(&self, _endpoint: &Endpoint) -> Result<(), DriverError> {
+        Ok(())
     }
 }

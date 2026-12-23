@@ -1,0 +1,94 @@
+<script lang="ts">
+  import type { RowChange } from "@mirno/contracts";
+  import { displayCell } from "../format/cell";
+  import { exact, inert } from "../format/inert";
+  import {
+    differsOnlyInSpaces,
+    reviewCell,
+    reviewColumns,
+    type ValueWords,
+  } from "../format/review";
+
+  interface Props {
+    rows: readonly RowChange[];
+    words: ValueWords;
+    /** Names the table for a screen reader. */
+    label: string;
+  }
+
+  let { rows, words, label }: Props = $props();
+
+  const columns = $derived(reviewColumns(rows, words));
+</script>
+
+<table class="rows" aria-label={label}>
+  <thead>
+    <tr>
+      {#each columns as column (column.id)}
+        <th scope="col">{inert(column.header)}</th>
+      {/each}
+    </tr>
+  </thead>
+  <tbody>
+    {#each rows as row, index (index)}
+      <tr>
+        {#each columns as column (column.id)}
+          {const cell = $derived(reviewCell(row, column))}
+          {const shown = $derived(cell ? displayCell(cell) : null)}
+          <td class={[column.role, shown?.kind === "null" && "null", !shown && "gone"]}>
+            {shown
+              ? exact(shown.text)
+              : "Row deleted"}{#if shown?.truncated && shown.description}<span class="cut">
+                {shown.description}
+              </span>{/if}{#if column.role === "after" && differsOnlyInSpaces(row, column.column)}<span
+                class="cut"
+              >
+                Only spaces differ
+              </span>{/if}
+          </td>
+        {/each}
+      </tr>
+    {/each}
+  </tbody>
+</table>
+
+<style>
+  .rows {
+    width: 100%;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+    border-collapse: collapse;
+    border-radius: var(--mirno-radius-control);
+  }
+  th {
+    padding: var(--mirno-space-2) var(--mirno-space-3);
+    background: var(--mirno-header-fill);
+    color: var(--mirno-muted);
+    font-weight: 600;
+    text-align: left;
+    vertical-align: bottom;
+    white-space: pre-wrap;
+  }
+  td {
+    padding: var(--mirno-space-2) var(--mirno-space-3);
+    border-bottom: 1px solid var(--mirno-rule);
+    font-family: var(--mirno-font-mono);
+    vertical-align: top;
+    white-space: pre-wrap;
+  }
+  .cut {
+    display: block;
+    color: var(--mirno-review);
+    font-family: var(--mirno-font-sans);
+    font-size: var(--mirno-text-meta);
+    font-weight: 600;
+  }
+  .after {
+    font-weight: 700;
+  }
+  .null,
+  .gone {
+    font-style: italic;
+    color: var(--mirno-muted);
+  }
+</style>

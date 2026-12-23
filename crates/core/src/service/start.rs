@@ -3,6 +3,7 @@
 use super::{DATABASE_FILE, config_fingerprint, record_for, user_fingerprint};
 use crate::{
     ConnectionSeed, Service, ServiceConfig, ServiceOptions,
+    changes::ChangesState,
     events::Hub,
     results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
@@ -133,6 +134,7 @@ impl Service {
             setup: setup_state,
             connections: Connections::default(),
             clients: Clients::new(gateway, options.pairing),
+            changes: ChangesState::new(options.changes),
             providers: Providers::new(providers),
             choosing_program: tokio::sync::Mutex::default(),
             queries: ActiveQueries::default(),
@@ -148,11 +150,13 @@ impl Service {
             service.install_stored(seed, upsert, None, &now).await?;
         }
         service.load_user_connections(&now).await?;
+        service.close_changes_of_last_run().await?;
         service.load_clients().await?;
         service.load_agent_programs().await?;
         service.providers.refresh_unknown().await;
         service.look_for_providers();
         service.watch_unused_sessions();
+        service.watch_ways_back();
         tracing::info!(version = %service.app_version, "service started");
         Ok(service)
     }

@@ -1,9 +1,9 @@
 use super::Done;
 use crate::{
     Service,
+    changes::DRAFT_ONLY,
     state::TurnCtx,
     util::{invalid, stamp},
-    writes,
 };
 use mirno_contracts::{
     Actor, Classification, ConnectionId, MessagePart, Proposal, ProposalId, ProposalState,
@@ -67,11 +67,7 @@ impl Service {
             summary: "Drafted 1 change proposal".to_owned(),
             detail: Some(proposal.title.clone()),
             output: ToolOutput {
-                text: format!(
-                    "Saved a draft proposal ({}). {}",
-                    proposal.id,
-                    writes::DRAFT_ONLY
-                ),
+                text: format!("Saved a draft proposal ({}). {}", proposal.id, DRAFT_ONLY),
                 view: Some(ToolView::Proposal {
                     proposal_id: proposal.id,
                     title: proposal.title,

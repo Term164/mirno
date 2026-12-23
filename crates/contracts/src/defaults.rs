@@ -14,6 +14,7 @@ pub struct Defaults {
     pub pairing: Pairing,
     pub grants: Grants,
     pub setup: Setup,
+    pub changes: Changes,
     pub windows: Windows,
     pub layout: Layout,
     pub dev_server: DevServer,
@@ -168,6 +169,9 @@ pub struct DialogLimits {
     /// Tables and columns.
     pub object_max_chars: usize,
     pub denied_columns_shown: usize,
+    /// Rows of a change. The review window shows all of them.
+    pub changed_rows_shown: usize,
+    pub value_max_chars: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -271,7 +275,7 @@ pub struct Setup {
     /// The whole of one check: reading the SSH host key, connecting and reading the catalog.
     pub check_deadline_ms: u64,
     pub max_concurrent_checks: usize,
-    pub window: SetupWindow,
+    pub window: WindowSize,
     pub default_ports: DefaultPorts,
     /// Databases and schemas that cannot be a connection's default (compared without case).
     pub system_names: Vec<String>,
@@ -303,10 +307,34 @@ pub struct DefaultPorts {
     pub mysql: u16,
 }
 
-/// The setup window's first size, and the smallest it can be made.
+/// Changes to data, from the preview to the way back.
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SetupWindow {
+pub struct Changes {
+    /// How long a preview can be approved.
+    pub preview_seconds: u32,
+    pub rows_max: u32,
+    /// How long a receipt keeps the way back.
+    pub retention_days: u32,
+    /// A longer text could not be reviewed in full, so a change of it is refused.
+    pub value_max_bytes: usize,
+    /// For the reads of a preview, a revert and an outcome check.
+    pub read_timeout_ms: u64,
+    /// How long the writer waits for another program to let go of the database.
+    pub lock_timeout_ms: u64,
+    /// From the first lock to the last check, before the commit.
+    pub write_timeout_ms: u64,
+    /// After this without an answer to the commit the outcome is unknown.
+    pub commit_timeout_ms: u64,
+    /// How often ways back that are over their time are deleted.
+    pub sweep_ms: u64,
+    pub window: WindowSize,
+}
+
+/// The first size of a second window, and the smallest it can be made.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindowSize {
     pub width_px: u32,
     pub height_px: u32,
     pub min_width_px: u32,

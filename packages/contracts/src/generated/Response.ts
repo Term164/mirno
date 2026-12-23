@@ -76,4 +76,9 @@ export type Response =
   | { kind: "copyProposal"; proposal: Proposal }
   | { kind: "openReview" }
   | { kind: "listReceipts"; receipts: Array<Receipt> }
+  | { kind: "draftChange"; proposal: Proposal }
+  | { kind: "revertReceipt"; proposal: Proposal }
+  | { kind: "checkOutcome"; receipt: Receipt }
+  | { kind: "settleOutcome"; receipt: Receipt }
+  | { kind: "forgetRecovery"; receipt: Receipt }
   | { kind: "openSetup" };

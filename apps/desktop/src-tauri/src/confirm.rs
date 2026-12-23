@@ -1,8 +1,8 @@
-//! The trusted confirmation for agent access grants.
+//! The trusted confirmations: agent access, connections, pairings, and in `changes` every write.
 //!
 //! This is a native dialog opened from Rust. The webview cannot open it, answer it or change its
-//! text: the dialog plugin has no permission in any capability. The dialog is parented to the main
-//! window, and treats every outcome except a press of "Allow" as a refusal.
+//! text: the dialog plugin has no permission in any capability. The dialog belongs to the window
+//! the person is looking at, and treats every outcome except a press of "Allow" as a refusal.
 //!
 //! The dialog is opened with `rfd` directly. The Tauri dialog plugin rewrites a plain Cancel
 //! (Escape, closing the window) into a custom-button result carrying the label of the second
@@ -23,17 +23,22 @@
 //! the default focus is on "Allow" rather than "Cancel": a safe result wins over default focus.
 //! In every layout consent is exactly `Custom("Allow")`.
 
+mod changes;
+
 use async_trait::async_trait;
 use mirno_contracts::{
     Actor, Environment, GrantAction,
     defaults::{DialogLimits, defaults},
 };
-use mirno_core::{AccessPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, TrustedConfirmation};
+use mirno_core::{
+    AccessPrompt, ChangePrompt, ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt,
+    SettlePrompt, TrustedConfirmation,
+};
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
 
-use crate::{MAIN_WINDOW, SETUP_WINDOW, sanitize::single_line};
+use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW, sanitize::single_line};
 
 const TITLE: &str = "Allow agent access?";
 const ALLOW_LABEL: &str = "Allow";
@@ -45,6 +50,9 @@ const PAIRING_TITLE: &str = "Pair program?";
 const PAIR_LABEL: &str = "Pair";
 /// Named "Cancel" so macOS also maps the Escape key to it.
 const CANCEL_LABEL: &str = "Cancel";
+
+/// The setup window comes first, because when it is open the person is looking at it.
+const SETUP_OR_MAIN: &[&str] = &[SETUP_WINDOW, MAIN_WINDOW];
 
 /// Whether the dialog lists "Cancel" first (and so focuses it by default).
 const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
@@ -88,13 +96,19 @@ impl<R: Runtime> NativeConfirmation<R> {
 }
 
 impl<R: Runtime> NativeConfirmation<R> {
-    /// Shows a native dialog and returns true only when `allow` was pressed. The setup window is
-    /// the parent when it is open, because that is where the person is looking.
-    async fn ask(&self, title: &'static str, message: String, allow: &'static str) -> bool {
-        let Some(window) = self
-            .app
-            .get_webview_window(SETUP_WINDOW)
-            .or_else(|| self.app.get_webview_window(MAIN_WINDOW))
+    /// Shows a native dialog over the first of `windows` that is open. True only when `allow` was
+    /// pressed.
+    async fn ask(
+        &self,
+        windows: &[&str],
+        title: impl Into<String>,
+        message: String,
+        allow: impl Into<String>,
+    ) -> bool {
+        let (title, allow) = (title.into(), allow.into());
+        let Some(window) = windows
+            .iter()
+            .find_map(|label| self.app.get_webview_window(label))
         else {
             tracing::warn!("confirmation refused: no window to attach it to");
             return false;
@@ -108,12 +122,12 @@ impl<R: Runtime> NativeConfirmation<R> {
                 .set_title(title)
                 .set_description(message)
                 .set_level(MessageLevel::Warning)
-                .set_buttons(buttons_for(CANCEL_FIRST, allow))
+                .set_buttons(buttons_for(CANCEL_FIRST, &allow))
                 .set_parent(&window)
                 .show();
             std::thread::spawn(move || {
                 let raw = tauri::async_runtime::block_on(dialog);
-                let _ = answer.send(consent_for(&raw, allow));
+                let _ = answer.send(consent_for(&raw, &allow));
             });
         });
         if scheduled.is_err() {
@@ -126,22 +140,69 @@ impl<R: Runtime> NativeConfirmation<R> {
 #[async_trait]
 impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
     async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        self.ask(TITLE, render(&prompt), ALLOW_LABEL).await
+        self.ask(SETUP_OR_MAIN, TITLE, render(&prompt), ALLOW_LABEL)
+            .await
     }
 
     async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
-        self.ask(REMOVAL_TITLE, render_removal(&prompt), REMOVE_LABEL)
-            .await
+        self.ask(
+            SETUP_OR_MAIN,
+            REMOVAL_TITLE,
+            render_removal(&prompt),
+            REMOVE_LABEL,
+        )
+        .await
     }
 
     async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
-        self.ask(LOWERING_TITLE, render_lowering(&prompt), LOWER_LABEL)
-            .await
+        self.ask(
+            SETUP_OR_MAIN,
+            LOWERING_TITLE,
+            render_lowering(&prompt),
+            LOWER_LABEL,
+        )
+        .await
     }
 
     async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
-        self.ask(PAIRING_TITLE, render_pairing(&prompt), PAIR_LABEL)
-            .await
+        self.ask(
+            SETUP_OR_MAIN,
+            PAIRING_TITLE,
+            render_pairing(&prompt),
+            PAIR_LABEL,
+        )
+        .await
+    }
+
+    /// Only over the review window: without it the person is not looking at the change.
+    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
+        self.ask(
+            &[REVIEW_WINDOW],
+            changes::change_title(&prompt),
+            changes::render_change(&prompt),
+            changes::approve_label(&prompt),
+        )
+        .await
+    }
+
+    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
+        self.ask(
+            &[MAIN_WINDOW],
+            changes::settle_title(&prompt),
+            changes::render_settlement(&prompt),
+            changes::settle_label(&prompt),
+        )
+        .await
+    }
+
+    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
+        self.ask(
+            &[MAIN_WINDOW],
+            changes::FORGET_TITLE,
+            changes::render_forgetting(&prompt),
+            changes::FORGET_LABEL,
+        )
+        .await
     }
 }
 

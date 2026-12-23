@@ -10,6 +10,7 @@ import type { ProjectId } from "./ProjectId";
 import type { ProposalId } from "./ProposalId";
 import type { QueryId } from "./QueryId";
 import type { QueryParam } from "./QueryParam";
+import type { ReceiptId } from "./ReceiptId";
 import type { ResultId } from "./ResultId";
 import type { SavedQueryId } from "./SavedQueryId";
 import type { ThreadId } from "./ThreadId";
@@ -90,4 +91,9 @@ export type Request =
   | { kind: "copyProposal"; proposalId: ProposalId; connectionId: ConnectionId }
   | { kind: "openReview"; proposalId: ProposalId }
   | { kind: "listReceipts"; projectId: ProjectId }
+  | { kind: "draftChange"; connectionId: ConnectionId; title: string; sql: string }
+  | { kind: "revertReceipt"; receiptId: ReceiptId }
+  | { kind: "checkOutcome"; receiptId: ReceiptId }
+  | { kind: "settleOutcome"; receiptId: ReceiptId; saved: boolean }
+  | { kind: "forgetRecovery"; receiptId: ReceiptId }
   | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null };

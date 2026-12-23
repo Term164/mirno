@@ -8,11 +8,16 @@
 //! - `setup_request(envelope)` returns the service's `SetupResponseEnvelope`. This is the only
 //!   place a secret can arrive, and the answer never holds one.
 //!
-//! Commands for both windows, which only ever concern the window that calls them:
+//! Command for the review window, a third window labelled `review`:
+//! - `review_request(envelope)` returns the service's `ReviewResponseEnvelope`. It can show a
+//!   change and ask for its approval. Only the native dialog approves.
+//!
+//! Commands for the main and the setup window, which only ever concern the window that calls them.
+//! The review window has the second one, to close itself:
 //! - `watch_close(channel)` lets the page be asked when its window is asked to close.
 //! - `answer_close(decision)` ends the window ("close") or keeps it ("stay"). See `closing.rs`.
 //!
-//! The two windows do not share service commands. What a window may do is decided by which
+//! The windows do not share service commands. What a window may do is decided by which
 //! commands its capability grants, and each command checks the window label again, so a mistake
 //! in one capability file does not open the other surface. [`may_call`] is that rule in one
 //! place.
@@ -24,8 +29,8 @@
 use std::sync::Arc;
 
 use mirno_contracts::{
-    ErrorCode, RequestEnvelope, ResponseEnvelope, ServiceError, ServiceEvent, SetupRequestEnvelope,
-    SetupResponseEnvelope,
+    ErrorCode, RequestEnvelope, ResponseEnvelope, ReviewRequestEnvelope, ReviewResponseEnvelope,
+    ServiceError, ServiceEvent, SetupRequestEnvelope, SetupResponseEnvelope,
 };
 use mirno_core::{ClientSession, Service, SetupSession};
 use tauri::async_runtime::JoinHandle;
@@ -34,7 +39,7 @@ use tauri::{Manager, State, Window};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::closing::{CloseAsk, CloseDesk, Decision};
-use crate::{MAIN_WINDOW, SETUP_WINDOW};
+use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
 
 #[derive(Clone)]
 pub enum Startup {
@@ -141,7 +146,10 @@ impl Host {
 /// keeps the two in step.
 pub const MAIN_COMMANDS: &[&str] = &["request", "subscribe", "watch_close", "answer_close"];
 pub const SETUP_COMMANDS: &[&str] = &["setup_request", "watch_close", "answer_close"];
-/// Commands both windows have. They act on the window that calls them and on no other. A test
+/// Nothing is typed in the review window, so it is never asked before it closes. It can close
+/// itself.
+pub const REVIEW_COMMANDS: &[&str] = &["review_request", "answer_close"];
+/// Commands the main and the setup window have. They act on the window that calls them and on no other. A test
 /// keeps this list equal to what the two lists above share.
 #[cfg(test)]
 const WINDOW_COMMANDS: &[&str] = &["watch_close", "answer_close"];
@@ -151,6 +159,7 @@ pub fn may_call(label: &str, command: &str) -> bool {
     match label {
         MAIN_WINDOW => MAIN_COMMANDS.contains(&command),
         SETUP_WINDOW => SETUP_COMMANDS.contains(&command),
+        REVIEW_WINDOW => REVIEW_COMMANDS.contains(&command),
         _ => false,
     }
 }
@@ -224,6 +233,17 @@ pub async fn setup_request(
             }
         }
     };
+    Ok(session.handle(envelope).await)
+}
+
+#[tauri::command]
+pub async fn review_request(
+    window: Window,
+    host: State<'_, Host>,
+    envelope: ReviewRequestEnvelope,
+) -> Result<ReviewResponseEnvelope, ServiceError> {
+    require(&window, "review_request")?;
+    let session = host.service().await?.open_review_session();
     Ok(session.handle(envelope).await)
 }
 
@@ -322,23 +342,56 @@ mod tests {
         (list("windows"), list("permissions"))
     }
 
+    /// Every window with its commands and its capability file.
+    const WINDOWS: [(&str, &[&str], &str); 3] = [
+        (
+            MAIN_WINDOW,
+            MAIN_COMMANDS,
+            include_str!("../capabilities/main.json"),
+        ),
+        (
+            SETUP_WINDOW,
+            SETUP_COMMANDS,
+            include_str!("../capabilities/setup.json"),
+        ),
+        (
+            REVIEW_WINDOW,
+            REVIEW_COMMANDS,
+            include_str!("../capabilities/review.json"),
+        ),
+    ];
+
     #[test]
     fn each_window_may_call_only_its_own_commands() {
-        for command in MAIN_COMMANDS {
-            assert!(may_call(MAIN_WINDOW, command));
-            let shared = WINDOW_COMMANDS.contains(command);
-            assert_eq!(may_call(SETUP_WINDOW, command), shared, "{command}");
-        }
-        for command in SETUP_COMMANDS {
-            assert!(may_call(SETUP_WINDOW, command));
-            let shared = WINDOW_COMMANDS.contains(command);
-            assert_eq!(may_call(MAIN_WINDOW, command), shared, "{command}");
-        }
-        for label in ["", "review", "main ", "SETUP", "setup2"] {
-            for command in MAIN_COMMANDS.iter().chain(SETUP_COMMANDS) {
-                assert!(!may_call(label, command), "{label} {command}");
+        for (label, own, _) in WINDOWS {
+            for (_, commands, _) in WINDOWS {
+                for command in commands {
+                    assert_eq!(
+                        may_call(label, command),
+                        own.contains(command),
+                        "{label} {command}"
+                    );
+                }
             }
         }
+        for label in ["", "review2", "main ", "SETUP", "setup2"] {
+            for (_, commands, _) in WINDOWS {
+                for command in commands {
+                    assert!(!may_call(label, command), "{label} {command}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_review_window_can_ask_about_a_change() {
+        let who: Vec<&str> = WINDOWS
+            .iter()
+            .filter(|(_, commands, _)| commands.contains(&"review_request"))
+            .map(|(label, _, _)| *label)
+            .collect();
+        assert_eq!(who, [REVIEW_WINDOW]);
+        assert_eq!(REVIEW_COMMANDS, ["review_request", "answer_close"]);
     }
 
     #[test]
@@ -362,26 +415,21 @@ mod tests {
 
     #[test]
     fn the_capability_files_grant_what_may_call_says() {
-        let (windows, permissions) = capability(include_str!("../capabilities/main.json"));
-        assert_eq!(windows, [MAIN_WINDOW]);
-        let expected: Vec<String> = MAIN_COMMANDS
-            .iter()
-            .map(|c| format!("allow-{}", c.replace('_', "-")))
-            .collect();
-        assert_eq!(permissions, expected);
-        let (windows, permissions) = capability(include_str!("../capabilities/setup.json"));
-        assert_eq!(windows, [SETUP_WINDOW]);
-        let expected: Vec<String> = SETUP_COMMANDS
-            .iter()
-            .map(|c| format!("allow-{}", c.replace('_', "-")))
-            .collect();
-        assert_eq!(permissions, expected);
+        for (label, commands, file) in WINDOWS {
+            let (windows, permissions) = capability(file);
+            assert_eq!(windows, [label]);
+            let expected: Vec<String> = commands
+                .iter()
+                .map(|c| format!("allow-{}", c.replace('_', "-")))
+                .collect();
+            assert_eq!(permissions, expected);
+        }
     }
 
     #[test]
     fn every_command_is_declared_to_the_build_and_no_other_capability_exists() {
         let build = include_str!("../build.rs");
-        for command in MAIN_COMMANDS.iter().chain(SETUP_COMMANDS) {
+        for command in WINDOWS.iter().flat_map(|(_, commands, _)| *commands) {
             assert!(build.contains(&format!("\"{command}\"")), "{command}");
         }
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("capabilities");
@@ -391,6 +439,6 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
         files.sort();
-        assert_eq!(files, ["main.json", "setup.json"]);
+        assert_eq!(files, ["main.json", "review.json", "setup.json"]);
     }
 }

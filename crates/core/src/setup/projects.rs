@@ -12,7 +12,7 @@ impl Service {
         !project.sample_data && !self.project_order.contains(&project.id)
     }
 
-    pub(super) async fn project(&self, id: &ProjectId) -> Result<Project, ServiceError> {
+    pub(crate) async fn project(&self, id: &ProjectId) -> Result<Project, ServiceError> {
         let id = id.clone();
         self.db(move |db| db.get_project(&id))
             .await?

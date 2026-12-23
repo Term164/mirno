@@ -1,5 +1,5 @@
 import { mount } from "svelte";
-import { MirnoClient, type Transport } from "@mirno/contracts";
+import { MirnoClient, type ReviewTransport, type Transport } from "@mirno/contracts";
 import App from "./App.svelte";
 import "./app.css";
 import { prefs } from "./lib/prefs.svelte";
@@ -35,6 +35,23 @@ async function startSetup(target: HTMLElement, params: URLSearchParams): Promise
   });
 }
 
+/** The review window is the same bundle with `?surface=review`. Its address names the proposal. */
+async function startReview(target: HTMLElement, params: URLSearchParams): Promise<void> {
+  let transport: ReviewTransport | null = null;
+  let startupError: Error | null = null;
+  try {
+    const { createReviewTransport } = await import("./lib/transport/review");
+    transport = await createReviewTransport();
+  } catch (error) {
+    startupError = error instanceof Error ? error : new Error("The review window could not start.");
+  }
+  const { default: ReviewApp } = await import("./components/review/ReviewApp.svelte");
+  mount(ReviewApp, {
+    target,
+    props: { transport, startupError, proposalId: params.get("proposalId") || null },
+  });
+}
+
 /**
  * Fixtures are for development and tests only. The branch below is removed from production
  * builds, so the in-memory service and its sample data never ship.
@@ -55,9 +72,13 @@ async function start(): Promise<void> {
   }
 
   const params = new URLSearchParams(location.search);
-  if (params.get("surface") === "setup") {
-    await startSetup(target as HTMLElement, params);
-    return;
+  switch (params.get("surface")) {
+    case "setup":
+      await startSetup(target as HTMLElement, params);
+      return;
+    case "review":
+      await startReview(target as HTMLElement, params);
+      return;
   }
 
   try {

@@ -25,6 +25,7 @@ export const FIXTURE_NAMES = [
   "program-request",
   "preview",
   "conflict",
+  "receipt",
   "unknown-outcome",
   "disconnected",
   "empty-project",
@@ -38,6 +39,7 @@ export const FIXTURE_TITLES: Record<FixtureName, string> = {
   "program-request": "A paired program asks for access to Production",
   preview: "A change preview waiting for review",
   conflict: "A concurrent edit blocked a change",
+  receipt: "A saved change that can be reverted",
   "unknown-outcome": "A commit whose outcome is unknown",
   disconnected: "Production is disconnected and results are stale",
   "empty-project": "A project with no connections",
@@ -271,13 +273,7 @@ function changePlan(): ChangePlan {
     keyColumns: ["id"],
     changedColumns: ["status"],
     rows: [row(104), row(118), row(203)],
-    sql: "UPDATE core.accounts SET status = ? WHERE id IN (?, ?, ?)",
-    bindings: [
-      { column: "status", value: { t: "text", v: "inactive", truncated: false, bytes: 8 } },
-      { column: "id", value: { t: "int", v: "104" } },
-      { column: "id", value: { t: "int", v: "118" } },
-      { column: "id", value: { t: "int", v: "203" } },
-    ],
+    sql: "UPDATE core.accounts SET status = ? WHERE id = ?",
     warnings: [],
   };
 }
@@ -294,6 +290,23 @@ function proposal(state: Proposal["state"], id = "prp_accounts"): Proposal {
     reverts: null,
     state,
     createdAt: minutes(5),
+  };
+}
+
+function receipt(id: string, over: Pick<Receipt, "state"> & Partial<Receipt>): Receipt {
+  return {
+    id,
+    proposalId: "prp_accounts",
+    target: productionTarget,
+    title: "Deactivate 3 test accounts",
+    rows: 3,
+    committedAt: null,
+    recovery: { kind: "revert", retentionDays: 7 },
+    recoveryExpiresAt: new Date(Date.now() + 7 * 24 * 60 * 60_000).toISOString(),
+    reverts: null,
+    revertedBy: null,
+    evidence: null,
+    ...over,
   };
 }
 
@@ -363,6 +376,7 @@ export function fixture(name: FixtureName): Fixture {
       seed.proposals = [
         proposal({
           kind: "previewed",
+          previewId: "prv_accounts",
           plan: changePlan(),
           recovery: { kind: "revert", retentionDays: 7 },
           server: "SQLite 3.46",
@@ -373,11 +387,10 @@ export function fixture(name: FixtureName): Fixture {
       return { seed, open: { threadId: "thr_test", proposalId: "prp_accounts" } };
     }
     case "conflict": {
-      const plan = changePlan();
       seed.proposals = [
         proposal({
           kind: "conflict",
-          summary: "Account 118 changed since review. No rows were updated.",
+          summary: "Row 118 of accounts changed since the review. No rows were updated.",
           rows: [
             {
               key: [{ column: "id", value: { t: "int", v: "118" } }],
@@ -387,32 +400,23 @@ export function fixture(name: FixtureName): Fixture {
               after: [
                 {
                   column: "status",
-                  value: { t: "text", v: "inactive", truncated: false, bytes: 8 },
+                  value: { t: "text", v: "locked", truncated: false, bytes: 6 },
                 },
               ],
             },
           ],
         }),
       ];
-      void plan;
+      return { seed, open: { proposalId: "prp_accounts" } };
+    }
+    case "receipt": {
+      seed.proposals = [proposal({ kind: "committed", receiptId: "rcp_saved" })];
+      seed.receipts = [receipt("rcp_saved", { state: "committed", committedAt: minutes(2) })];
       return { seed, open: { proposalId: "prp_accounts" } };
     }
     case "unknown-outcome": {
-      const receipt: Receipt = {
-        id: "rcp_unknown",
-        proposalId: "prp_accounts",
-        target: productionTarget,
-        title: "Deactivate 3 test accounts",
-        rows: 3,
-        state: "unknown",
-        committedAt: null,
-        recovery: { kind: "none", reason: "Recovery needs a confirmed commit." },
-        recoveryExpiresAt: null,
-        reverts: null,
-        revertedBy: null,
-      };
       seed.proposals = [proposal({ kind: "outcomeUnknown", receiptId: "rcp_unknown" })];
-      seed.receipts = [receipt];
+      seed.receipts = [receipt("rcp_unknown", { state: "unknown" })];
       return { seed, open: { proposalId: "prp_accounts" } };
     }
     case "disconnected": {

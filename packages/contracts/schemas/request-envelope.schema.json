@@ -963,6 +963,108 @@
           ]
         },
         {
+          "description": "Keeps a change that a person wrote, as a draft. Nothing runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftChange"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "sql": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "title",
+            "sql"
+          ]
+        },
+        {
+          "description": "Drafts the way back from a receipt. It needs a review like any other change.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "revertReceipt"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        },
+        {
+          "description": "Reads the rows of a receipt with an unknown outcome. It decides nothing.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkOutcome"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        },
+        {
+          "description": "Only asks: the host's native confirmation decides what an unknown outcome was.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "settleOutcome"
+            },
+            "receiptId": {
+              "type": "string"
+            },
+            "saved": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId",
+            "saved"
+          ]
+        },
+        {
+          "description": "Only asks: the host's native confirmation deletes the way back. The receipt stays.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "forgetRecovery"
+            },
+            "receiptId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "receiptId"
+          ]
+        },
+        {
           "description": "Asks the host to open the trusted setup window, for a new connection or for an\nexisting one. It does nothing else: the window carries its own requests.",
           "type": "object",
           "properties": {

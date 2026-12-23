@@ -1,13 +1,21 @@
-import type { ConnectionId, Proposal, ProposalId, Receipt } from "@mirno/contracts";
+import type { ConnectionId, Proposal, ProposalId, Receipt, ReceiptId } from "@mirno/contracts";
+import { TAB_BLOCKED } from "../surface-page";
 import type { StateHost, StillWanted } from "./host";
 import { ProposalTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
-/** The changes agents proposed and the receipts of those that ran, for each project. */
-export class ProposalsState {
-  readonly #host: Pick<StateHost, "client" | "workspace" | "workspaceOf" | "report">;
+type Host = Pick<StateHost, "client" | "workspace" | "workspaceOf" | "report" | "pageOpener">;
 
-  constructor(host: Pick<StateHost, "client" | "workspace" | "workspaceOf" | "report">) {
+/**
+ * The proposed changes and the receipts of those that ran, for each project. Nothing here
+ * approves a change: the review window shows it, and a system dialog approves it.
+ */
+export class ProposalsState {
+  readonly #host: Host;
+  /** The receipt an action is running for, so its buttons wait. */
+  working = $state<ReceiptId | null>(null);
+
+  constructor(host: Host) {
     this.#host = host;
   }
 
@@ -76,21 +84,79 @@ export class ProposalsState {
       await this.#host.client.request({ kind: "openReview", proposalId });
     } catch (error) {
       this.#host.report(error);
+      return;
     }
+    if (!this.#host.pageOpener("review", { proposalId })) this.#host.report(TAB_BLOCKED);
   }
 
   async copy(proposalId: ProposalId, connectionId: ConnectionId): Promise<void> {
-    const { workspace } = this.#host;
+    await this.#show(async (client) =>
+      client.request({ kind: "copyProposal", proposalId, connectionId }),
+    );
+  }
+
+  /** Keeps a statement a person wrote as a draft. Nothing runs. */
+  async draft(connectionId: ConnectionId, title: string, sql: string): Promise<void> {
+    await this.#show(async (client) =>
+      client.request({ kind: "draftChange", connectionId, title, sql }),
+    );
+  }
+
+  /** Drafts the way back from a receipt and shows it. It needs its own review. */
+  async revert(receiptId: ReceiptId): Promise<void> {
+    await this.#onReceipt(receiptId, async () => {
+      const { client } = this.#host;
+      const { proposal } = await client.request({ kind: "revertReceipt", receiptId });
+      await this.#open(proposal);
+    });
+  }
+
+  async checkOutcome(receiptId: ReceiptId): Promise<void> {
+    await this.#onReceipt(receiptId, async () => {
+      const { client } = this.#host;
+      this.receiptChanged((await client.request({ kind: "checkOutcome", receiptId })).receipt);
+    });
+  }
+
+  /** Asks for a system dialog. Only a yes there decides what an unknown outcome was. */
+  async settle(receiptId: ReceiptId, saved: boolean): Promise<void> {
+    await this.#onReceipt(receiptId, async () => {
+      const { client } = this.#host;
+      const { receipt } = await client.request({ kind: "settleOutcome", receiptId, saved });
+      this.receiptChanged(receipt);
+    });
+  }
+
+  /** Asks for a system dialog. Only a yes there deletes the old and new values. */
+  async forget(receiptId: ReceiptId): Promise<void> {
+    await this.#onReceipt(receiptId, async () => {
+      const { client } = this.#host;
+      this.receiptChanged((await client.request({ kind: "forgetRecovery", receiptId })).receipt);
+    });
+  }
+
+  async #onReceipt(receiptId: ReceiptId, work: () => Promise<void>): Promise<void> {
+    if (this.working) return;
+    this.working = receiptId;
     try {
-      const response = await this.#host.client.request({
-        kind: "copyProposal",
-        proposalId,
-        connectionId,
-      });
-      workspace.proposals = upsertById(workspace.proposals, response.proposal);
-      await this.open(response.proposal.id);
+      await work();
+    } catch (error) {
+      this.#host.report(error);
+    } finally {
+      this.working = null;
+    }
+  }
+
+  async #show(make: (client: StateHost["client"]) => Promise<{ proposal: Proposal }>) {
+    try {
+      await this.#open((await make(this.#host.client)).proposal);
     } catch (error) {
       this.#host.report(error);
     }
+  }
+
+  async #open(proposal: Proposal): Promise<void> {
+    this.changed(proposal);
+    await this.open(proposal.id);
   }
 }

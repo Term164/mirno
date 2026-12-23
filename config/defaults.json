@@ -13,7 +13,9 @@
       "nameMaxChars": 64,
       "reasonMaxChars": 160,
       "objectMaxChars": 96,
-      "deniedColumnsShown": 8
+      "deniedColumnsShown": 8,
+      "changedRowsShown": 6,
+      "valueMaxChars": 60
     },
     "batch": {
       "maxRows": 256,
@@ -168,6 +170,18 @@
       "sqlite": ["sqlite", "sqlite3", "db", "db3"],
       "certificateAuthority": ["pem", "crt", "cer"]
     }
+  },
+  "changes": {
+    "previewSeconds": 300,
+    "rowsMax": 100,
+    "retentionDays": 7,
+    "valueMaxBytes": 4096,
+    "readTimeoutMs": 10000,
+    "lockTimeoutMs": 3000,
+    "writeTimeoutMs": 10000,
+    "commitTimeoutMs": 10000,
+    "sweepMs": 3600000,
+    "window": { "widthPx": 860, "heightPx": 760, "minWidthPx": 480, "minHeightPx": 480 }
   },
   "windows": { "closeAnswerMs": 5000 },
   "devServer": { "webPort": 5177 },
