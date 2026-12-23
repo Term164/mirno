@@ -1079,3 +1079,123 @@ async fn postgres_change_script_makes_an_account_that_changes_and_reverts() {
 async fn mysql_change_script_makes_an_account_that_changes_and_reverts() {
     change_script_flow(Dialect::Mysql).await;
 }
+
+// ---------- a test on a dump ----------
+
+const DUMP_DATABASE: &str = "lumen_dump";
+
+impl Rig {
+    /// A connection to one of the fixture databases that can also be changed.
+    async fn changeable(&self, name: &str, environment: Environment, database: &str) -> Connection {
+        let fixture = self.server();
+        let (reader, writer) = (&fixture.readers[database], &fixture.writers[database]);
+        let ca = &self.servers.ca_file;
+        let mut server = self.server_draft(&fixture.host, fixture.port, database, &reader.user, ca);
+        server.change_user = Some(writer.user.clone());
+        let draft = ConnectionDraft {
+            environment,
+            ..self.draft(name, server)
+        };
+        let secrets = DraftSecrets {
+            change_password: SecretChange::Set {
+                value: SecretText::new(writer.password.clone()),
+            },
+            ..logs_in(&reader.password)
+        };
+        self.save_with(draft, secrets).await
+    }
+
+    async fn test_on(&self, change: &Proposal, dump: &Connection) -> Proposal {
+        let request = Request::TestOnDump {
+            proposal_id: change.id.clone(),
+            connection_id: dump.id.clone(),
+        };
+        match self.ask(request).await.unwrap() {
+            Response::TestOnDump { proposal } => proposal,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn refusal(&self, proposal: &Proposal) -> String {
+        match self.preview(proposal).await.state {
+            ProposalState::Ineligible { reason } => reason,
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
+/// Both databases are on one server, which is where a test could reach the wrong one.
+async fn dump_flow(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    let production = rig
+        .changeable("Production", Environment::Production, DATABASE)
+        .await;
+    let dump = rig
+        .changeable("Dump", Environment::ProductionDump, DUMP_DATABASE)
+        .await;
+    // Another row than the ones that other tests change in production.
+    let (table, set, id) = match dialect {
+        Dialect::Mysql => ("ledger_entries", "memo = 'Tested'", "9223372036854775620"),
+        _ => ("accounts", "status = 'inactive'", "118"),
+    };
+    let sql = &format!("SELECT id FROM {table} WHERE id = {id} AND {set}");
+    let update = |table: &str| format!("UPDATE {table} SET {set} WHERE id = {id}");
+    let change = rig.draft_change(&production, &update(table)).await;
+    let test = rig.test_on(&change, &dump).await;
+    let receipt = rig.apply(&test).await;
+    assert_eq!((receipt.state, receipt.rows), (ReceiptState::Committed, 1));
+    assert_eq!(rig.run(&dump.id, sql).await.unwrap(), 1);
+    assert_eq!(rig.run(&production.id, sql).await.unwrap(), 0);
+
+    let request = ReviewRequest::Preview {
+        proposal_id: change.id.clone(),
+    };
+    let ReviewResponse::Preview { subject } = rig.ask_review(request).await else {
+        panic!()
+    };
+    assert_eq!(subject.tests[0].compared.unwrap().same, 1);
+    let reverted = rig
+        .ask(Request::RevertReceipt {
+            receipt_id: receipt.id,
+        })
+        .await
+        .unwrap();
+    let Response::RevertReceipt { proposal } = reverted else {
+        panic!()
+    };
+    rig.apply(&proposal).await;
+    assert_eq!(rig.run(&dump.id, sql).await.unwrap(), 0);
+
+    // A connection that says it is a dump and leads to production.
+    let wrong = rig
+        .changeable("Wrong", Environment::ProductionDump, DATABASE)
+        .await;
+    let test = rig.test_on(&change, &wrong).await;
+    let reason = rig.refusal(&test).await;
+    assert!(
+        reason.contains("cannot tell Wrong and Production apart"),
+        "{reason}"
+    );
+    if dialect == Dialect::Mysql {
+        // MySQL reaches every database of the server by name.
+        let named = rig
+            .draft_change(&production, &update(&format!("{DATABASE}.{table}")))
+            .await;
+        let test = rig.test_on(&named, &dump).await;
+        let reason = rig.refusal(&test).await;
+        assert!(reason.contains("database of this connection"), "{reason}");
+    }
+    assert_eq!(rig.run(&production.id, sql).await.unwrap(), 0);
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn postgres_a_test_changes_the_dump_and_not_production() {
+    dump_flow(Dialect::Postgres).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn mysql_a_test_changes_the_dump_and_not_production() {
+    dump_flow(Dialect::Mysql).await;
+}

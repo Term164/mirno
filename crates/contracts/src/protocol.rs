@@ -85,6 +85,9 @@ contract! {
         DiscardProposal { proposal_id: ProposalId },
         /// Drafts the same change against another connection. Starts without a preview.
         CopyProposal { proposal_id: ProposalId, connection_id: ConnectionId },
+        /// Drafts the same change for a production dump, as a test of this one. An open test is
+        /// used again. The preview of this one ends.
+        TestOnDump { proposal_id: ProposalId, connection_id: ConnectionId },
         /// Opens the trusted review window. Does not approve anything.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
@@ -182,6 +185,7 @@ contract! {
         GetProposal { proposal: Proposal },
         DiscardProposal { proposal: Proposal },
         CopyProposal { proposal: Proposal },
+        TestOnDump { proposal: Proposal },
         OpenReview,
         ListReceipts { receipts: Vec<Receipt> },
         DraftChange { proposal: Proposal },

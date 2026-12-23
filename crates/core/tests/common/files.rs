@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 use tokio::sync::Notify;
@@ -34,7 +34,10 @@ pub struct FileConnector {
     pub dir: PathBuf,
     pub fault: Mutex<Option<Fault>>,
     pub writers: AtomicUsize,
-    /// Lets a commit that answers late go on.
+    /// Holds the next look at the rows of a proposal, and says when it is there.
+    pub holds_look: AtomicBool,
+    pub held: Notify,
+    /// Lets a commit that answers late, or a look that is held, go on.
     pub go_on: Arc<Notify>,
 }
 
@@ -44,6 +47,8 @@ impl FileConnector {
             dir: dir.to_path_buf(),
             fault: Mutex::new(None),
             writers: AtomicUsize::new(0),
+            holds_look: AtomicBool::new(false),
+            held: Notify::new(),
             go_on: Arc::default(),
         })
     }
@@ -103,6 +108,10 @@ impl Connector for FileConnector {
         credentials: &Credentials,
         role: SessionRole,
     ) -> Result<Box<dyn Session>, DriverError> {
+        if role == SessionRole::Console && self.holds_look.swap(false, Ordering::SeqCst) {
+            self.held.notify_one();
+            self.go_on.notified().await;
+        }
         DriverConnector
             .connect(&self.at(endpoint), credentials, role)
             .await

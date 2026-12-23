@@ -38,6 +38,26 @@ describe("proposals", () => {
     expect(app.railError?.code).toBe("NOT_FOUND");
   });
 
+  it("tests a change on a dump: a new proposal, its review, and no preview left for production", async () => {
+    const { app, shown } = await started("preview");
+    await app.proposals.testOnDump("prp_accounts", "con_lumen_dump");
+    const test = app.proposals.list.find((p) => p.testOf?.proposalId === "prp_accounts")!;
+    expect(test).toMatchObject({
+      target: { connectionId: "con_lumen_dump" },
+      state: { kind: "draft" },
+    });
+    expect(app.tabs.active).toMatchObject({ kind: "proposal", proposalId: test.id });
+    expect(shown).toEqual([["review", { proposalId: test.id }]]);
+    expect(app.proposals.find("prp_accounts")?.state.kind).toBe("expired");
+    // The open test is used again, and a double click asks once.
+    const twice = [1, 2].map(() => app.proposals.testOnDump("prp_accounts", "con_lumen_dump"));
+    await Promise.all(twice);
+    expect(app.proposals.list.filter((p) => p.testOf)).toHaveLength(1);
+    expect(shown).toHaveLength(2);
+    await app.proposals.testOnDump("prp_accounts", "con_lumen_sandbox");
+    expect(app.railError?.code).toBe("INVALID_REQUEST");
+  });
+
   it("keeps a statement a person wrote as a draft and shows it", async () => {
     const { app } = await started("fresh");
     const tab = (await app.queries.newQueryTab({ sql: "UPDATE accounts SET name = 'x'" }))!;

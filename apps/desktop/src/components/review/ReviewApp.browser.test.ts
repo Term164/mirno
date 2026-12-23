@@ -2,13 +2,19 @@ import { describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import type { ProposalState } from "@mirno/contracts";
-import { createMemoryReview, type MemoryReviewOptions } from "../../lib/testing/review-memory";
+import {
+  createMemoryReview,
+  sampleTest,
+  type MemoryReviewOptions,
+} from "../../lib/testing/review-memory";
 import ReviewApp from "./ReviewApp.svelte";
 
 async function open(options: MemoryReviewOptions = {}) {
   const transport = createMemoryReview(options);
-  await render(ReviewApp, { transport, startupError: null, proposalId: "prp_accounts" });
-  return transport;
+  const shown: string[] = [];
+  const show = (id: string) => void shown.push(id);
+  await render(ReviewApp, { transport, startupError: null, proposalId: "prp_accounts", show });
+  return { ...transport, shown };
 }
 
 const approve = () => page.getByRole("button", { name: "Approve 3 updates once" });
@@ -112,5 +118,76 @@ describe("ReviewApp", () => {
     const review = await open({ state: { kind: "expired" } });
     await expect.element(page.getByText("This preview expired")).toBeVisible();
     expect(kinds(review)).toEqual(["loadReview"]);
+  });
+
+  it("offers a test on the dump between Cancel and the approval, and goes to it", async () => {
+    const review = await open();
+    await expect.element(approve()).toBeEnabled();
+    const names = page
+      .getByRole("button")
+      .elements()
+      .map((button) => button.textContent?.trim());
+    expect(names.slice(-3)).toEqual([
+      "Cancel",
+      "Test on Production dump",
+      "Approve 3 updates once",
+    ]);
+    await page.getByRole("button", { name: "Test on Production dump" }).click();
+    await expect.poll(() => review.shown).toEqual(["prp_test"]);
+    expect(review.requests.at(-1)).toEqual({
+      kind: "testOnDump",
+      proposalId: "prp_accounts",
+      connectionId: "con_lumen_dump",
+    });
+    expect(kinds(review)).not.toContain("askApproval");
+  });
+
+  it("cannot be approved while a test is drafted, and can again when that failed", async () => {
+    let answer: () => void = () => undefined;
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    const error = { code: "INTERNAL", message: "The test could not be drafted." } as const;
+    const review = await open({ testing: () => waiting.then(() => error) });
+    const test = page.getByRole("button", { name: "Test on Production dump" });
+    await test.click();
+    await expect.element(approve()).toBeDisabled();
+    await expect.element(test).toBeDisabled();
+    expect(page.getByText(/Waiting for your answer/).elements()).toHaveLength(0);
+    answer();
+    await expect.element(page.getByText(error.message)).toBeVisible();
+    await expect.element(approve()).toBeEnabled();
+    expect(review.shown).toEqual([]);
+  });
+
+  it("offers no test where there is no dump for the change", async () => {
+    await open({ subject: { dumps: [] } });
+    await expect.element(approve()).toBeEnabled();
+    expect(page.getByRole("button", { name: /^Test on/ }).elements()).toHaveLength(0);
+  });
+
+  it("shows a test as evidence that approves nothing", async () => {
+    const review = await open({ subject: { tests: [sampleTest()] } });
+    const evidence = page.getByRole("region", {
+      name: "Tested on Production dump · 18 Dec snapshot",
+    });
+    await expect.element(evidence).toBeVisible();
+    await expect.element(evidence.getByText(/same 3 rows.*does not approve/)).toBeVisible();
+    await expect.element(page.getByText("No changes have been made.")).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await evidence.getByRole("button", { name: "Open the test" }).click();
+    expect(review.shown).toEqual(["prp_test"]);
+  });
+
+  it("can still test a change that cannot be applied to production", async () => {
+    const review = await open({ finds: { kind: "ineligible", reason: "It only reads." } });
+    await page.getByRole("button", { name: "Test on Production dump" }).click();
+    await expect.poll(() => review.shown).toEqual(["prp_test"]);
+  });
+
+  it("says that a test is one, and leads back to the change", async () => {
+    const { proposal } = sampleTest();
+    const review = await open({ subject: { proposal, dumps: [], meantFor: "Production" } });
+    await expect.element(page.getByText("This is a test for Production")).toBeVisible();
+    await page.getByRole("button", { name: "Back to Production" }).click();
+    expect(review.shown).toEqual(["prp_accounts"]);
   });
 });

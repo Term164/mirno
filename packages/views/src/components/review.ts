@@ -10,4 +10,8 @@ export type ReviewMode =
       onAsk: () => void;
       /** The system dialog is open or the change is being applied. */
       waiting: boolean;
+      /** Something else is being asked. Nothing can be pressed, and no dialog is open. */
+      busy?: boolean;
+      /** Try the change somewhere else first. Stands between Cancel and the approval. */
+      tests?: readonly { label: string; onclick: () => void }[];
     };

@@ -928,6 +928,28 @@
           ]
         },
         {
+          "description": "Drafts the same change for a production dump, as a test of this one. An open test is\nused again. The preview of this one ends.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "testOnDump"
+            },
+            "proposalId": {
+              "type": "string"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId",
+            "connectionId"
+          ]
+        },
+        {
           "description": "Opens the trusted review window. Does not approve anything.",
           "type": "object",
           "properties": {

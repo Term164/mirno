@@ -99,7 +99,7 @@ impl Service {
     ) -> Result<Receipt, ServiceError> {
         let _asking = self.changes.begin_asking()?;
         let receipt = self.unknown_receipt(id).await?;
-        let place = self.place_of(&receipt).await?;
+        let place = self.place_of(&receipt.target).await?;
         let prompt = SettlePrompt {
             project_name: place.project_name,
             connection_name: place.connection_name,

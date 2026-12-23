@@ -57,6 +57,17 @@ contract! {
 }
 
 contract! {
+    /// Says that a proposal tries out another one on a production dump. What comes of it is
+    /// evidence. It never approves the other one.
+    #[derive(Eq)]
+    pub struct TestOf {
+        pub proposal_id: ProposalId,
+        /// The day the dump was from when the test was started.
+        pub snapshot_at: Option<String>,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Proposal {
         pub id: ProposalId,
@@ -68,6 +79,8 @@ contract! {
         pub proposed_sql: String,
         /// Set when this is the inverse of an earlier receipt.
         pub reverts: Option<ReceiptId>,
+        /// Set when this is a test of another proposal on a production dump.
+        pub test_of: Option<TestOf>,
         pub state: ProposalState,
         pub created_at: String,
     }

@@ -83,6 +83,17 @@ impl Fingerprint {
     }
 }
 
+/// How many colons a rendered fingerprint has after the path, which can hold more of them.
+const COLONS_AFTER_PATH: usize = 5;
+
+/// The part of a rendered fingerprint that stands for the file whatever it is called. A file can
+/// have a second name.
+pub(crate) fn file_of(fingerprint: &str) -> Option<&str> {
+    let named = fingerprint.strip_prefix("sqlite:")?;
+    let (end, _) = named.rmatch_indices(':').nth(COLONS_AFTER_PATH - 1)?;
+    named.get(end..)
+}
+
 fn failed(message: &str) -> DriverError {
     DriverError::new(ErrorCode::ConnectionFailed, message)
 }
@@ -207,6 +218,41 @@ pub(crate) fn verify(
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_second_name_of_a_file_is_the_same_file_and_a_copy_is_not() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let place = |name: &str| dir.path().join(name);
+        Connection::open(place("first"))
+            .and_then(|db| db.execute_batch("CREATE TABLE t (a)"))
+            .expect("a database");
+        fs::hard_link(place("first"), place("second")).expect("a second name");
+        fs::copy(place("first"), place("copy")).expect("a copy");
+        let [first, second, copy] = ["first", "second", "copy"].map(|name| {
+            let place = locate(&place(name)).expect("a file");
+            let application_id = 0;
+            Fingerprint {
+                place,
+                application_id,
+            }
+            .render()
+        });
+        assert_ne!(first, second);
+        assert!(file_of(&first).is_some());
+        assert_eq!(file_of(&first), file_of(&second));
+        assert_ne!(file_of(&first), file_of(&copy));
+    }
+
+    #[test]
+    fn a_path_may_hold_colons() {
+        let id = ":index:1:2:birth=none:app=0";
+        for path in [r"C:\data\a.sqlite", "/data/a:b.sqlite"] {
+            assert_eq!(file_of(&format!("sqlite:{path}{id}")), Some(id));
+        }
+        assert_eq!(file_of("mysql:u:a:1:2:3:4"), None);
+    }
+
     /// Closing a handle would drop the locks of a write that is going on in this process.
     #[test]
     fn nothing_here_opens_the_file() {

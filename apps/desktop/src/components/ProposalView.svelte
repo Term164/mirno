@@ -12,8 +12,10 @@
   } from "@mirno/views";
   import { CopyFeedback } from "../lib/clipboard.svelte";
   import { actorLabel } from "../lib/rules/grants";
+  import { dumpsFor, testsOf } from "../lib/rules/dump-tests";
   import {
     RECEIPT_ACTION_LABELS,
+    changeStatus,
     changesOff,
     conflictWords,
     isReviewable,
@@ -66,6 +68,20 @@
     }));
   });
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
+  const dumps = $derived(proposal && connection ? dumpsFor(proposal, connection, others) : []);
+  // A dump that can take a test gets one instead of a copy that nothing leads back from.
+  const copyTargets = $derived(
+    proposal?.testOf || proposal?.reverts || receipt || state?.kind === "discarded"
+      ? []
+      : others.filter((other) => !dumps.includes(other)),
+  );
+  const tests = $derived(proposal ? testsOf(proposal, app.proposals.list) : []);
+  const testOf = $derived(proposal?.testOf ?? null);
+  /** Where the tested change is for, when that change is in the list. */
+  const meantFor = $derived.by(() => {
+    const change = testOf ? app.proposals.find(testOf.proposalId) : null;
+    return change ? app.connection(change.target.connectionId)?.name : undefined;
+  });
 </script>
 
 <div class="proposal">
@@ -85,6 +101,21 @@
         )}
       </p>
     </header>
+
+    {#if testOf}
+      <div class="row">
+        <span class="hint">
+          This is a test for {meantFor ?? "another change"}. It does not approve that change.
+        </span>
+        <button
+          type="button"
+          class="m-btn"
+          onclick={() => void app.proposals.open(testOf.proposalId)}
+        >
+          Open the change
+        </button>
+      </div>
+    {/if}
 
     {#if state?.kind === "previewed" && app.project}
       <ChangeReviewCard
@@ -163,9 +194,46 @@
       />
     {/if}
 
-    {#if state?.kind !== "discarded" && !receipt && !proposal.reverts && others.length > 0}
+    {#if tests.length > 0}
+      <h3>Tests</h3>
+      <div class="row">
+        {#each tests as test (test.id)}
+          <button type="button" class="m-btn" onclick={() => void app.proposals.open(test.id)}>
+            {app.connection(test.target.connectionId)?.name ?? "Connection removed"} · {changeStatus(
+              test.state,
+              receiptOf(test, app.proposals.receipts),
+            )}
+          </button>
+        {/each}
+      </div>
+    {/if}
+
+    {#if dumps.length > 0}
       <div class="copy">
-        {#each others as other (other.id)}
+        {#each dumps as dump (dump.id)}
+          <button
+            type="button"
+            class="m-btn"
+            disabled={app.proposals.drafting}
+            onclick={() => void app.proposals.testOnDump(proposal.id, dump.id)}
+          >
+            Test on {dump.name}
+            <TargetBadge
+              environment={dump.environment}
+              permission={dump.permission}
+              snapshotAt={dump.snapshotAt ?? null}
+            />
+          </button>
+        {/each}
+        <span class="hint">
+          A test is reviewed and applied on the dump. {connection.name} stays as it is.
+        </span>
+      </div>
+    {/if}
+
+    {#if copyTargets.length > 0}
+      <div class="copy">
+        {#each copyTargets as other (other.id)}
           <button
             type="button"
             class="m-btn"

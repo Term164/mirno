@@ -90,6 +90,7 @@ export type Request =
   | { kind: "getProposal"; proposalId: ProposalId }
   | { kind: "discardProposal"; proposalId: ProposalId }
   | { kind: "copyProposal"; proposalId: ProposalId; connectionId: ConnectionId }
+  | { kind: "testOnDump"; proposalId: ProposalId; connectionId: ConnectionId }
   | { kind: "openReview"; proposalId: ProposalId }
   | { kind: "listReceipts"; projectId: ProjectId }
   | { kind: "draftChange"; connectionId: ConnectionId; title: string; sql: string }

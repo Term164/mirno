@@ -45,6 +45,7 @@ impl Service {
             intent: draft.intent,
             proposed_sql: draft.sql,
             reverts: None,
+            test_of: None,
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };

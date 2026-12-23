@@ -1,12 +1,28 @@
 //! A person who changes rows of real SQLite files, from the draft to the receipt.
 
-use super::{Fault, FileConnector, Harness, LOCAL, OTHER, PROD, PROJECT, SANDBOX, watch_query};
+use super::{
+    Fault, FileConnector, Harness, LOCAL, OTHER, PROD, PROJECT, SANDBOX, seed, watch_query,
+};
 use mirno_contracts::*;
+use mirno_core::ConnectionSeed;
 use rusqlite::Connection as Sqlite;
 use std::sync::Arc;
 
 /// A value of a row that nothing but the row itself may hold.
 pub const NOTE: &str = "sentinel-note-in-a-row";
+
+pub const DUMP: &str = "con_dump";
+pub const SNAPSHOT: &str = "2026-12-18T02:00:00Z";
+
+/// The dump as a person set it up. `file` is the one it leads to.
+pub fn dump_seed(file: &str) -> ConnectionSeed {
+    ConnectionSeed {
+        connection_id: DUMP.into(),
+        name: DUMP.into(),
+        snapshot_at: Some(SNAPSHOT.into()),
+        ..seed(file, Environment::ProductionDump, false)
+    }
+}
 
 pub struct Bench {
     pub h: Harness,
@@ -141,6 +157,31 @@ impl Bench {
         };
         match self.h.req(request).await.unwrap() {
             Response::ListReceipts { receipts } => receipts,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Adds a production dump: a file of its own with the rows production has now.
+    pub async fn add_dump(&self) {
+        std::fs::copy(self.files.path(PROD), self.files.path(DUMP)).unwrap();
+        self.h
+            .service
+            .update_connection(dump_seed(DUMP))
+            .await
+            .unwrap();
+    }
+
+    pub async fn test_on(
+        &self,
+        proposal: &ProposalId,
+        connection: &str,
+    ) -> Result<Proposal, ServiceError> {
+        let request = Request::TestOnDump {
+            proposal_id: proposal.clone(),
+            connection_id: connection.into(),
+        };
+        match self.h.req(request).await? {
+            Response::TestOnDump { proposal } => Ok(proposal),
             other => panic!("{other:?}"),
         }
     }

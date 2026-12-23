@@ -127,6 +127,14 @@ How it works is in [Changing data](changes.md).
   Why: The comparison needs to know that a value is the same, not what it is. (2026-12-23)
 - A revert is a proposal with its own preview, approval and receipt.
   Why: It changes data like any other change, so nothing about it may be easier. (2026-12-23)
+- A test on a dump is a proposal of its own, for the dump. The change it tries out only refers to it.
+  Why: It writes to a database, so it needs the same review, approval and receipt. With one proposal for both, an approval for the dump could be taken for one of production. (2026-12-23)
+- Starting a test ends the preview of the change.
+  Why: The brief wants a fresh preview of production after a test. The rows can change while a person looks at the dump. (2026-12-23)
+- What came of a test is shown as a note, never in green, and says that it approves nothing. The review compares keys and old values, not new values.
+  Why: The brief calls it evidence only. New values follow from the old ones, and a time stamp would differ every time. (2026-12-23)
+- Before a test looks up its rows, both databases are asked who they are. When they are the same, or production does not answer, nothing is tested.
+  Why: A connection can be marked as a dump and lead to production. The mark is what a person typed, and the identity is what the server says. (2026-12-23)
 - Tables with triggers, generated columns, or references to a changed column are refused, not handled.
   Why: Their effects reach rows that the review does not show and the way back does not hold. (2026-12-23)
 - Changes started on SQLite. PostgreSQL and MySQL gave a reason until their own writer passed the same tests.

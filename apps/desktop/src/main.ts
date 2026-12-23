@@ -3,6 +3,7 @@ import { MirnoClient, type ReviewTransport, type Transport } from "@mirno/contra
 import App from "./App.svelte";
 import "./app.css";
 import { prefs } from "./lib/prefs.svelte";
+import { surfaceAddress } from "./lib/surface-page";
 import { createTransport } from "./lib/transport";
 
 prefs.load();
@@ -48,7 +49,13 @@ async function startReview(target: HTMLElement, params: URLSearchParams): Promis
   const { default: ReviewApp } = await import("./components/review/ReviewApp.svelte");
   mount(ReviewApp, {
     target,
-    props: { transport, startupError, proposalId: params.get("proposalId") || null },
+    props: {
+      transport,
+      startupError,
+      proposalId: params.get("proposalId") || null,
+      show: (proposalId: string) =>
+        location.assign(surfaceAddress("review", { proposalId }, location.href)),
+    },
   });
 }
 

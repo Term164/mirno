@@ -8,10 +8,10 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | M1 · Vertical slice    | Gate met    |
 | M2 · Database parity   | Gate met    |
 | M3 · Live integrations | In progress |
-| M4 · Recovery          | In progress |
+| M4 · Recovery          | Gate met    |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M4, testing a change on a dump. M3 also waits for a real answer from Codex, which needs an account with usage left.
+**Next incomplete criterion:** M3, a real answer from Codex, which needs an account with usage left. Every part of M4 is built. The macOS app has not been looked at with the last four of them.
 
 ## Gates
 
@@ -57,13 +57,15 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | Choosing the agent's program by hand       | Built. Tested with a stand-in that lies where Mirno does not look. The system's file dialog was seen on macOS.                    |
 | Reviewed summary when the provider changes | Built. Mirno drafts it, a person checks it, and only then it goes along.                                                          |
 
-**M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Open. Changes work on all three engines. One part is not built, see the table. How it works is in [`docs/changes.md`](docs/changes.md).
+**M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Met. Changes work on all three engines. How it works is in [`docs/changes.md`](docs/changes.md).
 
 - By hand with `pnpm dev:web` on sample data on 2026-12-23: the agent proposed to disable the three test accounts, the review showed the rows, and the change was saved. An edit from outside stopped the revert without writing anything. After current values were fetched, the revert was saved.
 - By hand in the macOS app on 2026-12-23, on sample data: Cancel in the system dialog wrote nothing, an approval saved the three rows, and the revert put the old values back.
 - By hand with `pnpm dev:web --engine postgres` on sample data on 2026-12-23: three rows were changed after a review. An edit from outside stopped the revert, and after it was taken back the revert put the old values back. The macOS app has not been looked at with this version.
 - By hand with `pnpm dev:web --engine mysql` on sample data on 2026-12-23: the same round on MySQL, with an emoji and amounts of 18 decimals. The table with a restricted column was refused. The macOS app has not been looked at with this version either.
 - By hand with `pnpm dev:web` on sample data on 2026-12-23: two cells were edited in a result and proposed as one change, and the review showed both rows. The key could not be edited, and closing the tab with an edit asked first. The macOS app has not been looked at with this version.
+- By hand with `pnpm dev:web` on sample data on 2026-12-23: a change for Production was tested on the Production dump first. Production kept its rows, its old preview was over, and the fresh one showed what came of the test. The macOS app has not been looked at with this version.
+- `crates/core/tests/dump_tests.rs` covers tests on a dump on real SQLite files, with a dump that leads to production and a production that does not answer. `crates/bridge/tests/setup_servers.rs` does the same on PostgreSQL 18 and MySQL 8.4, where both databases are on one server.
 - `crates/core/tests/edits.rs` covers which results can be edited, and edits up to the saved row, on real SQLite files. `crates/bridge/tests/setup_servers.rs` edits a cell, saves it and reverts it on PostgreSQL 18 and MySQL 8.4.
 - `crates/core/tests/changes.rs` covers conflicts, one-time approval, expiry, a refused journal, a lost answer, a stop at the commit and a restart, on real SQLite files.
 - `crates/drivers/tests/postgres_changes.rs` covers conflicts, rights, rules of the table, a cut and a held connection at the commit, on a real PostgreSQL 18, and `mysql_changes.rs` the same on MySQL 8.4, with triggers and cascades. `crates/bridge/tests/setup_servers.rs` runs the script for the account on both servers, then makes a change with it and reverts it.
@@ -74,7 +76,7 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                        |
 | A person writes the change        | As an `UPDATE` in a tab, or by editing cells of a result. Both with Propose change.          |
 | An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits. |
-| Testing a change on a dump first  | Not built.                                                                                   |
+| Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                        |
 
 ## Known gaps
 
