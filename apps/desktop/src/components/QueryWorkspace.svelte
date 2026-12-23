@@ -33,7 +33,7 @@
 <div class="work" bind:this={host}>
   <section
     class="editor-pane"
-    style:height="{split * 100}%"
+    style:flex-basis="{split * 100}%"
     style:--editor-min="{EDITOR_MIN_PX}px"
     aria-label="SQL"
   >
@@ -120,11 +120,11 @@
     height: 100%;
     min-height: 0;
   }
-  /* The pane is never shorter than its parts: banner, editor at its minimum, parameters and the bar. */
+  /* The pane is never shorter than its parts: banner, editor at its minimum, parameters and the bar.
+     That is the automatic minimum of a flex item. WebKit does not apply min-content here. */
   .editor-pane {
     display: flex;
     flex-direction: column;
-    min-height: min-content;
     flex: none;
   }
   .banner {
