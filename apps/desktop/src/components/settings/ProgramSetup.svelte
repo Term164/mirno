@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { defaults, type ClientStart } from "@mirno/contracts";
+  import type { ClientStart } from "@mirno/contracts";
   import { Check, Copy } from "@lucide/svelte";
-  import { announcer } from "../../lib/announce.svelte";
+  import { CopyFeedback } from "../../lib/clipboard.svelte";
   import { startCommand, startConfig } from "../../lib/rules/pairing";
 
   interface Props {
@@ -18,27 +18,15 @@
     { id: "config", label: "Copy JSON" },
   ];
 
-  let copied = $state<Form | null>(null);
-  let refused = $state(false);
+  const feedback = new CopyFeedback<Form>();
 
-  async function copy(form: Form): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(
-        form === "command" ? startCommand(start) : startConfig(start),
-      );
-      refused = false;
-      copied = form;
-      announcer.say("Copied.");
-    } catch {
-      refused = true;
-    }
+  function copy(form: Form): Promise<boolean> {
+    return feedback.copy(
+      form === "command" ? startCommand(start) : startConfig(start),
+      form,
+      "Copied.",
+    );
   }
-
-  $effect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => (copied = null), defaults.setupWindow.copiedNoticeMs);
-    return () => clearTimeout(timer);
-  });
 </script>
 
 <details {open}>
@@ -56,12 +44,12 @@
     <div class="buttons">
       {#each forms as form (form.id)}
         <button type="button" class="m-btn" onclick={() => void copy(form.id)}>
-          {#if copied === form.id}<Check size={16} aria-hidden="true" />Copied
+          {#if feedback.copied === form.id}<Check size={16} aria-hidden="true" />Copied
           {:else}<Copy size={16} aria-hidden="true" />{form.label}{/if}
         </button>
       {/each}
     </div>
-    {#if refused}
+    {#if feedback.refused}
       <p role="alert">Mirno could not use the clipboard. Select the text above and copy it.</p>
     {/if}
   </div>
