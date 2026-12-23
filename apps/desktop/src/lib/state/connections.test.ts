@@ -27,7 +27,17 @@ function held() {
   return { state, asked };
 }
 
-const catalogOf = (name: string): Catalog => ({ schemas: [{ name, tables: [] }] }) as Catalog;
+/** A catalog told apart by the time it was indexed. */
+const catalogOf = (indexedAt: string): Catalog => ({
+  target: {
+    projectId: "prj",
+    connectionId: "con",
+    revision: 1,
+    database: "db",
+  },
+  indexedAt,
+  tables: [],
+});
 const connection = (): Connection => lumenConnections()[0]!;
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 

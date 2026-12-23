@@ -324,10 +324,6 @@ export function isLoopbackHost(host: string): boolean {
   return bare === "::1";
 }
 
-export function isFingerprint(text: string): boolean {
-  return /^SHA256:[A-Za-z0-9+/]{43}$/.test(text);
-}
-
 export type FieldErrors = Record<string, string>;
 
 function textProblem(
