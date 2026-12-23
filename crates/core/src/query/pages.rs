@@ -8,6 +8,15 @@ use crate::{
 use mirno_contracts::{Actor, ErrorCode, NextAction, ResultId, ResultPage, ServiceError};
 use std::sync::Arc;
 
+/// The rows were dropped to make room for others, or belong to an earlier run of Mirno.
+pub(crate) fn rows_gone() -> ServiceError {
+    ServiceError::new(
+        ErrorCode::ResultExpired,
+        "Those rows are no longer kept in memory. Run the query again to see them.",
+    )
+    .with_action(NextAction::RunAgain)
+}
+
 impl Service {
     /// Fetches a stored page for `requester`, rechecking who owns it and whether its grant still holds.
     pub(crate) async fn fetch_page(
@@ -19,11 +28,7 @@ impl Service {
         let meta = self.authorize_result(requester, result_id).await?;
         match self.results.get_page(&meta.result_id, sequence) {
             PageLookup::Found(page) => Ok(page),
-            PageLookup::Expired | PageLookup::Unknown => Err(ServiceError::new(
-                ErrorCode::ResultExpired,
-                "Those rows are no longer kept in memory. Run the query again to see them.",
-            )
-            .with_action(NextAction::RunAgain)),
+            PageLookup::Expired | PageLookup::Unknown => Err(rows_gone()),
             PageLookup::OutOfRange => Err(invalid("That page does not exist.")),
         }
     }

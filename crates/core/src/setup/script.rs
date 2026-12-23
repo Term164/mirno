@@ -57,11 +57,11 @@ pub(crate) struct ScriptInput<'a> {
 }
 
 fn pg_ident(name: &str) -> String {
-    format!("\"{}\"", name.replace('"', "\"\""))
+    mirno_policy::quoted_name(Dialect::Postgres, name)
 }
 
 fn my_ident(name: &str) -> String {
-    format!("`{}`", name.replace('`', "``"))
+    mirno_policy::quoted_name(Dialect::Mysql, name)
 }
 
 /// A MySQL string literal. Backslash is an escape character unless `NO_BACKSLASH_ESCAPES` is on,

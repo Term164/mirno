@@ -3,6 +3,7 @@
 //! `docs/changes.md` describes the whole way. Every step has a module here:
 //!
 //! - [`draft`]: a change is written down. Nothing runs.
+//! - [`edits`]: cells edited in a result are written down as one change. Nothing runs.
 //! - [`preview`]: its rows and values are read and fixed.
 //! - [`approve`]: a person approves exactly those, once, in a native dialog.
 //! - [`apply`]: they are written, with the way back kept before the commit.
@@ -16,6 +17,7 @@
 mod apply;
 mod approve;
 mod draft;
+mod edits;
 mod journal;
 mod outcome;
 mod preview;

@@ -122,6 +122,17 @@ pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
+/// Longest name from a database that is put in a sentence.
+const NAME_MAX_CHARS: usize = 64;
+
+/// A name from the database, made safe to put in a sentence.
+pub(crate) fn plain_name(text: &str) -> String {
+    text.chars()
+        .filter(|c| !is_unsafe_char(*c))
+        .take(NAME_MAX_CHARS)
+        .collect()
+}
+
 /// Characters that can reorder text, hide it or break a line. Names with them are refused where a
 /// person types them, and dropped where they reach a native dialog.
 #[must_use]

@@ -366,6 +366,7 @@ impl Service {
                     grant_ids: launch.prepared.auth.grant_ids.clone(),
                     target: launch.prepared.target.clone(),
                     tables: launch.prepared.tables.clone(),
+                    sql: launch.sql.clone(),
                     columns: columns.clone(),
                     artifact: launch.artifact.clone(),
                     pages: BTreeMap::new(),

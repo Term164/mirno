@@ -270,6 +270,12 @@ impl Service {
             } => Response::DraftChange {
                 proposal: self.draft_change(&connection_id, &title, sql).await?,
             },
+            Request::GetEditing { result_id } => Response::GetEditing {
+                editing: self.editing_of(&result_id).await?,
+            },
+            Request::DraftEdits { result_id, edits } => Response::DraftEdits {
+                proposal: self.draft_edits(&result_id, &edits).await?,
+            },
             Request::OpenReview { proposal_id } => {
                 self.open_review(&proposal_id).await?;
                 Response::OpenReview
