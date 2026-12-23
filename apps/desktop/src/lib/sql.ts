@@ -1,8 +1,13 @@
-import type { Dialect } from "@mirno/contracts";
+import { defaults, type Dialect } from "@mirno/contracts";
 import { quoteIdentifier } from "@mirno/views";
 
 /** A first look at a table. SQLite exposes the logical schema as main, so it is left out there. */
-export function previewQuery(dialect: Dialect, schema: string, table: string, limit = 100): string {
+export function previewQuery(
+  dialect: Dialect,
+  schema: string,
+  table: string,
+  limit: number = defaults.explorer.previewRows,
+): string {
   const name =
     dialect === "sqlite"
       ? quoteIdentifier(dialect, table)

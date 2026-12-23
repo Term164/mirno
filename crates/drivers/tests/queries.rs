@@ -337,11 +337,7 @@ async fn byte_limit_and_batch_bounds() {
 }
 
 fn param(value: Option<Cell>, kind: ColumnType) -> QueryParam {
-    QueryParam {
-        label: "p".to_owned(),
-        param_type: kind,
-        value,
-    }
+    bind("p", kind, value)
 }
 
 #[tokio::test]

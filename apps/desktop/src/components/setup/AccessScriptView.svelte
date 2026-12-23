@@ -43,7 +43,7 @@
         password before it is run.
       </p>
       <div class="bar">
-        <button type="button" class="s-btn small" onclick={() => void copy(script.sql)}>
+        <button type="button" class="m-btn small" onclick={() => void copy(script.sql)}>
           {#if copied}<Check size={16} aria-hidden="true" />{:else}<Copy
               size={16}
               aria-hidden="true"
@@ -53,11 +53,11 @@
       </div>
       <textarea
         bind:this={block}
-        class="s-input sql"
+        class="m-input sql"
         readonly
         spellcheck="false"
         wrap="off"
-        rows={Math.min(script.sql.split("\n").length, 14)}
+        rows={Math.min(script.sql.split("\n").length, defaults.setupWindow.scriptPreviewRows)}
         aria-label="SQL script"
         value={script.sql}></textarea>
       {#if script.notes.length > 0}

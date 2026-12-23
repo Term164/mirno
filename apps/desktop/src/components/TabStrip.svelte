@@ -1,30 +1,20 @@
 <script lang="ts">
   import { Plus, X } from "@lucide/svelte";
+  import { tick } from "svelte";
   import { useApp } from "../context";
+  import { useCommands } from "../lib/commands/commands.svelte";
+  import { nextIndex } from "@mirno/views";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
+  const commands = useCommands();
   let renaming = $state<string | null>(null);
   let draft = $state("");
+  let strip: HTMLElement;
 
-  function label(tab: Tab): string {
-    if (tab.kind === "query") return tab.title;
-    if (tab.kind === "schema") return `Schema · ${app.connection(tab.connectionId)?.name ?? ""}`;
-    return app.proposals.find((p) => p.id === tab.proposalId)?.title ?? "Proposal";
-  }
-
-  function kindLabel(tab: Tab): string {
-    return tab.kind === "query" ? "SQL" : tab.kind === "schema" ? "Schema" : "Change proposal";
-  }
-
-  function targetName(tab: Tab): string {
-    const id =
-      tab.kind === "proposal"
-        ? app.proposals.find((p) => p.id === tab.proposalId)?.target.connectionId
-        : tab.connectionId;
-    return app.connection(id ?? null)?.name ?? "";
-  }
+  const label = (tab: Tab): string => tab.label(app.tabLookup);
+  const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
 
   // The tab in use stays in view when there are more tabs than fit.
   $effect(() => {
@@ -35,25 +25,38 @@
 
   function onKey(event: KeyboardEvent, index: number): void {
     const tabs = app.tabs.tabs;
-    let target: Tab | undefined;
-    if (event.key === "ArrowRight") target = tabs[(index + 1) % tabs.length];
-    else if (event.key === "ArrowLeft") target = tabs[(index - 1 + tabs.length) % tabs.length];
-    else if (event.key === "Home") target = tabs[0];
-    else if (event.key === "End") target = tabs.at(-1);
-    else if (event.key === "Delete") {
-      const current = tabs[index];
-      if (current) void app.closeTab(current.id);
-      return;
-    } else if (event.key === "F2") {
-      const current = tabs[index];
-      if (current?.kind === "query") startRename(current.id, current.title);
-      return;
-    } else return;
-    event.preventDefault();
-    if (target) {
+    const moved = nextIndex(index, event.key, {
+      count: tabs.length,
+      axis: "horizontal",
+      wrap: true,
+    });
+    if (moved !== null) {
+      event.preventDefault();
+      const target = tabs[moved];
+      if (!target) return;
       app.tabs.activeId = target.id;
       queueMicrotask(() => document.getElementById(`tab-${target.id}`)?.focus());
+      return;
     }
+    const current = tabs[index];
+    if (!current) return;
+    if (event.key === "Delete") {
+      void close(current.id);
+    } else if (event.key === "F2" && current.renamable) {
+      startRename(current.id, label(current));
+    }
+  }
+
+  /** Closes a tab. The focus that goes with it moves to the tab in front, or to "New SQL tab". */
+  async function close(id: string): Promise<void> {
+    const hadFocus = strip.contains(document.activeElement);
+    await app.queries.closeTab(id);
+    await tick();
+    if (!hadFocus || document.activeElement !== document.body) return;
+    const next =
+      strip.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      strip.querySelector<HTMLElement>(":scope > button");
+    next?.focus();
   }
 
   function startRename(id: string, title: string): void {
@@ -66,25 +69,19 @@
     const tab = app.tabs.find(id);
     const title = draft.trim();
     renaming = null;
-    if (tab?.kind === "query" && title !== "" && title !== tab.title) await app.rename(tab, title);
+    if (tab?.renamable && title !== "" && title !== label(tab)) await tab.rename(title);
   }
 </script>
 
-<div class="strip">
+<div class="strip" bind:this={strip}>
   <div class="tabs" role="tablist" aria-label="Open tabs">
     {#each app.tabs.tabs as tab, index (tab.id)}
       {const active = $derived(tab.id === app.tabs.activeId)}
-      <div
-        class={["tab", active && "active"]}
-        data-env={tab.kind !== "proposal"
-          ? app.connection(tab.kind === "query" || tab.kind === "schema" ? tab.connectionId : null)
-              ?.environment
-          : undefined}
-      >
+      <div class={["tab", active && "active"]} data-env={connectionOf(tab)?.environment}>
         {#if renaming === tab.id}
           <input
             id="rename-tab-{tab.id}"
-            class="rename"
+            class="m-input small rename"
             aria-label="Tab name"
             bind:value={draft}
             onkeydown={(e) => {
@@ -104,16 +101,14 @@
             class="label"
             aria-selected={active}
             tabindex={active ? 0 : -1}
-            title="{label(tab)} · {kindLabel(tab)} · {targetName(tab)}"
+            title="{label(tab)} · {tab.typeLabel} · {connectionOf(tab)?.name ?? ''}"
             onclick={() => (app.tabs.activeId = tab.id)}
-            ondblclick={() => tab.kind === "query" && startRename(tab.id, tab.title)}
+            ondblclick={() => tab.renamable && startRename(tab.id, label(tab))}
             onkeydown={(e) => onKey(e, index)}
           >
             <span class="text">{label(tab)}</span>
-            {#if tab.kind === "query" && tab.running}<span class="running" aria-label="Running">
-                ●
-              </span>{/if}
-            <span class="env">{targetName(tab)}</span>
+            {#if tab.busy}<span class="running" aria-label="Running"> ● </span>{/if}
+            <span class="env">{connectionOf(tab)?.name ?? ""}</span>
           </button>
           <button
             type="button"
@@ -121,7 +116,7 @@
             aria-label="Close {label(tab)}"
             title="Close tab"
             tabindex="-1"
-            onclick={() => void app.closeTab(tab.id)}
+            onclick={() => void close(tab.id)}
           >
             <X size={14} aria-hidden="true" />
           </button>
@@ -129,7 +124,11 @@
       </div>
     {/each}
   </div>
-  <IconButton icon={Plus} label="New SQL tab" onclick={() => void app.newQueryTab()} />
+  <IconButton
+    icon={Plus}
+    label={commands.get("newTab").label}
+    onclick={() => void commands.get("newTab").run()}
+  />
 </div>
 
 <style>
@@ -217,11 +216,7 @@
     color: var(--mirno-ink);
   }
   .rename {
-    min-height: 24px;
     margin: 3px 4px;
-    padding: 0 6px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+    border-color: var(--mirno-accent);
   }
 </style>

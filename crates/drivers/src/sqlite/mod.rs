@@ -14,13 +14,14 @@ mod uri;
 mod value;
 mod worker;
 
+use crate::stop::{Peer, Stop, closed};
 use crate::{
-    CancelHandle, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity,
-    Session,
+    CancelHandle, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery,
+    ServerIdentity, Session, read_only_capabilities,
 };
 use async_trait::async_trait;
 use control::Control;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     path::Path,
     sync::{
@@ -98,14 +99,6 @@ impl CancelHandle for SqliteCancel {
     }
 }
 
-fn closed() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
-}
-
 impl SqliteSession {
     /// Sends a job and waits for its answer. When `timeout` is given, the caller is answered no
     /// later than `grace` after the deadline, and `grace` after a cancel, even if the engine is
@@ -142,7 +135,7 @@ impl SqliteSession {
                 () = expiry => return Err(self.give_up(cancelled)),
                 () = self.control.cancel_requested() => {
                     // A wake-up left over from an earlier job carries no stop reason.
-                    if self.control.stopped() == Some(control::Stop::Cancel) && !cancelled {
+                    if self.control.stopped() == Some(Stop::Cancel) && !cancelled {
                         cancelled = true;
                         let soon = tokio::time::Instant::now() + self.grace;
                         limit = Some(limit.map_or(soon, |at| at.min(soon)));
@@ -157,18 +150,12 @@ impl SqliteSession {
     fn give_up(&self, cancelled: bool) -> DriverError {
         self.given_up.store(true, Ordering::SeqCst);
         self.control.abandon();
-        if cancelled {
-            DriverError::new(
-                ErrorCode::Cancelled,
-                "The query was cancelled, but the database engine did not stop in time, so the connection was closed.",
-            )
+        let stop = if cancelled {
+            Stop::Cancel
         } else {
-            DriverError::new(
-                ErrorCode::TimedOut,
-                "The query took longer than the time allowed and the database engine did not stop in time, so the connection was closed.",
-            )
-        }
-        .session_lost()
+            Stop::Timeout
+        };
+        stop.not_obeyed(Peer::Engine)
     }
 }
 
@@ -179,15 +166,7 @@ impl Session for SqliteSession {
     }
 
     fn capabilities(&self) -> Capabilities {
-        let reviewed_changes = "Reviewed changes are not available in this build.";
-        Capabilities {
-            introspection: Capability::Available,
-            cancellation: Capability::Available,
-            safe_reads: Capability::Available,
-            explain: Capability::Available,
-            transactional_writes: Capability::disabled(reviewed_changes),
-            recovery: Capability::disabled(reviewed_changes),
-        }
+        read_only_capabilities(Capability::Available)
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
@@ -224,19 +203,10 @@ impl Session for SqliteSession {
         .await
     }
 
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        self.submit(Some(timeout), |id, reply| Job::Explain {
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {
+        self.submit(Some(request.timeout), |id, reply| Job::Explain {
             id,
-            sql,
-            params,
-            scope,
-            timeout,
+            request,
             reply,
         })
         .await

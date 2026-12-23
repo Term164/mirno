@@ -1,6 +1,5 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import defaults from "../../../config/defaults.json";
   import { HostBridge, type HostContext } from "./bridge";
   import ResultView from "./components/ResultView.svelte";
   import Notice from "./components/Notice.svelte";
@@ -14,7 +13,7 @@
     | Parsed;
 
   const INITIALIZE_TIMEOUT_MS = 4000;
-  const rowLimit = defaults.limits.agentSummaryRows;
+  const rowLimit = AGENT_SUMMARY_ROWS;
 
   let phase = $state<Phase>({ kind: "waiting" });
   let locale = $state<string | undefined>(undefined);

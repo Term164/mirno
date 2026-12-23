@@ -23,4 +23,4 @@ export type ServiceEvent =
   | { kind: "proposal"; proposal: Proposal }
   | { kind: "receipt"; receipt: Receipt }
   | { kind: "project"; project: Project }
-  | { kind: "connectionRemoved"; connection_id: ConnectionId };
+  | { kind: "connectionRemoved"; connectionId: ConnectionId };

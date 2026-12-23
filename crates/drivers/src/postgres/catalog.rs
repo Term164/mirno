@@ -114,7 +114,18 @@ fn get<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Re
     row.try_get(at).map_err(|_| Failed::Driver(unexpected()))
 }
 
-pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Failed> {
+/// The five lists one catalog read asks for, each bounded.
+struct Fetched {
+    relations: Vec<Row>,
+    columns: Vec<Row>,
+    indexes: Vec<Row>,
+    keys: Vec<Row>,
+    triggers: Vec<Row>,
+}
+
+/// Asks the server for all five lists at once. A list that is longer than a limit is an error,
+/// because a catalog that was cut short would look complete.
+async fn fetch(tx: &Transaction<'_>) -> Result<Fetched, Failed> {
     let relation_limit = i64::try_from(limits::MAX_CATALOG_RELATIONS + 1).unwrap_or(i64::MAX);
     let row_limit = i64::try_from(limits::MAX_CATALOG_ROWS + 1).unwrap_or(i64::MAX);
     let relation_params: [&(dyn ToSql + Sync); 1] = [&relation_limit];
@@ -143,54 +154,71 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
             "This database has more tables or columns than Mirno reads at once.",
         )));
     }
+    Ok(Fetched {
+        relations,
+        columns,
+        indexes,
+        keys,
+        triggers,
+    })
+}
 
-    let mut column_map: HashMap<i64, Vec<CatalogColumn>> = HashMap::new();
-    for row in &columns {
+fn columns_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<CatalogColumn>>, Failed> {
+    let mut map: HashMap<i64, Vec<CatalogColumn>> = HashMap::new();
+    for row in rows {
         let generated: String = get(row, 4)?;
         let key: Option<i32> = get(row, 5)?;
         let not_null: bool = get(row, 3)?;
-        column_map
-            .entry(get(row, 0)?)
-            .or_default()
-            .push(CatalogColumn {
-                name: get(row, 1)?,
-                database_type: get(row, 2)?,
-                nullable: !not_null && key.is_none(),
-                primary_key_position: key.and_then(|k| u32::try_from(k).ok()),
-                generated: !generated.is_empty(),
-                restricted: false,
-                comment: get(row, 6)?,
-            });
+        map.entry(get(row, 0)?).or_default().push(CatalogColumn {
+            name: get(row, 1)?,
+            database_type: get(row, 2)?,
+            nullable: !not_null && key.is_none(),
+            primary_key_position: key.and_then(|k| u32::try_from(k).ok()),
+            generated: !generated.is_empty(),
+            restricted: false,
+            comment: get(row, 6)?,
+        });
     }
-    let mut index_map: HashMap<i64, Vec<CatalogIndex>> = HashMap::new();
-    for row in &indexes {
-        index_map
-            .entry(get(row, 0)?)
-            .or_default()
-            .push(CatalogIndex {
-                name: get(row, 1)?,
-                unique: get(row, 2)?,
-                columns: get(row, 3)?,
-            });
+    Ok(map)
+}
+
+fn indexes_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<CatalogIndex>>, Failed> {
+    let mut map: HashMap<i64, Vec<CatalogIndex>> = HashMap::new();
+    for row in rows {
+        map.entry(get(row, 0)?).or_default().push(CatalogIndex {
+            name: get(row, 1)?,
+            unique: get(row, 2)?,
+            columns: get(row, 3)?,
+        });
     }
-    let mut trigger_map: HashMap<i64, Vec<String>> = HashMap::new();
-    for row in &triggers {
-        trigger_map
-            .entry(get(row, 0)?)
-            .or_default()
-            .push(get(row, 1)?);
+    Ok(map)
+}
+
+fn triggers_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<String>>, Failed> {
+    let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+    for row in rows {
+        map.entry(get(row, 0)?).or_default().push(get(row, 1)?);
     }
+    Ok(map)
+}
+
+/// Foreign keys by the relation that owns them. A referenced table in the owner's own schema is
+/// named without the schema.
+fn keys_by_relation(
+    keys: &[Row],
+    relations: &[Row],
+) -> Result<HashMap<i64, Vec<CatalogForeignKey>>, Failed> {
     let owners: HashMap<i64, String> = relations
         .iter()
         .map(|row| Ok((get::<i64>(row, 0)?, get::<String>(row, 1)?)))
         .collect::<Result<_, Failed>>()?;
-    let mut key_map: HashMap<i64, Vec<CatalogForeignKey>> = HashMap::new();
-    for row in &keys {
+    let mut map: HashMap<i64, Vec<CatalogForeignKey>> = HashMap::new();
+    for row in keys {
         let owner: i64 = get(row, 0)?;
         let schema: String = get(row, 1)?;
         let name: String = get(row, 2)?;
         let same = owners.get(&owner).is_some_and(|own| *own == schema);
-        key_map.entry(owner).or_default().push(CatalogForeignKey {
+        map.entry(owner).or_default().push(CatalogForeignKey {
             columns: get(row, 3)?,
             referenced_table: if same {
                 name
@@ -200,9 +228,18 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
             referenced_columns: get(row, 4)?,
         });
     }
+    Ok(map)
+}
 
-    let mut tables = Vec::with_capacity(relations.len());
-    for row in &relations {
+pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Failed> {
+    let fetched = fetch(tx).await?;
+    let mut column_map = columns_by_relation(&fetched.columns)?;
+    let mut index_map = indexes_by_relation(&fetched.indexes)?;
+    let mut trigger_map = triggers_by_relation(&fetched.triggers)?;
+    let mut key_map = keys_by_relation(&fetched.keys, &fetched.relations)?;
+
+    let mut tables = Vec::with_capacity(fetched.relations.len());
+    for row in &fetched.relations {
         let oid: i64 = get(row, 0)?;
         let letter: String = get(row, 3)?;
         let rows: Option<f64> = get(row, 4)?;

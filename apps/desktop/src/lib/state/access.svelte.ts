@@ -1,0 +1,144 @@
+import {
+  toServiceError,
+  type AccessDecision,
+  type AccessRequest,
+  type AccessRequestId,
+  type ConnectionId,
+  type Grant,
+  type ServiceError,
+  type ThreadId,
+} from "@mirno/contracts";
+import type { StateHost, StillWanted } from "./host";
+import { upsertById, type Workspace } from "./workspace.svelte";
+
+export interface AccessCardState {
+  request: AccessRequest;
+  decision: AccessDecision;
+  /** Allow was pressed and the service is waiting for the person to confirm natively. */
+  confirming: boolean;
+  /** Last failure from the service, shown on the card. */
+  error: ServiceError | null;
+  threadId: ThreadId | null;
+}
+
+type AccessHost = Pick<StateHost, "client" | "workspace" | "shown" | "report">;
+
+/**
+ * What agents asked for and what they were given: the access cards of every thread with the
+ * decision each has reached, and the grants of each project.
+ */
+export class AccessState {
+  readonly #host: AccessHost;
+  cards = $state.raw<AccessCardState[]>([]);
+
+  /** Decisions that arrived before their request. */
+  readonly #early = new Map<AccessRequestId, AccessDecision>();
+
+  constructor(host: AccessHost) {
+    this.#host = host;
+  }
+
+  /** The grants of the project in front. */
+  get grants(): Grant[] {
+    return this.#host.workspace.grants;
+  }
+
+  async load(workspace: Workspace, stillWanted: StillWanted): Promise<void> {
+    const { projectId } = workspace;
+    if (!projectId) return;
+    const response = await this.#host.client.request({ kind: "listGrants", projectId });
+    if (stillWanted()) workspace.grants = response.grants;
+  }
+
+  /** A grant was made, changed or ended. Grants of a project that was never shown are ignored. */
+  grantChanged(grant: Grant): void {
+    const workspace = this.#host.shown(grant.projectId);
+    if (workspace) workspace.grants = upsertById(workspace.grants, grant);
+  }
+
+  requested(
+    request: AccessRequest,
+    threadId: ThreadId | null,
+    decision: AccessDecision = "pending",
+  ): void {
+    const known = this.#early.get(request.id);
+    this.#early.delete(request.id);
+    const existing = this.cards.find((c) => c.request.id === request.id);
+    if (existing) return;
+    this.cards = [
+      ...this.cards,
+      { request, decision: known ?? decision, confirming: false, error: null, threadId },
+    ];
+  }
+
+  /** Only an AccessResolved event, or a cancelled confirmation, ends the waiting state. */
+  resolved(requestId: AccessRequestId, decision: AccessDecision): void {
+    if (!this.cards.some((c) => c.request.id === requestId)) {
+      this.#early.set(requestId, decision);
+      return;
+    }
+    this.cards = this.cards.map((c) =>
+      c.request.id === requestId ? { ...c, decision, confirming: false, error: null } : c,
+    );
+  }
+
+  setConfirming(requestId: AccessRequestId, confirming: boolean): void {
+    this.cards = this.cards.map((c) =>
+      c.request.id === requestId ? { ...c, confirming, error: null } : c,
+    );
+  }
+
+  fail(requestId: AccessRequestId, error: ServiceError): void {
+    this.cards = this.cards.map((c) =>
+      c.request.id === requestId ? { ...c, confirming: false, error } : c,
+    );
+  }
+
+  get(requestId: AccessRequestId): AccessCardState | undefined {
+    return this.cards.find((c) => c.request.id === requestId);
+  }
+
+  /** Open requests for a connection that was removed cannot be answered any more. */
+  connectionRemoved(connectionId: ConnectionId, name: string): void {
+    for (const card of this.cards) {
+      if (card.request.target.connectionId === connectionId && card.decision === "pending") {
+        this.fail(card.request.id, {
+          code: "NOT_FOUND",
+          message: `${name} was removed, so there is nothing to allow.`,
+        });
+      }
+    }
+  }
+
+  /**
+   * Allow only asks. The service then shows a native confirmation, and the response can take as long
+   * as the person does, so there is no timeout. The card shows Allowed only when the service says so.
+   */
+  async resolve(
+    requestId: AccessRequestId,
+    allow: boolean,
+    deniedColumns: string[],
+  ): Promise<void> {
+    if (allow) this.setConfirming(requestId, true);
+    try {
+      const response = await this.#host.client.request({
+        kind: "resolveAccess",
+        accessRequestId: requestId,
+        allow,
+        deniedColumns,
+      });
+      if (!allow || response.grant === null) this.resolved(requestId, "denied");
+    } catch (error) {
+      this.fail(requestId, toServiceError(error));
+    }
+  }
+
+  async revokeGrant(grantId: string): Promise<void> {
+    try {
+      const response = await this.#host.client.request({ kind: "revokeGrant", grantId });
+      this.grantChanged(response.grant);
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+}

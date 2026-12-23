@@ -1,0 +1,85 @@
+//! What the store keeps about a connection, and the fingerprint that shows when it changed.
+
+use super::POLICY_VERSION;
+use crate::ConnectionSeed;
+use mirno_store::ConnectionRecord;
+
+pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
+    let mut restricted: Vec<(String, String)> = seed
+        .restricted_columns
+        .iter()
+        .map(|(t, c)| (t.to_lowercase(), c.to_lowercase()))
+        .collect();
+    restricted.sort();
+    format!(
+        "{:?}|{:?}|{:?}|{:?}|{:?}|{restricted:?}",
+        seed.endpoint, seed.environment, seed.dialect, seed.database, seed.schema,
+    )
+}
+
+/// The fingerprint of a connection a person added. `epoch` moves when its credentials do.
+pub(crate) fn user_fingerprint(seed: &ConnectionSeed, epoch: u32) -> String {
+    format!("{}|cred:{epoch}", config_fingerprint(seed))
+}
+
+pub(crate) fn record_for(seed: &ConnectionSeed, fingerprint: &str) -> ConnectionRecord {
+    ConnectionRecord {
+        id: seed.connection_id.clone(),
+        project_id: seed.project_id.clone(),
+        name: seed.name.clone(),
+        environment: seed.environment,
+        dialect: seed.dialect,
+        revision: 0,
+        policy_version: POLICY_VERSION,
+        identity_fingerprint: None,
+        config_fingerprint: fingerprint.to_owned(),
+        endpoint_label: seed.endpoint_label.clone(),
+        database: seed.database.clone(),
+        schema: seed.schema.clone(),
+        snapshot_at: seed.snapshot_at.clone(),
+        restricted_columns: seed.restricted_columns.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirno_contracts::ConnectionId;
+
+    fn seed(restricted: &[(&str, &str)]) -> ConnectionSeed {
+        ConnectionSeed {
+            connection_id: ConnectionId::from("con"),
+            project_id: "prj".into(),
+            name: "C".into(),
+            environment: mirno_contracts::Environment::Local,
+            dialect: mirno_contracts::Dialect::Sqlite,
+            endpoint: mirno_drivers::Endpoint::Sqlite {
+                path: "c.db".into(),
+            },
+            credentials: mirno_drivers::Credentials::default(),
+            endpoint_label: "c.db".into(),
+            database: "main".into(),
+            schema: None,
+            snapshot_at: None,
+            restricted_columns: restricted
+                .iter()
+                .map(|(t, c)| ((*t).to_owned(), (*c).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn restricted_names_with_punctuation_never_share_a_fingerprint() {
+        let print = |r: &[(&str, &str)]| config_fingerprint(&seed(r));
+        assert_ne!(
+            print(&[("accounts.private", "email")]),
+            print(&[("accounts", "private.email")])
+        );
+        assert_ne!(print(&[("a", "b,c.d")]), print(&[("a", "b"), ("c", "d")]));
+        // The order they were entered in and their case change nothing.
+        assert_eq!(
+            print(&[("a", "b"), ("C", "d")]),
+            print(&[("c", "D"), ("a", "b")])
+        );
+    }
+}

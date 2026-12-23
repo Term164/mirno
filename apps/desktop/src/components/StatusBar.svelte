@@ -1,18 +1,14 @@
 <script lang="ts">
+  import { unknownKind } from "@mirno/contracts";
   import { dialectLabel, environmentLabel, formatCount, formatDuration } from "@mirno/views";
   import { useApp } from "../context";
   import { statusBarConnection } from "../lib/status";
 
   const app = useApp();
   const tab = $derived(app.tabs.activeQuery);
-  const connectionId = $derived.by(() => {
-    const active = app.tabs.active;
-    if (!active) return null;
-    if (active.kind === "proposal")
-      return app.proposals.find((p) => p.id === active.proposalId)?.target.connectionId ?? null;
-    return active.connectionId;
-  });
-  const connection = $derived(app.connection(connectionId) ?? app.defaultConnection);
+  const connection = $derived(
+    app.connection(app.tabs.active?.connectionOf(app.tabLookup)) ?? app.defaultConnection,
+  );
   const result = $derived(tab?.activeResult ?? null);
   const elapsed = $derived.by(() => {
     if (!result) return null;
@@ -41,6 +37,8 @@
         return "Failed";
       case "expired":
         return "Expired";
+      default:
+        return unknownKind(result.status, null, "result status");
     }
   });
 </script>

@@ -1,4 +1,4 @@
-import { MirnoClient } from "@mirno/contracts";
+import { MirnoClient, defaults } from "@mirno/contracts";
 import { mount } from "svelte";
 import App from "../../App.svelte";
 import Components from "./Components.svelte";
@@ -29,10 +29,10 @@ export async function mountFixture(target: HTMLElement, name: string): Promise<v
   const params = new URLSearchParams(location.search);
   const { seed, open } = fixture(name);
   const transport = createMemoryTransport(seed, {
-    streamDelayMs: Number(params.get("stream") ?? 30),
-    confirmDelayMs: Number(params.get("confirm") ?? 1200),
+    streamDelayMs: Number(params.get("stream") ?? defaults.memoryService.gallery.streamDelayMs),
+    confirmDelayMs: Number(params.get("confirm") ?? defaults.memoryService.gallery.confirmDelayMs),
     confirmChoice: params.get("confirmChoice") === "cancel" ? "cancel" : "allow",
-    agentDelayMs: Number(params.get("agent") ?? 25),
+    agentDelayMs: Number(params.get("agent") ?? defaults.memoryService.gallery.agentDelayMs),
   });
   mount(App, {
     target,

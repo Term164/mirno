@@ -1,4 +1,4 @@
-import type { Cell, ColumnType, QueryParam } from "@mirno/contracts";
+import { unknownKind, type Cell, type ColumnType, type QueryParam } from "@mirno/contracts";
 
 export type ParseResult = { ok: true; cell: Cell } | { ok: false; message: string };
 
@@ -73,12 +73,19 @@ export function parseParamValue(type: ColumnType, input: string): ParseResult {
     case "bytes":
     case "unknown":
       return { ok: false, message: "This type cannot be typed in. Choose another type." };
+    default:
+      return unknownKind(
+        type,
+        { ok: false, message: "This type cannot be typed in. Choose another type." },
+        "column type",
+      );
   }
 }
 
 export function paramText(cell: Cell | null): string {
   if (!cell) return "";
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return "";
     case "bool":
@@ -86,8 +93,18 @@ export function paramText(cell: Cell | null): string {
     case "bytes":
     case "unsupported":
       return "";
-    default:
+    case "text":
+    case "int":
+    case "decimal":
+    case "float":
+    case "json":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "uuid":
       return cell.v;
+    default:
+      return unknownKind(kind, "", "cell");
   }
 }
 
@@ -104,6 +121,14 @@ export const BINDABLE_TYPES: readonly ColumnType[] = [
   "uuid",
   "json",
 ];
+
+/** Exactly `count` values, with empty ones added at the end where there are fewer. */
+export function bindingsFor(values: readonly QueryParam[], count: number): QueryParam[] {
+  const list = values.slice(0, count);
+  while (list.length < count)
+    list.push({ label: `Parameter ${list.length + 1}`, type: "text", value: null });
+  return list;
+}
 
 export function isNullBinding(param: QueryParam): boolean {
   return param.value?.t === "null";

@@ -1,26 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod common;
 
-use std::time::{Duration as Wall, Instant};
+use std::time::{Duration, Instant};
 
-use chrono::{DateTime, Duration, Utc};
-use common::{ALL, read, refusal};
-use mirno_contracts::Dialect::{self, Mysql, Postgres, Sqlite};
-use mirno_contracts::{
-    Actor, ConnectionId, ErrorCode, Grant, GrantAction, GrantId, ProjectId, TableRef, Target,
-    ThreadId,
-};
-use mirno_policy::{authorize, classify_read};
-
-fn has(found: &mirno_policy::ReadStatement, column: &str) -> bool {
-    found.columns.iter().any(|c| c == column)
-}
-
-fn star(dialect: Dialect, sql: &str) -> bool {
-    has(&read(dialect, sql), "*")
-}
-
-// 1 ---------------------------------------------------------------------------------------
+use common::{ALL, has, read, refusal, star};
+use mirno_contracts::Dialect::{Mysql, Postgres, Sqlite};
+use mirno_contracts::{ErrorCode, TableRef};
+use mirno_policy::classify_read;
 
 #[test]
 fn invisible_and_control_characters_are_refused_outside_strings() {
@@ -68,8 +54,6 @@ fn legitimate_text_keeps_working() {
         assert!(has(&found, "名前"), "{dialect:?}");
     }
 }
-
-// 2 ---------------------------------------------------------------------------------------
 
 #[test]
 fn a_function_after_in_does_not_hide_tables_beside_it() {
@@ -140,8 +124,6 @@ fn in_table_is_walked() {
     }
 }
 
-// 3 ---------------------------------------------------------------------------------------
-
 #[test]
 fn row_id_aliases_are_reported_as_every_column() {
     for sql in [
@@ -160,25 +142,6 @@ fn row_id_aliases_are_reported_as_every_column() {
     assert!(!star(Mysql, "SELECT rowid FROM t"));
     assert!(!star(Postgres, "SELECT rowid FROM t"));
 }
-
-#[test]
-fn a_grant_with_denied_columns_refuses_row_ids() {
-    let mut grant = grant_for(&[]);
-    grant.denied_columns = vec!["ssn".into()];
-    let found = read(Sqlite, "SELECT rowid FROM people");
-    let result = authorize(
-        &actor(),
-        &target(),
-        GrantAction::RunQuery,
-        &found.tables,
-        &found.columns,
-        &[grant],
-        now(),
-    );
-    assert_eq!(result.unwrap_err().code, ErrorCode::PermissionDenied);
-}
-
-// 4 ---------------------------------------------------------------------------------------
 
 #[test]
 fn full_text_reads_count_as_every_column() {
@@ -210,8 +173,6 @@ fn full_text_reads_count_as_every_column() {
     assert!(!star(Sqlite, "SELECT id FROM docs WHERE title = 'x'"));
 }
 
-// 5 ---------------------------------------------------------------------------------------
-
 #[test]
 fn operators_that_call_functions_are_reported_and_checked() {
     let found = read(
@@ -240,8 +201,6 @@ fn operators_that_call_functions_are_reported_and_checked() {
     assert!(found.functions.contains(&"json_extract".to_owned()));
 }
 
-// 6 ---------------------------------------------------------------------------------------
-
 #[test]
 fn many_ctes_are_not_quadratic() {
     for dialect in ALL {
@@ -259,125 +218,12 @@ fn many_ctes_are_not_quadratic() {
         let found = read(dialect, &sql);
         assert!(found.tables.is_empty());
         assert!(
-            started.elapsed() < Wall::from_millis(400),
+            started.elapsed() < Duration::from_millis(400),
             "{dialect:?}: {:?}",
             started.elapsed()
         );
     }
 }
-
-// 7 ---------------------------------------------------------------------------------------
-
-fn now() -> DateTime<Utc> {
-    DateTime::parse_from_rfc3339("2026-06-01T12:00:00Z")
-        .unwrap()
-        .with_timezone(&Utc)
-}
-
-fn actor() -> Actor {
-    Actor::Agent {
-        provider_id: "p".into(),
-        thread_id: ThreadId::from("thr_1"),
-    }
-}
-
-fn target() -> Target {
-    Target {
-        project_id: ProjectId::from("prj_1"),
-        connection_id: ConnectionId::from("con_1"),
-        revision: 1,
-        database: "app".into(),
-        schema: None,
-    }
-}
-
-fn grant_for(tables: &[(&str, &str)]) -> Grant {
-    Grant {
-        id: GrantId::from("grt_1"),
-        actor: actor(),
-        project_id: ProjectId::from("prj_1"),
-        connection_id: ConnectionId::from("con_1"),
-        revision: 1,
-        actions: vec![GrantAction::RunQuery],
-        tables: tables
-            .iter()
-            .map(|(s, n)| TableRef {
-                schema: (*s).into(),
-                name: (*n).into(),
-            })
-            .collect(),
-        denied_columns: vec![],
-        created_at: (now() - Duration::hours(1)).to_rfc3339(),
-        expires_at: (now() + Duration::hours(1)).to_rfc3339(),
-        revoked_at: None,
-    }
-}
-
-fn denies(entry: &str, column: &str) -> bool {
-    let mut grant = grant_for(&[]);
-    grant.denied_columns = vec![entry.into()];
-    let columns = vec![column.to_owned()];
-    authorize(
-        &actor(),
-        &target(),
-        GrantAction::RunQuery,
-        &[],
-        &columns,
-        &[grant],
-        now(),
-    )
-    .is_err()
-}
-
-#[test]
-fn a_denied_entry_matches_the_name_or_any_dotted_suffix() {
-    assert!(denies("ssn", "ssn"));
-    assert!(denies("SSN", "ssn"));
-    assert!(denies("users.ssn", "ssn"));
-    assert!(denies("users.user.name", "user.name"));
-    assert!(denies("users.user.name", "name"));
-    assert!(denies("users.user.name", "users.user.name"));
-    assert!(denies("s.users.user.name", "user.name"));
-    assert!(!denies("users.user.name", "user"));
-    assert!(!denies("users.user.name", "users"));
-    assert!(!denies("users.ssn", "id"));
-}
-
-#[test]
-fn grants_that_have_not_started_are_not_in_force() {
-    let mut future = grant_for(&[]);
-    future.created_at = (now() + Duration::minutes(1)).to_rfc3339();
-    let mut unreadable = grant_for(&[]);
-    unreadable.created_at = "yesterday".into();
-    for grant in [future, unreadable] {
-        let result = authorize(
-            &actor(),
-            &target(),
-            GrantAction::RunQuery,
-            &[],
-            &[],
-            &[grant],
-            now(),
-        );
-        assert_eq!(result.unwrap_err().code, ErrorCode::GrantRequired);
-    }
-    let mut starts_now = grant_for(&[]);
-    starts_now.created_at = now().to_rfc3339();
-    assert!(
-        authorize(
-            &actor(),
-            &target(),
-            GrantAction::RunQuery,
-            &[],
-            &[],
-            &[starts_now],
-            now()
-        )
-        .is_ok()
-    );
-}
-
-// 9 ---------------------------------------------------------------------------------------
 
 #[test]
 fn mysql_match_against_columns_are_reported() {
@@ -388,8 +234,6 @@ fn mysql_match_against_columns_are_reported() {
     assert!(has(&found, "ssn"));
     assert!(has(&found, "bio"));
 }
-
-// 10 --------------------------------------------------------------------------------------
 
 #[test]
 fn system_variables_and_identity_functions_are_refused() {
@@ -459,8 +303,6 @@ fn bare_session_words_are_refused_on_postgres_unless_quoted() {
     assert!(has(&read(Mysql, "SELECT user FROM users"), "user"));
 }
 
-// 11 --------------------------------------------------------------------------------------
-
 #[test]
 fn order_by_using_is_refused() {
     for sql in [
@@ -475,8 +317,6 @@ fn order_by_using_is_refused() {
     }
     read(Postgres, "SELECT a FROM t ORDER BY a DESC NULLS LAST");
 }
-
-// 12 --------------------------------------------------------------------------------------
 
 #[test]
 fn functions_that_can_allocate_without_bound_are_not_approved() {
@@ -604,8 +444,6 @@ fn postgres_format_is_approved_only_with_a_written_template_of_bounded_width() {
     }
 }
 
-// 13 --------------------------------------------------------------------------------------
-
 #[test]
 fn attribute_style_function_calls_read_the_whole_row() {
     for sql in [
@@ -620,8 +458,6 @@ fn attribute_style_function_calls_read_the_whole_row() {
     assert!(!star(Postgres, "SELECT t.a, t.b FROM t"));
     assert!(!star(Postgres, "SELECT t.name FROM t"));
 }
-
-// 14 --------------------------------------------------------------------------------------
 
 #[test]
 fn pg_relations_are_refused_in_any_schema() {
@@ -644,8 +480,6 @@ fn pg_relations_are_refused_in_any_schema() {
         "SELECT * FROM public.pgx_stats, public.pgbench_accounts, pgq",
     );
 }
-
-// 15 --------------------------------------------------------------------------------------
 
 #[test]
 fn a_carriage_return_ends_a_postgres_comment_so_it_is_refused() {

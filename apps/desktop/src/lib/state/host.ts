@@ -1,0 +1,60 @@
+import type {
+  Connection,
+  ConnectionId,
+  MirnoClient,
+  Project,
+  ProjectId,
+  Provider,
+} from "@mirno/contracts";
+import type { AccessState } from "./access.svelte";
+import type { ConnectionsState } from "./connections.svelte";
+import type { ProposalsState } from "./proposals.svelte";
+import type { QueryRunner } from "./query-runner.svelte";
+import type { QueryTabs } from "./query-tabs.svelte";
+import type { Tab } from "./tabs.svelte";
+import type { ThreadsState } from "./threads.svelte";
+import type { Workspace } from "./workspace.svelte";
+
+/**
+ * What the owners of window state may ask of the window. Each owner names the few members it
+ * uses with `Pick`, so what it depends on is written where it is declared and a test can pass a
+ * small stand-in.
+ */
+export interface StateHost {
+  readonly client: MirnoClient;
+  /** The project in front. */
+  readonly workspace: Workspace;
+  /** The workspace of a project, made when it is first asked for. */
+  workspaceFor(projectId: ProjectId): Workspace;
+  /** The workspace of a project that has been shown, or null. */
+  shown(projectId: ProjectId): Workspace | null;
+  /** The shown project a connection belongs to, or null. */
+  workspaceOf(connectionId: ConnectionId): Workspace | null;
+  /** The shown project that has this tab open, or null. */
+  homeOf(tabId: string): Workspace | null;
+  /** The tab with this id in any shown project. */
+  findTab(tabId: string): Tab | undefined;
+  /** Puts a shown project in front. */
+  showWorkspace(workspace: Workspace): void;
+  allWorkspaces(): IterableIterator<Workspace>;
+  readonly project: Project | null;
+  readonly projectConnections: Connection[];
+  connection(id: ConnectionId | null | undefined): Connection | null;
+  provider(id: string | null): Provider | null;
+  readonly selectedProvider: Provider | null;
+  readonly selectedModel: string | null;
+  /** The connection a prompt would read from. */
+  readonly promptConnection: Connection | null;
+  readonly linkUp: boolean;
+  /** Shows a problem from an action inline in the project pane. */
+  report(error: unknown): void;
+  readonly connections: ConnectionsState;
+  readonly threads: ThreadsState;
+  readonly queries: QueryTabs;
+  readonly runner: QueryRunner;
+  readonly access: AccessState;
+  readonly proposals: ProposalsState;
+}
+
+/** Called after the answer to a list request came in, to drop an answer that was overtaken. */
+export type StillWanted = () => boolean;

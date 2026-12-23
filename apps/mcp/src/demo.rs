@@ -1,8 +1,50 @@
 //! Synthetic Lumen data built into the binary. Used only with `--demo`, and always labelled
 //! "Sample data". Every name, number and date here is fictional.
 
-use crate::payload::{Preferred, ResultView, ViewColumn, ViewParam, ViewTarget};
-use mirno_contracts::{Cell, ChartSpec, ChartType, ColumnType, Dialect, Environment, Permission};
+use crate::backend::{Backend, Target};
+use crate::payload::ResultView;
+use mirno_contracts::{
+    Cell, ChartSpec, ChartType, ColumnType, Dialect, Environment, ErrorCode, Permission,
+    ServiceError, ViewChoice, ViewColumn, ViewParam, ViewTarget,
+};
+
+/// The sample data as a source of results.
+#[derive(Debug, Clone, Copy)]
+pub struct Demo;
+
+impl Backend for Demo {
+    fn instructions(&self) -> &'static str {
+        "Demo mode. Every result is sample data from the fictional Lumen project. Nothing here reads a real database."
+    }
+
+    fn known_results(&self) -> &[&str] {
+        &HANDLES
+    }
+
+    fn targets(&self) -> Result<Vec<Target>, ServiceError> {
+        Ok(TARGETS
+            .iter()
+            .map(|t| Target {
+                sample: true,
+                connection_id: t.connection_id.to_owned(),
+                dialect: t.dialect,
+                view: t.view_target(),
+            })
+            .collect())
+    }
+
+    fn result(&self, handle: &str) -> Result<ResultView, ServiceError> {
+        result(handle).ok_or_else(|| {
+            ServiceError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "No sample result has that handle. Try one of: {}.",
+                    HANDLES.join(", ")
+                ),
+            )
+        })
+    }
+}
 
 pub const SIGNUP_CHANGE: &str = "sample_signup_change";
 pub const WEEKLY_SIGNUPS: &str = "sample_weekly_signups";
@@ -150,7 +192,7 @@ fn signup_change() -> ResultView {
             measure: "Absolute change in signups, 7\u{2013}13 Dec to 14\u{2013}20 Dec 2026, UTC"
                 .to_owned(),
         }),
-        preferred: Preferred::Chart,
+        preferred: ViewChoice::Chart,
     }
 }
 
@@ -212,7 +254,7 @@ fn weekly_signups() -> ResultView {
             title: "Weekly signups by country".to_owned(),
             measure: "Signups per week, 26 Oct \u{2013} 20 Dec 2026, UTC".to_owned(),
         }),
-        preferred: Preferred::Chart,
+        preferred: ViewChoice::Chart,
     }
 }
 
@@ -286,6 +328,6 @@ fn accounts() -> ResultView {
         rows,
         truncated: false,
         chart: None,
-        preferred: Preferred::Table,
+        preferred: ViewChoice::Table,
     }
 }

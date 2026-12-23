@@ -1,0 +1,249 @@
+//! From a configuration to a running service.
+
+use super::{DATABASE_FILE, config_fingerprint, record_for, user_fingerprint};
+use crate::{
+    ConnectionSeed, Service, ServiceConfig, ServiceOptions,
+    events::Hub,
+    results::ResultStore,
+    runtime::{ConnRuntime, UserMeta},
+    setup::SetupState,
+    state::{
+        ActiveQueries, Connections, GrantDeadlines, PendingAccess, PrivateValues, Providers, Turns,
+    },
+    util::{internal, stamp, store_error},
+};
+use mirno_contracts::{ConnectionId, ErrorCode, Project, ProjectId, ServiceError};
+use mirno_store::{
+    ConnectionRecord, ConnectionUpsert, SecretStore, Store, StoreError, UserConnectionRecord,
+};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex, atomic::AtomicBool},
+    time::Duration,
+};
+use tokio::sync::{Semaphore, watch};
+
+async fn open_store(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<Store, ServiceError> {
+    std::fs::create_dir_all(data_dir).map_err(|e| internal("data directory", &e))?;
+    let path = data_dir.join(DATABASE_FILE);
+    tokio::task::spawn_blocking(move || Store::open(&path, secrets.as_ref()))
+        .await
+        .map_err(|e| internal("open store", &e))?
+        .map_err(|e| match e {
+            StoreError::NewerSchema { .. } => ServiceError::new(ErrorCode::Conflict, e.to_string()),
+            other => internal("open store", &other),
+        })
+}
+
+/// Ends every grant of the last run, then stores the projects and connections the host brought.
+async fn store_samples(
+    store: &Store,
+    projects: Vec<Project>,
+    seeds: Vec<ConnectionSeed>,
+    now: String,
+) -> Result<Vec<ConnectionUpsert>, ServiceError> {
+    store
+        .call(move |db| {
+            db.revoke_all_grants(&now)?;
+            for project in &projects {
+                db.upsert_project(project)?;
+            }
+            seeds
+                .iter()
+                .map(|seed| db.upsert_connection(&record_for(seed, &config_fingerprint(seed))))
+                .collect::<Result<Vec<_>, _>>()
+        })
+        .await
+        .map_err(store_error)
+}
+
+impl Service {
+    pub async fn start(config: ServiceConfig) -> Result<Arc<Self>, ServiceError> {
+        Self::start_with(config, ServiceOptions::standard()).await
+    }
+
+    pub async fn start_with(
+        config: ServiceConfig,
+        options: ServiceOptions,
+    ) -> Result<Arc<Self>, ServiceError> {
+        let ServiceConfig {
+            data_dir,
+            app_version,
+            clock,
+            agent_clock,
+            projects,
+            connections,
+            providers,
+            confirmation,
+            setup,
+        } = config;
+        let store = open_store(&data_dir, Arc::clone(&setup.secrets)).await?;
+
+        let project_order: Vec<ProjectId> = projects.iter().map(|p| p.id.clone()).collect();
+        let sample_ids: HashSet<ConnectionId> = connections
+            .iter()
+            .map(|c| c.connection_id.clone())
+            .collect();
+        let started = stamp(clock.now());
+        let upserts = store_samples(&store, projects, connections.clone(), started).await?;
+        let removed: HashSet<ConnectionId> = store
+            .call(|db| db.removed_connection_ids())
+            .await
+            .map_err(store_error)?
+            .into_iter()
+            .collect();
+        let setup_state = SetupState {
+            config: setup,
+            host_keys: options.host_keys,
+            lock: tokio::sync::Mutex::new(()),
+            checks: Arc::new(Semaphore::new(options.setup.max_concurrent_checks.max(1))),
+            limits: options.setup,
+            removed: Mutex::new(removed),
+            data_dir: std::fs::canonicalize(&data_dir).unwrap_or_else(|_| data_dir.clone()),
+            sample_ids,
+        };
+        let (busy, _) = watch::channel(0usize);
+        let service = Arc::new(Self {
+            store,
+            clock,
+            agent_clock,
+            project_order,
+            grant_deadlines: GrantDeadlines::default(),
+            hub: Hub::new(Duration::from_millis(
+                options.limits.batch.acknowledge_timeout_ms,
+            )),
+            results: ResultStore::new(
+                options.limits.result_store_bytes,
+                options.limits.result_handles_max,
+            ),
+            limits: options.limits,
+            grants: options.grants,
+            app_version,
+            connector: options.connector,
+            confirmation,
+            setup: setup_state,
+            connections: Connections::default(),
+            providers: Providers::new(providers),
+            queries: ActiveQueries::default(),
+            turns: Turns::default(),
+            pending_access: PendingAccess::default(),
+            private_values: PrivateValues::default(),
+            closing: AtomicBool::new(false),
+            busy,
+        });
+
+        let now = stamp(service.clock.now());
+        for (seed, upsert) in connections.into_iter().zip(upserts) {
+            service.install_stored(seed, upsert, None, &now).await?;
+        }
+        service.load_user_connections(&now).await?;
+        service.providers.refresh().await;
+        service.watch_unused_sessions();
+        tracing::info!(version = %service.app_version, "service started");
+        Ok(service)
+    }
+
+    /// Starts the connections people added, with their secrets read from the credential store.
+    async fn load_user_connections(self: &Arc<Self>, now: &str) -> Result<(), ServiceError> {
+        let rows = self.db(|db| db.list_user_connections()).await?;
+        for (record, user) in rows {
+            self.load_user_connection(record, user, now).await?;
+        }
+        Ok(())
+    }
+
+    /// One that this build cannot open is left out with a warning, so the rest still start.
+    async fn load_user_connection(
+        self: &Arc<Self>,
+        record: ConnectionRecord,
+        user: UserConnectionRecord,
+        now: &str,
+    ) -> Result<(), ServiceError> {
+        let endpoint = crate::setup::to_endpoint(&user.endpoint);
+        if self.setup.sample_ids.contains(&record.id) {
+            tracing::warn!("a stored connection has the id of a sample connection and was skipped");
+            return Ok(());
+        }
+        if let Err(reason) = self.setup.config.endpoints.permit(&endpoint) {
+            tracing::warn!(
+                reason = reason.0,
+                "a stored connection is not allowed in this build and was skipped"
+            );
+            return Ok(());
+        }
+        let homes = (user.password, user.ssh_passphrase);
+        self.sweep_secrets(&record.id, homes).await;
+        let (credentials, secrets) = self.load_secrets(&record.id, homes, &user.endpoint).await;
+        let seed = ConnectionSeed {
+            connection_id: record.id,
+            project_id: record.project_id,
+            name: record.name,
+            environment: record.environment,
+            dialect: record.dialect,
+            endpoint,
+            credentials,
+            endpoint_label: record.endpoint_label,
+            database: record.database,
+            schema: record.schema,
+            snapshot_at: None,
+            restricted_columns: record.restricted_columns,
+        };
+        let fresh = record_for(&seed, &user_fingerprint(&seed, user.epoch));
+        // The address comes from the store, so it is the one the identity was learned at.
+        let upsert = self
+            .db(move |db| db.upsert_connection_keeping(&fresh, true))
+            .await?;
+        let meta = UserMeta {
+            endpoint: user.endpoint,
+            epoch: user.epoch,
+            secrets,
+            password_home: user.password,
+            ssh_passphrase_home: user.ssh_passphrase,
+        };
+        self.install_stored(seed, upsert, Some(meta), now).await
+    }
+
+    /// Puts a connection to use as it was just stored. Grants of an older revision end.
+    async fn install_stored(
+        &self,
+        seed: ConnectionSeed,
+        upsert: ConnectionUpsert,
+        user: Option<UserMeta>,
+        now: &str,
+    ) -> Result<(), ServiceError> {
+        let id = upsert.record.id.clone();
+        let revision = upsert.record.revision;
+        let mut rt = ConnRuntime::new(
+            seed,
+            upsert.record,
+            self.limits.concurrent_queries_per_target,
+        );
+        if let Some(meta) = user {
+            rt = rt.with_user(meta);
+        }
+        self.connections.install(Arc::new(rt));
+        if upsert.revision_bumped {
+            self.revoke_stale(&id, revision, now).await?;
+        }
+        Ok(())
+    }
+
+    /// Closes tab sessions that were left alone, also when no other query runs. Ends with the
+    /// service.
+    fn watch_unused_sessions(self: &Arc<Self>) {
+        let service = Arc::downgrade(self);
+        let pause = Duration::from_millis((self.limits.sessions.console_idle_ms / 2).max(100));
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(pause).await;
+                let Some(service) = service.upgrade() else {
+                    return;
+                };
+                for rt in service.connections.all() {
+                    rt.close_unused_consoles(&service.limits.sessions);
+                }
+            }
+        });
+    }
+}

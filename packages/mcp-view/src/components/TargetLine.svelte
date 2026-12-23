@@ -5,7 +5,7 @@
   import Lock from "@lucide/svelte/icons/lock";
   import ShieldQuestionMark from "@lucide/svelte/icons/shield-question-mark";
   import { environmentLabel, environmentTone, inert, targetText } from "../format";
-  import type { ViewTarget } from "../model";
+  import type { ViewTarget } from "@mirno/contracts";
 
   let { target, sample }: { target: ViewTarget; sample: boolean } = $props();
 

@@ -6,6 +6,7 @@
 mod analyze;
 mod builders;
 mod classify;
+mod environment;
 mod functions;
 mod grants;
 mod limits;
@@ -15,9 +16,11 @@ mod read;
 mod scan;
 mod walk;
 
+pub use environment::EnvironmentRules;
+
 use mirno_contracts::{
-    Actor, Classification, Dialect, Environment, Grant, GrantAction, Permission, ServiceError,
-    StatementSpan, TableRef, Target,
+    Actor, Classification, Dialect, Grant, GrantAction, ServiceError, StatementSpan, TableRef,
+    Target,
 };
 
 /// What a statement was found to touch once it is known to be a read.
@@ -29,13 +32,19 @@ pub struct ReadStatement {
     /// Lower-cased column identifiers mentioned anywhere, plus `*` for wildcards.
     pub columns: Vec<String>,
     pub functions: Vec<String>,
-    /// PostgreSQL only: every name the statement spells, keywords included, as the server reads
-    /// it. See `prepare::postgres_identifiers`. Empty for the other engines.
-    pub identifiers: Vec<String>,
-    /// PostgreSQL only: the names that directly follow a dot and are not followed by `(`. A name
-    /// written like that, `x.f`, is a column, or when there is no such column the call `f(x)`.
-    /// Names of approved functions that read one value are left out. See
-    /// `prepare::postgres_names`.
+    /// Empty for every engine but PostgreSQL.
+    pub names: SpelledNames,
+}
+
+/// The names a PostgreSQL statement spells, as the server reads them. The driver compares them
+/// with the functions of the connection's schema.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SpelledNames {
+    /// Every name, keywords included.
+    pub all: Vec<String>,
+    /// The names that directly follow a dot and are not followed by `(`. A name written like that,
+    /// `x.f`, is a column, or when there is no such column the call `f(x)`. Names of approved
+    /// functions that read one value are left out.
     pub after_dot: Vec<String>,
 }
 
@@ -94,18 +103,6 @@ pub fn analyze(dialect: Dialect, sql: &str) -> Vec<StatementSpan> {
 #[must_use]
 pub fn classify(dialect: Dialect, sql: &str) -> Classification {
     classify::classify(dialect, sql)
-}
-
-/// Permission label for an environment while no writer exists.
-#[must_use]
-pub fn permission_for(environment: Environment) -> Permission {
-    match environment {
-        Environment::Local | Environment::Sandbox | Environment::ProductionDump => {
-            Permission::ReviewChanges
-        }
-        Environment::Production => Permission::ReadOnly,
-        Environment::Unclassified => Permission::Restricted,
-    }
 }
 
 /// Checks an actor against live grants. People reading in the desktop app do not need a grant.

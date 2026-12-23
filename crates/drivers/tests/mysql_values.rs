@@ -9,8 +9,8 @@
 mod common;
 mod my_support;
 
-use common::{read_query, run, run_query};
-use mirno_contracts::{Cell, ColumnType, ErrorCode, QueryParam};
+use common::{read_query, run, run_query, untyped};
+use mirno_contracts::{Cell, ColumnType, ErrorCode};
 use my_support::Scratch;
 
 const SETUP: &str = r#"
@@ -265,14 +265,6 @@ async fn long_values_are_cut_for_the_preview_and_keep_their_size() {
     scratch.cleanup().await;
 }
 
-fn param(cell: Cell) -> QueryParam {
-    QueryParam {
-        label: "p".to_owned(),
-        param_type: ColumnType::Unknown,
-        value: Some(cell),
-    }
-}
-
 #[tokio::test]
 #[ignore = "needs a server"]
 async fn parameters_keep_their_type_and_missing_or_extra_ones_are_errors() {
@@ -283,17 +275,17 @@ async fn parameters_keep_their_type_and_missing_or_extra_ones_are_errors() {
     let mut session = scratch.agent().await;
 
     let mut query = read_query("SELECT name FROM p WHERE id = ?");
-    query.params = vec![param(int("18446744073709551615"))];
+    query.params = vec![untyped(int("18446744073709551615"))];
     let result = run_query(session.as_mut(), query).await.expect("rows");
     assert_eq!(result.rows, vec![vec![t("x")]]);
 
     let mut query = read_query("SELECT name FROM p WHERE at = ? AND n = ?");
     query.params = vec![
-        param(Cell::Timestamp {
+        untyped(Cell::Timestamp {
             v: "2026-01-02T03:04:06".to_owned(),
             zoned: false,
         }),
-        param(Cell::Decimal {
+        untyped(Cell::Decimal {
             v: "2.25".to_owned(),
         }),
     ];
@@ -302,11 +294,11 @@ async fn parameters_keep_their_type_and_missing_or_extra_ones_are_errors() {
 
     let mut query = read_query("SELECT ?, ?, ?");
     query.params = vec![
-        param(Cell::Bool { v: true }),
-        param(Cell::Float {
+        untyped(Cell::Bool { v: true }),
+        untyped(Cell::Float {
             v: "0.1".to_owned(),
         }),
-        param(t("ünï")),
+        untyped(t("ünï")),
     ];
     let result = run_query(session.as_mut(), query).await.expect("rows");
     assert_eq!(result.rows[0][0], int("1"));
@@ -323,11 +315,11 @@ async fn parameters_keep_their_type_and_missing_or_extra_ones_are_errors() {
         .expect_err("missing");
     assert_eq!(missing.code, ErrorCode::MissingBinding);
     let mut query = read_query("SELECT 1");
-    query.params = vec![param(int("1"))];
+    query.params = vec![untyped(int("1"))];
     let extra = run_query(session.as_mut(), query).await.expect_err("extra");
     assert_eq!(extra.code, ErrorCode::InvalidRequest);
     let mut query = read_query("SELECT ?");
-    query.params = vec![param(Cell::Bytes { size: 3 })];
+    query.params = vec![untyped(Cell::Bytes { size: 3 })];
     let bytes = run_query(session.as_mut(), query).await.expect_err("bytes");
     assert_eq!(bytes.code, ErrorCode::InvalidRequest);
     // The session is fine afterwards.

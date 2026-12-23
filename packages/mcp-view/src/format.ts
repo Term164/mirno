@@ -1,7 +1,14 @@
 /** Display helpers. Every string that came from a database passes through `inert` first. */
 
-import type { Cell, Environment, Permission } from "@mirno/contracts";
-import type { ViewColumn, ViewTarget } from "./model";
+import {
+  unknownKind,
+  type Cell,
+  type Environment,
+  type Permission,
+  type ViewColumn,
+  type ViewTarget,
+} from "@mirno/contracts";
+import { environmentLabel, permissionLabel } from "@mirno/views";
 
 // Control characters and bidirectional overrides can hide or reorder text. Show them as escapes.
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
@@ -11,31 +18,7 @@ export function inert(text: string): string {
   return text.replace(UNSAFE, (ch) => `\\u{${ch.codePointAt(0)?.toString(16) ?? "?"}}`);
 }
 
-export function environmentLabel(environment: Environment): string {
-  switch (environment) {
-    case "local":
-      return "Local";
-    case "sandbox":
-      return "Sandbox";
-    case "productionDump":
-      return "Production dump";
-    case "production":
-      return "Production";
-    case "unclassified":
-      return "Unknown";
-  }
-}
-
-export function permissionLabel(permission: Permission): string {
-  switch (permission) {
-    case "readOnly":
-      return "Read only";
-    case "reviewChanges":
-      return "Review changes";
-    case "restricted":
-      return "Restricted";
-  }
-}
+export { environmentLabel, permissionLabel };
 
 export type Tone = "accent" | "info" | "review" | "production";
 
@@ -50,6 +33,8 @@ export function environmentTone(environment: Environment): Tone {
       return "review";
     case "production":
       return "production";
+    default:
+      return unknownKind(environment, "production", "environment");
   }
 }
 
@@ -78,7 +63,8 @@ function identifierLike(column: ViewColumn): boolean {
 
 export function describeCell(cell: Cell, column: ViewColumn): CellView {
   const numeric = NUMERIC_TAGS.has(cell.t) && !identifierLike(column);
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return { text: "", kind: "null", numeric: false, truncated: false, label: "NULL" };
     case "bool":
@@ -100,8 +86,17 @@ export function describeCell(cell: Cell, column: ViewColumn): CellView {
           ? `truncated, ${cell.bytes.toLocaleString("en-US")} bytes in all`
           : null,
       };
-    default:
+    case "int":
+    case "decimal":
+    case "float":
+    case "json":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "uuid":
       return value(inert(cell.v), numeric);
+    default:
+      return unknownKind(kind, value("unknown value", false), "cell");
   }
 }
 
@@ -111,7 +106,8 @@ function value(text: string, numeric: boolean): CellView {
 
 /** Plain text for a cell, used in table cells' accessible names and chart labels. */
 export function cellText(cell: Cell): string {
-  switch (cell.t) {
+  const kind = cell.t;
+  switch (kind) {
     case "null":
       return "NULL";
     case "bool":
@@ -120,8 +116,18 @@ export function cellText(cell: Cell): string {
       return `${cell.size} bytes`;
     case "unsupported":
       return inert(cell.type);
-    default:
+    case "int":
+    case "decimal":
+    case "float":
+    case "json":
+    case "text":
+    case "date":
+    case "time":
+    case "timestamp":
+    case "uuid":
       return inert(cell.v);
+    default:
+      return unknownKind(kind, "unknown value", "cell");
   }
 }
 

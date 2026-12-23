@@ -228,13 +228,14 @@ async fn catalog_of_the_million_row_table_is_cheap() {
 #[tokio::test]
 async fn explain_returns_a_plan_without_running_the_statement() {
     let mut session = open(&big_fixture_dir().join("lumen_production.sqlite")).await;
-    let (nodes, raw) = session
-        .explain(
-            "SELECT * FROM accounts WHERE id = ?1".to_owned(),
-            Vec::new(),
-            mirno_drivers::ReadScope::default(),
-            TIMEOUT,
-        )
+    let mirno_drivers::Plan { nodes, raw } = session
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT * FROM accounts WHERE id = ?1".to_owned(),
+            params: Vec::new(),
+            scope: mirno_drivers::ReadScope::default(),
+            names: None,
+            timeout: TIMEOUT,
+        })
         .await
         .expect("explain");
     assert_eq!(nodes[0].label, "SEARCH accounts");
@@ -242,13 +243,8 @@ async fn explain_returns_a_plan_without_running_the_statement() {
 
     // This join would take minutes to run. Planning it must be instant.
     let started = Instant::now();
-    let (nodes, raw) = session
-        .explain(
-            "SELECT count(*) FROM activity_samples a, activity_samples b WHERE a.value * 1.0001 = b.value + 3.0".to_owned(),
-            Vec::new(),
-            mirno_drivers::ReadScope::default(),
-            TIMEOUT,
-        )
+    let mirno_drivers::Plan { nodes, raw } = session
+        .explain(mirno_drivers::ExplainRequest { sql: "SELECT count(*) FROM activity_samples a, activity_samples b WHERE a.value * 1.0001 = b.value + 3.0".to_owned(), params: Vec::new(), scope: mirno_drivers::ReadScope::default(), names: None, timeout: TIMEOUT })
         .await
         .expect("explain");
     assert!(
@@ -259,23 +255,19 @@ async fn explain_returns_a_plan_without_running_the_statement() {
     assert!(nodes.iter().any(|n| n.label.starts_with("SCAN")), "{raw}");
 
     let joined = session
-        .explain(
-            "SELECT * FROM events e JOIN accounts a ON a.id = e.account_id ORDER BY e.occurred_at"
-                .to_owned(),
-            Vec::new(),
-            mirno_drivers::ReadScope::default(),
-            TIMEOUT,
-        )
+        .explain(mirno_drivers::ExplainRequest { sql: "SELECT * FROM events e JOIN accounts a ON a.id = e.account_id ORDER BY e.occurred_at"
+                .to_owned(), params: Vec::new(), scope: mirno_drivers::ReadScope::default(), names: None, timeout: TIMEOUT })
         .await
         .expect("explain");
-    assert!(joined.0.len() >= 2, "{}", joined.1);
+    assert!(joined.nodes.len() >= 2, "{}", joined.raw);
     let error = session
-        .explain(
-            "SELECT FROM WHERE".to_owned(),
-            Vec::new(),
-            mirno_drivers::ReadScope::default(),
-            TIMEOUT,
-        )
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT FROM WHERE".to_owned(),
+            params: Vec::new(),
+            scope: mirno_drivers::ReadScope::default(),
+            names: None,
+            timeout: TIMEOUT,
+        })
         .await
         .expect_err("syntax");
     assert_eq!(error.code, ErrorCode::DatabaseError);

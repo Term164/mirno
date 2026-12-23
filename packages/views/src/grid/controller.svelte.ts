@@ -1,0 +1,480 @@
+import { assertNever, defaults, type ResultColumn } from "@mirno/contracts";
+import { untrack } from "svelte";
+import { formatCount } from "../format/cell";
+import {
+  copyAnnouncement,
+  filterAnnouncement,
+  resizeAnnouncement,
+  sortAnnouncement,
+} from "./announce";
+import { gridCommand, stopsPropagation, type GridCommand } from "./keys";
+import {
+  boundsOf,
+  buildView,
+  initialWidths,
+  moveFocus,
+  nextSort,
+  selectionToTsv,
+  viewRow,
+  withWidth,
+  type CellPosition,
+  type Selection,
+  type SortState,
+} from "./model";
+import type { RowSource } from "./rows.svelte";
+import {
+  columnAtOffset,
+  columnStarts,
+  columnWindow,
+  itemAtOffset,
+  rowWindow,
+  scrollLeftToReveal,
+  scrollTopForIndex,
+  scrollTopToReveal,
+} from "./window";
+
+export interface GridInputs {
+  columns: readonly ResultColumn[];
+  source: RowSource;
+  rowHeight: number;
+}
+
+interface Copied {
+  text: string;
+  message: string;
+}
+
+const { grid: settings } = defaults;
+
+/**
+ * Everything a result grid does with keys, pointer and scrolling: which cells are selected, how
+ * rows are sorted and filtered, how wide columns are and what is copied. The component only draws.
+ * `inputs` is read inside derived values, so the grid follows when columns, rows or density change.
+ */
+export class GridController {
+  readonly #inputs: () => GridInputs;
+
+  scroller = $state<HTMLDivElement>();
+  gridElement = $state<HTMLDivElement>();
+  scrollTop = $state(0);
+  scrollLeft = $state(0);
+  clientW = $state(800);
+  clientH = $state(400);
+  widths = $state<number[]>([]);
+  sort = $state<SortState | null>(null);
+  filterInput = $state("");
+  filterApplied = $state("");
+  filterColumn = $state<number | null>(null);
+  selection = $state<Selection | null>(null);
+  inspecting = $state(false);
+  announcement = $state("");
+
+  #userSized = false;
+  #filterTimer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(inputs: () => GridInputs) {
+    this.#inputs = inputs;
+  }
+
+  get columns(): readonly ResultColumn[] {
+    return this.#inputs().columns;
+  }
+
+  get source(): RowSource {
+    return this.#inputs().source;
+  }
+
+  get rowHeight(): number {
+    return this.#inputs().rowHeight;
+  }
+
+  readonly gutter = settings.gutterPx;
+  readonly defaultWidth = settings.defaultColumnPx;
+
+  hasRows = $derived(this.source.loadedCount > 0);
+  headerH = $derived(this.rowHeight + settings.headerExtraPx);
+  bodyH = $derived(Math.max(0, this.clientH - this.headerH));
+  bodyW = $derived(Math.max(0, this.clientW - this.gutter));
+
+  view = $derived.by(() => {
+    const { source } = this;
+    void source.revision;
+    void source.rowCount;
+    return buildView(
+      source,
+      this.sort,
+      this.filterApplied.trim() === ""
+        ? null
+        : { text: this.filterApplied, col: this.filterColumn },
+    );
+  });
+  rows = $derived(
+    rowWindow({
+      scrollTop: this.scrollTop,
+      viewport: this.bodyH,
+      itemSize: this.rowHeight,
+      count: this.view.count,
+      overscan: settings.overscanRows,
+    }),
+  );
+  starts = $derived(columnStarts(this.widths));
+  cols = $derived(columnWindow(this.starts, this.scrollLeft, this.bodyW, settings.overscanCols));
+  bounds = $derived(this.selection ? boundsOf(this.selection) : null);
+  focusCell = $derived(this.selection?.focus ?? null);
+
+  /** Effects the grid needs. Called once while the component is being set up. */
+  install(): void {
+    $effect(() => {
+      const element = this.scroller;
+      if (!element) return;
+      const measure = () => {
+        this.clientW = element.clientWidth;
+        this.clientH = element.clientHeight;
+      };
+      measure();
+      const watcher = new ResizeObserver(measure);
+      watcher.observe(element);
+      return () => watcher.disconnect();
+    });
+
+    $effect(() => {
+      const current = this.columns;
+      void this.hasRows;
+      if (this.#userSized && this.widths.length === current.length) return;
+      untrack(() => {
+        this.widths = initialWidths(current, this.source);
+        this.#userSized = false;
+      });
+    });
+
+    $effect(() => {
+      // Positions mean something else once the columns change, so the view starts over.
+      void this.columns;
+      untrack(() => {
+        this.sort = null;
+        this.selection = null;
+        this.inspecting = false;
+        this.filterInput = "";
+        this.filterApplied = "";
+        this.filterColumn = null;
+        this.#userSized = false;
+      });
+    });
+
+    $effect(() => {
+      this.source.ensure?.(this.rows.first, this.rows.end);
+    });
+
+    $effect(() => {
+      if (this.filterApplied.trim() !== "") this.#announceFilter();
+    });
+
+    $effect(() => () => clearTimeout(this.#filterTimer));
+  }
+
+  /* ---------- filter ---------- */
+
+  #announceFilter(): void {
+    this.announcement = filterAnnouncement(
+      this.filterApplied,
+      this.view.count,
+      this.source.loadedCount,
+    );
+  }
+
+  onFilterInput = (): void => {
+    clearTimeout(this.#filterTimer);
+    this.#filterTimer = setTimeout(() => {
+      this.filterApplied = this.filterInput;
+      this.#announceFilter();
+    }, settings.filterDelayMs);
+  };
+
+  clearFilter(): void {
+    this.filterInput = "";
+    this.filterApplied = "";
+    this.announcement = "Filter cleared.";
+  }
+
+  /* ---------- scrolling ---------- */
+
+  onScroll = (event: Event): void => {
+    const el = event.currentTarget as HTMLDivElement;
+    this.scrollTop = el.scrollTop;
+    this.scrollLeft = el.scrollLeft;
+  };
+
+  #reveal(position: CellPosition): void {
+    const { scroller } = this;
+    if (!scroller) return;
+    const top = scrollTopToReveal(position.row, {
+      scrollTop: this.scrollTop,
+      viewport: this.bodyH,
+      itemSize: this.rowHeight,
+      count: this.view.count,
+    });
+    const left = scrollLeftToReveal(position.col, this.starts, this.scrollLeft, this.bodyW);
+    if (top !== null) scroller.scrollTop = top;
+    if (left !== null) scroller.scrollLeft = left;
+    if (top !== null) this.scrollTop = scroller.scrollTop;
+    if (left !== null) this.scrollLeft = scroller.scrollLeft;
+  }
+
+  /* ---------- selection ---------- */
+
+  #select(anchor: CellPosition, focus: CellPosition): void {
+    this.selection = { anchor, focus };
+  }
+
+  #lastCol(): number {
+    return Math.max(0, this.columns.length - 1);
+  }
+
+  #pageRows(): number {
+    return Math.max(1, Math.floor(this.bodyH / this.rowHeight) - 1);
+  }
+
+  /* ---------- sort and width ---------- */
+
+  applySort(col: number, direction?: "asc" | "desc"): void {
+    this.sort = direction ? { col, direction } : nextSort(this.sort, col);
+    this.selection = null;
+    if (this.scroller) this.scroller.scrollTop = 0;
+    this.announcement = sortAnnouncement(this.sort, this.columns[col]?.name ?? "column");
+  }
+
+  clearSort(): void {
+    this.sort = null;
+    this.announcement = "Sort cleared.";
+  }
+
+  resizeColumn(col: number, width: number): void {
+    this.widths = withWidth(this.widths, col, width);
+    this.#userSized = true;
+  }
+
+  fitColumn(col: number): void {
+    const column = this.columns[col];
+    if (!column) return;
+    const fitted = initialWidths([column], this.source, 200)[0];
+    if (fitted !== undefined) this.resizeColumn(col, fitted);
+  }
+
+  startResize(event: PointerEvent, col: number): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const handle = event.currentTarget as HTMLElement;
+    handle.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = this.widths[col] ?? this.defaultWidth;
+    const move = (e: PointerEvent) => this.resizeColumn(col, startWidth + e.clientX - startX);
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
+
+  /* ---------- copy ---------- */
+
+  copySelection(withHeaders: boolean, spreadsheet = false): Copied | null {
+    const { bounds } = this;
+    if (!bounds) return null;
+    const result = selectionToTsv(bounds, this.columns, this.source, this.view, {
+      headers: withHeaders,
+      spreadsheet,
+    });
+    return {
+      text: result.text,
+      message: copyAnnouncement(result, { headers: withHeaders, spreadsheet }),
+    };
+  }
+
+  async writeClipboard(copied: Copied | null): Promise<void> {
+    if (!copied) {
+      this.announcement = "Select cells first.";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(copied.text);
+      this.announcement = copied.message;
+    } catch {
+      this.announcement = "The browser did not allow copying.";
+    }
+  }
+
+  onCopy = (event: ClipboardEvent): void => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
+      return;
+    const copied = this.copySelection(false);
+    if (!copied || !event.clipboardData) return;
+    event.clipboardData.setData("text/plain", copied.text);
+    event.preventDefault();
+    this.announcement = copied.message;
+  };
+
+  /* ---------- keyboard ---------- */
+
+  onKeyDown = (event: KeyboardEvent): void => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement)
+      return;
+    if (event.target instanceof HTMLButtonElement && event.target.closest(".inspector")) return;
+    if (this.view.count === 0) return;
+    const command = gridCommand(event, {
+      inspecting: this.inspecting,
+      resizeStep: settings.resizeStepPx,
+      resizeStepLarge: settings.resizeStepLargePx,
+    });
+    if (!command) return;
+    event.preventDefault();
+    if (stopsPropagation(command)) event.stopPropagation();
+    this.#run(command);
+  };
+
+  #run(command: GridCommand): void {
+    const current = this.selection?.focus ?? { row: 0, col: 0 };
+    switch (command.kind) {
+      case "sort":
+        this.applySort(current.col, command.direction);
+        break;
+      case "resize": {
+        this.resizeColumn(
+          current.col,
+          (this.widths[current.col] ?? this.defaultWidth) + command.step,
+        );
+        this.announcement = resizeAnnouncement(
+          this.columns[current.col]?.name ?? "Column",
+          this.widths[current.col] ?? this.defaultWidth,
+        );
+        break;
+      }
+      case "clearSort":
+        this.clearSort();
+        break;
+      case "selectAll":
+        this.#select({ row: 0, col: 0 }, { row: this.view.count - 1, col: this.#lastCol() });
+        this.announcement = `Selected all ${formatCount(this.view.count)} rows.`;
+        break;
+      case "copy":
+        void this.writeClipboard(this.copySelection(true, command.spreadsheet));
+        break;
+      case "selectRow":
+        this.#select({ row: current.row, col: 0 }, { row: current.row, col: this.#lastCol() });
+        break;
+      case "selectColumn":
+        this.#select({ row: 0, col: current.col }, { row: this.view.count - 1, col: current.col });
+        break;
+      case "inspect":
+        if (!this.selection) this.#select(current, current);
+        this.inspecting = !this.inspecting;
+        break;
+      case "closeInspect":
+        this.inspecting = false;
+        break;
+      case "move":
+        this.#move(current, command);
+        break;
+      default:
+        assertNever(command, "grid command");
+    }
+  }
+
+  #move(current: CellPosition, command: Extract<GridCommand, { kind: "move" }>): void {
+    const target = moveFocus(current, command.key, {
+      rows: this.view.count,
+      cols: this.columns.length,
+      pageRows: this.#pageRows(),
+      jump: command.jump,
+    });
+    if (command.extend && this.selection) this.#select(this.selection.anchor, target);
+    else this.#select(target, target);
+    // Jumps land the row at the top so the destination is easy to find.
+    const jumped = (command.key === "Home" || command.key === "End") && command.jump;
+    if (jumped && this.scroller) {
+      this.scroller.scrollTop = scrollTopForIndex(target.row, {
+        viewport: this.bodyH,
+        itemSize: this.rowHeight,
+        count: this.view.count,
+      });
+      this.scrollTop = this.scroller.scrollTop;
+    }
+    this.#reveal(target);
+  }
+
+  onFocusGrid = (event: FocusEvent): void => {
+    if (event.target !== this.gridElement) return;
+    if (!this.selection && this.view.count > 0)
+      this.#select({ row: 0, col: 0 }, { row: 0, col: 0 });
+  };
+
+  closeInspector(): void {
+    this.inspecting = false;
+    this.gridElement?.focus({ preventScroll: true });
+  }
+
+  /* ---------- pointer ---------- */
+
+  #hitTest(clientX: number, clientY: number): CellPosition | null {
+    const { scroller } = this;
+    if (!scroller || this.view.count === 0) return null;
+    const rect = scroller.getBoundingClientRect();
+    const x = clientX - rect.left - this.gutter + this.scrollLeft;
+    const y = clientY - rect.top - this.headerH;
+    const row = itemAtOffset(Math.max(0, Math.min(y, this.bodyH - 1)), {
+      scrollTop: this.scrollTop,
+      viewport: this.bodyH,
+      itemSize: this.rowHeight,
+      count: this.view.count,
+    });
+    const col = columnAtOffset(
+      this.starts,
+      Math.max(0, Math.min(x, (this.starts[this.columns.length] ?? 1) - 1)),
+    );
+    if (row === null || col === null) return null;
+    return { row, col };
+  }
+
+  #pointerDownCell(event: PointerEvent, row: number, col: number): void {
+    if (event.button !== 0) return;
+    this.gridElement?.focus({ preventScroll: true });
+    const target = { row, col };
+    if (event.shiftKey && this.selection) this.#select(this.selection.anchor, target);
+    else this.#select(target, target);
+    const move = (e: PointerEvent) => {
+      const hit = this.#hitTest(e.clientX, e.clientY);
+      if (hit && this.selection) {
+        this.#select(this.selection.anchor, hit);
+        this.#reveal(hit);
+      }
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  }
+
+  #pointerDownRowHeader(event: PointerEvent, row: number): void {
+    if (event.button !== 0) return;
+    this.gridElement?.focus({ preventScroll: true });
+    const full = { row, col: this.#lastCol() };
+    if (event.shiftKey && this.selection) this.#select(this.selection.anchor, full);
+    else this.#select({ row, col: 0 }, full);
+  }
+
+  /** One listener on the body finds the cell or row header under the pointer. */
+  onBodyPointerDown = (event: PointerEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    const cell = event.target.closest<HTMLElement>("[data-cell]");
+    if (cell) {
+      this.#pointerDownCell(event, Number(cell.dataset["r"]), Number(cell.dataset["c"]));
+      return;
+    }
+    const header = event.target.closest<HTMLElement>("[data-rowhead]");
+    if (header) this.#pointerDownRowHeader(event, Number(header.dataset["r"]));
+  };
+}

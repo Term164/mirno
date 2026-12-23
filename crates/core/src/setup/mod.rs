@@ -7,14 +7,17 @@
 
 mod check;
 mod host;
+mod load;
+mod projects;
+mod remove;
 mod save;
 mod script;
 mod secrets;
 mod validate;
 
 pub use host::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
-    ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
+    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
 };
 
 pub(crate) use validate::to_endpoint;
@@ -30,6 +33,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 use tokio::sync::Semaphore;
+
+fn denied(message: &str) -> ServiceError {
+    ServiceError::new(ErrorCode::PermissionDenied, message)
+}
 
 /// Everything the service keeps for setup. One per service.
 pub(crate) struct SetupState {
@@ -115,14 +122,13 @@ impl Service {
                 accept_database,
                 keep_secrets_for_session_only,
             } => {
-                self.save_draft(
-                    request_id,
+                let save = save::SaveDraft {
                     draft,
                     secrets,
                     accept_database,
                     keep_secrets_for_session_only,
-                )
-                .await
+                };
+                self.save_draft(request_id, save).await
             }
             SetupRequest::RemoveConnection { connection_id } => {
                 self.remove_connection(request_id, connection_id).await
@@ -163,11 +169,7 @@ impl Service {
         }
         if let Some(id) = &project_id {
             let id = id.clone();
-            let found = self
-                .store
-                .call(move |db| db.get_project(&id))
-                .await
-                .map_err(crate::util::store_error)?;
+            let found = self.db(move |db| db.get_project(&id)).await?;
             if found.is_none() {
                 return Err(crate::util::not_found("project"));
             }

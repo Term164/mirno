@@ -151,7 +151,12 @@ contract! {
 
 contract! {
     /// Pushed to a subscribed window.
-    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    #[serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase",
+        deny_unknown_fields
+    )]
     pub enum ServiceEvent {
         Query { event: QueryEvent },
         Agent { event: AgentEvent },
@@ -215,6 +220,23 @@ contract! {
         ShowResult { result_id: ResultId, chart: Option<ChartSpec> },
         OpenWorkspace { artifact_id: ArtifactId },
         ProposeChange { connection_id: ConnectionId, title: String, intent: String, sql: String },
+    }
+}
+
+impl ToolCall {
+    /// The name agents and clients call the tool by. A test keeps it equal to the wire format.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::ListTargets {} => "list_targets",
+            Self::SearchSchema { .. } => "search_schema",
+            Self::DescribeTable { .. } => "describe_table",
+            Self::RunReadQuery { .. } => "run_read_query",
+            Self::ExplainQuery { .. } => "explain_query",
+            Self::ShowResult { .. } => "show_result",
+            Self::OpenWorkspace { .. } => "open_workspace",
+            Self::ProposeChange { .. } => "propose_change",
+        }
     }
 }
 

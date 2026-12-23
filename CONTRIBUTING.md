@@ -28,6 +28,7 @@ pnpm check && pnpm test && pnpm lint:rust && pnpm test:rust
 
 - Use synthetic fixtures and disposable databases only.
 - Change contracts in `crates/contracts`, then run `pnpm contracts:generate`.
+- If you change how the service answers, run `pnpm test:parity`. It compares the real service with the one in memory that the component tests use.
 - A change to reading, permissions or recovery needs a test that shows the refusal, not only the success.
 - If a rule cannot be enforced, leave the capability disabled and say why.
 

@@ -6,7 +6,7 @@ fn defaults_file_is_valid() {
     let d = defaults();
     assert_eq!(d.product.name, "Mirno");
     assert_eq!(d.limits.agent.max_rows, 1000);
-    assert_eq!(d.changes.max_rows, 100);
+    assert!(d.limits.shutdown.work_ms < d.limits.shutdown.total_ms);
 }
 
 #[test]
@@ -285,13 +285,9 @@ fn incompatible_protocol_is_refused() {
     );
 }
 
-/// Writes JSON Schemas for the messages that cross a process boundary.
-#[test]
-fn export_json_schemas() {
-    let dir =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/contracts/schemas");
-    std::fs::create_dir_all(&dir).unwrap();
-    for (name, schema) in [
+/// The messages that cross a process boundary.
+fn schemas() -> Vec<(&'static str, schemars::Schema)> {
+    vec![
         ("request-envelope", schemars::schema_for!(RequestEnvelope)),
         ("response-envelope", schemars::schema_for!(ResponseEnvelope)),
         ("service-event", schemars::schema_for!(ServiceEvent)),
@@ -305,9 +301,43 @@ fn export_json_schemas() {
             "setup-response-envelope",
             schemars::schema_for!(SetupResponseEnvelope),
         ),
-    ] {
+    ]
+}
+
+#[test]
+fn export_json_schemas() {
+    let dir = std::path::PathBuf::from(
+        std::env::var_os("MIRNO_SCHEMA_DIR").expect("set in .cargo/config.toml"),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, schema) in schemas() {
         let text = serde_json::to_string_pretty(&schema).unwrap() + "\n";
         std::fs::write(dir.join(format!("{name}.schema.json")), text).unwrap();
+    }
+}
+
+/// Collects the field names of every object in a schema.
+fn field_names(value: &serde_json::Value, found: &mut Vec<String>) {
+    match value {
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::Object(fields)) = map.get("properties") {
+                found.extend(fields.keys().cloned());
+            }
+            map.values().for_each(|v| field_names(v, found));
+        }
+        serde_json::Value::Array(items) => items.iter().for_each(|v| field_names(v, found)),
+        _ => {}
+    }
+}
+
+#[test]
+fn every_field_is_camel_case_on_the_wire() {
+    for (name, schema) in schemas() {
+        let mut fields = Vec::new();
+        field_names(schema.as_value(), &mut fields);
+        assert!(fields.len() > 1, "{name}: no fields found");
+        fields.retain(|f| f.contains('_'));
+        assert!(fields.is_empty(), "{name}: {fields:?}");
     }
 }
 
@@ -320,3 +350,48 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     saveQuery deleteSavedQuery listProviders sendPrompt stopTurn resolveAccess \
     listGrants revokeGrant listProposals getProposal discardProposal copyProposal \
     openReview listReceipts openSetup";
+
+#[test]
+fn a_tool_is_called_by_its_name_on_the_wire() {
+    let calls = [
+        ToolCall::ListTargets {},
+        ToolCall::SearchSchema {
+            connection_id: "con".into(),
+            query: String::new(),
+        },
+        ToolCall::DescribeTable {
+            connection_id: "con".into(),
+            schema: None,
+            table: "t".into(),
+        },
+        ToolCall::RunReadQuery {
+            connection_id: "con".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+            title: String::new(),
+            note: None,
+        },
+        ToolCall::ExplainQuery {
+            connection_id: "con".into(),
+            sql: "SELECT 1".into(),
+            params: Vec::new(),
+        },
+        ToolCall::ShowResult {
+            result_id: "res".into(),
+            chart: None,
+        },
+        ToolCall::OpenWorkspace {
+            artifact_id: "art".into(),
+        },
+        ToolCall::ProposeChange {
+            connection_id: "con".into(),
+            title: String::new(),
+            intent: String::new(),
+            sql: String::new(),
+        },
+    ];
+    for call in calls {
+        let wire = serde_json::to_value(&call).unwrap();
+        assert_eq!(wire["tool"], call.name());
+    }
+}

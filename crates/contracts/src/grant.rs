@@ -20,6 +20,17 @@ contract! {
     }
 }
 
+impl Actor {
+    /// The conversation an agent acts in. Nobody else has one.
+    #[must_use]
+    pub fn thread_id(&self) -> Option<&ThreadId> {
+        match self {
+            Self::Agent { thread_id, .. } => Some(thread_id),
+            Self::Person | Self::ExternalClient { .. } => None,
+        }
+    }
+}
+
 contract! {
     #[derive(Eq, Hash)]
     pub struct TableRef { pub schema: String, pub name: String }

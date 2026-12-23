@@ -1,0 +1,247 @@
+//! What Mirno keeps for one connection while it runs.
+
+mod catalog;
+mod sessions;
+
+pub(crate) use sessions::Lease;
+use sessions::{Held, Pinned};
+
+use crate::{ConnectionSeed, util::Guard};
+use mirno_contracts::{
+    ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
+    DraftEndpoint, ErrorCode, NextAction, SecretStates, ServiceError, Target,
+};
+use mirno_drivers::Session;
+use mirno_policy::EnvironmentRules;
+use mirno_store::{ConnectionRecord, SecretHome};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
+
+pub(crate) struct RtState {
+    pub status: ConnectionStatus,
+    pub capabilities: Capabilities,
+    pub catalog: Option<Catalog>,
+    pub manually_disconnected: bool,
+}
+
+/// What is known about a connection the person added, beyond its seed.
+#[derive(Debug, Clone)]
+pub(crate) struct UserMeta {
+    /// As the setup window edits it. Holds no secret.
+    pub endpoint: DraftEndpoint,
+    /// Moves when credentials change or a different database is accepted.
+    pub epoch: u32,
+    pub secrets: SecretStates,
+    pub password_home: SecretHome,
+    pub ssh_passphrase_home: SecretHome,
+}
+
+pub(crate) struct ConnRuntime {
+    /// Shown to people; the only part of a connection that can change without a new runtime.
+    name: Mutex<String>,
+    /// Set once this runtime has been replaced or removed. Nothing may start on it afterwards.
+    retired: AtomicBool,
+    pub user: Option<UserMeta>,
+    pub seed: ConnectionSeed,
+    pub record: ConnectionRecord,
+    /// Lower-case `(table, column)` pairs.
+    pub restricted: HashSet<(String, String)>,
+    pub permits: Arc<Semaphore>,
+    pub max_idle: usize,
+    pub state: Mutex<RtState>,
+    pub metadata: AsyncMutex<Option<Box<dyn Session>>>,
+    pub idle_agents: Mutex<Vec<Held>>,
+    pub consoles: Mutex<HashMap<ArtifactId, Pinned>>,
+    pub expected_identity: Mutex<Option<String>>,
+}
+
+fn not_connected() -> Capabilities {
+    let off = || Capability::disabled("Connect to the database first.");
+    Capabilities {
+        introspection: off(),
+        cancellation: off(),
+        safe_reads: off(),
+        explain: off(),
+        transactional_writes: crate::writes::capability(),
+        recovery: crate::writes::capability(),
+    }
+}
+
+impl ConnRuntime {
+    pub(crate) fn new(seed: ConnectionSeed, record: ConnectionRecord, permits: usize) -> Self {
+        let restricted = seed
+            .restricted_columns
+            .iter()
+            .map(|(t, c)| (t.to_lowercase(), c.to_lowercase()))
+            .collect();
+        let expected = record.identity_fingerprint.clone();
+        Self {
+            name: Mutex::new(seed.name.clone()),
+            retired: AtomicBool::new(false),
+            user: None,
+            seed,
+            record,
+            restricted,
+            permits: Arc::new(Semaphore::new(permits.max(1))),
+            max_idle: permits.max(1),
+            state: Mutex::new(RtState {
+                status: ConnectionStatus::Disconnected,
+                capabilities: not_connected(),
+                catalog: None,
+                manually_disconnected: false,
+            }),
+            metadata: AsyncMutex::new(None),
+            idle_agents: Mutex::new(Vec::new()),
+            consoles: Mutex::new(HashMap::new()),
+            expected_identity: Mutex::new(expected),
+        }
+    }
+
+    pub(crate) fn with_user(mut self, meta: UserMeta) -> Self {
+        self.user = Some(meta);
+        self
+    }
+
+    pub(crate) fn id(&self) -> &ConnectionId {
+        &self.seed.connection_id
+    }
+
+    pub(crate) fn name(&self) -> String {
+        self.name.guard().clone()
+    }
+
+    pub(crate) fn rename(&self, name: &str) {
+        *self.name.guard() = name.to_owned();
+    }
+
+    /// Ends this runtime's right to start work. Call it under the map lock, then stop what runs.
+    pub(crate) fn retire(&self) {
+        self.retired.store(true, Ordering::SeqCst);
+    }
+
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::SeqCst)
+    }
+
+    /// The error for work that reached a runtime after it was replaced or removed.
+    pub(crate) fn retired_error(&self) -> ServiceError {
+        ServiceError::new(
+            ErrorCode::TargetChanged,
+            format!(
+                "{} was reconfigured before the query could start.",
+                self.name()
+            ),
+        )
+        .with_action(NextAction::CopyToCurrentRevision)
+    }
+
+    pub(crate) fn revision(&self) -> u32 {
+        self.record.revision
+    }
+
+    /// The schema unqualified names resolve to. SQLite always exposes `main`.
+    pub(crate) fn default_schema(&self) -> String {
+        match self.seed.dialect {
+            mirno_contracts::Dialect::Sqlite => "main".to_owned(),
+            mirno_contracts::Dialect::Postgres => self
+                .seed
+                .schema
+                .clone()
+                .unwrap_or_else(|| "public".to_owned()),
+            mirno_contracts::Dialect::Mysql => self
+                .seed
+                .schema
+                .clone()
+                .unwrap_or_else(|| self.seed.database.clone()),
+        }
+    }
+
+    /// Identifier comparison under the dialect's rules.
+    pub(crate) fn same_name(&self, a: &str, b: &str) -> bool {
+        match self.seed.dialect {
+            mirno_contracts::Dialect::Postgres => a == b,
+            _ => a.eq_ignore_ascii_case(b),
+        }
+    }
+
+    pub(crate) fn target(&self) -> Target {
+        Target {
+            project_id: self.seed.project_id.clone(),
+            connection_id: self.seed.connection_id.clone(),
+            revision: self.record.revision,
+            database: self.seed.database.clone(),
+            schema: Some(self.default_schema()),
+        }
+    }
+
+    pub(crate) fn rules(&self) -> EnvironmentRules {
+        EnvironmentRules::of(self.seed.environment)
+    }
+
+    /// Whether bound values may stay on disk.
+    pub(crate) fn persists_values(&self) -> bool {
+        self.rules().keeps_values
+    }
+
+    pub(crate) fn view(&self) -> Connection {
+        let state = self.state.guard();
+        Connection {
+            id: self.seed.connection_id.clone(),
+            project_id: self.seed.project_id.clone(),
+            name: self.name(),
+            environment: self.seed.environment,
+            dialect: self.seed.dialect,
+            revision: self.record.revision,
+            endpoint: self.seed.endpoint_label.clone(),
+            database: self.seed.database.clone(),
+            schema: match self.seed.dialect {
+                mirno_contracts::Dialect::Sqlite => Some(self.default_schema()),
+                _ => self.seed.schema.clone(),
+            },
+            snapshot_at: self.seed.snapshot_at.clone(),
+            permission: self.rules().permission,
+            user_defined: self.user.is_some(),
+            status: state.status.clone(),
+            capabilities: state.capabilities.clone(),
+        }
+    }
+
+    /// A readable error when a password or passphrase the person configured is not available,
+    /// for example a session-only secret after a restart.
+    pub(crate) fn missing_secret(&self) -> Option<ServiceError> {
+        use mirno_contracts::SecretState::{Missing, Unavailable};
+        let user = self.user.as_ref()?;
+        let (what, state) = if matches!(user.secrets.password, Missing | Unavailable) {
+            ("password", user.secrets.password)
+        } else if matches!(user.secrets.ssh_passphrase, Missing | Unavailable) {
+            ("SSH key passphrase", user.secrets.ssh_passphrase)
+        } else {
+            return None;
+        };
+        let message = if state == Unavailable {
+            format!(
+                "The credential store could not be read, so the {what} for {} is not available. Unlock it, then save this connection again.",
+                self.name()
+            )
+        } else {
+            format!(
+                "The {what} for {} is not stored. Enter it again in the connection settings.",
+                self.name()
+            )
+        };
+        Some(
+            ServiceError::new(ErrorCode::ConnectionFailed, message)
+                .with_action(NextAction::OpenConnectionSettings),
+        )
+    }
+
+    pub(crate) fn cached_catalog(&self) -> Option<Catalog> {
+        self.state.guard().catalog.clone()
+    }
+}

@@ -1,18 +1,19 @@
 //! The session: connecting, the checks that gate it, and the work it hands to [`super::run`].
 
 use super::{
-    error::{self, closed},
-    limits,
+    error, limits,
     link::{Abandon, Link, Shared, Sup},
     reader, run, shadow,
     transport::Dial,
 };
+use crate::stop::{self, closed};
 use crate::{
-    CancelHandle, Credentials, DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope,
-    ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
+    CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
+    ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
+    read_only_capabilities,
 };
 use async_trait::async_trait;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode, ExplainNode, QueryParam};
+use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
@@ -29,9 +30,9 @@ fn startup_options() -> String {
     format!(
         "-c default_transaction_read_only=on -c search_path=pg_catalog,pg_temp \
          -c statement_timeout={} -c lock_timeout={} -c idle_in_transaction_session_timeout={}",
-        limits::CHECK_TIMEOUT_MS,
+        crate::limits::CHECK_TIMEOUT_MS,
         limits::LOCK_TIMEOUT_MS,
-        limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
+        crate::limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
     )
 }
 
@@ -81,7 +82,7 @@ fn effective_schema(server: &ServerEndpoint) -> Result<String, DriverError> {
 async fn ask<T>(
     work: impl std::future::Future<Output = Result<T, tokio_postgres::Error>>,
 ) -> Result<T, DriverError> {
-    match tokio::time::timeout(Duration::from_millis(limits::CHECK_TIMEOUT_MS), work).await {
+    match tokio::time::timeout(Duration::from_millis(crate::limits::CHECK_TIMEOUT_MS), work).await {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(error)) => Err(error::query_error(&error, error::Cause::NONE)),
         Err(_) => Err(DriverError::new(
@@ -204,7 +205,6 @@ pub(crate) async fn connect(
         }
         Some(reason) => Capability::disabled(reason),
     };
-    let reviewed_changes = "Reviewed changes are not available in this build.";
     let shared = Shared::new(
         main.client.cancel_token(),
         Arc::clone(&dial),
@@ -216,14 +216,7 @@ pub(crate) async fn connect(
             server_version: format!("PostgreSQL {}", error::label(&version_text)),
             database: identity.database,
         },
-        capabilities: Capabilities {
-            introspection: Capability::Available,
-            cancellation: Capability::Available,
-            safe_reads,
-            explain: Capability::Available,
-            transactional_writes: Capability::disabled(reviewed_changes),
-            recovery: Capability::disabled(reviewed_changes),
-        },
+        capabilities: read_only_capabilities(safe_reads),
         role,
         dial,
         shared,
@@ -287,7 +280,9 @@ impl PgSession {
                     client.batch_execute(RESET_SQL)
                 )
             };
-            let window = Duration::from_millis(limits::CLEANUP_TIMEOUT_MS + limits::STOP_GRACE_MS);
+            let window = Duration::from_millis(
+                limits::CLEANUP_TIMEOUT_MS + crate::limits::SERVER_STOP_GRACE_MS,
+            );
             match tokio::time::timeout(window, cleanup).await {
                 Ok(Ok(_)) => {
                     client.clear_type_cache();
@@ -296,7 +291,7 @@ impl PgSession {
                 }
                 _ => {
                     self.lost = true;
-                    return Err(error::lost());
+                    return Err(stop::lost());
                 }
             }
         }
@@ -389,38 +384,70 @@ impl PgSession {
         result
     }
 
-    fn open_env<'a>(
-        shared: &'a Arc<Shared>,
-        inspector: Option<&'a Client>,
-        inspector_failed: &'a AtomicBool,
-        parts: (i32, &'a str, &'a str),
-        job: Job<'a>,
-    ) -> run::Env<'a> {
-        run::Env {
-            sup: Sup {
-                shared,
-                deadline: Instant::now() + job.timeout,
-                sink: job.sink,
-                checked: job.enforce,
-            },
-            inspector,
-            inspector_failed,
-            pid: parts.0,
-            schema: parts.1,
-            expected: parts.2,
-            scope: job.scope,
-            enforce: job.enforce,
-            timeout: job.timeout,
+    /// Runs one operation on the main connection, with everything every operation needs around
+    /// it. The order is fixed here and nowhere else: the session is made usable, a statement is
+    /// held to the second connection's checks, the operation is marked as running, `work` runs
+    /// inside its environment, and the connection is reset whatever the outcome.
+    async fn operate<T>(
+        &mut self,
+        job: Job<'_>,
+        work: impl AsyncFnOnce(&run::Env<'_>, &mut Client) -> Result<T, DriverError>,
+    ) -> Result<T, DriverError> {
+        self.ready().await?;
+        let statement = match job.kind {
+            Kind::Statement { names } => Some(names),
+            Kind::Catalog => None,
+        };
+        let enforce =
+            statement.is_some() && (self.role == SessionRole::AgentReader || !job.scope.is_open());
+        if let Some(names) = statement {
+            if enforce {
+                self.ensure_inspector().await?;
+            }
+            self.check_statement(names, job.timeout).await?;
         }
+        let abandon = Abandon::new(&self.shared);
+        self.shared.begin();
+        let failed = AtomicBool::new(false);
+        let result = {
+            let env = run::Env {
+                sup: Sup {
+                    shared: &self.shared,
+                    deadline: Instant::now() + job.timeout,
+                    sink: job.sink,
+                    checked: enforce,
+                },
+                inspector: statement
+                    .and(self.inspector.as_ref())
+                    .map(|link| &link.client),
+                inspector_failed: &failed,
+                pid: self.pid,
+                schema: &self.schema,
+                expected: &self.identity.fingerprint,
+                scope: job.scope,
+                enforce,
+                timeout: job.timeout,
+            };
+            work(&env, &mut self.main.client).await
+        };
+        self.finish(result, abandon, failed.load(Ordering::SeqCst))
+            .await
     }
 }
 
 /// What one operation asks for.
 struct Job<'a> {
     scope: &'a ReadScope,
-    enforce: bool,
     timeout: Duration,
     sink: Option<&'a mpsc::Sender<DriverEvent>>,
+    kind: Kind<'a>,
+}
+
+enum Kind<'a> {
+    /// A caller's statement, which is held to the checks of the second connection.
+    Statement { names: Option<&'a StatementNames> },
+    /// The catalog read, which runs no statement of a caller's.
+    Catalog,
 }
 
 #[async_trait]
@@ -461,103 +488,43 @@ impl Session for PgSession {
         query: ReadQuery,
         sink: mpsc::Sender<DriverEvent>,
     ) -> Result<QueryStats, DriverError> {
-        self.ready().await?;
-        let enforce = self.role == SessionRole::AgentReader || !query.scope.is_open();
-        if enforce {
-            self.ensure_inspector().await?;
-        }
-        self.check_statement(query.names.as_ref(), query.timeout)
-            .await?;
-        let abandon = Abandon::new(&self.shared);
-        self.shared.begin();
-        let started = Instant::now();
-        let failed = AtomicBool::new(false);
-        let result = {
-            let env = Self::open_env(
-                &self.shared,
-                self.inspector.as_ref().map(|l| &l.client),
-                &failed,
-                (self.pid, &self.schema, &self.identity.fingerprint),
-                Job {
-                    scope: &query.scope,
-                    enforce,
-                    timeout: query.timeout,
-                    sink: Some(&sink),
-                },
-            );
-            run::query(&env, &mut self.main.client, &query, started).await
+        let job = Job {
+            scope: &query.scope,
+            timeout: query.timeout,
+            sink: Some(&sink),
+            kind: Kind::Statement {
+                names: query.names.as_ref(),
+            },
         };
-        self.finish(result, abandon, failed.load(Ordering::SeqCst))
-            .await
+        self.operate(job, async |env, client| {
+            run::query(env, client, &query, Instant::now()).await
+        })
+        .await
     }
 
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError> {
-        self.ready().await?;
-        let abandon = Abandon::new(&self.shared);
-        self.shared.begin();
-        let failed = AtomicBool::new(false);
         let scope = ReadScope::default();
-        let result = {
-            let env = Self::open_env(
-                &self.shared,
-                None,
-                &failed,
-                (self.pid, &self.schema, &self.identity.fingerprint),
-                Job {
-                    scope: &scope,
-                    enforce: false,
-                    timeout,
-                    sink: None,
-                },
-            );
-            run::catalog(&env, &mut self.main.client).await
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Catalog,
         };
-        self.finish(result, abandon, false).await
+        self.operate(job, run::catalog).await
     }
 
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        self.explain_with(sql, params, scope, None, timeout).await
-    }
-
-    async fn explain_with(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        names: Option<StatementNames>,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        self.ready().await?;
-        let enforce = self.role == SessionRole::AgentReader || !scope.is_open();
-        if enforce {
-            self.ensure_inspector().await?;
-        }
-        self.check_statement(names.as_ref(), timeout).await?;
-        let abandon = Abandon::new(&self.shared);
-        self.shared.begin();
-        let failed = AtomicBool::new(false);
-        let result = {
-            let env = Self::open_env(
-                &self.shared,
-                self.inspector.as_ref().map(|l| &l.client),
-                &failed,
-                (self.pid, &self.schema, &self.identity.fingerprint),
-                Job {
-                    scope: &scope,
-                    enforce,
-                    timeout,
-                    sink: None,
-                },
-            );
-            run::explain(&env, &mut self.main.client, &sql, &params).await
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {
+        let job = Job {
+            scope: &request.scope,
+            timeout: request.timeout,
+            sink: None,
+            kind: Kind::Statement {
+                names: request.names.as_ref(),
+            },
         };
-        self.finish(result, abandon, failed.load(Ordering::SeqCst))
-            .await
+        self.operate(job, async |env, client| {
+            run::explain(env, client, &request.sql, &request.params).await
+        })
+        .await
     }
 }

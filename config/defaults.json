@@ -4,15 +4,17 @@
     "slug": "mirno",
     "developmentIdentifier": "local.mirno.desktop"
   },
-  "links": {
-    "repository": "https://github.com/Term164/mirno",
-    "website": null,
-    "documentation": null
-  },
   "limits": {
     "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },
     "manual": { "timeoutMs": 60000, "maxRows": 50000, "maxBytes": 33554432 },
     "metadata": { "timeoutMs": 15000 },
+    "shutdown": { "workMs": 4000, "totalMs": 5000 },
+    "dialogs": {
+      "nameMaxChars": 64,
+      "reasonMaxChars": 160,
+      "objectMaxChars": 96,
+      "deniedColumnsShown": 8
+    },
     "batch": {
       "maxRows": 256,
       "maxBytes": 262144,
@@ -23,21 +25,27 @@
     "cellPreviewBytes": 4096,
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
+    "searchResultTables": 25,
+    "resultHandlesMax": 2048,
+    "threadTitleMaxChars": 60,
+    "chartTextMaxChars": 200,
     "sessions": { "consoleIdleMs": 600000, "consolesMax": 8, "agentMaxAgeMs": 900000 }
   },
   "simulator": { "chunkDelayMs": 40 },
-  "changes": {
-    "maxRows": 100,
-    "previewTtlSeconds": 300,
-    "recoveryRetentionDays": 7,
-    "lockTimeoutMs": 2000,
-    "statementTimeoutMs": 5000
+  "memoryService": {
+    "confirmDelayMs": 400,
+    "agentDelayMs": 30,
+    "resultsKept": 8,
+    "slowResultRows": 1000000,
+    "answerTimeMs": 24,
+    "gallery": { "streamDelayMs": 30, "confirmDelayMs": 1200, "agentDelayMs": 25 }
   },
   "grants": {
     "defaultTtlSeconds": 3600,
     "maximumTtlSeconds": 86400,
     "accessRequestTimeoutSeconds": 300,
-    "tablesPerRequestMax": 24
+    "tablesPerRequestMax": 24,
+    "deniedColumnsMax": 256
   },
   "setup": {
     "nameMaxChars": 80,
@@ -67,11 +75,42 @@
     "postgresReservedPrefix": "pg_",
     "scriptUser": "mirno_reader",
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
-    "scriptHostPlaceholder": "<CLIENT_HOST>"
+    "scriptHostPlaceholder": "<CLIENT_HOST>",
+    "fileExtensions": {
+      "sqlite": ["sqlite", "sqlite3", "db", "db3"],
+      "certificateAuthority": ["pem", "crt", "cer"]
+    }
   },
   "windows": { "closeAnswerMs": 5000 },
-  "setupWindow": { "formMaxPx": 640, "copiedNoticeMs": 2500 },
+  "devServer": { "webPort": 5177 },
+  "transport": { "reconnectDelaysMs": [250, 500, 1000, 2000, 4000], "connectTimeoutMs": 5000 },
+  "setupWindow": {
+    "formMaxPx": 640,
+    "copiedNoticeMs": 2500,
+    "closeHintDelayMs": 300,
+    "scriptPreviewRows": 14
+  },
+  "palette": { "threadsListed": 20 },
+  "composer": { "maxHeightPx": 160 },
+  "agentPane": { "stickToBottomPx": 48 },
+  "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
+  "threads": { "searchDelayMs": 200 },
+  "explorer": { "previewRows": 100 },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
+  "grid": {
+    "rowHeightPx": 28,
+    "comfortableRowHeightPx": 32,
+    "headerExtraPx": 6,
+    "gutterPx": 56,
+    "overscanRows": 6,
+    "overscanCols": 2,
+    "defaultColumnPx": 120,
+    "minColumnPx": 64,
+    "maxColumnPx": 640,
+    "resizeStepPx": 16,
+    "resizeStepLargePx": 64,
+    "filterDelayMs": 150
+  },
   "charts": { "maxRows": 10000 },
   "layout": {
     "railPx": 240,
@@ -88,7 +127,10 @@
     "editorMinPx": 96,
     "editorSplit": 0.34,
     "editorSplitMin": 0.15,
-    "editorSplitMax": 0.8
+    "editorSplitMax": 0.8,
+    "fallbackWidthPx": 1440,
+    "splitStepPx": 16,
+    "splitStepLargePx": 64
   },
   "shortcuts": {
     "commandPalette": "Mod-k",

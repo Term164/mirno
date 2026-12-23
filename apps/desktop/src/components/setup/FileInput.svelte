@@ -25,7 +25,7 @@
   {#snippet children(props)}
     <input
       id={props.id}
-      class="s-input mono"
+      class="m-input mono"
       type="text"
       autocomplete="off"
       spellcheck="false"
@@ -39,7 +39,7 @@
   {#snippet beside()}
     <button
       type="button"
-      class="s-btn"
+      class="m-btn"
       disabled={setup.choosing !== null}
       aria-label="Choose file for {label.toLowerCase()}"
       onclick={() => void setup.chooseFile(purpose)}

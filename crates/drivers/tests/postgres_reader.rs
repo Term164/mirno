@@ -7,6 +7,7 @@
     reason = "tests fail by panicking"
 )]
 
+mod common;
 mod pg_support;
 
 use mirno_contracts::{Capability, ErrorCode};

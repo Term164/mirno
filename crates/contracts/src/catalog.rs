@@ -49,6 +49,17 @@ contract! {
     }
 }
 
+impl CatalogTable {
+    /// The table as grants and statements name it.
+    #[must_use]
+    pub fn reference(&self) -> crate::TableRef {
+        crate::TableRef {
+            schema: self.schema.clone(),
+            name: self.name.clone(),
+        }
+    }
+}
+
 contract! {
     #[derive(Eq)]
     pub struct Catalog {

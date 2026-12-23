@@ -1,3 +1,6 @@
 [env]
-TS_RS_EXPORT_DIR = { value = "packages/contracts/src/generated", relative = true }
+# Where the tests of `mirno-contracts` write. `pnpm contracts:generate` sets both to update the
+# tracked files, so that running the tests alone never changes them.
+TS_RS_EXPORT_DIR = { value = "target/contracts/types", relative = true }
+MIRNO_SCHEMA_DIR = { value = "target/contracts/schemas", relative = true }
 TS_RS_LARGE_INT = "number"

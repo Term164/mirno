@@ -437,3 +437,234 @@ async fn a_cloud_agent_without_a_sharing_grant_never_sees_row_values() {
     let out = call.await.unwrap().unwrap();
     assert!(out.text.contains("con_local-0"));
 }
+
+/// Plays the events a window would get after it read the thread.
+fn text_after(thread: &Thread, events: &[AgentEvent]) -> String {
+    let active = thread.active_turn.as_ref().unwrap();
+    let message = thread
+        .messages
+        .iter()
+        .find(|m| m.id == active.message_id)
+        .unwrap();
+    let mut text: String = message
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            MessagePart::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    for event in events {
+        if let AgentEvent::TextDelta {
+            change, text: more, ..
+        } = event
+            && *change > active.change
+        {
+            text.push_str(more);
+        }
+    }
+    text
+}
+
+#[tokio::test]
+async fn a_thread_read_in_the_middle_of_an_answer_says_what_it_holds() {
+    let mut h = Harness::new().await;
+    let words: Vec<String> = (0..200).map(|n| format!("{n} ")).collect();
+    let whole = words.concat();
+    let said = words.clone();
+    *h.provider.script.lock().unwrap() = script(move |_, _, events, _| {
+        let said = said.clone();
+        Box::pin(async move {
+            for word in said {
+                events.send(ProviderEvent::Text(word)).await.unwrap();
+                tokio::task::yield_now().await;
+            }
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    let empty = thread_of(&h, &thread).await;
+    assert_eq!(empty.active_turn, None);
+    prompt(&h, &thread, LOCAL, "count").await.unwrap();
+
+    let mut seen = Vec::new();
+    let mut read = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(10), h.rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let ServiceEvent::Agent { event } = event else {
+            continue;
+        };
+        if matches!(event, AgentEvent::TurnFinished { .. }) {
+            break;
+        }
+        if read.len() < 20 {
+            read.push(thread_of(&h, &thread).await);
+        }
+        seen.push(event);
+    }
+    let partial: Vec<&Thread> = read.iter().filter(|t| t.active_turn.is_some()).collect();
+    assert!(!partial.is_empty(), "no read fell inside the turn");
+    for thread in partial {
+        assert_eq!(text_after(thread, &seen), whole);
+    }
+    let after = thread_of(&h, &thread).await;
+    assert_eq!(after.active_turn, None);
+    assert_eq!(
+        after.messages.last().unwrap().parts,
+        [MessagePart::Text { text: whole }]
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_turn_is_no_longer_reported_as_running() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, _, _, mut stop| {
+        Box::pin(async move {
+            let _ = stop.wait_for(|s| *s).await;
+            Ok(TurnOutcome::Stopped)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "wait").await.unwrap();
+    let running = thread_of(&h, &thread).await.active_turn.unwrap();
+    assert_eq!(running.change, 0);
+    h.req(Request::StopTurn {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    wait_turn_finished(&mut h.rx).await;
+    assert_eq!(thread_of(&h, &thread).await.active_turn, None);
+}
+
+fn shape(parts: &[MessagePart]) -> Vec<String> {
+    parts
+        .iter()
+        .map(|p| match p {
+            MessagePart::Text { text } => text.clone(),
+            MessagePart::Tool { activity } => format!("[{}]", activity.tool),
+            _ => "[other]".into(),
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_an_agent_says_before_a_tool_call_stays_before_it() {
+    const ROUNDS: usize = 30;
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
+        Box::pin(async move {
+            for n in 0..ROUNDS {
+                for word in ["a", "b", "c"] {
+                    let text = format!("{word}{n} ");
+                    events.send(ProviderEvent::Text(text)).await.unwrap();
+                }
+                tools.call(ToolCall::ListTargets {}).await.unwrap();
+            }
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    wait_turn_finished(&mut h.rx).await;
+    let expected: Vec<String> = (0..ROUNDS)
+        .flat_map(|n| [format!("a{n} b{n} c{n} "), "[list_targets]".into()])
+        .collect();
+    let stored = thread_of(&h, &thread).await;
+    assert_eq!(shape(&stored.messages.last().unwrap().parts), expected);
+}
+
+#[tokio::test]
+async fn a_provider_that_hung_up_can_still_finish_its_tool_call() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
+        Box::pin(async move {
+            drop(events);
+            tokio::task::yield_now().await;
+            tools.call(ToolCall::ListTargets {}).await?;
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    let (outcome, _) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!(outcome, TurnOutcome::Completed);
+}
+
+#[tokio::test]
+async fn a_provider_that_hung_up_and_hangs_can_still_be_stopped() {
+    let mut h = Harness::build(None, |o| o.limits.metadata.timeout_ms = 100, false).await;
+    *h.provider.script.lock().unwrap() = script(|_, _, events, _| {
+        Box::pin(async move {
+            drop(events);
+            std::future::pending().await
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.req(Request::StopTurn {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    let (outcome, error) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!((outcome, error), (TurnOutcome::Stopped, None));
+}
+
+#[tokio::test]
+async fn the_start_of_an_answer_carries_the_question_that_was_stored() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() =
+        script(|_, _, _, _| Box::pin(async { Ok(TurnOutcome::Completed) }));
+    let thread = h.thread().await;
+    let Response::SendPrompt { message } = prompt(&h, &thread, LOCAL, "go").await.unwrap() else {
+        panic!("wrong response")
+    };
+    let question = loop {
+        if let ServiceEvent::Agent {
+            event: AgentEvent::TurnStarted { question, .. },
+        } = h.rx.recv().await.unwrap()
+        {
+            break question;
+        }
+    };
+    assert_eq!(question, message);
+    assert_eq!(thread_of(&h, &thread).await.messages[0], message);
+}
+
+#[tokio::test]
+async fn a_tool_that_was_running_when_its_turn_ended_is_shown_as_cancelled() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
+        Box::pin(async move {
+            // Production needs a permission that nobody gives, so this call is still open when
+            // the provider gives up on it.
+            let call = tools.call(ToolCall::DescribeTable {
+                connection_id: PROD.into(),
+                schema: None,
+                table: "accounts".into(),
+            });
+            let _ = tokio::time::timeout(Duration::from_millis(100), call).await;
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    let mut shown = Vec::new();
+    loop {
+        match h.rx.recv().await.unwrap() {
+            ServiceEvent::Agent {
+                event: AgentEvent::Tool { activity, .. },
+            } => shown.push(activity.state),
+            ServiceEvent::Agent {
+                event: AgentEvent::TurnFinished { .. },
+            } => break,
+            _ => {}
+        }
+    }
+    assert_eq!(shown, [ToolState::Running, ToolState::Cancelled]);
+}

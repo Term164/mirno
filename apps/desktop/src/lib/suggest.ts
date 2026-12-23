@@ -1,4 +1,4 @@
-import type { Catalog, ChartSpec, ResultColumn } from "@mirno/contracts";
+import type { Catalog, ChartSpec, Provider, ResultColumn } from "@mirno/contracts";
 
 const isNumeric = (c: ResultColumn) =>
   c.type === "int" || c.type === "decimal" || c.type === "float";
@@ -27,8 +27,16 @@ export function suggestChart(columns: readonly ResultColumn[]): ChartSpec | null
   };
 }
 
-/** Questions an empty thread can offer, built only from tables the person may see. */
-export function suggestQuestions(catalog: Catalog | null, limit = 3): string[] {
+/**
+ * Questions an empty thread can offer: those the provider is made for, or else some built only from
+ * tables the person may see.
+ */
+export function suggestQuestions(
+  provider: Provider | null,
+  catalog: Catalog | null,
+  limit = 3,
+): string[] {
+  if (provider && provider.examples.length > 0) return provider.examples.slice(0, limit);
   if (!catalog) return [];
   const tables = catalog.tables.filter((t) => t.kind === "table");
   const out: string[] = [];

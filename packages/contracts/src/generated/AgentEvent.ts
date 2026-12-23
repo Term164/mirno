@@ -2,6 +2,7 @@
 import type { AccessDecision } from "./AccessDecision";
 import type { AccessRequest } from "./AccessRequest";
 import type { AccessRequestId } from "./AccessRequestId";
+import type { Message } from "./Message";
 import type { MessageId } from "./MessageId";
 import type { MessagePart } from "./MessagePart";
 import type { ServiceError } from "./ServiceError";
@@ -10,6 +11,9 @@ import type { ToolActivity } from "./ToolActivity";
 import type { TurnId } from "./TurnId";
 import type { TurnOutcome } from "./TurnOutcome";
 
+/**
+ * `change` numbers the changes to one message, from 1. `ActiveTurn` says which are in a snapshot.
+ */
 export type AgentEvent =
   | {
       kind: "turnStarted";
@@ -17,16 +21,32 @@ export type AgentEvent =
       threadId: ThreadId;
       messageId: MessageId;
       providerId: string;
+      question: Message;
     }
-  | { kind: "textDelta"; turnId: TurnId; threadId: ThreadId; messageId: MessageId; text: string }
+  | {
+      kind: "textDelta";
+      turnId: TurnId;
+      threadId: ThreadId;
+      messageId: MessageId;
+      change: number;
+      text: string;
+    }
   | {
       kind: "tool";
       turnId: TurnId;
       threadId: ThreadId;
       messageId: MessageId;
+      change: number;
       activity: ToolActivity;
     }
-  | { kind: "part"; turnId: TurnId; threadId: ThreadId; messageId: MessageId; part: MessagePart }
+  | {
+      kind: "part";
+      turnId: TurnId;
+      threadId: ThreadId;
+      messageId: MessageId;
+      change: number;
+      part: MessagePart;
+    }
   | {
       kind: "accessRequested";
       turnId: TurnId | null;

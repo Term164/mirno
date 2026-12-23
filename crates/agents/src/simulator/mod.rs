@@ -83,6 +83,7 @@ impl AgentProvider for Simulator {
             leaves_device: false,
             models: Vec::new(),
             disclosure: None,
+            examples: Self::example_prompts().to_vec(),
         }
     }
 

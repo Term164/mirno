@@ -1,5 +1,6 @@
 import {
   MirnoError,
+  assertNever,
   type ArtifactId,
   type MirnoClient,
   type QueryEvent,
@@ -91,12 +92,25 @@ export class QueryRuns {
     return this.#bindings.get(queryId) ?? { artifactId: null, version: null };
   }
 
+  /** Gives a run its place. A run that already has one and has ended is not followed any more. */
   bind(queryId: QueryId, binding: Partial<RunBinding>): void {
+    if (!this.#runs.has(queryId)) return;
     const current = this.binding(queryId);
     this.#bindings.set(queryId, {
       artifactId: binding.artifactId ?? current.artifactId,
       version: binding.version ?? current.version,
     });
+    this.#release(queryId);
+  }
+
+  /** Ends a run whose events were missed. Whatever still arrives for it changes nothing. */
+  lose(queryId: QueryId, error: ServiceError): void {
+    const run = this.#runs.get(queryId);
+    if (!run || run.closing) return;
+    run.closing = true;
+    run.status = "failed";
+    run.error = error;
+    run.ended = true;
     this.#release(queryId);
   }
 
@@ -155,6 +169,8 @@ export class QueryRuns {
         break;
       case "started":
         break;
+      default:
+        assertNever(event, "query event");
     }
   }
 

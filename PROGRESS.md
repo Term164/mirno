@@ -40,21 +40,24 @@ Updated 2026-12-22.
 
 **Review.** GPT-6.3-Astra and Claude Fable reviewed M1 and M2 separately, and Fable reviewed the fixes. Every finding was reproduced or traced in the code before it was fixed or set aside. What was decided on the way is in [`docs/decisions.md`](docs/decisions.md).
 
+**Upkeep.** After M2 the whole code was audited for complexity, mixed concerns and repeated knowledge, and every item was fixed: the drivers, the service, the contracts, the MCP server and the window are split by what they own. Two fresh reviews, one of the Rust side and one of the window, compared old and new behaviour. No Rust test was dropped. The window review also found defects that were older than the split. They are fixed and have tests.
+
 ## Checks
 
 Run on macOS on 2026-12-22. All passed.
 
-| Command                                     | Covers                                   |
-| ------------------------------------------- | ---------------------------------------- |
-| `pnpm format:check`                         | Formatting                               |
-| `pnpm check`                                | Types                                    |
-| `pnpm test`                                 | Views, MCP view and desktop components   |
-| `pnpm lint:rust`                            | Clippy, no warnings                      |
-| `pnpm test:rust`                            | 769 Rust tests                           |
-| `pnpm test:servers`                         | 147 tests on PostgreSQL 18 and MySQL 8.4 |
-| `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                    |
-| `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source  |
-| `pnpm build:desktop`                        | The macOS app bundle                     |
+| Command                                     | Covers                                                    |
+| ------------------------------------------- | --------------------------------------------------------- |
+| `pnpm format:check`                         | Formatting                                                |
+| `pnpm check`                                | Types                                                     |
+| `pnpm test`                                 | 518 tests of views, MCP view and desktop                  |
+| `pnpm lint:rust`                            | Clippy, no warnings                                       |
+| `pnpm test:rust`                            | 806 Rust tests                                            |
+| `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                  |
+| `pnpm test:parity`                          | 70 comparisons of the real service with the in-memory one |
+| `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                     |
+| `pnpm --filter @mirno/mcp-view check:fresh` | The bundled MCP view matches its source                   |
+| `pnpm build:desktop`                        | The macOS app bundle                                      |
 
 `pnpm test` needs a Chromium. Run `pnpm --filter @mirno/desktop exec playwright install chromium`, or set `MIRNO_CHROMIUM` to one that is already installed.
 
@@ -63,6 +66,7 @@ Run on macOS on 2026-12-22. All passed.
 - The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
 - Windows code paths have not been run on Windows.
+- The native app was last started before it used the Keychain and before its start-up was split. Since then the bundle has only been built.
 - The native window and access dialog have not been seen on screen on any platform. The dialog's text and consent rule are unit-tested. On Linux, Enter presses Allow because Allow has the default focus.
 - An external client is not tied to a project yet. Without a grant it can list the names, environments and database types of every connection, and draft a proposal against any of them. It cannot read data. No external client can connect until pairing arrives in M3, and pairing must bind it to a project.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
@@ -71,4 +75,3 @@ Run on macOS on 2026-12-22. All passed.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - CI has not run: the GitHub account has a billing problem that only its owner can solve. Every result here is from one Mac.
-- In the sample data, the agent pane suggests questions that the simulated agent cannot answer.

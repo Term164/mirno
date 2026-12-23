@@ -1,0 +1,25 @@
+[package]
+name = "mirno-samples"
+description = "The sample projects a host can offer: synthetic databases and a simulated agent."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+mirno-agents.workspace = true
+mirno-contracts.workspace = true
+mirno-core.workspace = true
+mirno-drivers.workspace = true
+mirno-fixtures.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true
+async-trait.workspace = true

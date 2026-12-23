@@ -22,7 +22,6 @@
 //! from the service, including answers that carry an error outcome.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use mirno_contracts::{
     ErrorCode, RequestEnvelope, ResponseEnvelope, ServiceError, ServiceEvent, SetupRequestEnvelope,
@@ -36,9 +35,6 @@ use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::closing::{CloseAsk, CloseDesk, Decision};
 use crate::{MAIN_WINDOW, SETUP_WINDOW};
-
-/// How long a clean shutdown may take before the app exits anyway.
-pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub enum Startup {

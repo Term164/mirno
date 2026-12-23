@@ -24,7 +24,7 @@
 
 <div class="field">
   <label for={id}>
-    {label}{#if optional}<span class="opt"> (optional)</span>{/if}
+    {label}{#if optional}{" "}<span class="opt">(optional)</span>{/if}
   </label>
   <div class="control">
     {@render children({ id, describedby, invalid: Boolean(error) })}

@@ -70,7 +70,7 @@
     // A window the host or the browser did not close stays. Say so instead of doing nothing.
     setTimeout(() => {
       if (setup && document.visibilityState !== "hidden") setup.closeHint = true;
-    }, 300);
+    }, defaults.setupWindow.closeHintDelayMs);
   }
 
   /** Cancel and Close ask first when there is input nobody saved. */

@@ -175,149 +175,167 @@ fn is_unicode_escape(bytes: &[u8], quote: usize) -> bool {
 }
 
 pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
-    let rules = rules(dialect);
-    let bytes = sql.as_bytes();
-    let n = bytes.len();
-    let mut segments = Vec::new();
-    let mut executable_comment = false;
-    let mut lexer_difference: Option<&'static str> = None;
-    let mut raw_start = 0usize;
-    let mut first: Option<usize> = None;
-    let mut last = 0usize;
-    let mut at = 0usize;
-
-    macro_rules! significant {
-        ($from:expr, $to:expr) => {{
-            if first.is_none() {
-                first = Some($from);
-            }
-            last = $to;
-        }};
+    let mut scanner = Scanner {
+        bytes: sql.as_bytes(),
+        dialect,
+        rules: rules(dialect),
+        at: 0,
+        raw_start: 0,
+        first: None,
+        last: 0,
+        found: Scan {
+            segments: Vec::new(),
+            executable_comment: false,
+            lexer_difference: None,
+        },
+    };
+    while scanner.at < scanner.bytes.len() {
+        scanner.step();
     }
+    scanner.end_statement();
+    scanner.found
+}
 
-    while at < n {
-        let byte = bytes[at];
-        let next = bytes.get(at + 1).copied();
-        match byte {
+struct Scanner<'a> {
+    bytes: &'a [u8],
+    dialect: Dialect,
+    rules: Rules,
+    at: usize,
+    /// Where the text of the current statement begins, comments included.
+    raw_start: usize,
+    /// The first significant byte of the current statement, once there is one.
+    first: Option<usize>,
+    last: usize,
+    found: Scan,
+}
+
+impl Scanner<'_> {
+    /// Moves over one token, or over one byte of a word.
+    fn step(&mut self) {
+        let next = self.peek(1);
+        match self.bytes[self.at] {
             b';' => {
-                if let Some(start) = first.take() {
-                    segments.push(Segment {
-                        raw_start,
-                        raw_end: at,
-                        start,
-                        end: last,
-                    });
-                }
-                at += 1;
-                raw_start = at;
+                self.end_statement();
+                self.at += 1;
+                self.raw_start = self.at;
             }
-            b' ' | b'\t' | b'\n' | b'\r' | 0x0c => at += 1,
-            b'-' if next == Some(b'-')
-                && (!rules.dash_comment_needs_space
-                    || bytes
-                        .get(at + 2)
-                        .is_none_or(|b| b.is_ascii_whitespace() || b.is_ascii_control())) =>
-            {
-                let from = at;
-                at = skip_line(bytes, at + 2);
-                if dialect == Dialect::Postgres && cr_ends_comment(&bytes[from..at]) {
-                    lexer_difference.get_or_insert("a carriage return inside a comment");
-                }
+            b' ' | b'\t' | b'\n' | b'\r' | 0x0c => self.at += 1,
+            b'-' if next == Some(b'-') && self.dashes_open_a_comment() => self.dash_comment(),
+            b'#' if self.rules.hash_comment => self.at = skip_line(self.bytes, self.at + 1),
+            b'/' if next == Some(b'*') => self.block_comment(),
+            quote @ (b'\'' | b'"') => self.quoted(quote),
+            b'`' if self.rules.backtick_identifiers => {
+                self.keep_to(skip_quoted(self.bytes, self.at, false));
             }
-            b'#' if rules.hash_comment => at = skip_line(bytes, at + 1),
-            b'/' if next == Some(b'*') => {
-                let end = skip_block_comment(bytes, at, rules.nested_comments);
-                let marker = bytes.get(at + 2).copied();
-                let executes = rules.executable_comments
-                    && (marker == Some(b'!')
-                        || marker == Some(b'+')
-                        || (marker == Some(b'M') && bytes.get(at + 3) == Some(&b'!')));
-                if executes {
-                    executable_comment = true;
-                    significant!(at, end);
-                }
-                at = end;
-            }
-            b'\'' | b'"' if dialect == Dialect::Postgres && is_unicode_escape(bytes, at) => {
-                lexer_difference.get_or_insert("a Unicode escape (U&)");
-                let end = skip_quoted(bytes, at, false);
-                significant!(at, end);
-                at = end;
-            }
-            b'\'' => {
-                let e_string = rules.e_strings
-                    && at > 0
-                    && matches!(bytes[at - 1], b'e' | b'E')
-                    && (at < 2 || !is_ident_byte(bytes[at - 2]));
-                let end = skip_quoted(bytes, at, rules.backslash_strings || e_string);
-                if dialect == Dialect::Mysql && bytes[at..end].contains(&b'\\') {
-                    lexer_difference.get_or_insert("a backslash inside a string");
-                }
-                significant!(at, end);
-                at = end;
-            }
-            b'"' => {
-                if dialect == Dialect::Mysql {
-                    lexer_difference.get_or_insert("double-quoted text");
-                }
-                let end = skip_quoted(
-                    bytes,
-                    at,
-                    rules.double_quote_is_string && rules.backslash_strings,
-                );
-                significant!(at, end);
-                at = end;
-            }
-            b'`' if rules.backtick_identifiers => {
-                let end = skip_quoted(bytes, at, false);
-                significant!(at, end);
-                at = end;
-            }
-            b'[' if rules.bracket_identifiers => {
-                let end = bytes[at + 1..]
-                    .iter()
-                    .position(|&b| b == b']')
-                    .map_or(n, |p| at + 2 + p);
-                significant!(at, end);
-                at = end;
-            }
-            b'$' if rules.dollar_quotes => {
-                if let Some(end) = skip_dollar_quote(bytes, at) {
-                    significant!(at, end);
-                    at = end;
-                } else {
-                    significant!(at, at + 1);
-                    at += 1;
-                }
+            b'[' if self.rules.bracket_identifiers => self.bracketed(),
+            b'$' if self.rules.dollar_quotes => {
+                self.keep_to(skip_dollar_quote(self.bytes, self.at).unwrap_or(self.at + 1));
             }
             0x00..=0x1f | 0x7f => {
-                lexer_difference.get_or_insert("a control character");
-                significant!(at, at + 1);
-                at += 1;
+                self.differs("a control character");
+                self.keep_to(self.at + 1);
             }
-            0xef if bytes[at..].starts_with(&[0xef, 0xbb, 0xbf]) => {
+            0xef if self.bytes[self.at..].starts_with(&[0xef, 0xbb, 0xbf]) => {
                 // SQLite reads a byte-order mark at the start of a token as a space.
-                lexer_difference.get_or_insert("an invisible byte-order mark (U+FEFF)");
-                significant!(at, at + 3);
-                at += 3;
+                self.differs("an invisible byte-order mark (U+FEFF)");
+                self.keep_to(self.at + 3);
             }
-            _ => {
-                significant!(at, at + 1);
-                at += 1;
-            }
+            _ => self.keep_to(self.at + 1),
         }
     }
-    if let Some(start) = first {
-        segments.push(Segment {
-            raw_start,
-            raw_end: n,
-            start,
-            end: last,
-        });
+
+    fn peek(&self, ahead: usize) -> Option<u8> {
+        self.bytes.get(self.at + ahead).copied()
     }
-    Scan {
-        segments,
-        executable_comment,
-        lexer_difference,
+
+    /// Everything up to `end` belongs to the statement.
+    fn keep_to(&mut self, end: usize) {
+        self.first.get_or_insert(self.at);
+        self.last = end;
+        self.at = end;
+    }
+
+    /// The first difference found is the one that is reported.
+    fn differs(&mut self, what: &'static str) {
+        self.found.lexer_difference.get_or_insert(what);
+    }
+
+    fn end_statement(&mut self) {
+        if let Some(start) = self.first.take() {
+            self.found.segments.push(Segment {
+                raw_start: self.raw_start,
+                raw_end: self.at.min(self.bytes.len()),
+                start,
+                end: self.last,
+            });
+        }
+    }
+
+    /// MySQL wants a space, a control character or the end of the text after the two dashes.
+    fn dashes_open_a_comment(&self) -> bool {
+        !self.rules.dash_comment_needs_space
+            || self
+                .peek(2)
+                .is_none_or(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+    }
+
+    fn dash_comment(&mut self) {
+        let from = self.at;
+        self.at = skip_line(self.bytes, self.at + 2);
+        if self.dialect == Dialect::Postgres && cr_ends_comment(&self.bytes[from..self.at]) {
+            self.differs("a carriage return inside a comment");
+        }
+    }
+
+    fn block_comment(&mut self) {
+        let end = skip_block_comment(self.bytes, self.at, self.rules.nested_comments);
+        let executes = match self.peek(2) {
+            Some(b'!' | b'+') => true,
+            Some(b'M') => self.peek(3) == Some(b'!'),
+            _ => false,
+        };
+        if executes && self.rules.executable_comments {
+            self.found.executable_comment = true;
+            self.keep_to(end);
+        } else {
+            self.at = end;
+        }
+    }
+
+    fn quoted(&mut self, quote: u8) {
+        if self.dialect == Dialect::Postgres && is_unicode_escape(self.bytes, self.at) {
+            self.differs("a Unicode escape (U&)");
+            return self.keep_to(skip_quoted(self.bytes, self.at, false));
+        }
+        let backslash = if quote == b'"' {
+            self.rules.double_quote_is_string && self.rules.backslash_strings
+        } else {
+            self.rules.backslash_strings || self.is_e_string()
+        };
+        let end = skip_quoted(self.bytes, self.at, backslash);
+        if self.dialect == Dialect::Mysql {
+            if quote == b'"' {
+                self.differs("double-quoted text");
+            } else if self.bytes[self.at..end].contains(&b'\\') {
+                self.differs("a backslash inside a string");
+            }
+        }
+        self.keep_to(end);
+    }
+
+    /// `E'...'`, with the quote at the current position.
+    fn is_e_string(&self) -> bool {
+        self.rules.e_strings
+            && self.at > 0
+            && matches!(self.bytes[self.at - 1], b'e' | b'E')
+            && (self.at < 2 || !is_ident_byte(self.bytes[self.at - 2]))
+    }
+
+    fn bracketed(&mut self) {
+        let end = self.bytes[self.at + 1..]
+            .iter()
+            .position(|&b| b == b']')
+            .map_or(self.bytes.len(), |p| self.at + 2 + p);
+        self.keep_to(end);
     }
 }

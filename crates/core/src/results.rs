@@ -8,9 +8,6 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Result handles kept after their pages are gone, so an evicted page can say "run again".
-const MAX_HANDLES: usize = 2048;
-
 #[derive(Debug, Clone)]
 pub(crate) struct PageMeta {
     pub first_row: u32,
@@ -57,13 +54,16 @@ pub(crate) enum PageLookup {
 /// Bounded in-memory store for raw rows. Least recently used pages go first.
 pub(crate) struct ResultStore {
     budget: usize,
+    /// Result handles kept after their pages are gone, so an evicted page can say "run again".
+    handles_max: usize,
     inner: Mutex<Inner>,
 }
 
 impl ResultStore {
-    pub(crate) fn new(budget: usize) -> Self {
+    pub(crate) fn new(budget: usize, handles_max: usize) -> Self {
         Self {
             budget,
+            handles_max,
             inner: Mutex::new(Inner::default()),
         }
     }
@@ -72,7 +72,7 @@ impl ResultStore {
         let mut inner = self.inner.guard();
         inner.order.push_back(meta.result_id.clone());
         inner.metas.insert(meta.result_id.clone(), meta);
-        while inner.order.len() > MAX_HANDLES {
+        while inner.order.len() > self.handles_max {
             if let Some(old) = inner.order.pop_front() {
                 inner.drop_result(&old);
             }
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn evicts_least_recently_used_page_and_reports_expired() {
-        let store = ResultStore::new(3000);
+        let store = ResultStore::new(3000, 8);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         for seq in 0..4 {
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn reading_a_page_keeps_it_longer() {
-        let store = ResultStore::new(2000);
+        let store = ResultStore::new(2000, 8);
         let id = ResultId::from("res_1");
         store.begin(meta("res_1"));
         store.put_page(&id, 0, 0, rows(8));

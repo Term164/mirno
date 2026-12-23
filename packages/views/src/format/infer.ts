@@ -113,3 +113,26 @@ export class ColumnTypeScanner {
     );
   }
 }
+
+/**
+ * One scanner for one result, kept next to its rows. Asking again after a page arrived reads only
+ * the new rows. A different column list means a different result, so the scan starts over.
+ */
+export class ScannedColumns {
+  #scanner: ColumnTypeScanner | null = null;
+  #columns: readonly ResultColumn[] | null = null;
+
+  read(columns: readonly ResultColumn[], source: Source): ResultColumn[] {
+    if (!this.#scanner || this.#columns !== columns) {
+      this.#scanner = new ColumnTypeScanner(columns);
+      this.#columns = columns;
+    }
+    this.#scanner.update(source);
+    return this.#scanner.columns();
+  }
+
+  /** Columns that were read as a number or date earlier and no longer are. */
+  demoted(): string[] {
+    return this.#scanner?.demoted() ?? [];
+  }
+}

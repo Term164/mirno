@@ -44,6 +44,8 @@ jobs:
       - name: Browser for component tests
         run: pnpm --filter @mirno/desktop exec playwright install --with-deps chromium
       - run: pnpm test
+      - name: The in-memory service answers like the real one
+        run: pnpm test:parity
       - name: Bundled MCP view is current
         run: pnpm --filter @mirno/mcp-view check:fresh
       - name: MCP protocol

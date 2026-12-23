@@ -8,13 +8,14 @@
     "node": ">=22"
   },
   "scripts": {
-    "contracts:generate": "cargo test -p mirno-contracts --quiet && prettier --write packages/contracts/src/generated --log-level warn",
+    "contracts:generate": "node scripts/generate-contracts.mjs",
     "check": "pnpm -r --parallel run check",
     "test": "pnpm -r --parallel run test",
     "format": "prettier --write . --log-level warn && cargo fmt --all",
     "format:check": "prettier --check . --log-level warn && cargo fmt --all --check",
     "lint:rust": "cargo clippy --workspace --all-targets",
     "test:rust": "cargo test --workspace",
+    "test:parity": "node scripts/test-parity.mjs",
     "servers": "node scripts/servers.mjs",
     "test:servers": "node scripts/servers.mjs test",
     "dev:web": "node scripts/dev-web.mjs",

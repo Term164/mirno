@@ -11,21 +11,21 @@ use crate::{
     util::Guard,
 };
 use mirno_contracts::{
-    AccessScript, AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep,
-    CheckStepKind, ConnectionDraft, DraftEndpoint, DraftSecrets, DraftTls, ErrorCode,
+    AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep, CheckStepKind,
+    ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls, ErrorCode,
     HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
 };
 use mirno_drivers::{Credentials, DriverError, FailureCategory, Session, SessionRole};
 use std::{
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
 
 /// The schema PostgreSQL resolves names to when the person names none.
 pub(crate) const POSTGRES_DEFAULT_SCHEMA: &str = "public";
 
-/// Everything a check has learned so far. Shared with the deadline, so a check that runs out of
-/// time still reports the steps it finished.
+/// Everything a check has learned so far. It outlives the check, so one that runs out of time still
+/// reports the steps it finished.
 struct Progress {
     steps: Vec<CheckStep>,
     current: CheckStepKind,
@@ -54,18 +54,41 @@ impl Progress {
     }
 }
 
-type Shared = Arc<Mutex<Progress>>;
+struct Findings(Mutex<Progress>);
 
-fn record(shared: &Shared, step: CheckStepKind, status: StepStatus, message: impl Into<String>) {
-    shared.guard().steps.push(CheckStep {
-        step,
-        status,
-        message: message.into(),
-    });
-}
+impl Findings {
+    fn new() -> Self {
+        Self(Mutex::new(Progress::new()))
+    }
 
-fn begin(shared: &Shared, step: CheckStepKind) {
-    shared.guard().current = step;
+    /// Names the step at work, which is the one to blame when time runs out.
+    fn begin(&self, step: CheckStepKind) {
+        self.0.guard().current = step;
+    }
+
+    fn add(&self, step: CheckStepKind, status: StepStatus, message: impl Into<String>) {
+        self.0.guard().steps.push(CheckStep {
+            step,
+            status,
+            message: message.into(),
+        });
+    }
+
+    fn passed(&self, step: CheckStepKind, message: impl Into<String>) {
+        self.add(step, StepStatus::Passed, message);
+    }
+
+    fn warned(&self, step: CheckStepKind, message: impl Into<String>) {
+        self.add(step, StepStatus::Warning, message);
+    }
+
+    fn failed(&self, step: CheckStepKind, message: impl Into<String>) {
+        self.add(step, StepStatus::Failed, message);
+    }
+
+    fn learn(&self, change: impl FnOnce(&mut Progress)) {
+        change(&mut self.0.guard());
+    }
 }
 
 /// Which step a failed connection belongs to. The drivers say it themselves; nothing here reads
@@ -95,11 +118,8 @@ fn saved_host_key(existing: Option<&ConnRuntime>, host: &str, port: u16) -> Opti
 
 impl Service {
     pub(crate) fn permit_endpoint(&self, valid: &ValidDraft) -> Result<(), ServiceError> {
-        self.setup
-            .config
-            .endpoints
-            .permit(&to_endpoint(&valid.endpoint))
-            .map_err(|reason| ServiceError::new(ErrorCode::PermissionDenied, reason))
+        let endpoint = to_endpoint(&valid.endpoint);
+        Ok(self.setup.config.endpoints.permit(&endpoint)?)
     }
 
     /// The connection a draft edits, when it names one.
@@ -148,15 +168,13 @@ impl Service {
                     "Other checks are still running. Try again in a moment.",
                 )
             })?;
-        let shared: Shared = Arc::new(Mutex::new(Progress::new()));
+        let found = Findings::new();
         let deadline = Duration::from_millis(limits.check_deadline_ms);
-        let run = self.run_check(&valid, plan.credentials(), existing, Arc::clone(&shared));
+        let run = self.run_check(&valid, plan.credentials(), existing.as_deref(), &found);
         if tokio::time::timeout(deadline, run).await.is_err() {
-            let current = shared.guard().current;
-            record(
-                &shared,
+            let current = found.0.guard().current;
+            found.failed(
                 current,
-                StepStatus::Failed,
                 format!(
                     "The check ran out of time after {} seconds.",
                     limits.check_deadline_ms / 1000
@@ -164,11 +182,11 @@ impl Service {
             );
         }
         drop(permit);
-        Ok(self.report_from(&valid, &shared))
+        Ok(self.report_from(&valid, found))
     }
 
-    fn report_from(&self, valid: &ValidDraft, shared: &Shared) -> CheckReport {
-        let mut progress = shared.guard();
+    fn report_from(&self, valid: &ValidDraft, found: Findings) -> CheckReport {
+        let progress = found.0.into_inner().unwrap_or_else(PoisonError::into_inner);
         let schema = valid
             .schema()
             .unwrap_or_else(|| POSTGRES_DEFAULT_SCHEMA.to_owned());
@@ -182,7 +200,7 @@ impl Service {
             ),
             None => (String::new(), String::new()),
         };
-        let script = access_script(&ScriptInput {
+        let access_script = access_script(&ScriptInput {
             dialect: valid.dialect(),
             database: &valid.database(),
             schema: &schema,
@@ -191,19 +209,15 @@ impl Service {
             catalog: progress.catalog.as_deref(),
             limits: &self.setup.limits,
         });
-        let script = match (&script, valid.dialect()) {
-            (AccessScript::NotNeeded, mirno_contracts::Dialect::Sqlite) => AccessScript::NotNeeded,
-            _ => script,
-        };
         CheckReport {
             outcome: progress.outcome,
-            steps: std::mem::take(&mut progress.steps),
-            host_key: progress.host_key.take(),
-            server: progress.server.take(),
+            steps: progress.steps,
+            host_key: progress.host_key,
+            server: progress.server,
             identity: progress.identity,
-            identity_token: progress.identity_token.take(),
-            agent_access: std::mem::replace(&mut progress.agent_access, AgentAccess::NotChecked),
-            access_script: script,
+            identity_token: progress.identity_token,
+            agent_access: progress.agent_access,
+            access_script,
         }
     }
 
@@ -211,27 +225,24 @@ impl Service {
         &self,
         valid: &ValidDraft,
         credentials: Credentials,
-        existing: Option<Arc<ConnRuntime>>,
-        shared: Shared,
+        existing: Option<&ConnRuntime>,
+        found: &Findings,
     ) {
         let endpoint = to_endpoint(&valid.endpoint);
-        match &valid.endpoint {
-            mirno_contracts::DraftEndpoint::Sqlite { path } => {
-                begin(&shared, CheckStepKind::File);
-                if !self.check_file(path, &shared).await {
-                    return;
-                }
+        let ready = match &valid.endpoint {
+            DraftEndpoint::Sqlite { path } => self.check_file(path, found).await,
+            DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
+                Self::check_transport(valid, server, found)
+                    && match &server.ssh {
+                        Some(ssh) => self.check_host_key(ssh, existing, found).await,
+                        None => true,
+                    }
             }
-            _ => {
-                if !self
-                    .check_transport(valid, existing.as_deref(), &shared)
-                    .await
-                {
-                    return;
-                }
-            }
+        };
+        if !ready {
+            return;
         }
-        begin(&shared, CheckStepKind::Connect);
+        found.begin(CheckStepKind::Connect);
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
         let connected = tokio::time::timeout(
             timeout,
@@ -242,53 +253,32 @@ impl Service {
         let mut session = match connected {
             Ok(Ok(session)) => session,
             Ok(Err(error)) => {
-                record(
-                    &shared,
-                    classify_connect_failure(&error),
-                    StepStatus::Failed,
-                    error.message,
-                );
+                found.failed(classify_connect_failure(&error), error.message);
                 return;
             }
             Err(_) => {
-                record(
-                    &shared,
-                    CheckStepKind::Connect,
-                    StepStatus::Failed,
-                    "The server did not answer in time.",
-                );
+                found.failed(CheckStepKind::Connect, "The server did not answer in time.");
                 return;
             }
         };
-        self.after_connect(valid, existing.as_deref(), session.as_mut(), &shared)
+        self.after_connect(valid, existing, session.as_mut(), found)
             .await;
     }
 
-    async fn check_file(&self, path: &str, shared: &Shared) -> bool {
+    async fn check_file(&self, path: &str, found: &Findings) -> bool {
+        found.begin(CheckStepKind::File);
         match tokio::fs::metadata(path).await {
             Ok(meta) if meta.is_file() => {
-                record(
-                    shared,
-                    CheckStepKind::File,
-                    StepStatus::Passed,
-                    "File found.",
-                );
+                found.passed(CheckStepKind::File, "File found.");
                 true
             }
             Ok(_) => {
-                record(
-                    shared,
-                    CheckStepKind::File,
-                    StepStatus::Failed,
-                    "That path is not a file.",
-                );
+                found.failed(CheckStepKind::File, "That path is not a file.");
                 false
             }
             Err(_) => {
-                record(
-                    shared,
+                found.failed(
                     CheckStepKind::File,
-                    StepStatus::Failed,
                     "There is no file at that path, or Mirno cannot read it.",
                 );
                 false
@@ -296,26 +286,13 @@ impl Service {
         }
     }
 
-    /// The loopback rule, then the SSH host key. `false` stops the check.
-    async fn check_transport(
-        &self,
-        valid: &ValidDraft,
-        existing: Option<&ConnRuntime>,
-        shared: &Shared,
-    ) -> bool {
-        begin(shared, CheckStepKind::Transport);
+    /// The rule that only a server on this machine may be reached without encryption.
+    fn check_transport(valid: &ValidDraft, server: &DraftServer, found: &Findings) -> bool {
+        found.begin(CheckStepKind::Transport);
         if let Some(problem) = transport_problem(valid) {
-            record(
-                shared,
-                CheckStepKind::Transport,
-                StepStatus::Failed,
-                problem,
-            );
+            found.failed(CheckStepKind::Transport, problem);
             return false;
         }
-        let Some(server) = valid.server() else {
-            return true;
-        };
         let message = match server.tls {
             DraftTls::Verify { .. } => {
                 "Encrypted. Mirno verifies the certificate and the host name."
@@ -324,16 +301,18 @@ impl Service {
                 "Not encrypted. That is allowed here because the server is on this machine."
             }
         };
-        record(
-            shared,
-            CheckStepKind::Transport,
-            StepStatus::Passed,
-            message,
-        );
-        let Some(ssh) = &server.ssh else {
-            return true;
-        };
-        begin(shared, CheckStepKind::SshHostKey);
+        found.passed(CheckStepKind::Transport, message);
+        true
+    }
+
+    /// Compares the key the SSH server presents with the one on file. `false` stops the check.
+    async fn check_host_key(
+        &self,
+        ssh: &DraftSsh,
+        existing: Option<&ConnRuntime>,
+        found: &Findings,
+    ) -> bool {
+        found.begin(CheckStepKind::SshHostKey);
         let probe = tokio::time::timeout(
             Duration::from_millis(self.limits.metadata.timeout_ms),
             self.setup.host_keys.probe(&ssh.host, ssh.port),
@@ -342,19 +321,12 @@ impl Service {
         let seen = match probe {
             Ok(Ok(seen)) => seen,
             Ok(Err(error)) => {
-                record(
-                    shared,
-                    CheckStepKind::SshHostKey,
-                    StepStatus::Failed,
-                    error.message,
-                );
+                found.failed(CheckStepKind::SshHostKey, error.message);
                 return false;
             }
             Err(_) => {
-                record(
-                    shared,
+                found.failed(
                     CheckStepKind::SshHostKey,
-                    StepStatus::Failed,
                     "The SSH server did not answer in time.",
                 );
                 return false;
@@ -362,10 +334,8 @@ impl Service {
         };
         match &ssh.host_key {
             Some(pinned) if *pinned == seen.fingerprint => {
-                record(
-                    shared,
+                found.passed(
                     CheckStepKind::SshHostKey,
-                    StepStatus::Passed,
                     "The SSH server presents the key Mirno has on file.",
                 );
                 true
@@ -384,19 +354,19 @@ impl Service {
                 } else {
                     "This is the first time Mirno sees this SSH server. Compare its fingerprint with the one your administrator gave you, then accept it."
                 };
-                record(
-                    shared,
+                found.add(
                     CheckStepKind::SshHostKey,
                     StepStatus::NeedsConfirmation,
                     message,
                 );
-                let mut progress = shared.guard();
-                progress.host_key = Some(HostKeyFinding {
-                    algorithm: seen.algorithm,
-                    fingerprint: seen.fingerprint,
-                    pinned_fingerprint: known,
+                found.learn(|progress| {
+                    progress.host_key = Some(HostKeyFinding {
+                        algorithm: seen.algorithm,
+                        fingerprint: seen.fingerprint,
+                        pinned_fingerprint: known,
+                    });
+                    progress.outcome = CheckOutcome::NeedsHostKey;
                 });
-                progress.outcome = CheckOutcome::NeedsHostKey;
                 false
             }
         }
@@ -407,79 +377,66 @@ impl Service {
         valid: &ValidDraft,
         existing: Option<&ConnRuntime>,
         session: &mut dyn Session,
-        shared: &Shared,
+        found: &Findings,
     ) {
         let identity = session.identity().clone();
         match valid.server() {
             Some(server) => {
                 if matches!(server.tls, DraftTls::Verify { .. }) {
-                    record(
-                        shared,
+                    found.passed(
                         CheckStepKind::Tls,
-                        StepStatus::Passed,
                         "The certificate and the host name check out.",
                     );
                 }
-                record(
-                    shared,
-                    CheckStepKind::Login,
-                    StepStatus::Passed,
-                    "Signed in.",
-                );
+                found.passed(CheckStepKind::Login, "Signed in.");
             }
-            None => record(
-                shared,
-                CheckStepKind::Connect,
-                StepStatus::Passed,
-                "Opened the file read-only.",
-            ),
+            None => found.passed(CheckStepKind::Connect, "Opened the file read-only."),
         }
-        {
-            let mut progress = shared.guard();
+        found.learn(|progress| {
             progress.outcome = CheckOutcome::Connected;
             progress.identity_token = Some(identity.fingerprint.clone());
             progress.server = Some(ServerFacts {
                 server_version: identity.server_version.clone(),
                 database: identity.database.clone(),
             });
-        }
-        begin(shared, CheckStepKind::Catalog);
+        });
+        self.read_catalog(session, found).await;
+        found.begin(CheckStepKind::Identity);
+        self.compare_identity(valid, existing, &identity.fingerprint, found);
+        found.begin(CheckStepKind::AgentAccess);
+        Self::check_agent_access(session, found);
+    }
+
+    async fn read_catalog(&self, session: &mut dyn Session, found: &Findings) {
+        found.begin(CheckStepKind::Catalog);
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
         match tokio::time::timeout(timeout, session.catalog(timeout)).await {
             Ok(Ok(tables)) => {
-                record(
-                    shared,
+                found.passed(
                     CheckStepKind::Catalog,
-                    StepStatus::Passed,
                     format!("Read {} tables and views.", tables.len()),
                 );
-                shared.guard().catalog = Some(tables);
+                found.learn(|progress| progress.catalog = Some(tables));
             }
-            Ok(Err(error)) => record(
-                shared,
+            Ok(Err(error)) => found.warned(
                 CheckStepKind::Catalog,
-                StepStatus::Warning,
                 format!("The table definitions could not be read. {}", error.message),
             ),
-            Err(_) => record(
-                shared,
+            Err(_) => found.warned(
                 CheckStepKind::Catalog,
-                StepStatus::Warning,
                 "Reading the table definitions took too long.",
             ),
         }
-        begin(shared, CheckStepKind::Identity);
-        self.compare_identity(valid, existing, &identity.fingerprint, shared);
-        begin(shared, CheckStepKind::AgentAccess);
+    }
+
+    fn check_agent_access(session: &dyn Session, found: &Findings) {
         match session.capabilities().safe_reads {
             Capability::Available => {
-                record(
-                    shared,
+                found.passed(
                     CheckStepKind::AgentAccess,
-                    StepStatus::Passed,
                     "Agents may use this account once you grant them access.",
                 );
-                shared.guard().agent_access = AgentAccess::Allowed;
+                found.learn(|progress| progress.agent_access = AgentAccess::Allowed);
             }
             Capability::Disabled { reason } => {
                 let reasons: Vec<String> = reason
@@ -488,13 +445,11 @@ impl Service {
                     .filter(|line| !line.is_empty())
                     .map(str::to_owned)
                     .collect();
-                record(
-                    shared,
+                found.warned(
                     CheckStepKind::AgentAccess,
-                    StepStatus::Warning,
                     "Agents cannot use this account. You can still run your own queries.",
                 );
-                shared.guard().agent_access = AgentAccess::Refused { reasons };
+                found.learn(|progress| progress.agent_access = AgentAccess::Refused { reasons });
             }
         }
     }
@@ -504,7 +459,7 @@ impl Service {
         valid: &ValidDraft,
         existing: Option<&ConnRuntime>,
         fingerprint: &str,
-        shared: &Shared,
+        found: &Findings,
     ) {
         let known = existing
             .filter(|rt| {
@@ -530,8 +485,8 @@ impl Service {
                 "Another database answers at this address than the one Mirno knew. To use it, accept that it is a different database when you save. Access granted for the old one ends.",
             ),
         };
-        shared.guard().identity = finding;
-        record(shared, CheckStepKind::Identity, status, message);
+        found.learn(|progress| progress.identity = finding);
+        found.add(CheckStepKind::Identity, status, message);
     }
 }
 

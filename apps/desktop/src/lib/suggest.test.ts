@@ -1,6 +1,7 @@
 import type { ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { suggestChart } from "./suggest";
+import { providers } from "./testing/lumen";
+import { suggestChart, suggestQuestions } from "./suggest";
 
 const col = (id: string, type: ResultColumn["type"]): ResultColumn => ({
   id,
@@ -33,5 +34,18 @@ describe("suggestChart", () => {
   it("gives up when there is no number or no label", () => {
     expect(suggestChart([col("a", "text"), col("b", "text")])).toBeNull();
     expect(suggestChart([col("a", "int")])).toBeNull();
+  });
+});
+
+describe("suggestQuestions", () => {
+  const provider = providers()[0]!;
+
+  it("offers what a provider with fixed answers can answer, and not more than fits", () => {
+    const examples = ["One?", "Two?", "Three?", "Four?"];
+    expect(suggestQuestions({ ...provider, examples }, null)).toEqual(["One?", "Two?", "Three?"]);
+  });
+
+  it("offers nothing for any other provider until the tables are known", () => {
+    expect(suggestQuestions(provider, null)).toEqual([]);
   });
 });

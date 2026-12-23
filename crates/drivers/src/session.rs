@@ -1,7 +1,7 @@
 use crate::{Credentials, DriverError, Endpoint};
 use async_trait::async_trait;
 use mirno_contracts::{
-    Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
+    Capabilities, Capability, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
     TruncationReason,
 };
 use std::{sync::Arc, time::Duration};
@@ -15,7 +15,7 @@ pub struct ServerIdentity {
     pub database: String,
 }
 
-/// Every role is read-only. Writers belong to `mirno-changes` and do not exist yet.
+/// Every role is read-only. There is no writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionRole {
     /// Agent and MCP reads.
@@ -70,19 +70,38 @@ pub struct ReadQuery {
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
     pub scope: ReadScope,
-    /// The names the statement spells, as the SQL check read them. `None` when they are not
-    /// known. A PostgreSQL agent session asks the server whether any of them is a function of the
-    /// connection's schema, and refuses a statement whose names are unknown. Other engines and
-    /// people's consoles do not use it.
+    /// See [`StatementNames`]. `None` when they are not known.
     pub names: Option<StatementNames>,
 }
 
-/// What the SQL check read from a PostgreSQL statement's words.
+/// A statement to plan. It is never executed.
+#[derive(Debug, Clone)]
+pub struct ExplainRequest {
+    pub sql: String,
+    pub params: Vec<QueryParam>,
+    pub timeout: Duration,
+    pub scope: ReadScope,
+    /// See [`StatementNames`]. `None` when they are not known.
+    pub names: Option<StatementNames>,
+}
+
+/// The plan as a tree, and as the engine wrote it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    pub nodes: Vec<ExplainNode>,
+    pub raw: String,
+}
+
+/// The names a statement spells, as the SQL check read them.
+///
+/// Only PostgreSQL uses them: an agent session asks the server whether any of them is a function
+/// of the connection's schema, and refuses a statement whose names are unknown. Other engines and
+/// people's consoles ignore them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct StatementNames {
-    /// Every word, keywords included (see `ReadStatement::identifiers`).
+    /// Every word, keywords included (see `SpelledNames` in the policy crate).
     pub all: Vec<String>,
-    /// The words directly after a dot that may be calls (see `ReadStatement::after_dot`).
+    /// The words directly after a dot that may be calls.
     pub after_dot: Vec<String>,
 }
 
@@ -128,26 +147,21 @@ pub trait Session: Send {
         sink: mpsc::Sender<DriverEvent>,
     ) -> Result<QueryStats, DriverError>;
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
-    /// Returns the plan tree and the raw plan text. Never executes the statement.
-    async fn explain(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError>;
-    /// As [`Session::explain`], for a statement whose names are given (see [`ReadQuery::names`]).
-    /// Engines that do not look at names plan it as it is.
-    async fn explain_with(
-        &mut self,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        names: Option<StatementNames>,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
-        let _ = names;
-        self.explain(sql, params, scope, timeout).await
+    /// Plans the statement. Never executes it.
+    async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
+}
+
+/// What every session can do: read, plan, list and cancel. Nothing here changes data. Only
+/// `safe_reads` differs, because an engine may be unable to prove the account only reads.
+pub(crate) fn read_only_capabilities(safe_reads: Capability) -> Capabilities {
+    let reviewed_changes = "Reviewed changes are not available in this build.";
+    Capabilities {
+        introspection: Capability::Available,
+        cancellation: Capability::Available,
+        safe_reads,
+        explain: Capability::Available,
+        transactional_writes: Capability::disabled(reviewed_changes),
+        recovery: Capability::disabled(reviewed_changes),
     }
 }
 

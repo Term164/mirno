@@ -1,0 +1,246 @@
+//! The tool surface offered to agents and MCP clients. No tool approves, commits or grants.
+
+mod artifacts;
+mod proposals;
+mod queries;
+mod schema;
+
+use crate::{Service, runtime::ConnRuntime, state::TurnCtx, util::not_found};
+use async_trait::async_trait;
+use mirno_agents::ToolHost;
+use mirno_contracts::{
+    Actor, ConnectionId, ErrorCode, ProjectId, ServiceError, ToolActivity, ToolCall, ToolOutput,
+    ToolState, ToolTarget, ToolView,
+};
+use std::sync::Arc;
+
+pub(crate) struct Host {
+    pub service: Arc<Service>,
+    pub actor: Actor,
+}
+
+#[async_trait]
+impl ToolHost for Host {
+    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        self.service.run_tool(&self.actor, call).await
+    }
+}
+
+/// A finished call: what the agent gets, and the line people see in the conversation.
+struct Done {
+    output: ToolOutput,
+    summary: String,
+    detail: Option<String>,
+}
+
+/// What a call does, as it follows "Could not" in the conversation.
+fn verb(call: &ToolCall) -> &'static str {
+    match call {
+        ToolCall::ListTargets {} => "list targets",
+        ToolCall::SearchSchema { .. } => "search table definitions",
+        ToolCall::DescribeTable { .. } => "read a table definition",
+        ToolCall::RunReadQuery { .. } => "run a query",
+        ToolCall::ExplainQuery { .. } => "explain a query",
+        ToolCall::ShowResult { .. } => "show a result",
+        ToolCall::OpenWorkspace { .. } => "open a workspace tab",
+        ToolCall::ProposeChange { .. } => "draft a change proposal",
+    }
+}
+
+/// How a call that failed is shown.
+fn failed_activity(verb: &str, error: &ServiceError) -> (ToolState, String) {
+    match error.code {
+        ErrorCode::PermissionDenied | ErrorCode::GrantRequired | ErrorCode::GrantExpired => {
+            (ToolState::Denied, format!("Was not allowed to {verb}"))
+        }
+        ErrorCode::Cancelled => (
+            ToolState::Cancelled,
+            format!("Stopped before it could {verb}"),
+        ),
+        _ => (ToolState::Failed, format!("Could not {verb}")),
+    }
+}
+
+fn plural(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
+impl Service {
+    pub(crate) async fn run_tool(
+        self: &Arc<Self>,
+        actor: &Actor,
+        call: ToolCall,
+    ) -> Result<ToolOutput, ServiceError> {
+        self.ensure_open()?;
+        if matches!(actor, Actor::Person) {
+            return Err(ServiceError::new(
+                ErrorCode::PermissionDenied,
+                "Tools are for agents and external clients.",
+            ));
+        }
+        let (tool, verb) = (call.name(), verb(&call));
+        let call_id = format!("call_{}", uuid::Uuid::now_v7().simple());
+        let turn = self.turn_for(actor);
+        let activity = |summary: String, detail: Option<String>, state: ToolState| ToolActivity {
+            call_id: call_id.clone(),
+            tool: tool.to_owned(),
+            summary,
+            detail,
+            state,
+        };
+        if let Some(turn) = &turn {
+            if turn.stopped() {
+                return Err(ServiceError::new(
+                    ErrorCode::Cancelled,
+                    "The turn was stopped.",
+                ));
+            }
+            self.upsert_tool(
+                turn,
+                activity(format!("Working: {verb}"), None, ToolState::Running),
+            )
+            .await;
+        }
+        let result = self.dispatch_tool(actor, call, turn.as_deref()).await;
+        let (last, outcome) = match result {
+            Ok(done) => (
+                activity(done.summary, done.detail, ToolState::Succeeded),
+                Ok(done.output),
+            ),
+            Err(error) => {
+                let (state, summary) = failed_activity(verb, &error);
+                let detail = Some(error.message.clone());
+                (activity(summary, detail, state), Err(error))
+            }
+        };
+        if let Some(turn) = &turn {
+            self.upsert_tool(turn, last).await;
+        }
+        outcome
+    }
+
+    async fn dispatch_tool(
+        self: &Arc<Self>,
+        actor: &Actor,
+        call: ToolCall,
+        turn: Option<&TurnCtx>,
+    ) -> Result<Done, ServiceError> {
+        match call {
+            ToolCall::ListTargets {} => self.list_targets(actor).await,
+            ToolCall::SearchSchema {
+                connection_id,
+                query,
+            } => self.search_tables(actor, &connection_id, &query).await,
+            ToolCall::DescribeTable {
+                connection_id,
+                schema,
+                table,
+            } => {
+                self.describe_table(actor, &connection_id, schema.as_deref(), &table)
+                    .await
+            }
+            ToolCall::RunReadQuery {
+                connection_id,
+                sql,
+                params,
+                title,
+                note,
+            } => {
+                let run = queries::ToolRun {
+                    connection: connection_id,
+                    sql,
+                    params,
+                    title,
+                    note,
+                };
+                self.run_read_query(actor, turn, run).await
+            }
+            ToolCall::ExplainQuery {
+                connection_id,
+                sql,
+                params,
+            } => {
+                self.explain_query(actor, &connection_id, &sql, params)
+                    .await
+            }
+            ToolCall::ShowResult { result_id, chart } => {
+                self.show_result(actor, &result_id, chart).await
+            }
+            ToolCall::OpenWorkspace { artifact_id } => {
+                self.open_workspace(actor, &artifact_id).await
+            }
+            ToolCall::ProposeChange {
+                connection_id,
+                title,
+                intent,
+                sql,
+            } => {
+                let draft = proposals::Draft { title, intent, sql };
+                self.propose_change(actor, turn, &connection_id, draft)
+                    .await
+            }
+        }
+    }
+
+    /// The project an agent's conversation belongs to. Other callers are not tied to one.
+    async fn actor_project(&self, actor: &Actor) -> Result<Option<ProjectId>, ServiceError> {
+        let Some(id) = actor.thread_id().cloned() else {
+            return Ok(None);
+        };
+        let thread = self.db(move |db| db.get_thread(&id)).await?;
+        thread
+            .map(|t| Some(t.project_id))
+            .ok_or_else(|| not_found("thread"))
+    }
+
+    async fn scoped_runtime(
+        &self,
+        actor: &Actor,
+        id: &ConnectionId,
+    ) -> Result<Arc<ConnRuntime>, ServiceError> {
+        let rt = self.runtime(id)?;
+        if let Some(project) = self.actor_project(actor).await?
+            && rt.seed.project_id != project
+        {
+            // The same answer as for a connection that does not exist.
+            return Err(not_found("connection"));
+        }
+        Ok(rt)
+    }
+
+    async fn list_targets(&self, actor: &Actor) -> Result<Done, ServiceError> {
+        let project = self.actor_project(actor).await?;
+        let targets: Vec<ToolTarget> = self
+            .connections
+            .all()
+            .into_iter()
+            .filter(|rt| project.as_ref().is_none_or(|p| &rt.seed.project_id == p))
+            .map(|rt| ToolTarget {
+                connection_id: rt.id().clone(),
+                name: rt.name(),
+                environment: rt.seed.environment,
+                dialect: rt.seed.dialect,
+                permission: rt.rules().permission,
+            })
+            .collect();
+        let mut text = String::from("Targets you can ask about:\n");
+        for t in &targets {
+            text.push_str(&format!(
+                "- {} (connection_id {}, environment {:?}, dialect {:?}, permission {:?})\n",
+                t.name, t.connection_id, t.environment, t.dialect, t.permission
+            ));
+        }
+        Ok(Done {
+            summary: format!("Listed {}", plural(targets.len(), "target", "targets")),
+            detail: None,
+            output: ToolOutput {
+                text,
+                view: Some(ToolView::Targets { targets }),
+            },
+        })
+    }
+}

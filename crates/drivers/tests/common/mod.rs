@@ -5,10 +5,10 @@
     reason = "tests fail by panicking"
 )]
 
-use mirno_contracts::{Cell, ResultColumn, defaults};
+use mirno_contracts::{Cell, ColumnType, QueryParam, ResultColumn, defaults};
 use mirno_drivers::{
-    Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, Session, SessionRole,
-    connect,
+    Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ReadScope, Session,
+    SessionRole, StatementNames, connect,
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -74,7 +74,9 @@ pub async fn try_open(path: &Path) -> Result<Box<dyn Session>, DriverError> {
     .await
 }
 
-pub fn read_query(sql: &str) -> ReadQuery {
+/// A query with the agent limits. `names` is what an engine that needs the SQL check's words
+/// gets (PostgreSQL); the others ignore it.
+pub fn query_for(sql: &str, names: Option<StatementNames>) -> ReadQuery {
     let limits = &defaults().limits;
     ReadQuery {
         sql: sql.to_owned(),
@@ -85,9 +87,35 @@ pub fn read_query(sql: &str) -> ReadQuery {
         batch_rows: limits.batch.max_rows,
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
-        scope: mirno_drivers::ReadScope::default(),
-        names: None,
+        scope: ReadScope::default(),
+        names,
     }
+}
+
+pub fn read_query(sql: &str) -> ReadQuery {
+    query_for(sql, None)
+}
+
+/// A parameter that may have no value, for the tests of missing bindings.
+pub fn bind(label: &str, param_type: ColumnType, value: Option<Cell>) -> QueryParam {
+    QueryParam {
+        label: label.to_owned(),
+        param_type,
+        value,
+    }
+}
+
+pub fn param(label: &str, param_type: ColumnType, value: Cell) -> QueryParam {
+    bind(label, param_type, Some(value))
+}
+
+/// A parameter whose type the engine decides.
+pub fn untyped(value: Cell) -> QueryParam {
+    param("p", ColumnType::Unknown, value)
+}
+
+pub fn text_param(value: &str) -> QueryParam {
+    param("p", ColumnType::Text, Cell::text(value))
 }
 
 #[derive(Debug)]
@@ -99,10 +127,12 @@ pub struct Collected {
     pub stats: QueryStats,
 }
 
-pub async fn run_query(
+/// Runs a query and keeps every event the driver sent, whether or not it failed. A refusal that
+/// came after rows were handed over is a leak, and only this shows it.
+pub async fn run_query_raw(
     session: &mut dyn Session,
     query: ReadQuery,
-) -> Result<Collected, DriverError> {
+) -> (Result<QueryStats, DriverError>, Vec<DriverEvent>) {
     let (tx, mut rx) = mpsc::channel(8);
     let collect = async {
         let mut events = Vec::new();
@@ -111,7 +141,14 @@ pub async fn run_query(
         }
         events
     };
-    let (result, events) = tokio::join!(session.query(query, tx), collect);
+    tokio::join!(session.query(query, tx), collect)
+}
+
+pub async fn run_query(
+    session: &mut dyn Session,
+    query: ReadQuery,
+) -> Result<Collected, DriverError> {
+    let (result, events) = run_query_raw(session, query).await;
     let stats = result?;
     let mut columns = Vec::new();
     let mut rows = Vec::new();
@@ -144,9 +181,13 @@ pub async fn run(session: &mut dyn Session, sql: &str) -> Result<Collected, Driv
     run_query(session, read_query(sql)).await
 }
 
+/// The first cell of the first row.
+pub async fn first_cell(session: &mut dyn Session, query: ReadQuery) -> Cell {
+    run_query(session, query).await.expect("query").rows[0][0].clone()
+}
+
 pub async fn scalar(session: &mut dyn Session, sql: &str) -> Cell {
-    let result = run(session, sql).await.expect("query");
-    result.rows[0][0].clone()
+    first_cell(session, read_query(sql)).await
 }
 
 /// A content hash plus size and modification time, so any change to the file is noticed.

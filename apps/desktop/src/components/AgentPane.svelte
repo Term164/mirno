@@ -1,10 +1,12 @@
 <script lang="ts">
+  import { defaults } from "@mirno/contracts";
   import { PanelRightClose, X } from "@lucide/svelte";
   import { StateNotice } from "@mirno/views";
   import { tick } from "svelte";
   import { useApp, useUi } from "../context";
+  import { providerStatusText } from "../lib/rules/provider";
   import { prefs } from "../lib/prefs.svelte";
-  import { shortcutLabel } from "../lib/shortcuts";
+  import { useCommands } from "../lib/commands/commands.svelte";
   import { suggestQuestions } from "../lib/suggest";
   import Composer from "./Composer.svelte";
   import IconButton from "./IconButton.svelte";
@@ -18,36 +20,26 @@
   let { docked, onToggle }: Props = $props();
   const app = useApp();
   const ui = useUi();
+  const commands = useCommands();
 
   let scroller: HTMLDivElement;
   let pinned = true;
 
   const provider = $derived(app.selectedProvider);
-  const conversation = $derived(app.activeConversation);
+  const conversation = $derived(app.threads.activeConversation);
   const messages = $derived(conversation?.messages ?? []);
-  const catalog = $derived(app.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null);
-  const suggestions = $derived(suggestQuestions(catalog));
+  const catalog = $derived(
+    app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
+  );
+  const suggestions = $derived(suggestQuestions(provider, catalog));
   const online = $derived(provider?.status.kind === "ready");
 
-  const statusText = $derived.by(() => {
-    const status = provider?.status;
-    if (!status) return "No provider";
-    switch (status.kind) {
-      case "ready":
-        return "Ready";
-      case "notInstalled":
-        return "Not installed";
-      case "notAuthenticated":
-        return "Not signed in";
-      case "unsupportedVersion":
-        return "Unsupported version";
-      case "unavailable":
-        return "Unavailable";
-    }
-  });
+  const statusText = $derived(providerStatusText(provider?.status));
 
   function onScroll(): void {
-    pinned = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    pinned =
+      scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <
+      defaults.agentPane.stickToBottomPx;
   }
 
   $effect(() => {
@@ -90,7 +82,7 @@
     <IconButton
       icon={docked ? PanelRightClose : X}
       label={docked ? "Collapse agent pane" : "Close agent pane"}
-      shortcut={shortcutLabel("toggleAgent")}
+      shortcut={commands.get("toggleAgent").shortcutLabel ?? undefined}
       onclick={onToggle}
     />
   </header>
@@ -161,7 +153,11 @@
               <li>
                 <button
                   type="button"
-                  onclick={() => ((app.composerText = suggestion), (ui.composerFocus += 1))}
+                  class="m-btn start"
+                  onclick={() => (
+                    (app.threads.composerText = suggestion),
+                    ui.composerFocus.request()
+                  )}
                 >
                   {suggestion}
                 </button>
@@ -271,16 +267,10 @@
     display: grid;
     gap: 4px;
   }
-  .starter button {
-    width: 100%;
-    min-height: 28px;
-    padding: 4px 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+  .starter .m-btn {
+    padding-block: var(--mirno-space-1);
+    font-weight: 400;
     text-align: left;
-  }
-  .starter button:hover {
-    background: var(--mirno-hover);
+    white-space: normal;
   }
 </style>

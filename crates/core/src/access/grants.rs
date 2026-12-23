@@ -1,0 +1,261 @@
+//! Which live grants cover what an actor wants.
+
+use super::{Authorization, Coverage, Wanted};
+use crate::{
+    Service,
+    audit::{Audit, AuditKind, Outcome},
+    runtime::ConnRuntime,
+    util::stamp,
+};
+use chrono::{DateTime, Utc};
+use mirno_contracts::{
+    AccessRequest, Actor, ErrorCode, Grant, GrantAction, GrantId, ServiceError, TableRef,
+};
+use std::{slice, sync::Arc, time::Duration};
+
+fn label(ids: &[GrantId]) -> String {
+    if ids.is_empty() {
+        return "grant".to_owned();
+    }
+    let ids: Vec<&str> = ids.iter().map(GrantId::as_str).collect();
+    format!("grant:{}", ids.join("+"))
+}
+
+impl Service {
+    pub(crate) async fn check_grants(&self, wanted: Wanted<'_>) -> Result<Coverage, ServiceError> {
+        let grants = self.connection_grants(wanted.rt).await?;
+        self.evaluate(wanted, &grants)
+    }
+
+    async fn connection_grants(&self, rt: &ConnRuntime) -> Result<Vec<Grant>, ServiceError> {
+        let connection = rt.id().clone();
+        let grants = self.db(move |db| db.unrevoked_grants(&connection)).await?;
+        Ok(self.harden(grants))
+    }
+
+    /// A grant ends when either clock says so. One without a monotonic deadline is from an earlier
+    /// run or unknown, and counts as ended.
+    fn harden(&self, mut grants: Vec<Grant>) -> Vec<Grant> {
+        for grant in &mut grants {
+            if self.grant_deadlines.has_ended(&grant.id) {
+                grant.expires_at = stamp(chrono::DateTime::<chrono::Utc>::UNIX_EPOCH);
+            }
+        }
+        grants
+    }
+
+    /// Each action must be covered, for every table and column, by one grant on its own.
+    /// Grants are never combined so that one supplies the table and another the action.
+    fn evaluate(&self, wanted: Wanted<'_>, grants: &[Grant]) -> Result<Coverage, ServiceError> {
+        let mut contributing: Vec<&Grant> = Vec::new();
+        let mut run_query: Option<&Grant> = None;
+        for action in wanted.actions {
+            let covering = grants.iter().find(|g| {
+                self.allows(wanted, *action, wanted.columns, slice::from_ref(*g))
+                    .is_ok()
+            });
+            let Some(grant) = covering else {
+                return self.why_not(wanted, *action, grants);
+            };
+            if !contributing.iter().any(|c| c.id == grant.id) {
+                contributing.push(grant);
+            }
+            if *action == GrantAction::RunQuery {
+                run_query = Some(grant);
+            }
+        }
+        Ok(Coverage::Covered(self.authorization(
+            wanted,
+            &contributing,
+            run_query,
+        )))
+    }
+
+    fn allows(
+        &self,
+        wanted: Wanted<'_>,
+        action: GrantAction,
+        columns: &[String],
+        grants: &[Grant],
+    ) -> Result<(), ServiceError> {
+        mirno_policy::authorize(
+            wanted.actor,
+            &wanted.rt.target(),
+            action,
+            wanted.tables,
+            columns,
+            grants,
+            self.clock.now(),
+        )
+    }
+
+    /// Tells a definite refusal from a grant that is missing. A denied column is a refusal. A
+    /// table outside the grant is a missing grant.
+    fn why_not(
+        &self,
+        wanted: Wanted<'_>,
+        action: GrantAction,
+        grants: &[Grant],
+    ) -> Result<Coverage, ServiceError> {
+        let Err(error) = self.allows(wanted, action, wanted.columns, grants) else {
+            return Ok(Coverage::Missing);
+        };
+        match error.code {
+            ErrorCode::GrantRequired | ErrorCode::GrantExpired => Ok(Coverage::Missing),
+            ErrorCode::PermissionDenied => {
+                let tables_are_covered =
+                    !wanted.columns.is_empty() && self.allows(wanted, action, &[], grants).is_ok();
+                if tables_are_covered {
+                    Err(error)
+                } else {
+                    Ok(Coverage::Missing)
+                }
+            }
+            _ => Err(error),
+        }
+    }
+
+    /// What the engine must enforce for the grants that contributed: the sum of their limits.
+    fn authorization(
+        &self,
+        wanted: Wanted<'_>,
+        contributing: &[&Grant],
+        run_query: Option<&Grant>,
+    ) -> Authorization {
+        let mut denied_columns: Vec<String> = Vec::new();
+        for column in contributing.iter().flat_map(|g| &g.denied_columns) {
+            if !denied_columns.contains(column) {
+                denied_columns.push(column.clone());
+            }
+        }
+        let grant_ids: Vec<GrantId> = contributing.iter().map(|g| g.id.clone()).collect();
+        let leaves_device = self.actor_provider(wanted.actor).0;
+        Authorization {
+            label: label(&grant_ids),
+            grant_ids,
+            may_share_rows: !leaves_device
+                || wanted.actions.contains(&GrantAction::ShareWithProvider),
+            may_show_in_host: matches!(wanted.actor, Actor::Agent { .. })
+                || wanted.actions.contains(&GrantAction::ShowInHost),
+            tables: run_query
+                .filter(|g| !g.tables.is_empty())
+                .map(|g| g.tables.clone()),
+            denied_columns,
+            expires_at: contributing
+                .iter()
+                .filter_map(|g| DateTime::parse_from_rfc3339(&g.expires_at).ok())
+                .map(|t| t.with_timezone(&Utc))
+                .min(),
+            deadline: contributing
+                .iter()
+                .filter_map(|g| self.grant_deadlines.of(&g.id))
+                .min(),
+        }
+    }
+
+    /// The candidates this actor may see, each checked on its own. Nothing is inferred from an
+    /// empty scope: a table-limited grant shows only its tables.
+    pub(crate) async fn authorized_tables(
+        &self,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        base: &[GrantAction],
+        candidates: &[TableRef],
+    ) -> Result<Vec<(TableRef, Authorization)>, ServiceError> {
+        if matches!(actor, Actor::Person) {
+            return Ok(candidates
+                .iter()
+                .map(|t| (t.clone(), Authorization::person()))
+                .collect());
+        }
+        let actions = self.required_actions(actor, base);
+        let grants = self.connection_grants(rt).await?;
+        let mut out = Vec::new();
+        for table in candidates {
+            let wanted = Wanted {
+                actor,
+                rt,
+                actions: &actions,
+                tables: slice::from_ref(table),
+                columns: &[],
+            };
+            if let Coverage::Covered(auth) = self.evaluate(wanted, &grants)? {
+                out.push((table.clone(), auth));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every grant that allowed work must still be live, unexpired and for the current revision.
+    pub(crate) async fn grants_still_live(
+        &self,
+        ids: &[GrantId],
+        revision: u32,
+    ) -> Result<(), ServiceError> {
+        let now = self.clock.now();
+        for id in ids {
+            let key = id.clone();
+            let grant = self.db(move |db| db.get_grant(&key)).await?;
+            let live = grant
+                .map(|g| self.harden(vec![g]))
+                .as_ref()
+                .and_then(|g| g.first())
+                .is_some_and(|g| {
+                    g.revoked_at.is_none()
+                        && g.revision == revision
+                        && DateTime::parse_from_rfc3339(&g.expires_at).is_ok_and(|t| t > now)
+                });
+            if !live {
+                return Err(ServiceError::new(
+                    ErrorCode::PermissionDenied,
+                    "Access to this result ended. Ask again to see it.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) async fn create_grant(
+        &self,
+        request: &AccessRequest,
+        rt: &ConnRuntime,
+        denied_columns: Vec<String>,
+        authorization: &str,
+    ) -> Result<Grant, ServiceError> {
+        let now = self.clock.now();
+        let ttl = self
+            .grants
+            .default_ttl_seconds
+            .min(self.grants.maximum_ttl_seconds);
+        let grant = Grant {
+            id: GrantId::generate(),
+            actor: request.actor.clone(),
+            project_id: rt.seed.project_id.clone(),
+            connection_id: rt.id().clone(),
+            revision: rt.revision(),
+            actions: request.actions.clone(),
+            tables: request.tables.clone(),
+            denied_columns,
+            created_at: stamp(now),
+            expires_at: stamp(now + chrono::Duration::seconds(ttl)),
+            revoked_at: None,
+        };
+        let lasts = Duration::from_secs(u64::try_from(ttl).unwrap_or(0));
+        self.grant_deadlines.start(&grant.id, lasts);
+        let stored = grant.clone();
+        self.db(move |db| db.insert_grant(&stored)).await?;
+        self.record(Audit {
+            kind: AuditKind::Grant,
+            actor: &request.actor,
+            rt: Some(rt),
+            request_id: "-",
+            authorization,
+            elapsed: Duration::ZERO,
+            rows: None,
+            outcome: Outcome::Granted,
+        })
+        .await;
+        self.publish_grant(&grant).await;
+        Ok(grant)
+    }
+}

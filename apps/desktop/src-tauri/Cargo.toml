@@ -19,14 +19,18 @@ path = "src/lib.rs"
 name = "mirno-desktop"
 path = "src/main.rs"
 
+[features]
+default = ["samples"]
+# The sample projects and the simulated agent. Without it the app starts empty.
+samples = ["dep:mirno-samples"]
+
 [build-dependencies]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-# default-features = false keeps the development WebSocket server out of the app.
-mirno-bridge = { path = "../../../crates/bridge", default-features = false }
 mirno-contracts.workspace = true
 mirno-core.workspace = true
+mirno-samples = { workspace = true, optional = true }
 # The desktop is the one build that links the operating system credential store.
 mirno-store = { workspace = true, features = ["os-keyring"] }
 async-trait.workspace = true

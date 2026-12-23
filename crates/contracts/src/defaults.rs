@@ -9,7 +9,6 @@ pub struct Defaults {
     pub product: Product,
     pub limits: Limits,
     pub simulator: Simulator,
-    pub changes: Changes,
     pub grants: Grants,
     pub setup: Setup,
     pub windows: Windows,
@@ -40,6 +39,27 @@ pub struct MetadataBudget {
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ShutdownBudget {
+    /// How long work in progress may take to stop.
+    pub work_ms: u64,
+    /// After this the app exits, whatever is left.
+    pub total_ms: u64,
+}
+
+/// How much of a name or list the native dialogs show.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DialogLimits {
+    /// Projects, connections, agents and endpoints.
+    pub name_max_chars: usize,
+    pub reason_max_chars: usize,
+    /// Tables and columns.
+    pub object_max_chars: usize,
+    pub denied_columns_shown: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Batch {
     pub max_rows: u32,
     pub max_bytes: usize,
@@ -53,11 +73,21 @@ pub struct Limits {
     pub agent: QueryBudget,
     pub manual: QueryBudget,
     pub metadata: MetadataBudget,
+    pub shutdown: ShutdownBudget,
+    pub dialogs: DialogLimits,
     pub batch: Batch,
     pub result_store_bytes: usize,
     pub cell_preview_bytes: usize,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
+    /// Most tables one schema search returns to an agent.
+    pub search_result_tables: usize,
+    /// Results whose rows are gone but which can still say so.
+    pub result_handles_max: usize,
+    /// How much of the first prompt becomes the thread title.
+    pub thread_title_max_chars: usize,
+    /// Longest title or measure of a chart.
+    pub chart_text_max_chars: usize,
     pub sessions: SessionLimits,
 }
 
@@ -70,16 +100,6 @@ pub struct Simulator {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Changes {
-    pub max_rows: usize,
-    pub preview_ttl_seconds: i64,
-    pub recovery_retention_days: u32,
-    pub lock_timeout_ms: u64,
-    pub statement_timeout_ms: u64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct Grants {
     pub default_ttl_seconds: i64,
     pub maximum_ttl_seconds: i64,
@@ -87,6 +107,8 @@ pub struct Grants {
     pub access_request_timeout_seconds: u64,
     /// Most tables one access request may name. The native dialog lists all of them.
     pub tables_per_request_max: usize,
+    /// Most columns a person may exclude from one grant.
+    pub denied_columns_max: usize,
 }
 
 /// How long database sessions are kept for reuse.
@@ -134,6 +156,15 @@ pub struct Setup {
     pub script_password_placeholder: String,
     /// Written into the MySQL account script where the client host belongs.
     pub script_host_placeholder: String,
+    pub file_extensions: FileExtensions,
+}
+
+/// The file endings a file dialog offers, without the dot.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileExtensions {
+    pub sqlite: Vec<String>,
+    pub certificate_authority: Vec<String>,
 }
 
 /// Where a new connection's port starts.

@@ -3,13 +3,18 @@
 
 use super::{
     catalog,
-    control::{Control, Stop},
+    control::Control,
     guard::{self, Denial, Guard, Mode},
     identity::{self, Fingerprint},
     scope::ActiveScope,
     uri, value,
 };
-use crate::{DriverError, DriverEvent, QueryStats, ReadQuery, ReadScope, ServerIdentity};
+use crate::batching::{Batcher, result_column};
+use crate::stop::{self, Stop};
+use crate::{
+    DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope,
+    ServerIdentity,
+};
 use mirno_contracts::{
     CatalogTable, Cell, ColumnType, ErrorCode, ExplainNode, QueryParam, ResultColumn,
     TruncationReason,
@@ -29,8 +34,6 @@ use tokio::sync::{
 const PROGRESS_INTERVAL: i32 = 1_000;
 /// Longest pause between attempts to hand a batch to a slow consumer.
 const MAX_BACKPRESSURE_PAUSE: Duration = Duration::from_millis(4);
-/// Longest engine message kept in an error.
-const MAX_ENGINE_MESSAGE: usize = 240;
 
 pub(crate) enum Job {
     Query {
@@ -46,11 +49,8 @@ pub(crate) enum Job {
     },
     Explain {
         id: u64,
-        sql: String,
-        params: Vec<QueryParam>,
-        scope: ReadScope,
-        timeout: Duration,
-        reply: oneshot::Sender<Result<(Vec<ExplainNode>, String), DriverError>>,
+        request: ExplainRequest,
+        reply: oneshot::Sender<Result<Plan, DriverError>>,
     },
     Verify {
         reply: oneshot::Sender<Result<(), DriverError>>,
@@ -163,28 +163,6 @@ fn open(path: &Path) -> Result<Worker, DriverError> {
     })
 }
 
-fn disconnected() -> DriverError {
-    DriverError::new(
-        ErrorCode::Disconnected,
-        "The database connection is closed.",
-    )
-    .session_lost()
-}
-
-fn stop_error(stop: Stop) -> DriverError {
-    match stop {
-        Stop::Cancel => DriverError::new(ErrorCode::Cancelled, "The query was cancelled."),
-        Stop::ReceiverGone => {
-            DriverError::new(ErrorCode::Cancelled, "The result is no longer wanted.")
-        }
-        Stop::Timeout => DriverError::new(
-            ErrorCode::TimedOut,
-            "The query took longer than the time allowed and was stopped.",
-        ),
-        Stop::Shutdown => disconnected(),
-    }
-}
-
 impl Worker {
     fn run(mut self, mut jobs: UnboundedReceiver<Job>) {
         while let Some(job) = jobs.blocking_recv() {
@@ -209,25 +187,11 @@ impl Worker {
                     }
                     let _ = reply.send(self.ctx.catalog(&mut self.db, id, timeout));
                 }
-                Job::Explain {
-                    id,
-                    sql,
-                    params,
-                    scope,
-                    timeout,
-                    reply,
-                } => {
+                Job::Explain { id, request, reply } => {
                     if reply.is_closed() {
                         continue;
                     }
-                    let _ = reply.send(self.ctx.explain(
-                        &mut self.db,
-                        id,
-                        &sql,
-                        &params,
-                        &scope,
-                        timeout,
-                    ));
+                    let _ = reply.send(self.ctx.explain(&mut self.db, id, &request));
                 }
                 Job::Verify { reply } => {
                     let _ = reply.send(identity::verify(&self.configured, &self.fingerprint));
@@ -358,8 +322,8 @@ impl Ctx {
             ),
             (_, Some(failure)) => match failure.code {
                 Sq::OperationInterrupted => match self.control.stopped() {
-                    Some(stop) => stop_error(stop),
-                    None => DriverError::new(ErrorCode::Cancelled, "The query was interrupted."),
+                    Some(stop) => stop.error(),
+                    None => stop::interrupted(),
                 },
                 Sq::AuthorizationForStatementDenied => self.denied(),
                 Sq::DatabaseBusy | Sq::DatabaseLocked => DriverError::new(
@@ -430,14 +394,18 @@ impl Ctx {
         &self,
         db: &mut Connection,
         id: u64,
-        sql: &str,
-        params: &[QueryParam],
-        scope: &ReadScope,
-        timeout: Duration,
-    ) -> Result<(Vec<ExplainNode>, String), DriverError> {
+        request: &ExplainRequest,
+    ) -> Result<Plan, DriverError> {
+        let ExplainRequest {
+            sql,
+            params,
+            scope,
+            timeout,
+            names: _,
+        } = request;
         guard::require_single_statement(sql)?;
         guard::require_read_keyword(sql)?;
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now() + *timeout;
         self.supervised(db, id, deadline, None, Some((scope, sql)), |db| {
             let text = format!("EXPLAIN QUERY PLAN {sql}");
             let mut statement = db
@@ -508,59 +476,58 @@ impl Ctx {
                 "Only statements that read and return rows are allowed on this connection.",
             ));
         }
-        let wanted = statement.parameter_count();
-        if query.params.len() < wanted
-            || query.params.iter().take(wanted).any(|p| p.value.is_none())
-        {
-            return Err(DriverError::new(
-                ErrorCode::MissingBinding,
-                "Every placeholder needs a value before the query can run.",
-            ));
-        }
-        if query.params.len() > wanted {
-            return Err(DriverError::new(
-                ErrorCode::InvalidRequest,
-                "More values were given than the statement has placeholders.",
-            ));
-        }
-        for (index, param) in query.params.iter().enumerate() {
+        check_placeholders(&statement, &query.params)?;
+        self.bind(&mut statement, &query.params)?;
+        let types: Vec<ColumnType> = statement
+            .columns()
+            .map(|column| value::column_type(column.decl_type()))
+            .collect();
+        self.send(
+            sink,
+            DriverEvent::Columns(result_columns(&statement, &types)),
+            deadline,
+        )?;
+        let (emitted, truncated) =
+            self.stream_rows(db, &mut statement, &types, query, sink, deadline)?;
+        Ok(QueryStats {
+            rows: u32::try_from(emitted).unwrap_or(u32::MAX),
+            elapsed: started.elapsed(),
+            truncated,
+        })
+    }
+
+    fn bind(
+        &self,
+        statement: &mut rusqlite::Statement<'_>,
+        params: &[QueryParam],
+    ) -> Result<(), DriverError> {
+        for (index, param) in params.iter().enumerate() {
             if let Some(cell) = &param.value {
                 statement
                     .raw_bind_parameter(index + 1, to_value(cell)?)
                     .map_err(|error| self.map_error(&error))?;
             }
         }
-        let types: Vec<ColumnType> = statement
-            .columns()
-            .map(|column| value::column_type(column.decl_type()))
-            .collect();
-        let columns: Vec<ResultColumn> = statement
-            .columns()
-            .zip(&types)
-            .enumerate()
-            .map(|(index, (column, column_type))| ResultColumn {
-                id: format!("c{index}"),
-                name: column.name().to_owned(),
-                column_type: *column_type,
-                database_type: column.decl_type().unwrap_or_default().to_owned(),
-            })
-            .collect();
-        self.send(sink, DriverEvent::Columns(columns), deadline)?;
+        Ok(())
+    }
 
-        let batch_rows = usize::try_from(query.batch_rows)
-            .unwrap_or(usize::MAX)
-            .max(1);
-        let max_rows = u64::from(query.max_rows);
+    /// Steps the statement and sends batches. Returns the rows sent and why the result was cut.
+    fn stream_rows(
+        &self,
+        db: &Connection,
+        statement: &mut rusqlite::Statement<'_>,
+        types: &[ColumnType],
+        query: &ReadQuery,
+        sink: &mpsc::Sender<DriverEvent>,
+        deadline: Instant,
+    ) -> Result<(u64, Option<TruncationReason>), DriverError> {
         let mut rows = statement.raw_query();
-        let mut batch: Vec<Vec<Cell>> = Vec::new();
-        let mut batch_bytes = 0_usize;
-        let mut total_bytes = 0_usize;
-        let mut emitted = 0_u64;
+        let mut batcher = Batcher::new(query);
         let mut truncated = None;
         let mut first = true;
         loop {
             if let Some(stop) = self.control.check(deadline) {
-                return Err(stop_error(stop));
+                return Err(stop.error());
             }
             let Some(row) = rows.next().map_err(|error| self.map_error(&error))? else {
                 break;
@@ -568,7 +535,7 @@ impl Ctx {
             if std::mem::take(&mut first) {
                 self.verify_schema(db)?;
             }
-            if emitted >= max_rows {
+            if batcher.row_limit_reached() {
                 truncated = Some(TruncationReason::RowLimit);
                 break;
             }
@@ -578,33 +545,19 @@ impl Ctx {
                 cells.push(value::to_cell(raw, *column_type, query.cell_preview_bytes));
             }
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            if total_bytes.saturating_add(weight) > query.max_bytes {
-                truncated = Some(TruncationReason::ByteLimit);
-                break;
+            match batcher.push(cells, weight) {
+                Ok(Some(batch)) => self.send(sink, DriverEvent::Rows(batch), deadline)?,
+                Ok(None) => {}
+                Err(reason) => {
+                    truncated = Some(reason);
+                    break;
+                }
             }
-            if !batch.is_empty()
-                && (batch.len() >= batch_rows || batch_bytes + weight > query.batch_bytes)
-            {
-                self.send(
-                    sink,
-                    DriverEvent::Rows(std::mem::take(&mut batch)),
-                    deadline,
-                )?;
-                batch_bytes = 0;
-            }
-            batch.push(cells);
-            batch_bytes += weight;
-            total_bytes += weight;
-            emitted += 1;
         }
-        if !batch.is_empty() {
+        if let Some(batch) = batcher.finish() {
             self.send(sink, DriverEvent::Rows(batch), deadline)?;
         }
-        Ok(QueryStats {
-            rows: u32::try_from(emitted).unwrap_or(u32::MAX),
-            elapsed: started.elapsed(),
-            truncated,
-        })
+        Ok((batcher.emitted(), truncated))
     }
 
     /// Hands an event to the consumer. A full channel is retried in short steps so the deadline,
@@ -619,16 +572,53 @@ impl Ctx {
         loop {
             match sink.try_send(event) {
                 Ok(()) => return Ok(()),
-                Err(TrySendError::Closed(_)) => return Err(stop_error(Stop::ReceiverGone)),
+                Err(TrySendError::Closed(_)) => return Err(Stop::ReceiverGone.error()),
                 Err(TrySendError::Full(returned)) => event = returned,
             }
             if let Some(stop) = self.control.check(deadline) {
-                return Err(stop_error(stop));
+                return Err(stop.error());
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(MAX_BACKPRESSURE_PAUSE);
         }
     }
+}
+
+/// Every placeholder needs exactly one value.
+fn check_placeholders(
+    statement: &rusqlite::Statement<'_>,
+    params: &[QueryParam],
+) -> Result<(), DriverError> {
+    let wanted = statement.parameter_count();
+    if params.len() < wanted || params.iter().take(wanted).any(|p| p.value.is_none()) {
+        return Err(DriverError::new(
+            ErrorCode::MissingBinding,
+            "Every placeholder needs a value before the query can run.",
+        ));
+    }
+    if params.len() > wanted {
+        return Err(DriverError::new(
+            ErrorCode::InvalidRequest,
+            "More values were given than the statement has placeholders.",
+        ));
+    }
+    Ok(())
+}
+
+fn result_columns(statement: &rusqlite::Statement<'_>, types: &[ColumnType]) -> Vec<ResultColumn> {
+    statement
+        .columns()
+        .zip(types)
+        .enumerate()
+        .map(|(index, (column, column_type))| {
+            result_column(
+                index,
+                column.name().to_owned(),
+                *column_type,
+                column.decl_type().unwrap_or_default().to_owned(),
+            )
+        })
+        .collect()
 }
 
 /// A prepare-time engine message: first line only, printable characters, capped.
@@ -641,7 +631,7 @@ fn engine_message(message: Option<&str>) -> String {
     let clean: String = first
         .chars()
         .filter(|c| !c.is_control())
-        .take(MAX_ENGINE_MESSAGE)
+        .take(crate::limits::MAX_ENGINE_MESSAGE_CHARS)
         .collect();
     let clean = clean.trim();
     if clean.is_empty() {
@@ -698,7 +688,7 @@ fn to_value(cell: &Cell) -> Result<Value, DriverError> {
     })
 }
 
-fn plan_tree(flat: &[(i64, i64, String)]) -> (Vec<ExplainNode>, String) {
+fn plan_tree(flat: &[(i64, i64, String)]) -> Plan {
     fn build(flat: &[(i64, i64, String)], parent: i64, depth: usize) -> Vec<ExplainNode> {
         if depth > 64 {
             return Vec::new();
@@ -735,7 +725,7 @@ fn plan_tree(flat: &[(i64, i64, String)]) -> (Vec<ExplainNode>, String) {
     let nodes = build(flat, 0, 0);
     let mut raw = String::from("QUERY PLAN\n");
     render(&nodes, "", &mut raw);
-    (nodes, raw)
+    Plan { nodes, raw }
 }
 
 fn split_label(detail: &str) -> (String, Option<String>) {
@@ -764,7 +754,7 @@ mod tests {
             (5, 2, "SCAN events".to_owned()),
             (9, 0, "USE TEMP B-TREE FOR ORDER BY".to_owned()),
         ];
-        let (nodes, raw) = plan_tree(&flat);
+        let Plan { nodes, raw } = plan_tree(&flat);
         assert_eq!(nodes.len(), 2);
         assert_eq!(nodes[0].label, "SEARCH accounts");
         assert_eq!(

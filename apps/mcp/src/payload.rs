@@ -3,49 +3,14 @@
 //! The display envelope goes in `structuredContent`. Rows go in `_meta["mirno/rows"]`, which the
 //! MCP Apps specification keeps out of model context. `content` never carries a cell value.
 
-use mirno_contracts::{Cell, ChartSpec, ColumnType, Environment, Permission};
-use serde::Serialize;
-use serde_json::{Value, json};
+use mirno_contracts::{
+    Cell, ChartSpec, Environment, Permission, ResultEnvelope, ResultSchema, ViewChoice, ViewColumn,
+    ViewParam, ViewTarget,
+};
+use serde_json::Value;
 
-/// Identifies the envelope so the view can refuse anything else.
-pub const RESULT_SCHEMA: &str = "mirno.result/1";
 /// `_meta` key that holds the rows.
 pub const ROWS_META_KEY: &str = "mirno/rows";
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewColumn {
-    pub id: String,
-    pub name: String,
-    #[serde(rename = "type")]
-    pub column_type: ColumnType,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewTarget {
-    /// Connection name.
-    pub name: String,
-    pub project: Option<String>,
-    pub environment: Environment,
-    pub permission: Permission,
-    /// Replaces the permission text, for example "18 Dec snapshot".
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ViewParam {
-    pub label: String,
-    pub value: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Preferred {
-    Table,
-    Chart,
-}
 
 #[derive(Debug, Clone)]
 pub struct ResultView {
@@ -60,28 +25,28 @@ pub struct ResultView {
     pub rows: Vec<Vec<Cell>>,
     pub truncated: bool,
     pub chart: Option<ChartSpec>,
-    pub preferred: Preferred,
+    pub preferred: ViewChoice,
 }
 
 impl ResultView {
     /// The display envelope. Contains no row values.
     #[must_use]
-    pub fn envelope(&self) -> Value {
-        json!({
-            "schema": RESULT_SCHEMA,
-            "sample": self.sample,
-            "title": self.title,
-            "target": self.target,
-            "sql": self.sql,
-            "params": self.params,
-            "note": self.note,
-            "executedAt": self.executed_at,
-            "columns": self.columns,
-            "rowCount": self.rows.len(),
-            "truncated": self.truncated,
-            "chart": self.chart,
-            "view": self.preferred,
-        })
+    pub fn envelope(&self) -> ResultEnvelope {
+        ResultEnvelope {
+            schema: ResultSchema::V1,
+            sample: self.sample,
+            title: self.title.clone(),
+            target: self.target.clone(),
+            sql: self.sql.clone(),
+            params: self.params.clone(),
+            note: self.note.clone(),
+            executed_at: self.executed_at.clone(),
+            columns: self.columns.clone(),
+            row_count: u32::try_from(self.rows.len()).unwrap_or(u32::MAX),
+            truncated: self.truncated,
+            chart: self.chart.clone(),
+            view: self.preferred,
+        }
     }
 
     /// Rows for the view. These stay out of `content`.
@@ -98,7 +63,7 @@ impl ResultView {
         let columns: Vec<&str> = self.columns.iter().map(|c| c.name.as_str()).collect();
         let mut text = format!(
             "{} \u{b7} {}. {} {}, {} {}: {}.",
-            self.target.label(),
+            target_label(&self.target),
             self.title,
             rows,
             if rows == 1 { "row" } else { "rows" },
@@ -124,25 +89,23 @@ impl ResultView {
     }
 }
 
-impl ViewTarget {
-    /// "Production · Read only".
-    #[must_use]
-    pub fn label(&self) -> String {
-        let environment = match self.environment {
-            Environment::Local => "Local",
-            Environment::Sandbox => "Sandbox",
-            Environment::ProductionDump => "Production dump",
-            Environment::Production => "Production",
-            Environment::Unclassified => "Unknown",
-        };
-        let detail = self.detail.clone().unwrap_or_else(|| {
-            match self.permission {
-                Permission::ReadOnly => "Read only",
-                Permission::ReviewChanges => "Review changes",
-                Permission::Restricted => "Restricted",
-            }
-            .to_owned()
-        });
-        format!("{environment} \u{b7} {detail}")
-    }
+/// "Production · Read only".
+#[must_use]
+pub fn target_label(target: &ViewTarget) -> String {
+    let environment = match target.environment {
+        Environment::Local => "Local",
+        Environment::Sandbox => "Sandbox",
+        Environment::ProductionDump => "Production dump",
+        Environment::Production => "Production",
+        Environment::Unclassified => "Unknown",
+    };
+    let detail = target.detail.clone().unwrap_or_else(|| {
+        match target.permission {
+            Permission::ReadOnly => "Read only",
+            Permission::ReviewChanges => "Review changes",
+            Permission::Restricted => "Restricted",
+        }
+        .to_owned()
+    });
+    format!("{environment} \u{b7} {detail}")
 }

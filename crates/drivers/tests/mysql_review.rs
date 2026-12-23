@@ -14,8 +14,8 @@
 mod common;
 mod my_support;
 
-use common::{read_query, run_query};
-use mirno_contracts::{Cell, ColumnType, ErrorCode, QueryParam, TableRef};
+use common::{read_query, run_query, untyped};
+use mirno_contracts::{Cell, ErrorCode, TableRef};
 use mirno_drivers::{DeniedColumn, DriverError, ReadScope, Session, SessionRole};
 use my_support::Scratch;
 use mysql_async::prelude::Queryable;
@@ -456,14 +456,6 @@ async fn generated_expressions_are_printed_escaped_and_their_mentions_are_still_
 
 // ---- 8. Binding a zoned timestamp -------------------------------------------------------------
 
-fn param(cell: Cell) -> QueryParam {
-    QueryParam {
-        label: "p".to_owned(),
-        param_type: ColumnType::Unknown,
-        value: Some(cell),
-    }
-}
-
 #[tokio::test]
 #[ignore = "needs a server"]
 async fn a_zoned_timestamp_is_bound_as_the_same_instant_in_utc() {
@@ -481,7 +473,7 @@ async fn a_zoned_timestamp_is_bound_as_the_same_instant_in_utc() {
     ] {
         for column in ["at", "plain"] {
             let mut query = read_query(&format!("SELECT id FROM ev WHERE {column} = ?"));
-            query.params = vec![param(Cell::Timestamp {
+            query.params = vec![untyped(Cell::Timestamp {
                 v: text.to_owned(),
                 zoned: true,
             })];
@@ -496,7 +488,7 @@ async fn a_zoned_timestamp_is_bound_as_the_same_instant_in_utc() {
         }
     }
     let mut query = read_query("SELECT id FROM ev WHERE at = ?");
-    query.params = vec![param(Cell::Timestamp {
+    query.params = vec![untyped(Cell::Timestamp {
         v: "not a time".to_owned(),
         zoned: true,
     })];

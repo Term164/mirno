@@ -448,15 +448,13 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
 #[test]
 fn the_store_file_has_no_column_for_a_secret() {
     let store = Store::open_in_memory().unwrap();
-    let names: Vec<String> = store
-        .with(|db| db.table_columns("user_connections"))
-        .unwrap();
-    for name in &names {
+    let columns = store.with(|db| db.columns()).unwrap();
+    for (name, _) in &columns {
         for word in ["password", "secret", "passphrase", "credential"] {
             assert!(!name.contains(word) || name.ends_with("_home"), "{name}");
         }
     }
-    assert!(!names.is_empty());
+    assert!(!columns.is_empty());
 }
 
 #[test]
@@ -475,4 +473,128 @@ fn memory_secrets_keep_values_apart_and_can_be_made_unavailable() {
     assert!(matches!(secrets.status(), Err(SecretError::Unavailable(_))));
     assert!(secrets.get(&b).is_err());
     assert!(!format!("{:?}", SecretText::new("one")).contains("one"));
+}
+
+/// Text columns that stay readable in the file, besides ids and times: names, labels and what the
+/// service needs before it has a key. Nothing written about somebody's data belongs here.
+const READABLE: &[&str] = &[
+    "projects.name",
+    "connections.name",
+    "connections.environment",
+    "connections.dialect",
+    "connections.identity_fingerprint",
+    "connections.config_fingerprint",
+    "connections.endpoint_label",
+    "connections.database_name",
+    "connections.schema_name",
+    "connections.restricted_json",
+    "messages.role",
+    "messages.author",
+    "messages.target_json",
+    "artifacts.target_json",
+    "artifacts.created_by_json",
+    "saved_queries.target_json",
+    "grants.json",
+    "audit_events.kind",
+    "audit_events.actor_json",
+    "audit_events.authorization",
+    "audit_events.outcome",
+    "user_connections.endpoint_json",
+    "user_connections.password_home",
+    "user_connections.passphrase_home",
+];
+
+fn is_id_or_time(column: &str) -> bool {
+    [".id", "_id", ".at", "_at", ".copied_from"]
+        .iter()
+        .any(|ending| column.ends_with(ending))
+}
+
+#[test]
+fn a_text_column_is_sealed_or_known_to_be_harmless() {
+    let store = Store::open_in_memory().unwrap();
+    let columns = store.with(|db| db.columns()).unwrap();
+    let undecided: Vec<&str> = columns
+        .iter()
+        .filter(|(_, text)| *text)
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !is_sealed(name) && !is_id_or_time(name) && !READABLE.contains(name))
+        .collect();
+    assert!(
+        undecided.is_empty(),
+        "seal these or list them: {undecided:?}"
+    );
+    for name in READABLE {
+        assert!(columns.iter().any(|(known, _)| known == name), "{name}");
+    }
+}
+
+fn proposal(id: &str) -> Proposal {
+    Proposal {
+        id: id.into(),
+        thread_id: None,
+        actor: Actor::Person,
+        target: Target {
+            project_id: "prj_a".into(),
+            connection_id: "con_a".into(),
+            revision: 1,
+            database: "main".into(),
+            schema: None,
+        },
+        title: "Fix a name".into(),
+        intent: "One row".into(),
+        proposed_sql: "UPDATE people SET name = 'B'".into(),
+        reverts: None,
+        state: ProposalState::Draft,
+        created_at: "2026-12-22T09:00:00Z".into(),
+    }
+}
+
+#[test]
+fn of_two_callers_acting_on_a_proposal_only_one_can() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, secrets) = (dir.path().join("mirno.db"), MemorySecrets::new());
+    // Two handles, as two processes would have.
+    let stores = [
+        Store::open(&path, &secrets).unwrap(),
+        Store::open(&path, &secrets).unwrap(),
+    ];
+    for round in 0..20 {
+        let id = ProposalId::from(format!("prp_{round}"));
+        stores[0]
+            .with(|db| db.insert_proposal(&proposal(id.as_str())))
+            .unwrap();
+        let start = std::sync::Barrier::new(2);
+        let act = |store: &Store, to: ProposalState| {
+            start.wait();
+            store
+                .with(|db| {
+                    db.move_proposal(&id, |state| {
+                        (*state == ProposalState::Draft).then(|| to.clone())
+                    })
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let results = std::thread::scope(|scope| {
+            let other = scope.spawn(|| act(&stores[1], ProposalState::Discarded));
+            [
+                act(&stores[0], ProposalState::Executing),
+                other.join().unwrap(),
+            ]
+        });
+        let mut done = results.iter().filter_map(|moved| match moved {
+            Moved::Done(proposal) => Some(proposal),
+            Moved::Refused(_) => None,
+        });
+        let winner = done.next().unwrap();
+        assert!(done.next().is_none(), "both callers acted");
+        let kept = stores[1].with(|db| db.get_proposal(&id)).unwrap().unwrap();
+        assert_eq!(&kept, winner);
+        assert!(results.contains(&Moved::Refused(kept)));
+    }
+    let missing = stores[0]
+        .with(|db| db.move_proposal(&"prp_none".into(), |_| Some(ProposalState::Expired)))
+        .unwrap();
+    assert!(missing.is_none());
 }

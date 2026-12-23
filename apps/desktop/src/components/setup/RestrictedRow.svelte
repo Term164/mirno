@@ -21,7 +21,7 @@
     <label for="restricted-{row.key}-table">Table</label>
     <input
       id="restricted-{row.key}-table"
-      class="s-input"
+      class="m-input"
       type="text"
       autocomplete="off"
       spellcheck="false"
@@ -40,7 +40,7 @@
     <label for="restricted-{row.key}-column">Column</label>
     <input
       id="restricted-{row.key}-column"
-      class="s-input"
+      class="m-input"
       type="text"
       autocomplete="off"
       spellcheck="false"
@@ -57,7 +57,7 @@
   </div>
   <button
     type="button"
-    class="s-btn small drop"
+    class="m-btn small drop"
     aria-label="Remove restriction {index + 1}"
     onclick={onRemove}
   >

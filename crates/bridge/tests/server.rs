@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
+use mirno_bridge::bridge_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerError, ServerOptions};
-use mirno_bridge::{bridge_setup, sample_config};
-use mirno_contracts::{Outcome, PROTOCOL_VERSION, Response, ResponseEnvelope};
+use mirno_contracts::{Dialect, Outcome, PROTOCOL_VERSION, Response, ResponseEnvelope};
 use mirno_core::Service;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -33,11 +33,11 @@ struct Bridge {
 impl Bridge {
     async fn start() -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let config = sample_config(
+        let config = bridge_config(
             dir.path(),
-            "test",
-            Arc::new(FixtureConfirmation::new(true)),
-            bridge_setup(dir.path(), mirno_fixtures::Servers::from_env().ok()),
+            FixtureConfirmation::new(true),
+            Dialect::Sqlite,
+            mirno_fixtures::Servers::from_env().ok(),
         )
         .unwrap();
         let service = Service::start(config).await.unwrap();
@@ -260,11 +260,11 @@ async fn answers_bootstrap_with_the_sample_projects() {
 #[tokio::test]
 async fn refuses_a_weak_token() {
     let dir = tempfile::tempdir().unwrap();
-    let config = sample_config(
+    let config = bridge_config(
         dir.path(),
-        "test",
-        Arc::new(FixtureConfirmation::new(false)),
-        bridge_setup(dir.path(), None),
+        FixtureConfirmation::new(false),
+        Dialect::Sqlite,
+        None,
     )
     .unwrap();
     let service = Service::start(config).await.unwrap();

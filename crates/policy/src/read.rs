@@ -76,7 +76,6 @@ const NOT_A_READ: &[&str] = &[
     "RESTORE",
     "SECURITY",
     "ABORT",
-    "TRUNCATE",
     "SHUTDOWN",
 ];
 
@@ -148,8 +147,7 @@ pub(crate) fn read_statement(
         tables: touched.tables,
         columns: touched.columns,
         functions: touched.functions,
-        identifiers: review.identifiers.clone(),
-        after_dot: review.after_dot.clone(),
+        names: review.names.clone(),
     })
 }
 

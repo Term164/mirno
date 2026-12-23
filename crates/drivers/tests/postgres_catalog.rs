@@ -6,6 +6,7 @@
     reason = "tests fail by panicking"
 )]
 
+mod common;
 mod pg_support;
 
 use mirno_contracts::{CatalogTable, Cell, ErrorCode, RelationKind, TableRef};
@@ -229,23 +230,23 @@ async fn explain_plans_without_running_anything() {
     let mut session = db.agent("app").await;
     // Planning is not running: this would take thirty seconds if it ran.
     let started = std::time::Instant::now();
-    let (nodes, raw) = session
-        .explain_with(
-            "SELECT pg_sleep(30)".to_owned(),
-            vec![],
-            ReadScope::default(),
-            Some(mirno_drivers::StatementNames::default()),
-            TIMEOUT,
-        )
+    let mirno_drivers::Plan { nodes, raw } = session
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT pg_sleep(30)".to_owned(),
+            params: vec![],
+            scope: ReadScope::default(),
+            names: Some(mirno_drivers::StatementNames::default()),
+            timeout: TIMEOUT,
+        })
         .await
         .expect("plan");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert_eq!(nodes[0].label, "Result");
     assert!(raw.contains("\"Node Type\""));
-    let (nodes, _) = session
-        .explain_with(
-            "SELECT * FROM child WHERE b = $1 AND a = $2".to_owned(),
-            vec![
+    let mirno_drivers::Plan { nodes, .. } = session
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT * FROM child WHERE b = $1 AND a = $2".to_owned(),
+            params: vec![
                 mirno_contracts::QueryParam {
                     label: "b".to_owned(),
                     param_type: mirno_contracts::ColumnType::Text,
@@ -257,10 +258,10 @@ async fn explain_plans_without_running_anything() {
                     value: Some(Cell::int(5)),
                 },
             ],
-            ReadScope::default(),
-            Some(mirno_drivers::StatementNames::default()),
-            TIMEOUT,
-        )
+            scope: ReadScope::default(),
+            names: Some(mirno_drivers::StatementNames::default()),
+            timeout: TIMEOUT,
+        })
         .await
         .expect("plan");
     assert!(nodes[0].label.contains("child"), "{nodes:?}");
@@ -274,25 +275,25 @@ async fn explain_plans_without_running_anything() {
         denied_columns: vec![],
     };
     let error = session
-        .explain_with(
-            "SELECT * FROM parent".to_owned(),
-            vec![],
-            scope.clone(),
-            Some(mirno_drivers::StatementNames::default()),
-            TIMEOUT,
-        )
+        .explain(mirno_drivers::ExplainRequest {
+            sql: "SELECT * FROM parent".to_owned(),
+            params: vec![],
+            scope: scope.clone(),
+            names: Some(mirno_drivers::StatementNames::default()),
+            timeout: TIMEOUT,
+        })
         .await
         .expect_err("outside the scope");
     assert_eq!(error.code, ErrorCode::PermissionDenied);
     assert!(
         session
-            .explain_with(
-                "SELECT * FROM child".to_owned(),
-                vec![],
+            .explain(mirno_drivers::ExplainRequest {
+                sql: "SELECT * FROM child".to_owned(),
+                params: vec![],
                 scope,
-                Some(mirno_drivers::StatementNames::default()),
-                TIMEOUT
-            )
+                names: Some(mirno_drivers::StatementNames::default()),
+                timeout: TIMEOUT
+            })
             .await
             .is_ok()
     );
@@ -304,13 +305,13 @@ async fn explain_plans_without_running_anything() {
     ] {
         assert!(
             session
-                .explain_with(
-                    sql.to_owned(),
-                    vec![],
-                    ReadScope::default(),
-                    Some(mirno_drivers::StatementNames::default()),
-                    TIMEOUT
-                )
+                .explain(mirno_drivers::ExplainRequest {
+                    sql: sql.to_owned(),
+                    params: vec![],
+                    scope: ReadScope::default(),
+                    names: Some(mirno_drivers::StatementNames::default()),
+                    timeout: TIMEOUT
+                })
                 .await
                 .is_err(),
             "{sql}"

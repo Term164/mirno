@@ -1,6 +1,6 @@
 use crate::{
-    AccessDecision, AccessRequest, AccessRequestId, MessageId, MessagePart, ServiceError, ThreadId,
-    ToolActivity, TurnId, contract,
+    AccessDecision, AccessRequest, AccessRequestId, Message, MessageId, MessagePart, ServiceError,
+    ThreadId, ToolActivity, TurnId, contract,
 };
 
 contract! {
@@ -32,6 +32,8 @@ contract! {
         pub models: Vec<String>,
         /// Explains any isolation the provider cannot offer.
         pub disclosure: Option<String>,
+        /// The questions a provider with fixed answers is made for. Empty for one that takes any.
+        pub examples: Vec<String>,
     }
 }
 
@@ -43,12 +45,14 @@ contract! {
 
 contract! {
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    /// `change` numbers the changes to one message, from 1. `ActiveTurn` says which are in a snapshot.
     pub enum AgentEvent {
-        TurnStarted { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, provider_id: String },
-        TextDelta { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, text: String },
-        Tool { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, activity: ToolActivity },
+        /// Carries the question, because the reply to `SendPrompt` can arrive after the first events.
+        TurnStarted { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, provider_id: String, question: Message },
+        TextDelta { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, change: u32, text: String },
+        Tool { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, change: u32, activity: ToolActivity },
         /// Appends a finished part, such as an artifact link.
-        Part { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, part: MessagePart },
+        Part { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, change: u32, part: MessagePart },
         AccessRequested { turn_id: Option<TurnId>, thread_id: Option<ThreadId>, message_id: Option<MessageId>, request: AccessRequest },
         AccessResolved { request_id: AccessRequestId, decision: AccessDecision },
         TurnFinished { turn_id: TurnId, thread_id: ThreadId, message_id: MessageId, outcome: TurnOutcome, error: Option<ServiceError> },

@@ -16,4 +16,8 @@ export type Provider = {
    * Explains any isolation the provider cannot offer.
    */
   disclosure: string | null;
+  /**
+   * The questions a provider with fixed answers is made for. Empty for one that takes any.
+   */
+  examples: Array<string>;
 };

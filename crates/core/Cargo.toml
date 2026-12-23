@@ -15,7 +15,6 @@ workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 mirno-agents.workspace = true
-mirno-changes.workspace = true
 mirno-contracts.workspace = true
 mirno-drivers.workspace = true
 mirno-policy.workspace = true

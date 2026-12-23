@@ -46,14 +46,25 @@ impl SetupHost for NoSetupHost {
 /// the service's own rules. The development bridge allows its synthetic fixtures and nothing else.
 pub trait EndpointPolicy: Send + Sync {
     /// # Errors
-    /// Returns a readable refusal. It is shown to people and must not hold a secret.
-    fn permit(&self, endpoint: &Endpoint) -> Result<(), String>;
+    /// Returns why this host does not talk to the endpoint.
+    fn permit(&self, endpoint: &Endpoint) -> Result<(), EndpointRefused>;
+}
+
+/// Why a host does not talk to an endpoint. People see it. A fixed sentence, so it cannot hold a
+/// part of the endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndpointRefused(pub &'static str);
+
+impl From<EndpointRefused> for ServiceError {
+    fn from(refused: EndpointRefused) -> Self {
+        Self::new(ErrorCode::PermissionDenied, refused.0)
+    }
 }
 
 pub struct AllowAllEndpoints;
 
 impl EndpointPolicy for AllowAllEndpoints {
-    fn permit(&self, _endpoint: &Endpoint) -> Result<(), String> {
+    fn permit(&self, _endpoint: &Endpoint) -> Result<(), EndpointRefused> {
         Ok(())
     }
 }

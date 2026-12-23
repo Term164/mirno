@@ -24,7 +24,10 @@
 //! In every layout consent is exactly `Custom("Allow")`.
 
 use async_trait::async_trait;
-use mirno_contracts::{AccessRequest, Actor, Environment, GrantAction};
+use mirno_contracts::{
+    AccessRequest, Actor, Environment, GrantAction,
+    defaults::{DialogLimits, defaults},
+};
 use mirno_core::{AccessPrompt, LoweringPrompt, RemovalPrompt, TrustedConfirmation};
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use tauri::{AppHandle, Manager, Runtime};
@@ -44,10 +47,19 @@ const CANCEL_LABEL: &str = "Cancel";
 /// Whether the dialog lists "Cancel" first (and so focuses it by default).
 const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
-const NAME_CHARS: usize = 64;
-const REASON_CHARS: usize = 160;
-const COLUMN_CHARS: usize = 96;
-const MAX_COLUMNS: usize = 8;
+fn limits() -> DialogLimits {
+    defaults().limits.dialogs
+}
+
+/// The name of a project, connection, agent or endpoint, on one line.
+fn name(text: &str) -> String {
+    single_line(text, limits().name_max_chars)
+}
+
+/// The name of a table or column, on one line.
+fn object(text: &str) -> String {
+    single_line(text, limits().object_max_chars)
+}
 
 fn buttons_for(cancel_first: bool, allow: &str) -> MessageButtons {
     if cancel_first {
@@ -57,31 +69,10 @@ fn buttons_for(cancel_first: bool, allow: &str) -> MessageButtons {
     }
 }
 
-#[cfg(test)]
-fn buttons(cancel_first: bool) -> MessageButtons {
-    buttons_for(cancel_first, ALLOW_LABEL)
-}
-
-#[cfg(test)]
-/// What the layout's backends report when the dialog is dismissed without a button, or `None`
-/// when they report a plain `Cancel`. See the table in the module documentation.
-fn dismissal_label(cancel_first: bool) -> Option<&'static str> {
-    if cancel_first {
-        None
-    } else {
-        Some(CANCEL_LABEL)
-    }
-}
-
 /// The only place a raw dialog result becomes consent. Everything but a press of "Allow", and
 /// every result this function does not know, is a refusal.
 fn consent_for(raw: &MessageDialogResult, allow: &str) -> bool {
     matches!(raw, MessageDialogResult::Custom(label) if label == allow)
-}
-
-#[cfg(test)]
-fn consent(raw: &MessageDialogResult) -> bool {
-    consent_for(raw, ALLOW_LABEL)
 }
 
 pub struct NativeConfirmation<R: Runtime> {
@@ -169,9 +160,9 @@ fn action_label(action: GrantAction) -> &'static str {
 fn who(request: &AccessRequest) -> String {
     match &request.actor {
         Actor::Agent { provider_id, .. } => {
-            format!("Agent {}", single_line(provider_id, NAME_CHARS))
+            format!("Agent {}", name(provider_id))
         }
-        Actor::ExternalClient { name, .. } => format!("Client {}", single_line(name, NAME_CHARS)),
+        Actor::ExternalClient { name: client, .. } => format!("Client {}", name(client)),
         Actor::Person => "Someone".to_owned(),
     }
 }
@@ -194,10 +185,10 @@ fn render_removal(prompt: &RemovalPrompt) -> String {
          Endpoint: {endpoint}\n\n\
          Its saved password is deleted and agent access to it ends. Threads and saved queries \
          stay readable, but nothing can run on this connection again.",
-        project = single_line(&prompt.project_name, NAME_CHARS),
-        connection = single_line(&prompt.connection_name, NAME_CHARS),
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
-        endpoint = single_line(&prompt.endpoint_label, NAME_CHARS),
+        endpoint = name(&prompt.endpoint_label),
     )
 }
 
@@ -209,8 +200,8 @@ fn render_lowering(prompt: &LoweringPrompt) -> String {
          From: {from}\n\
          To: {to}\n\n\
          Agents are asked less often and results may be kept longer. Agent access granted until now ends.",
-        project = single_line(&prompt.project_name, NAME_CHARS),
-        connection = single_line(&prompt.connection_name, NAME_CHARS),
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
         from = environment_label(prompt.from),
         to = environment_label(prompt.to),
     )
@@ -226,19 +217,14 @@ fn render(prompt: &AccessPrompt) -> String {
         let tables = request
             .tables
             .iter()
-            .map(|table| single_line(&format!("{}.{}", table.schema, table.name), COLUMN_CHARS))
+            .map(|table| object(&format!("{}.{}", table.schema, table.name)))
             .collect::<Vec<_>>()
             .join(", ");
         format!("Tables: {tables}")
     };
-    let actions = list_capped(
-        request
-            .actions
-            .iter()
-            .map(|a| action_label(*a).to_owned())
-            .collect(),
-        4,
-    );
+    // Every kind of access is named, so nobody agrees to one they did not see.
+    let actions: Vec<&str> = request.actions.iter().map(|a| action_label(*a)).collect();
+    let actions = actions.join(", ");
     let denied = if prompt.denied_columns.is_empty() {
         "none".to_owned()
     } else {
@@ -246,16 +232,16 @@ fn render(prompt: &AccessPrompt) -> String {
             prompt
                 .denied_columns
                 .iter()
-                .map(|column| single_line(column, COLUMN_CHARS))
+                .map(|column| object(column))
                 .collect(),
-            MAX_COLUMNS,
+            limits().denied_columns_shown,
         )
     };
     let data = if request.leaves_device {
-        let provider = request.provider_name.as_deref().map_or_else(
-            || "an outside provider".to_owned(),
-            |name| single_line(name, NAME_CHARS),
-        );
+        let provider = request
+            .provider_name
+            .as_deref()
+            .map_or_else(|| "an outside provider".to_owned(), name);
         format!("Results leave this device and go to {provider}.")
     } else {
         "Results stay on this device.".to_owned()
@@ -271,10 +257,10 @@ fn render(prompt: &AccessPrompt) -> String {
          {data}\n\n\
          The agent says: {reason}",
         who = who(request),
-        project = single_line(&prompt.project_name, NAME_CHARS),
-        connection = single_line(&prompt.connection_name, NAME_CHARS),
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
-        reason = single_line(&request.reason, REASON_CHARS),
+        reason = single_line(&request.reason, limits().reason_max_chars),
     )
 }
 
@@ -282,6 +268,24 @@ fn render(prompt: &AccessPrompt) -> String {
 mod tests {
     use super::*;
     use mirno_contracts::{AccessRequestId, TableRef, Target, ThreadId};
+
+    fn buttons(cancel_first: bool) -> MessageButtons {
+        buttons_for(cancel_first, ALLOW_LABEL)
+    }
+
+    /// What the layout's backends report when the dialog is dismissed without a button, or `None`
+    /// when they report a plain `Cancel`. See the table in the module documentation.
+    fn dismissal_label(cancel_first: bool) -> Option<&'static str> {
+        if cancel_first {
+            None
+        } else {
+            Some(CANCEL_LABEL)
+        }
+    }
+
+    fn consent(raw: &MessageDialogResult) -> bool {
+        consent_for(raw, ALLOW_LABEL)
+    }
 
     fn prompt(project: &str, connection: &str, leaves_device: bool) -> AccessPrompt {
         AccessPrompt {

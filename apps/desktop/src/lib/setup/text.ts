@@ -1,9 +1,10 @@
-import type {
-  CheckReport,
-  CheckStepKind,
-  IdentityFinding,
-  SecretState,
-  StepStatus,
+import {
+  unknownKind,
+  type CheckReport,
+  type CheckStepKind,
+  type IdentityFinding,
+  type SecretState,
+  type StepStatus,
 } from "@mirno/contracts";
 import type { SecretKind } from "./form";
 
@@ -60,6 +61,8 @@ export function secretStateText(kind: SecretKind, state: SecretState): string {
       return `No ${name} is held for this server, user and route. This connection cannot log in until you enter it again.`;
     case "unavailable":
       return `Mirno could not read the credential store, for example because it is locked. The ${name} may be fine. Unlock the store and try again.`;
+    default:
+      return unknownKind(state, `Mirno cannot tell whether a ${name} is saved.`, "secret state");
   }
 }
 
@@ -73,6 +76,8 @@ export function identityText(finding: IdentityFinding): string | null {
       return "This is the database Mirno knew for this connection.";
     case "different":
       return "Another database answers at this address. It is not the one Mirno knew for this connection.";
+    default:
+      return unknownKind(finding, null, "identity finding");
   }
 }
 
@@ -96,6 +101,12 @@ export function checkSummary(report: CheckReport): string {
       return "The check stopped. Compare the SSH host key before going on.";
     case "failed":
       return "The check failed. The steps show where it stopped.";
+    default:
+      return unknownKind(
+        report.outcome,
+        "The check ended. The steps show what happened.",
+        "check outcome",
+      );
   }
 }
 
@@ -108,6 +119,8 @@ export function checkTitle(report: CheckReport): string {
       return "Stopped before login";
     case "failed":
       return "The check failed";
+    default:
+      return unknownKind(report.outcome, "The check ended", "check outcome");
   }
 }
 
@@ -129,5 +142,7 @@ export function checkedNote(fresh: CheckReport | null, hadReport: boolean): stri
       return "These settings were checked. The check stopped at the SSH host key.";
     case "failed":
       return "These settings were checked and the check failed.";
+    default:
+      return unknownKind(fresh.outcome, "These settings were checked.", "check outcome");
   }
 }

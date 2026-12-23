@@ -1,0 +1,87 @@
+import type { GrantAction, TableRef } from "@mirno/contracts";
+import { SIGNUP_SQL } from "../lumen";
+
+/** A tool call the agent shows in its message. */
+export interface ToolSpec {
+  tool: string;
+  summary: string;
+  detail: string;
+}
+
+/**
+ * One thing the simulated agent does in a turn. Text may use `{name}` for the connection and
+ * `{column}` for a value in the first row of the last query it ran.
+ */
+export type ScenarioStep =
+  | { kind: "say"; text: string }
+  /** Asks for access when the target needs a grant and has none. A refusal ends the turn. */
+  | {
+      kind: "requireAccess";
+      reason: string;
+      actions: GrantAction[];
+      tables: TableRef[];
+      refusedText: string;
+    }
+  /** A tool call that shows as running and then as succeeded. */
+  | { kind: "tool"; call: ToolSpec }
+  /** A query that is run as an artifact. Its result is shown in the message. */
+  | { kind: "query"; call: ToolSpec; title: string; sql: string };
+
+export interface Scenario {
+  id: string;
+  /** The prompts this scenario answers. */
+  trigger: RegExp;
+  steps: ScenarioStep[];
+}
+
+export const signupsScenario: Scenario = {
+  id: "signups",
+  trigger: /signup|country|gained|week/i,
+  steps: [
+    {
+      kind: "requireAccess",
+      reason: "To compare signups by country for the last two complete weeks.",
+      actions: ["readMetadata", "runQuery"],
+      tables: [{ schema: "core", name: "signup_comparison" }],
+      refusedText: "I cannot read {connection} without access. Allow it, or ask me to use Local.",
+    },
+    {
+      kind: "tool",
+      call: { tool: "describe_table", summary: "Read 1 view", detail: "core.signup_comparison" },
+    },
+    {
+      kind: "query",
+      call: { tool: "run_read_query", summary: "Ran 1 query", detail: SIGNUP_SQL },
+      title: "Weekly signups",
+      sql: SIGNUP_SQL,
+    },
+    { kind: "say", text: "{country} gained {gain} signups, from {previous_week} to {last_week}. " },
+    {
+      kind: "say",
+      text: "I compared the last two complete weeks in UTC by absolute change, without deleted or test accounts.",
+    },
+  ],
+};
+
+/** Used when no scenario's trigger matches the prompt. */
+export const fallbackScenario: Scenario = {
+  id: "fallback",
+  trigger: /(?:)/,
+  steps: [
+    {
+      kind: "say",
+      text: "This sample project can answer one question well. Ask which country gained the most signups last week.",
+    },
+  ],
+};
+
+export const scenarios: readonly Scenario[] = [signupsScenario];
+
+export function scenarioFor(prompt: string, list: readonly Scenario[] = scenarios): Scenario {
+  return list.find((s) => s.trigger.test(prompt)) ?? fallbackScenario;
+}
+
+/** Fills the placeholders of a line of text. A name that has no value is left empty. */
+export function fillText(text: string, values: Readonly<Record<string, string>>): string {
+  return text.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? "");
+}

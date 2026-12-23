@@ -1,19 +1,25 @@
 //! The one execution path used by every caller: the desktop window, the MCP adapter and tests.
 
 mod access;
+mod artifacts;
+mod audit;
 mod clock;
 mod config;
 mod events;
-mod handler;
+mod explain;
+mod publish;
 mod query;
+mod requests;
 mod restricted;
 mod results;
 mod runtime;
 mod service;
 mod setup;
+mod state;
 mod tools;
 mod turns;
 mod util;
+mod writes;
 
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{
@@ -26,7 +32,7 @@ pub use mirno_store::{
 };
 pub use service::{ClientSession, POLICY_VERSION, Service};
 pub use setup::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, HostKeyProbe, NoSetupHost,
-    ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
+    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
 };
 pub use util::is_unsafe_char;

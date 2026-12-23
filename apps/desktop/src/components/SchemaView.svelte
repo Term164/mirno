@@ -14,7 +14,7 @@
   const app = useApp();
 
   const connection = $derived(app.connection(tab.connectionId));
-  const cat = $derived(app.catalogs.get(tab.connectionId));
+  const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const catalog = $derived(cat?.catalog ?? null);
   const selected = $derived(
     catalog?.tables.find((t) => `${t.schema}.${t.name}` === tab.selectedTable) ??
@@ -23,7 +23,8 @@
   );
 
   $effect(() => {
-    if (!app.catalogs.has(tab.connectionId)) void app.loadCatalog(tab.connectionId);
+    if (!app.connections.catalogs.has(tab.connectionId))
+      void app.connections.loadCatalog(tab.connectionId);
   });
 </script>
 
@@ -58,7 +59,10 @@
         body={cat.error?.message}
         live="status"
         actions={[
-          { label: "Try again", onclick: () => void app.loadCatalog(tab.connectionId, true) },
+          {
+            label: "Try again",
+            onclick: () => void app.connections.loadCatalog(tab.connectionId, true),
+          },
         ]}
       />
     {:else if !catalog || !selected}
@@ -76,8 +80,8 @@
             : ""} · indexed {relativeTime(catalog.indexedAt, app.now)}
           <button
             type="button"
-            class="link"
-            onclick={() => void app.loadCatalog(tab.connectionId, true)}
+            class="m-btn small refresh"
+            onclick={() => void app.connections.loadCatalog(tab.connectionId, true)}
           >
             <RefreshCw size={12} aria-hidden="true" /> Refresh
           </button>
@@ -91,9 +95,9 @@
         {#if connection}
           <button
             type="button"
-            class="open"
+            class="m-btn small open"
             onclick={() =>
-              void app.newQueryTab({
+              void app.queries.newQueryTab({
                 connectionId: connection.id,
                 sql: previewQuery(connection.dialect, selected.schema, selected.name),
                 title: selected.name,
@@ -230,17 +234,11 @@
   .comment {
     color: var(--mirno-muted);
   }
-  .link,
-  .open {
-    min-height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
+  .refresh {
     margin-left: 8px;
   }
   .open {
-    margin: 8px 0 0;
+    margin-top: 8px;
   }
   table {
     width: 100%;

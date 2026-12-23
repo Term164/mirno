@@ -1,0 +1,179 @@
+//! One agent turn, from its start to the moment nothing of it can still arrive.
+
+use crate::{
+    Service,
+    state::TurnCtx,
+    util::{internal, stamp},
+};
+use async_trait::async_trait;
+use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use mirno_contracts::{
+    AgentEvent, Message, MessagePart, ServiceError, ToolCall, ToolOutput, ToolState, TurnOutcome,
+};
+use std::{sync::Arc, time::Duration};
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinError,
+};
+
+const PROVIDER_EVENT_BUFFER: usize = 64;
+
+/// How the turn ended. A person who stopped it is not told about errors that came of stopping.
+fn outcome_of(
+    joined: Result<Result<TurnOutcome, ServiceError>, JoinError>,
+    stopped: bool,
+) -> (TurnOutcome, Option<ServiceError>) {
+    match joined {
+        _ if stopped => (TurnOutcome::Stopped, None),
+        Ok(Ok(outcome)) => (outcome, None),
+        Ok(Err(error)) => (TurnOutcome::Failed, Some(error)),
+        Err(join) => {
+            tracing::error!(panicked = join.is_panic(), "provider task ended abnormally");
+            (
+                TurnOutcome::Failed,
+                Some(internal("provider", &"provider task ended abnormally")),
+            )
+        }
+    }
+}
+
+/// The tools of one turn. What an agent says comes through a queue and its tool calls do not, so
+/// a call first waits until everything said before it is in the message.
+struct TurnTools {
+    tools: Arc<dyn ToolHost>,
+    settle: mpsc::Sender<oneshot::Sender<()>>,
+}
+
+#[async_trait]
+impl ToolHost for TurnTools {
+    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        let (done, settled) = oneshot::channel();
+        if self.settle.send(done).await.is_ok() {
+            let _ = settled.await;
+        }
+        self.tools.call(call).await
+    }
+}
+
+impl Service {
+    pub(super) async fn run_turn(
+        self: &Arc<Self>,
+        turn: Arc<TurnCtx>,
+        provider: Arc<dyn AgentProvider>,
+        prompt: Prompt,
+        question: Message,
+    ) {
+        self.publish_agent(AgentEvent::TurnStarted {
+            turn_id: turn.turn_id.clone(),
+            thread_id: turn.thread_id.clone(),
+            message_id: turn.message_id.clone(),
+            provider_id: turn.provider_id.clone(),
+            question,
+        })
+        .await;
+
+        let (events_tx, mut events_rx) = mpsc::channel(PROVIDER_EVENT_BUFFER);
+        let (settle, mut settle_requests) = mpsc::channel(1);
+        let host = Arc::new(TurnTools {
+            tools: self.tool_host(turn.actor()),
+            settle,
+        });
+        let stop_rx = turn.stop.subscribe();
+        let mut task =
+            tokio::spawn(async move { provider.prompt(prompt, host, events_tx, stop_rx).await });
+        let grace = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let mut stop_watch = turn.stop.subscribe();
+        let mut abandon_at: Option<tokio::time::Instant> = None;
+
+        let mut talking = true;
+
+        let joined = loop {
+            tokio::select! {
+                event = events_rx.recv(), if talking => match event {
+                    Some(event) => self.take_event(&turn, event).await,
+                    None => talking = false,
+                },
+                joined = &mut task, if !talking => break joined,
+                Some(settled) = settle_requests.recv() => {
+                    for _ in 0..events_rx.len() {
+                        let Ok(event) = events_rx.try_recv() else { break };
+                        self.take_event(&turn, event).await;
+                    }
+                    let _ = settled.send(());
+                }
+                () = async { let _ = stop_watch.wait_for(|s| *s).await; }, if abandon_at.is_none() => {
+                    abandon_at = Some(tokio::time::Instant::now() + grace);
+                }
+                () = async {
+                    match abandon_at {
+                        Some(at) => tokio::time::sleep_until(at).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    task.abort();
+                    break (&mut task).await;
+                }
+            }
+        };
+
+        let (outcome, error) = outcome_of(joined, turn.stopped());
+        while let Ok(event) = events_rx.try_recv() {
+            self.take_event(&turn, event).await;
+        }
+        self.close_parts(&turn, error.as_ref()).await;
+        let id = turn.thread_id.clone();
+        let now = stamp(self.clock.now());
+        let _ = self.store.call(move |db| db.touch_thread(&id, &now)).await;
+        self.turns.end(&turn.thread_id);
+        self.publish_agent(AgentEvent::TurnFinished {
+            turn_id: turn.turn_id.clone(),
+            thread_id: turn.thread_id.clone(),
+            message_id: turn.message_id.clone(),
+            outcome,
+            error,
+        })
+        .await;
+    }
+
+    /// Adds what the agent said to its message.
+    async fn take_event(&self, turn: &TurnCtx, event: ProviderEvent) {
+        match event {
+            ProviderEvent::Text(text) => {
+                let change = Self::append_text(turn, &text);
+                self.publish_agent(AgentEvent::TextDelta {
+                    turn_id: turn.turn_id.clone(),
+                    thread_id: turn.thread_id.clone(),
+                    message_id: turn.message_id.clone(),
+                    change,
+                    text,
+                })
+                .await;
+            }
+            ProviderEvent::Notice(text) => {
+                self.push_part(turn, MessagePart::Notice { text }).await;
+            }
+        }
+    }
+
+    /// Nothing runs any more, so no tool is shown as running, and an error is part of the message.
+    /// Windows get the error with the end of the turn.
+    async fn close_parts(&self, turn: &TurnCtx, error: Option<&ServiceError>) {
+        let (parts, _) = turn.draft.read();
+        for part in parts {
+            if let MessagePart::Tool { mut activity } = part
+                && activity.state == ToolState::Running
+            {
+                activity.state = ToolState::Cancelled;
+                self.upsert_tool(turn, activity).await;
+            }
+        }
+        if let Some(error) = error {
+            turn.draft.change(|parts| {
+                parts.push(MessagePart::Notice {
+                    text: error.message.clone(),
+                });
+            });
+        }
+        self.persist_parts(turn).await;
+    }
+}

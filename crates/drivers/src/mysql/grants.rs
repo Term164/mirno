@@ -20,73 +20,69 @@ enum Tok {
     Close,
 }
 
+type Chars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
+
+/// The text between quotes, where a doubled quote stands for one. `None` when it never closes.
+fn quoted(chars: &mut Chars<'_>, quote: char) -> Option<String> {
+    chars.next();
+    let mut text = String::new();
+    loop {
+        let next = chars.next()?;
+        if next != quote {
+            text.push(next);
+        } else if chars.peek() == Some(&quote) {
+            chars.next();
+            text.push(quote);
+        } else {
+            return Some(text);
+        }
+    }
+}
+
+fn word(chars: &mut Chars<'_>) -> String {
+    let mut word = String::new();
+    while let Some(&next) = chars.peek() {
+        if !(next.is_ascii_alphanumeric() || next == '_') {
+            break;
+        }
+        word.push(next.to_ascii_uppercase());
+        chars.next();
+    }
+    word
+}
+
+fn punctuation(c: char) -> Option<Tok> {
+    match c {
+        '@' => Some(Tok::At),
+        '.' => Some(Tok::Dot),
+        '*' => Some(Tok::Star),
+        ',' => Some(Tok::Comma),
+        '(' => Some(Tok::Open),
+        ')' => Some(Tok::Close),
+        _ => None,
+    }
+}
+
 fn tokenize(line: &str) -> Option<Vec<Tok>> {
     let mut tokens = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(&c) = chars.peek() {
-        match c {
-            c if c.is_whitespace() => {
-                chars.next();
-            }
-            '@' => {
-                chars.next();
-                tokens.push(Tok::At);
-            }
-            '.' => {
-                chars.next();
-                tokens.push(Tok::Dot);
-            }
-            '*' => {
-                chars.next();
-                tokens.push(Tok::Star);
-            }
-            ',' => {
-                chars.next();
-                tokens.push(Tok::Comma);
-            }
-            '(' => {
-                chars.next();
-                tokens.push(Tok::Open);
-            }
-            ')' => {
-                chars.next();
-                tokens.push(Tok::Close);
-            }
-            '`' | '"' | '\'' => {
-                chars.next();
-                let mut text = String::new();
-                loop {
-                    let next = chars.next()?;
-                    if next == c {
-                        if chars.peek() == Some(&c) {
-                            chars.next();
-                            text.push(c);
-                        } else {
-                            break;
-                        }
-                    } else {
-                        text.push(next);
-                    }
-                }
-                tokens.push(if c == '\'' {
-                    Tok::Str(text)
-                } else {
-                    Tok::Ident(text)
-                });
-            }
-            c if c.is_ascii_alphabetic() || c == '_' => {
-                let mut word = String::new();
-                while let Some(&next) = chars.peek() {
-                    if next.is_ascii_alphanumeric() || next == '_' {
-                        word.push(next.to_ascii_uppercase());
-                        chars.next();
-                    } else {
-                        break;
-                    }
-                }
-                tokens.push(Tok::Word(word));
-            }
-            _ => return None,
+        if c.is_whitespace() {
+            chars.next();
+        } else if let Some(token) = punctuation(c) {
+            chars.next();
+            tokens.push(token);
+        } else if matches!(c, '`' | '"' | '\'') {
+            let text = quoted(&mut chars, c)?;
+            tokens.push(if c == '\'' {
+                Tok::Str(text)
+            } else {
+                Tok::Ident(text)
+            });
+        } else if c.is_ascii_alphabetic() || c == '_' {
+            tokens.push(Tok::Word(word(&mut chars)));
+        } else {
+            return None;
         }
     }
     Some(tokens)
@@ -180,16 +176,21 @@ impl Cursor {
     }
 }
 
-/// Reads one line of `SHOW GRANTS`. `None` for anything not understood.
-pub(crate) fn parse_line(line: &str) -> Option<Line> {
-    let mut cursor = Cursor {
-        tokens: tokenize(line)?,
-        at: 0,
-    };
-    cursor.word("GRANT")?;
-    if matches!(cursor.peek(), Some(Tok::Ident(_))) && matches!(cursor.peek_at(1), Some(Tok::At)) {
-        return parse_roles(&mut cursor);
+/// The columns of one privilege, after its opening parenthesis.
+fn parse_columns(cursor: &mut Cursor) -> Option<Vec<String>> {
+    let mut columns = Vec::new();
+    loop {
+        columns.push(cursor.name()?);
+        match cursor.next()? {
+            Tok::Comma => {}
+            Tok::Close => return Some(columns),
+            _ => return None,
+        }
     }
+}
+
+/// The privileges before `ON`. Leaves the cursor at `ON`.
+fn parse_privileges(cursor: &mut Cursor) -> Option<Vec<Privilege>> {
     let mut privileges = Vec::new();
     loop {
         let mut words = Vec::new();
@@ -205,16 +206,7 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
         }
         let columns = if matches!(cursor.peek(), Some(Tok::Open)) {
             cursor.next();
-            let mut columns = Vec::new();
-            loop {
-                columns.push(cursor.name()?);
-                match cursor.next()? {
-                    Tok::Comma => {}
-                    Tok::Close => break,
-                    _ => return None,
-                }
-            }
-            Some(columns)
+            Some(parse_columns(cursor)?)
         } else {
             None
         };
@@ -226,27 +218,27 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
             Tok::Comma => {
                 cursor.next();
             }
-            Tok::Word(w) if w == "ON" => break,
+            Tok::Word(w) if w == "ON" => return Some(privileges),
             _ => return None,
         }
     }
-    cursor.word("ON")?;
-    if privileges.iter().any(|p| p.name == "PROXY") {
-        return Some(Line::Proxy);
-    }
-    let object = match cursor.peek()? {
+}
+
+/// What the grant is on. Leaves the cursor at `TO`.
+fn parse_object(cursor: &mut Cursor) -> Option<Object> {
+    match cursor.peek()? {
         Tok::Word(_) => {
             while !matches!(cursor.peek(), Some(Tok::Word(w)) if w == "TO") {
                 cursor.next()?;
             }
-            Object::Other
+            Some(Object::Other)
         }
         Tok::Star => {
             cursor.next();
             if !matches!(cursor.next()?, Tok::Dot) || !matches!(cursor.next()?, Tok::Star) {
                 return None;
             }
-            Object::Global
+            Some(Object::Global)
         }
         Tok::Ident(_) => {
             let schema = cursor.name()?;
@@ -254,13 +246,31 @@ pub(crate) fn parse_line(line: &str) -> Option<Line> {
                 return None;
             }
             match cursor.next()? {
-                Tok::Star => Object::Schema(schema),
-                Tok::Ident(table) => Object::Table { schema, table },
-                _ => return None,
+                Tok::Star => Some(Object::Schema(schema)),
+                Tok::Ident(table) => Some(Object::Table { schema, table }),
+                _ => None,
             }
         }
-        _ => return None,
+        _ => None,
+    }
+}
+
+/// Reads one line of `SHOW GRANTS`. `None` for anything not understood.
+pub(crate) fn parse_line(line: &str) -> Option<Line> {
+    let mut cursor = Cursor {
+        tokens: tokenize(line)?,
+        at: 0,
     };
+    cursor.word("GRANT")?;
+    if matches!(cursor.peek(), Some(Tok::Ident(_))) && matches!(cursor.peek_at(1), Some(Tok::At)) {
+        return parse_roles(&mut cursor);
+    }
+    let privileges = parse_privileges(&mut cursor)?;
+    cursor.word("ON")?;
+    if privileges.iter().any(|p| p.name == "PROXY") {
+        return Some(Line::Proxy);
+    }
+    let object = parse_object(&mut cursor)?;
     cursor.word("TO")?;
     cursor.account()?;
     let grant_option = if cursor.done() {
@@ -721,290 +731,4 @@ fn assess_grant(
 
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
-mod tests {
-    use super::*;
-
-    fn assess_text(lines: &[&str]) -> (Rights, Option<Violation>) {
-        let mut parsed = Vec::new();
-        let mut complete = true;
-        for line in lines {
-            match parse_line(line) {
-                Some(line) => parsed.push(line),
-                None => complete = false,
-            }
-        }
-        assess(&parsed, complete)
-    }
-
-    const LOCKS: &str = "GRANT SELECT ON `performance_schema`.`metadata_locks` TO `r`@`%`";
-
-    #[test]
-    fn schema_names_in_grants_follow_the_partial_revokes_setting() {
-        let names = Names::from_variable(0).expect("names");
-        let lines = [
-            "GRANT SELECT ON `a\\_b`.* TO `r`@`%`",
-            "GRANT SELECT ON `plain`.* TO `r`@`%`",
-            "GRANT SELECT ON `c_d`.* TO `r`@`%`",
-            LOCKS,
-        ];
-        let parsed = |setting: Option<bool>| {
-            let (rights, _) = assess_text(&lines);
-            rights
-                .clone()
-                .with_active(rights)
-                .with_partial_revokes(setting)
-                .proven(names)
-        };
-        // Off: the escape is removed and a bare underscore is a wildcard.
-        let off = parsed(Some(false));
-        assert!(off.reads_whole_table("a_b", "t"));
-        assert!(!off.reads_whole_table("a\\_b", "t"));
-        assert!(off.reads_whole_table("plain", "t"));
-        assert!(!off.reads_whole_table("c_d", "t"));
-        // On: the name is taken as written, so `a\_b` is a schema with a backslash in it.
-        let on = parsed(Some(true));
-        assert!(!on.reads_whole_table("a_b", "t"));
-        assert!(on.reads_whole_table("a\\_b", "t"));
-        assert!(on.reads_whole_table("plain", "t"));
-        assert!(on.reads_whole_table("c_d", "t"));
-        // Not known: anything that either reading could change proves nothing.
-        let unknown = parsed(None);
-        assert!(!unknown.reads_whole_table("a_b", "t"));
-        assert!(!unknown.reads_whole_table("a\\_b", "t"));
-        assert!(!unknown.reads_whole_table("c_d", "t"));
-        assert!(unknown.reads_whole_table("plain", "t"));
-    }
-
-    #[test]
-    fn the_lock_list_grant_must_name_the_table_exactly() {
-        let (rights, violation) = assess_text(&[LOCKS]);
-        assert!(rights.can_read_lock_list());
-        assert_eq!(violation, None);
-        let (rights, violation) =
-            assess_text(&["GRANT SELECT ON `Performance_Schema`.`Metadata_Locks` TO `r`@`%`"]);
-        assert!(!rights.can_read_lock_list());
-        assert_eq!(violation, Some(Violation::SystemSchema));
-    }
-
-    #[test]
-    fn an_escaped_schema_name_is_still_a_system_schema() {
-        for schema in [
-            "performance\\_schema",
-            "information\\_schema",
-            "PERFORMANCE\\_SCHEMA",
-            "mysql",
-            "sys",
-            "perf%",
-            "performance_schem_",
-        ] {
-            let line = format!("GRANT SELECT ON `{schema}`.* TO `r`@`%`");
-            let (_, violation) = assess_text(&[&line, LOCKS]);
-            assert_eq!(violation, Some(Violation::SystemSchema), "{schema}");
-        }
-        // The escape alone is no reason to refuse a schema that is not a system one.
-        let (_, violation) = assess_text(&["GRANT SELECT ON `my\\_app`.* TO `r`@`%`", LOCKS]);
-        assert_eq!(violation, None);
-        // A table-level grant names its schema literally.
-        let (_, violation) = assess_text(&[
-            "GRANT SELECT ON `performance_schema`.`threads` TO `r`@`%`",
-            LOCKS,
-        ]);
-        assert_eq!(violation, Some(Violation::SystemSchema));
-    }
-
-    #[test]
-    fn the_fixture_reader_is_verified() {
-        let (rights, violation) = assess_text(&[
-            "GRANT USAGE ON *.* TO `r`@`%`",
-            "GRANT SELECT (`country`, `id`) ON `app`.`accounts` TO `r`@`%`",
-            "GRANT SELECT ON `app`.`events` TO `r`@`%`",
-            LOCKS,
-        ]);
-        assert_eq!(violation, None);
-        assert!(rights.can_read_lock_list());
-        assert_eq!(
-            rights.select_access("app", "accounts"),
-            Access::Columns(vec!["country".to_owned(), "id".to_owned()])
-        );
-        assert_eq!(rights.select_access("app", "events"), Access::Full);
-        assert_eq!(rights.select_access("app", "other"), Access::None);
-    }
-
-    #[test]
-    fn each_broken_rule_is_named() {
-        let cases = [
-            ("GRANT INSERT ON `app`.* TO `r`@`%`", Violation::ChangesData),
-            (
-                "GRANT SELECT, UPDATE (`a`) ON `app`.`t` TO `r`@`%`",
-                Violation::ChangesData,
-            ),
-            (
-                "GRANT ALL PRIVILEGES ON `app`.* TO `r`@`%`",
-                Violation::ChangesData,
-            ),
-            ("GRANT FILE ON *.* TO `r`@`%`", Violation::Administrative),
-            (
-                "GRANT BINLOG_ADMIN ON *.* TO `r`@`%`",
-                Violation::Administrative,
-            ),
-            ("GRANT SUPER ON *.* TO `r`@`%`", Violation::Administrative),
-            ("GRANT SELECT ON *.* TO `r`@`%`", Violation::ReadsEverything),
-            ("GRANT EXECUTE ON `app`.* TO `r`@`%`", Violation::RunsCode),
-            (
-                "GRANT SELECT ON `app`.* TO `r`@`%` WITH GRANT OPTION",
-                Violation::GrantOption,
-            ),
-            (
-                "GRANT USAGE ON *.* TO `r`@`%` WITH GRANT OPTION",
-                Violation::GrantOption,
-            ),
-            ("GRANT PROXY ON ''@'' TO `r`@`%`", Violation::Proxy),
-            (
-                "GRANT SELECT ON `mysql`.* TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT ON `MySQL`.`user` TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT ON `sys`.* TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT ON `performance_schema`.* TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT ON `performance_schema`.`threads` TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT, INSERT ON `performance_schema`.`metadata_locks` TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            ("GRANT SELECT ON `%`.* TO `r`@`%`", Violation::SystemSchema),
-            (
-                "GRANT SELECT ON `_ysql`.* TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT SELECT ON `my%`.* TO `r`@`%`",
-                Violation::SystemSchema,
-            ),
-            (
-                "GRANT EXECUTE ON FUNCTION `app`.`f` TO `r`@`%`",
-                Violation::NotRecognised,
-            ),
-            (
-                "REVOKE SELECT ON `mysql`.* FROM `r`@`%`",
-                Violation::NotRecognised,
-            ),
-            (
-                "GRANT SELECT ON `app`.* TO `r`@`%` AS `root`@`%`",
-                Violation::NotRecognised,
-            ),
-            (
-                "GRANT SELECT ON `app`.* TO `r`@`%` garbage",
-                Violation::NotRecognised,
-            ),
-            ("something else", Violation::NotRecognised),
-            (
-                "GRANT SELECT ON `app`.`t` TO `r`@`%` WITH GRANT",
-                Violation::NotRecognised,
-            ),
-            (
-                "GRANT `r2`@`%` TO `r`@`%` WITH ADMIN OPTION",
-                Violation::GrantOption,
-            ),
-        ];
-        for (line, expected) in cases {
-            let (_, violation) = assess_text(&[line, LOCKS]);
-            assert_eq!(violation, Some(expected), "{line}");
-        }
-        let (_, violation) = assess_text(&["GRANT SELECT ON `app`.* TO `r`@`%`"]);
-        assert_eq!(violation, Some(Violation::NoLockList));
-        let (_, violation) = assess_text(&[
-            "GRANT SELECT ON `app`.* TO `r`@`%`",
-            "GRANT SELECT (`a`) ON `performance_schema`.`metadata_locks` TO `r`@`%`",
-        ]);
-        assert!(violation.is_some());
-    }
-
-    #[test]
-    fn wildcard_schemas_are_allowed_unless_they_could_match_a_system_schema() {
-        for line in [
-            "GRANT SELECT ON `lumen\\_%`.* TO `r`@`%`",
-            "GRANT SELECT, SHOW VIEW ON `app`.* TO `r`@`%`",
-            "GRANT SELECT ON `tenant\\_1`.* TO `r`@`%`",
-        ] {
-            let (_, violation) = assess_text(&[line, LOCKS]);
-            assert_eq!(violation, None, "{line}");
-        }
-        let (rights, _) = assess_text(&["GRANT SELECT ON `lumen\\_%`.* TO `r`@`%`", LOCKS]);
-        assert_eq!(rights.select_access("lumen_prod", "t"), Access::Full);
-        assert_eq!(rights.select_access("lumenXprod", "t"), Access::None);
-        assert_eq!(rights.select_access("other", "t"), Access::None);
-    }
-
-    #[test]
-    fn identifiers_may_be_quoted_with_either_quote_and_contain_quotes_and_dots() {
-        let line = parse_line("GRANT SELECT ON \"a.b\".\"t\"\"x\" TO \"r\"@\"%\"").expect("parse");
-        assert_eq!(
-            line,
-            Line::Grant {
-                privileges: vec![Privilege {
-                    name: "SELECT".to_owned(),
-                    columns: None
-                }],
-                object: Object::Table {
-                    schema: "a.b".to_owned(),
-                    table: "t\"x".to_owned()
-                },
-                grant_option: false
-            }
-        );
-        let line = parse_line("GRANT SELECT (`a``b`) ON `d`.`t` TO `r`@`%`").expect("parse");
-        assert!(matches!(
-            line,
-            Line::Grant { privileges, .. } if privileges[0].columns == Some(vec!["a`b".to_owned()])
-        ));
-    }
-
-    #[test]
-    fn roles_are_read_and_unknown_rights_make_every_table_readable() {
-        assert_eq!(
-            parse_line("GRANT `analyst`@`%`, `ops`@`localhost` TO `r`@`%`"),
-            Some(Line::Roles {
-                roles: vec![
-                    Role {
-                        name: "analyst".to_owned(),
-                        host: "%".to_owned()
-                    },
-                    Role {
-                        name: "ops".to_owned(),
-                        host: "localhost".to_owned()
-                    }
-                ],
-                admin_option: false
-            })
-        );
-        let (rights, violation) = assess_text(&["GRANT oops", LOCKS]);
-        assert_eq!(violation, Some(Violation::NotRecognised));
-        assert_eq!(rights.select_access("any", "table"), Access::Full);
-    }
-
-    #[test]
-    fn column_and_table_rights_combine_and_ignore_case() {
-        let (rights, violation) = assess_text(&[
-            "GRANT SELECT (`ID`) ON `App`.`Accounts` TO `r`@`%`",
-            "GRANT SELECT (`name`, `id`) ON `app`.`accounts` TO `r`@`%`",
-            LOCKS,
-        ]);
-        assert_eq!(violation, None);
-        assert_eq!(
-            rights.select_access("APP", "ACCOUNTS"),
-            Access::Columns(vec!["ID".to_owned(), "name".to_owned()])
-        );
-    }
-}
+mod tests;

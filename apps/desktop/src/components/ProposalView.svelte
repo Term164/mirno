@@ -7,6 +7,7 @@
     TargetBadge,
     formatUtc,
   } from "@mirno/views";
+  import { secondsUntil } from "../lib/rules/preview";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -17,17 +18,17 @@
   let { tab }: Props = $props();
   const app = useApp();
 
-  const proposal = $derived(app.proposals.find((p) => p.id === tab.proposalId) ?? null);
+  const proposal = $derived(app.proposals.list.find((p) => p.id === tab.proposalId) ?? null);
   const connection = $derived(app.connection(proposal?.target.connectionId));
   const state = $derived(proposal?.state);
   const receipt = $derived.by(() => {
     if (!state || (state.kind !== "committed" && state.kind !== "outcomeUnknown")) return null;
     const id = state.receiptId;
-    return app.receipts.find((r) => r.id === id) ?? null;
+    return app.proposals.receipts.find((r) => r.id === id) ?? null;
   });
   const secondsRemaining = $derived.by(() => {
     if (state?.kind !== "previewed") return null;
-    return Math.max(0, Math.floor((Date.parse(state.expiresAt) - app.now) / 1000));
+    return secondsUntil(state.expiresAt, app.now);
   });
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
 </script>
@@ -73,10 +74,9 @@
         plan={state.plan}
         recovery={state.recovery}
         {secondsRemaining}
-        mode="inspect"
+        review={{ mode: "inspect", onOpenReview: () => void app.proposals.openReview(proposal.id) }}
         cancelLabel="Discard"
-        onCancel={() => void app.discardProposal(proposal.id)}
-        onOpenReview={() => void app.openReview(proposal.id)}
+        onCancel={() => void app.proposals.discard(proposal.id)}
       />
     {:else if state?.kind === "expired"}
       <StateNotice
@@ -138,7 +138,11 @@
     {#if state?.kind !== "discarded" && state?.kind !== "committed" && others.length > 0}
       <div class="copy">
         {#each others as other (other.id)}
-          <button type="button" onclick={() => void app.copyProposal(proposal.id, other.id)}>
+          <button
+            type="button"
+            class="m-btn"
+            onclick={() => void app.proposals.copy(proposal.id, other.id)}
+          >
             Copy to {other.name}
             <TargetBadge
               environment={other.environment}
@@ -183,12 +187,5 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-  }
-  .copy button {
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
   }
 </style>

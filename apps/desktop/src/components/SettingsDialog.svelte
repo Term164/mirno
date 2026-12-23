@@ -2,6 +2,7 @@
   import { X } from "@lucide/svelte";
   import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
   import { Dialog } from "bits-ui";
+  import { splitGrants } from "../lib/rules/grants";
   import { useApp, useUi } from "../context";
   import { prefs } from "../lib/prefs.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
@@ -16,12 +17,9 @@
     { id: "about", label: "About" },
   ];
 
-  const active = $derived(
-    app.grants.filter((g) => g.revokedAt === null && Date.parse(g.expiresAt) > app.now),
-  );
-  const past = $derived(
-    app.grants.filter((g) => g.revokedAt !== null || Date.parse(g.expiresAt) <= app.now),
-  );
+  const split = $derived(splitGrants(app.access.grants, app.now));
+  const active = $derived(split.active);
+  const past = $derived(split.past);
 
   function connectionName(id: string): string {
     return app.connection(id)?.name ?? "Removed connection";
@@ -133,7 +131,8 @@
                   </div>
                   <button
                     type="button"
-                    onclick={() => void app.revokeGrant(grant.id)}
+                    class="m-btn"
+                    onclick={() => void app.access.revokeGrant(grant.id)}
                     aria-label="Revoke access to {connectionName(grant.connectionId)}"
                   >
                     Revoke
@@ -165,6 +164,7 @@
               </p>
               <button
                 type="button"
+                class="m-btn"
                 disabled={app.providersRefreshing}
                 onclick={() => void app.refreshProviders()}
               >
@@ -377,14 +377,7 @@
     justify-content: space-between;
     gap: 12px;
   }
-  button:not(nav button) {
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-edge);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
-    font-weight: 600;
+  .m-btn {
     align-self: start;
   }
   .about {

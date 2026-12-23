@@ -8,14 +8,15 @@
 //! Helpers for the PostgreSQL driver tests. They need the running fixture servers described by
 //! `MIRNO_SERVERS`, and fail when it is missing.
 
-use mirno_contracts::{Cell, defaults};
+pub use crate::common::{Collected, run_query};
+use crate::common::{first_cell, query_for};
+use mirno_contracts::Cell;
 use mirno_drivers::{
-    Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ReadScope, Secret,
-    ServerEndpoint, Session, SessionRole, StatementNames, TlsPolicy, connect,
+    Credentials, DriverError, Endpoint, ReadQuery, Secret, ServerEndpoint, Session, SessionRole,
+    StatementNames, TlsPolicy, connect,
 };
 use mirno_fixtures::{FixtureServer, Login, Servers};
-use std::{sync::OnceLock, time::Duration};
-use tokio::sync::mpsc;
+use std::sync::OnceLock;
 use tokio_postgres::{Client, NoTls};
 
 pub fn servers() -> &'static Servers {
@@ -242,8 +243,8 @@ impl Drop for TestDb {
 pub fn names_of(sql: &str) -> StatementNames {
     mirno_policy::classify_read(mirno_contracts::Dialect::Postgres, sql)
         .map(|statement| StatementNames {
-            all: statement.identifiers,
-            after_dot: statement.after_dot,
+            all: statement.names.all,
+            after_dot: statement.names.after_dot,
         })
         .unwrap_or_default()
 }
@@ -252,68 +253,7 @@ pub fn names_of(sql: &str) -> StatementNames {
 /// refuses is let through with no names, because the tests that use it replay what the check
 /// would stop to see what the engine's own controls do.
 pub fn read_query(sql: &str) -> ReadQuery {
-    let limits = &defaults().limits;
-    let names = names_of(sql);
-    ReadQuery {
-        sql: sql.to_owned(),
-        params: Vec::new(),
-        timeout: Duration::from_millis(limits.agent.timeout_ms),
-        max_rows: limits.agent.max_rows,
-        max_bytes: limits.agent.max_bytes,
-        batch_rows: limits.batch.max_rows,
-        batch_bytes: limits.batch.max_bytes,
-        cell_preview_bytes: limits.cell_preview_bytes,
-        scope: ReadScope::default(),
-        names: Some(names),
-    }
-}
-
-#[derive(Debug)]
-pub struct Collected {
-    pub columns: Vec<mirno_contracts::ResultColumn>,
-    pub rows: Vec<Vec<Cell>>,
-    pub batches: Vec<Vec<Vec<Cell>>>,
-    pub stats: QueryStats,
-}
-
-pub async fn run_query(
-    session: &mut dyn Session,
-    query: ReadQuery,
-) -> Result<Collected, DriverError> {
-    let (tx, mut rx) = mpsc::channel(8);
-    let collect = async {
-        let mut events = Vec::new();
-        while let Some(event) = rx.recv().await {
-            events.push(event);
-        }
-        events
-    };
-    let (result, events) = tokio::join!(session.query(query, tx), collect);
-    let stats = result?;
-    let mut columns = Vec::new();
-    let mut rows = Vec::new();
-    let mut batches = Vec::new();
-    let mut seen = 0;
-    for (index, event) in events.iter().enumerate() {
-        match event {
-            DriverEvent::Columns(c) => {
-                assert_eq!(index, 0, "Columns must come first");
-                seen += 1;
-                columns.clone_from(c);
-            }
-            DriverEvent::Rows(r) => {
-                rows.extend(r.iter().cloned());
-                batches.push(r.clone());
-            }
-        }
-    }
-    assert_eq!(seen, 1, "Columns must be emitted exactly once");
-    Ok(Collected {
-        columns,
-        rows,
-        batches,
-        stats,
-    })
+    query_for(sql, Some(names_of(sql)))
 }
 
 pub async fn run(session: &mut dyn Session, sql: &str) -> Result<Collected, DriverError> {
@@ -321,5 +261,5 @@ pub async fn run(session: &mut dyn Session, sql: &str) -> Result<Collected, Driv
 }
 
 pub async fn scalar(session: &mut dyn Session, sql: &str) -> Cell {
-    run(session, sql).await.expect("query").rows[0][0].clone()
+    first_cell(session, read_query(sql)).await
 }

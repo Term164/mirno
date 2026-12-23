@@ -120,13 +120,24 @@ fn failed(what: &'static str) -> rusqlite::Error {
     rusqlite::Error::UserFunctionError(what.into())
 }
 
-/// `<table>.<column>` and the row, which together are the place a value is bound to.
+/// Whether a column, named `table.column`, holds sealed text.
+#[must_use]
+pub fn is_sealed(column: &str) -> bool {
+    column.split_once('.').is_some_and(|(table, name)| {
+        SEALED
+            .iter()
+            .any(|(sealed, _, columns)| *sealed == table && columns.contains(&name))
+    })
+}
+
+/// `<table>.<column>` and the row, which together are the place a value is bound to. A column
+/// that is not in [`SEALED`] is refused, because a new key would leave it out.
 fn place(ctx: &Context<'_>) -> rusqlite::Result<String> {
-    Ok(format!(
-        "{}/{}",
-        ctx.get::<String>(0)?,
-        ctx.get::<String>(1)?
-    ))
+    let column = ctx.get::<String>(0)?;
+    if !is_sealed(&column) {
+        return Err(failed("this column is not listed as sealed"));
+    }
+    Ok(format!("{column}/{}", ctx.get::<String>(1)?))
 }
 
 /// Gives the connection `mirno_seal(column, row, text)` and `mirno_open(column, row, sealed)`.

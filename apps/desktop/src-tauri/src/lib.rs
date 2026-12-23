@@ -9,22 +9,17 @@ mod logging;
 mod menu;
 mod sanitize;
 mod setup;
+mod startup;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use mirno_bridge::sample_config;
-use mirno_contracts::{ErrorCode, ServiceError};
-use mirno_core::{Service, SetupConfig};
-use mirno_store::KeyringStore;
 use tauri::webview::NewWindowResponse;
 use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, Window, WindowEvent};
 
 use crate::closing::{CloseDesk, Step};
-use crate::confirm::NativeConfirmation;
-use crate::host::{Host, HostControl, SHUTDOWN_GRACE};
-use crate::setup::NativeSetupHost;
+use crate::host::{Host, HostControl};
 
 /// Label of the window defined in `tauri.conf.json`. Commands check it on every call.
 pub const MAIN_WINDOW: &str = "main";
@@ -223,10 +218,10 @@ fn create_main_window(app: &mut App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Builds the service off the UI thread. The sample project is the only data source for now.
+/// Builds the service off the UI thread.
 fn start_service(handle: AppHandle, control: Arc<HostControl>) {
     tauri::async_runtime::spawn(async move {
-        match build_service(&handle).await {
+        match startup::build_service(&handle).await {
             Ok(service) => {
                 tracing::info!("service started");
                 control.ready(service);
@@ -239,42 +234,6 @@ fn start_service(handle: AppHandle, control: Arc<HostControl>) {
     });
 }
 
-async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceError> {
-    let data_dir = handle.path().app_data_dir().map_err(|_| {
-        ServiceError::new(
-            ErrorCode::Internal,
-            "The app data folder could not be found.",
-        )
-    })?;
-    let confirmation = Arc::new(NativeConfirmation::new(handle.clone()));
-    // Building the sample databases touches the disk, so keep it off the async threads.
-    let version = handle.package_info().version.to_string();
-    // Secrets go to the operating system credential store and nowhere else.
-    let setup = SetupConfig::new(
-        Arc::new(KeyringStore::new(
-            mirno_contracts::defaults().product.slug.clone(),
-        )),
-        Arc::new(NativeSetupHost::new(handle.clone())),
-    );
-    let config = tauri::async_runtime::spawn_blocking(move || {
-        sample_config(&data_dir, &version, confirmation, setup)
-    })
-    .await
-    .map_err(|_| ServiceError::new(ErrorCode::Internal, "Preparing the sample data failed."))?
-    .map_err(|error| start_failure("Preparing the sample data failed.", &error))?;
-    Service::start(config).await
-}
-
-/// The window gets a fixed sentence. The cause can hold paths of the home folder, so it is only
-/// written to the terminal Mirno was started from.
-fn start_failure(message: &str, error: &dyn std::fmt::Display) -> ServiceError {
-    tracing::error!(%error, "{message}");
-    ServiceError::new(
-        ErrorCode::Internal,
-        format!("{message} Start Mirno from a terminal to read the cause."),
-    )
-}
-
 async fn stop_service(handle: &AppHandle, control: &HostControl) {
     let shutdown = async {
         if let Some(host) = handle.try_state::<Host>() {
@@ -284,10 +243,8 @@ async fn stop_service(handle: &AppHandle, control: &HostControl) {
             service.shutdown().await;
         }
     };
-    if tokio::time::timeout(SHUTDOWN_GRACE, shutdown)
-        .await
-        .is_err()
-    {
+    let limit = Duration::from_millis(mirno_contracts::defaults().limits.shutdown.total_ms);
+    if tokio::time::timeout(limit, shutdown).await.is_err() {
         tracing::warn!("the service did not stop in time; exiting anyway");
     }
 }

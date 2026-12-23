@@ -1,6 +1,6 @@
 import {
   defaults,
-  MirnoError,
+  toServiceError,
   type CheckReport,
   type Connection,
   type ConnectionId,
@@ -64,8 +64,7 @@ export interface SavedNotice {
 }
 
 function errorOf(error: unknown): ServiceError {
-  if (error instanceof MirnoError) return error.detail;
-  return { code: "INTERNAL", message: "Something went wrong in the window. Try again." };
+  return toServiceError(error, "Something went wrong in the window. Try again.");
 }
 
 /** A small, fast, non-cryptographic fold. It tells two typed texts apart and reveals neither. */

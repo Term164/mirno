@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowUp, Paperclip, Square, X } from "@lucide/svelte";
+  import { defaults } from "@mirno/contracts";
   import { StateNotice, TargetBadge } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
@@ -12,17 +13,21 @@
   const provider = $derived(app.selectedProvider);
   const ready = $derived(provider?.status.kind === "ready");
   const target = $derived(app.promptConnection);
-  const conversation = $derived(app.activeConversation);
+  const conversation = $derived(app.threads.activeConversation);
   const busy = $derived(conversation?.activeTurn != null);
   const attached = $derived(
-    app.composerAttachments.map((id) => {
+    app.threads.attachments.map((id) => {
       for (const tab of app.tabs.queryTabs())
         if (tab.artifactId === id) return { id, title: tab.title };
       return { id, title: "Attached result" };
     }),
   );
   const canSend = $derived(
-    ready && target !== null && app.composerText.trim() !== "" && !app.sending && !busy,
+    ready &&
+      target !== null &&
+      app.threads.composerText.trim() !== "" &&
+      !app.threads.sending &&
+      !busy,
   );
   const reason = $derived.by(() => {
     if (!provider) return "No provider is set up.";
@@ -31,38 +36,32 @@
     return null;
   });
 
-  let seen = 0;
-  $effect(() => {
-    if (ui.composerFocus !== seen) {
-      seen = ui.composerFocus;
-      area?.focus();
-    }
-  });
+  $effect(() => ui.composerFocus.consume(() => area?.focus()));
 
   $effect(() => {
-    void app.composerText;
+    void app.threads.composerText;
     if (area) {
       area.style.height = "auto";
-      area.style.height = `${Math.min(area.scrollHeight, 160)}px`;
+      area.style.height = `${Math.min(area.scrollHeight, defaults.composer.maxHeightPx)}px`;
     }
   });
 
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (canSend) void app.send();
+      if (canSend) void app.threads.send();
     }
   }
 </script>
 
 <div class="composer">
-  {#if app.composerError}
+  {#if app.threads.composerError}
     <StateNotice
       tone="production"
       compact
-      title={app.composerError.message}
+      title={app.threads.composerError.message}
       live="alert"
-      actions={app.composerError.nextAction === "openProviderSetup"
+      actions={app.threads.composerError.nextAction === "openProviderSetup"
         ? [
             {
               label: NEXT_ACTION_LABELS.openProviderSetup ?? "Open provider setup",
@@ -81,7 +80,7 @@
           <button
             type="button"
             aria-label="Remove {chip.title} from the message"
-            onclick={() => app.detach(chip.id)}
+            onclick={() => app.threads.detach(chip.id)}
           >
             <X size={12} aria-hidden="true" />
           </button>
@@ -94,7 +93,7 @@
     rows="2"
     aria-label="Message the agent"
     placeholder="Ask about your data"
-    bind:value={app.composerText}
+    bind:value={app.threads.composerText}
     onkeydown={onKey}></textarea>
   <div class="row">
     <div class="target">
@@ -111,8 +110,8 @@
     {#if busy}
       <button
         type="button"
-        class="send stop"
-        onclick={() => void app.stop()}
+        class="m-btn stop"
+        onclick={() => void app.threads.stop()}
         disabled={conversation?.stopping}
       >
         <Square size={14} aria-hidden="true" />
@@ -121,16 +120,16 @@
     {:else}
       <button
         type="button"
-        class="send"
+        class="m-btn primary"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
-        onclick={() => void app.send()}
+        onclick={() => void app.threads.send()}
       >
         <ArrowUp size={14} aria-hidden="true" /> Send
       </button>
     {/if}
   </div>
-  {#if reason && app.composerText.trim() !== ""}<p id="composer-reason" class="reason">
+  {#if reason && app.threads.composerText.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
   <p class="hint">
@@ -163,27 +162,7 @@
     justify-content: space-between;
     gap: 8px;
   }
-  .send {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    min-height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--mirno-accent);
-    border-radius: var(--mirno-radius-control);
-    background: var(--mirno-accent);
-    color: var(--mirno-on-accent);
-    font-weight: 600;
-  }
-  .send:disabled {
-    background: var(--mirno-header-fill);
-    border-color: var(--mirno-edge);
-    color: var(--mirno-muted);
-    cursor: not-allowed;
-  }
-  .send.stop {
-    background: var(--mirno-surface);
-    color: var(--mirno-ink);
+  .stop {
     border-color: var(--mirno-ink);
   }
   .chips {

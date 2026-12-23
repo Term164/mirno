@@ -1,0 +1,16 @@
+//! Adding, checking, changing and removing connections through the setup window's requests.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+
+mod access_script;
+mod changes;
+mod check;
+#[path = "../common/mod.rs"]
+mod common;
+mod contract_document;
+mod identity;
+mod refusals;
+mod removal;
+mod secrets;
+mod support;
+mod windows;

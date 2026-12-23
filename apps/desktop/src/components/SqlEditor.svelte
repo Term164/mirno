@@ -26,7 +26,8 @@
     sqlDialect,
   } from "@mirno/views";
   import { onMount } from "svelte";
-  import { shortcut } from "../lib/shortcuts";
+  import type { EditorKey } from "../lib/commands/commands";
+  import type { FocusSignal } from "../lib/focus.svelte";
 
   interface Props {
     value: string;
@@ -34,13 +35,13 @@
     schema: Record<string, Record<string, string[]>>;
     defaultSchema?: string | undefined;
     label: string;
-    focusRequest: number;
+    focus: FocusSignal;
+    /** Shortcuts that act while the editor has the focus, from the command list. */
+    keys: readonly EditorKey[];
     /** A statement is running. Suggestions close when it starts or stops. */
     running?: boolean;
     onChange: (value: string) => void;
     onSelection: (from: number, to: number, head: number) => void;
-    onRunStatement: () => void;
-    onRunScript: () => void;
   }
 
   let {
@@ -49,12 +50,11 @@
     schema,
     defaultSchema,
     label,
-    focusRequest,
+    focus,
+    keys,
     running = false,
     onChange,
     onSelection,
-    onRunStatement,
-    onRunScript,
   }: Props = $props();
 
   let host: HTMLDivElement;
@@ -78,9 +78,9 @@
   }
 
   onMount(() => {
-    const run = (action: () => void) => () => {
+    const run = (action: () => void | Promise<void>) => () => {
       if (view) closeCompletion(view);
-      action();
+      void action();
       return true;
     };
     const mounted = attachEditorHost(host);
@@ -108,14 +108,13 @@
           mirnoEditorTheme,
           EditorView.theme({ "&": { height: "100%" }, ".cm-scroller": { overflow: "auto" } }),
           Prec.highest(
-            keymap.of([
-              { key: shortcut("runScript"), run: run(() => onRunScript()), preventDefault: true },
-              {
-                key: shortcut("runStatement"),
-                run: run(() => onRunStatement()),
+            keymap.of(
+              keys.map(({ key, run: action }) => ({
+                key,
+                run: run(action),
                 preventDefault: true,
-              },
-            ]),
+              })),
+            ),
           ),
           keymap.of([...completionKeymap, ...historyKeymap, ...defaultKeymap, indentWithTab]),
           EditorView.domEventHandlers({
@@ -172,13 +171,7 @@
     });
   });
 
-  let seenFocus = 0;
-  $effect(() => {
-    if (focusRequest !== seenFocus) {
-      seenFocus = focusRequest;
-      view?.focus();
-    }
-  });
+  $effect(() => focus.consume(() => view?.focus()));
 </script>
 
 <div class="editor" bind:this={host}></div>
