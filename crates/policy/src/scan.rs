@@ -6,65 +6,7 @@
 
 use mirno_contracts::Dialect;
 
-/// Lexical rules that differ between engines.
-#[derive(Clone, Copy)]
-struct Rules {
-    nested_comments: bool,
-    hash_comment: bool,
-    dash_comment_needs_space: bool,
-    /// `\` escapes inside every quoted string.
-    backslash_strings: bool,
-    /// `"..."` is a string rather than an identifier.
-    double_quote_is_string: bool,
-    /// `E'...'` strings use `\` escapes.
-    e_strings: bool,
-    dollar_quotes: bool,
-    backtick_identifiers: bool,
-    bracket_identifiers: bool,
-    /// `/*! ... */` and `/*+ ... */` are executed by the server.
-    executable_comments: bool,
-}
-
-fn rules(dialect: Dialect) -> Rules {
-    match dialect {
-        Dialect::Sqlite => Rules {
-            nested_comments: false,
-            hash_comment: false,
-            dash_comment_needs_space: false,
-            backslash_strings: false,
-            double_quote_is_string: false,
-            e_strings: false,
-            dollar_quotes: false,
-            backtick_identifiers: true,
-            bracket_identifiers: true,
-            executable_comments: false,
-        },
-        Dialect::Postgres => Rules {
-            nested_comments: true,
-            hash_comment: false,
-            dash_comment_needs_space: false,
-            backslash_strings: false,
-            double_quote_is_string: false,
-            e_strings: true,
-            dollar_quotes: true,
-            backtick_identifiers: false,
-            bracket_identifiers: false,
-            executable_comments: false,
-        },
-        Dialect::Mysql => Rules {
-            nested_comments: false,
-            hash_comment: true,
-            dash_comment_needs_space: true,
-            backslash_strings: true,
-            double_quote_is_string: true,
-            e_strings: false,
-            dollar_quotes: false,
-            backtick_identifiers: true,
-            bracket_identifiers: false,
-            executable_comments: true,
-        },
-    }
-}
+use crate::dialect::{DialectRules, Rules};
 
 /// One statement found in a script.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +120,7 @@ pub(crate) fn scan(dialect: Dialect, sql: &str) -> Scan {
     let mut scanner = Scanner {
         bytes: sql.as_bytes(),
         dialect,
-        rules: rules(dialect),
+        rules: DialectRules::of(dialect).scan_rules(),
         at: 0,
         raw_start: 0,
         first: None,
