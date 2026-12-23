@@ -12,6 +12,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
 import { Conversation } from "./conversation.svelte";
 import type { StateHost } from "./host";
+import { SummariesState } from "./summaries.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
 type ThreadsHost = Pick<
@@ -34,6 +35,7 @@ type ThreadsHost = Pick<
  */
 export class ThreadsState {
   readonly #host: ThreadsHost;
+  readonly summaries: SummariesState;
   readonly conversations = new SvelteMap<ThreadId, Conversation>();
   composerText = $state("");
   sending = $state(false);
@@ -41,6 +43,7 @@ export class ThreadsState {
 
   constructor(host: ThreadsHost) {
     this.#host = host;
+    this.summaries = new SummariesState(host);
   }
 
   /* ---------- the project in front ---------- */
@@ -286,8 +289,10 @@ export class ThreadsState {
         providerId: provider.id,
         model: this.#host.selectedModel,
         text,
+        summary: this.summaries.offer(threadId, provider.id)?.text ?? null,
         attachments,
       });
+      this.summaries.sent(threadId, provider.id);
       this.conversation(threadId).addUserMessage(response.message);
     } catch (error) {
       this.#returnToComposer(workspace, typed, attachments);

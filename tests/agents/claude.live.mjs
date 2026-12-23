@@ -24,6 +24,7 @@ async function ask(threadId, text, allow) {
     providerId: defaults.agents.claudeCode.id,
     model: MODEL,
     text,
+    summary: null,
     attachments: [],
   });
   let requests = 0;

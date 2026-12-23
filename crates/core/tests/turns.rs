@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod common;
 use common::*;
-use mirno_agents::ProviderEvent;
+use mirno_agents::{ProviderEvent, Speaker};
 use mirno_contracts::*;
 use std::time::Duration;
 
@@ -11,12 +11,24 @@ async fn prompt(
     connection: &str,
     text: &str,
 ) -> Result<Response, ServiceError> {
+    prompt_with(h, thread, connection, PROVIDER, text, None).await
+}
+
+async fn prompt_with(
+    h: &Harness,
+    thread: &ThreadId,
+    connection: &str,
+    provider: &str,
+    text: &str,
+    summary: Option<&str>,
+) -> Result<Response, ServiceError> {
     h.req(Request::SendPrompt {
         thread_id: thread.clone(),
         connection_id: connection.into(),
-        provider_id: PROVIDER.into(),
+        provider_id: provider.into(),
         model: None,
         text: text.into(),
+        summary: summary.map(str::to_owned),
         attachments: vec![],
     })
     .await
@@ -734,6 +746,18 @@ async fn told(
     answer: &str,
     sql: Option<&str>,
 ) -> mirno_agents::Prompt {
+    told_by(h, thread, (PROVIDER, None), question, answer, sql).await
+}
+
+/// The same, with the provider that answers and the summary that goes along.
+async fn told_by(
+    h: &mut Harness,
+    thread: &ThreadId,
+    (provider, summary): (&str, Option<&str>),
+    question: &str,
+    answer: &str,
+    sql: Option<&str>,
+) -> mirno_agents::Prompt {
     let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
     let (keep, answer, sql) = (seen.clone(), answer.to_owned(), sql.map(str::to_owned));
     *h.provider.script.lock().unwrap() = script(move |prompt, tools, events, _| {
@@ -754,7 +778,9 @@ async fn told(
             Ok(TurnOutcome::Completed)
         })
     });
-    prompt(h, thread, LOCAL, question).await.unwrap();
+    prompt_with(h, thread, LOCAL, provider, question, summary)
+        .await
+        .unwrap();
     assert_eq!(
         wait_turn_finished(&mut h.rx).await.0,
         TurnOutcome::Completed
@@ -807,4 +833,129 @@ async fn of_a_very_long_answer_the_start_and_the_queries_are_kept() {
     assert_eq!(texts[0], "one");
     assert!(texts[1].starts_with("é") && texts[1].contains("left out") && texts[1].contains(sql));
     assert_eq!(texts.iter().map(|t| t.chars().count()).sum::<usize>(), room);
+}
+
+async fn draft(h: &Harness, thread: &ThreadId, provider: &str) -> Option<SummaryDraft> {
+    let request = Request::DraftSummary {
+        thread_id: thread.clone(),
+        provider_id: provider.into(),
+    };
+    match h.req(request).await.unwrap() {
+        Response::DraftSummary { draft } => draft,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn heard(prompt: &mirno_agents::Prompt) -> Vec<(Speaker, &str)> {
+    let said = prompt.history.iter();
+    said.map(|said| (said.by, said.text.as_str())).collect()
+}
+
+#[tokio::test]
+async fn a_draft_has_the_questions_and_queries_of_another_agent_and_not_its_answers() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    assert_eq!(draft(&h, &thread, OTHER_PROVIDER).await, None);
+    let sql = "select name from accounts";
+    told(&mut h, &thread, "Which names?", "SENTINEL-VALUE", Some(sql)).await;
+    told(&mut h, &thread, "And now?", "", None).await;
+
+    assert_eq!(draft(&h, &thread, PROVIDER).await, None, "it was there");
+    let found = draft(&h, &thread, OTHER_PROVIDER).await.unwrap();
+    assert_eq!(found.answered_by, ["Script"]);
+    assert_eq!(
+        found.text,
+        format!("Question to Script: Which names?\nQuery \"Names\" on {LOCAL}:\n{sql}")
+    );
+    let elsewhere = h.thread().await;
+    assert_eq!(draft(&h, &elsewhere, OTHER_PROVIDER).await, None);
+}
+
+#[tokio::test]
+async fn another_agent_hears_only_the_summary_a_person_sent() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    told(&mut h, &thread, "Which names?", "SENTINEL-VALUE", None).await;
+    let without = told_by(&mut h, &thread, (OTHER_PROVIDER, None), "Hi", "Hi.", None).await;
+    assert!(without.history.is_empty(), "nothing goes along by itself");
+
+    told(&mut h, &thread, "Which ages?", "SENTINEL-VALUE", None).await;
+    let found = draft(&h, &thread, OTHER_PROVIDER).await.unwrap();
+    assert_eq!(found.text, "Question to Script: Which ages?");
+    let sent = (OTHER_PROVIDER, Some("  We looked at ages. "));
+    let with = told_by(&mut h, &thread, sent, "Go on", "Yes.", None).await;
+    let summary = (Speaker::Summary, "We looked at ages.");
+    let earlier = [(Speaker::Person, "Hi"), (Speaker::Agent, "Hi."), summary];
+    assert_eq!(heard(&with), earlier);
+    assert_eq!(draft(&h, &thread, OTHER_PROVIDER).await, None);
+
+    // It stays with the question it went along with, and is not told to the first agent.
+    let next = told_by(&mut h, &thread, (OTHER_PROVIDER, None), "More", "ok", None).await;
+    assert_eq!(
+        heard(&next)[2..],
+        [
+            summary,
+            (Speaker::Person, "Go on"),
+            (Speaker::Agent, "Yes.")
+        ]
+    );
+    let first = draft(&h, &thread, PROVIDER).await.unwrap();
+    assert_eq!(
+        first.text,
+        "Question to Other script: Go on\n\nQuestion to Other script: More"
+    );
+    let first = told(&mut h, &thread, "Back", "ok", None).await;
+    assert!(heard(&first).iter().all(|(by, _)| *by != Speaker::Summary));
+}
+
+#[tokio::test]
+async fn a_summary_outlives_an_answer_that_failed_and_a_long_conversation() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    told(&mut h, &thread, "Which names?", "These.", None).await;
+    let other = |summary| (OTHER_PROVIDER, summary);
+    told_by(&mut h, &thread, other(Some("Names.")), "Go on", "", None).await;
+    let retry = told_by(&mut h, &thread, other(None), "Again", "ok", None).await;
+    assert_eq!(heard(&retry), [(Speaker::Summary, "Names.")]);
+
+    let long = "x".repeat(defaults().limits.agent_history_max_chars / 2);
+    for question in ["one", "two", "three"] {
+        told_by(&mut h, &thread, other(None), question, &long, None).await;
+    }
+    let last = told_by(&mut h, &thread, other(None), "four", "ok", None).await;
+    assert_eq!(
+        heard(&last),
+        [
+            (Speaker::Summary, "Names."),
+            (Speaker::Person, "three"),
+            (Speaker::Agent, long.as_str()),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_summary_that_is_too_long_is_refused_and_an_empty_one_is_none() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let most = defaults().limits.agent_summary_max_chars;
+    let long = "é".repeat(most + 1);
+    let error = prompt_with(&h, &thread, LOCAL, PROVIDER, "Go on", Some(&long))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(error.message.contains(&most.to_string()));
+    assert!(thread_of(&h, &thread).await.messages.is_empty());
+
+    let empty = told_by(
+        &mut h,
+        &thread,
+        (PROVIDER, Some(" \n")),
+        "Go on",
+        "ok",
+        None,
+    )
+    .await;
+    assert!(empty.history.is_empty());
+    let asked = &thread_of(&h, &thread).await.messages[0];
+    assert!(matches!(asked.parts[..], [MessagePart::Text { .. }]));
 }

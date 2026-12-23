@@ -158,6 +158,8 @@ pub struct Limits {
     pub agent_result_max_bytes: usize,
     /// How much of a conversation a live agent is reminded of.
     pub agent_history_max_chars: usize,
+    /// Longest summary of what another agent answered.
+    pub agent_summary_max_chars: usize,
     /// Most tables one schema search returns to an agent.
     pub search_result_tables: usize,
     /// Results whose rows are gone but which can still say so.

@@ -14,6 +14,17 @@ When the answer is done, stopped or has failed, its tool calls end first, and th
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.
 
+### When another agent takes over
+
+An agent does not see what another one answered. When there is something it missed, the pane says so and offers a summary.
+
+1. Mirno writes the draft from its own store. It asks no agent, so it also works when the first one cannot answer any more.
+2. The draft holds the questions and the queries. The answers are left out, because they can hold values from a database. A query can hold one too, in a condition for example, so the person has to read it.
+3. The person opens the draft, changes what they want and sends it with their next message. A draft that was not opened is never sent.
+4. The summary stays with that message, and that agent is reminded of it, up to `limits.agentSummaryMaxChars`. No other agent is.
+
+A summary gives no access. The new agent asks for its own.
+
 ### Claude Code
 
 1. Mirno makes a key for this answer and starts `claude` with it in the environment.

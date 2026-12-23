@@ -102,6 +102,7 @@ async fn the_signup_question_on_production_end_to_end() {
             provider_id: SIMULATOR_ID.into(),
             model: None,
             text: prompt,
+            summary: None,
             attachments: vec![],
         },
     )

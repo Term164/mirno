@@ -16,6 +16,7 @@ import {
 
 export type UiPart =
   | { kind: "text"; text: string }
+  | { kind: "summary"; text: string }
   | { kind: "tool"; activity: ToolActivity }
   | { kind: "artifact"; artifactId: string; version: number | null; title: string }
   | { kind: "proposal"; proposalId: string; title: string }

@@ -263,6 +263,7 @@ async fn prompt(h: &Harness, thread: &ThreadId) {
         provider_id: PROVIDER.into(),
         model: None,
         text: "How many signups?".into(),
+        summary: None,
         attachments: vec![],
     })
     .await

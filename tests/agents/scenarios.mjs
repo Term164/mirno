@@ -15,16 +15,16 @@ import { after, before, describe, it } from "node:test";
 import { App, build, defaults } from "./harness.mjs";
 
 const PROJECT = "prj_lumen";
-const OPEN = "con_lumen_local";
+export const OPEN = "con_lumen_local";
 const GUARDED = "con_lumen_production";
 const COUNT = "select count(*) as people from accounts";
 
-async function newThread(at) {
+export async function newThread(at) {
   const { thread } = await at.request({ kind: "createThread", projectId: PROJECT, title: null });
   return thread.id;
 }
 
-const read = (connectionId) => ({
+export const read = (connectionId) => ({
   call: "run_read_query",
   arguments: { connectionId, sql: COUNT, params: [], title: "People", note: null },
 });
@@ -53,6 +53,7 @@ export function describeAgent(agent, { version, install, finally: check }) {
         providerId: agent.id,
         model: null,
         text: JSON.stringify(steps),
+        summary: null,
         attachments: [],
       });
     }

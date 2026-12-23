@@ -30,7 +30,14 @@
 {#if message.role === "user"}
   <div class="user">
     {#each message.parts as part, i (i)}
-      {#if part.kind === "text"}<p>{part.text}</p>{/if}
+      {#if part.kind === "text"}
+        <p>{part.text}</p>
+      {:else if part.kind === "summary"}
+        <details>
+          <summary>Summary you sent along</summary>
+          <p>{part.text}</p>
+        </details>
+      {/if}
     {/each}
   </div>
 {:else}
@@ -102,6 +109,14 @@
   .user p {
     margin: 0;
     white-space: pre-wrap;
+  }
+  .user details {
+    margin-bottom: 4px;
+    font-size: var(--mirno-text-meta);
+  }
+  .user summary {
+    min-height: 24px;
+    cursor: pointer;
   }
   .agent {
     display: grid;

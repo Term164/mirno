@@ -578,6 +578,29 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "draftSummary"
+            },
+            "draft": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SummaryDraft"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "stopTurn"
             }
           },
@@ -1942,6 +1965,24 @@
           ]
         },
         {
+          "description": "What a person let an agent know of a part that another agent answered. They checked it first.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "summary"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -2872,6 +2913,28 @@
         "sql",
         "target",
         "updatedAt"
+      ]
+    },
+    "SummaryDraft": {
+      "description": "A proposal for a person to check. Nothing is sent before they do.",
+      "type": "object",
+      "properties": {
+        "answeredBy": {
+          "description": "The names of the agents that answered what the chosen one has not seen.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text": {
+          "description": "Questions and queries. Answers are left out, because they can hold values from a database.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "answeredBy",
+        "text"
       ]
     },
     "Grant": {

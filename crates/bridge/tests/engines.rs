@@ -109,6 +109,7 @@ impl Rig {
             provider_id: SIMULATOR_ID.into(),
             model: None,
             text,
+            summary: None,
             attachments: vec![],
         })
         .await

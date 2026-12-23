@@ -160,7 +160,9 @@ pub type Script = Arc<
 >;
 
 pub struct ScriptProvider {
-    pub script: Mutex<Script>,
+    pub id: &'static str,
+    pub name: &'static str,
+    pub script: Arc<Mutex<Script>>,
     pub leaves_device: bool,
 }
 
@@ -168,8 +170,8 @@ pub struct ScriptProvider {
 impl AgentProvider for ScriptProvider {
     async fn discover(&self) -> Provider {
         Provider {
-            id: PROVIDER.into(),
-            name: "Script".into(),
+            id: self.id.into(),
+            name: self.name.into(),
             status: ProviderStatus::Ready {
                 version: "1".into(),
             },

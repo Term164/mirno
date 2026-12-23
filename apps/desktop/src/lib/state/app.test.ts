@@ -1,5 +1,6 @@
 import { MirnoClient, type QueryParam, type Request, type ServiceError } from "@mirno/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { prefs } from "../prefs.svelte";
 import { fixture, type FixtureName } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { AppState } from "./app.svelte";
@@ -491,6 +492,74 @@ describe("what a person typed", () => {
     app.threads.composerText = "And last month?";
     await app.threads.send();
     expect(prompts.seen[0]).toMatchObject({ threadId: thread.id });
+  });
+});
+
+describe("a summary for an agent that takes over", () => {
+  async function takeOver() {
+    const { app, transport } = await open("investigation");
+    const thread = app.threads.list.find((t) => transport.service.messages.get(t.id)?.length)!;
+    await app.threads.open(thread.id);
+    prefs.setProvider("claude-code", null);
+    const { summaries } = app.threads;
+    await summaries.look(thread.id, "claude-code");
+    const send = async (text: string) => {
+      const prompts = gate(transport, "sendPrompt");
+      app.threads.composerText = text;
+      await app.threads.send();
+      await until(
+        () => app.threads.conversation(thread.id).messages.at(-1)?.outcome === "completed",
+      );
+      return prompts.seen.at(-1);
+    };
+    const offer = () => summaries.offer(thread.id, "claude-code");
+    return { app, transport, thread, summaries, send, offer };
+  }
+
+  afterEach(() => prefs.setProvider("codex", null));
+
+  it("sends nothing along that the person has not opened", async () => {
+    const { send, offer } = await takeOver();
+    expect(offer()?.draft.answeredBy).toEqual(["Codex"]);
+    expect(await send("Go on")).toMatchObject({ providerId: "claude-code", summary: null });
+  });
+
+  it("sends the text as the person left it, once", async () => {
+    const { app, thread, summaries, send, offer } = await takeOver();
+    summaries.review(thread.id, "claude-code");
+    expect(offer()?.text).toBe(offer()?.draft.text);
+    summaries.write(thread.id, "claude-code", "Only this.");
+    await summaries.look(thread.id, "claude-code");
+    expect(offer()?.text).toBe("Only this.");
+    expect(await send("Go on")).toMatchObject({ summary: "Only this." });
+    expect(offer()).toBeNull();
+    const asked = app.threads.conversation(thread.id).messages.findLast((m) => m.role === "user");
+    expect(asked?.parts.map((p) => p.kind)).toEqual(["summary", "text"]);
+    await summaries.look(thread.id, "claude-code");
+    expect(offer()).toBeNull();
+    expect(await send("More")).toMatchObject({ summary: null });
+  });
+
+  it("leaves it out again, and keeps it when the message was not sent", async () => {
+    const { app, transport, thread, summaries, offer } = await takeOver();
+    summaries.review(thread.id, "claude-code");
+    const prompts = gate(transport, "sendPrompt");
+    prompts.fail(lost);
+    app.threads.composerText = "Go on";
+    await app.threads.send();
+    expect(offer()?.text).toBe(offer()?.draft.text);
+    summaries.leaveOut(thread.id, "claude-code");
+    expect(offer()?.text).toBeNull();
+  });
+
+  it("has to be opened again when there is more to tell", async () => {
+    const { transport, thread, summaries, offer } = await takeOver();
+    summaries.review(thread.id, "claude-code");
+    const messages = transport.service.messages.get(thread.id)!;
+    const pair = messages.slice(0, 2).map((m) => ({ ...m, id: `${m.id}-again` }));
+    transport.service.messages.set(thread.id, [...messages, ...pair]);
+    await summaries.look(thread.id, "claude-code");
+    expect(offer()?.text).toBeNull();
   });
 });
 

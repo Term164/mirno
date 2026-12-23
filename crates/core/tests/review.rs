@@ -211,6 +211,7 @@ async fn send(
             provider_id: PROVIDER.into(),
             model: None,
             text: "look".into(),
+            summary: None,
             attachments,
         })
         .await;

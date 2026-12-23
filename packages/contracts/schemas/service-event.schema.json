@@ -940,6 +940,24 @@
           ]
         },
         {
+          "description": "What a person let an agent know of a part that another agent answered. They checked it first.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "summary"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {

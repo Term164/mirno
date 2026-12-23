@@ -12,3 +12,8 @@ export function sentenceCase(text: string): string {
   const first = text.charAt(0);
   return first === first.toUpperCase() ? text : first.toUpperCase() + text.slice(1);
 }
+
+const LIST = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** "A", "A and B" or "A, B, and C". */
+export const listOf = (names: readonly string[]): string => LIST.format(names);
