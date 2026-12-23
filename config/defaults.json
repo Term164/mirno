@@ -207,7 +207,11 @@
     "markersUpToPoints": 24,
     "markerRadiusPx": 3.5
   },
-  "viewWindow": { "initializeTimeoutMs": 4000 },
+  "viewWindow": {
+    "initializeTimeoutMs": 4000,
+    "clientName": "mirno-result",
+    "clientVersion": "0.1.0"
+  },
   "layout": {
     "railPx": 240,
     "agentPx": 360,
