@@ -60,7 +60,7 @@ describe("line breaks", () => {
   it("keeps the kind that the text had", () => {
     expect(fieldText(text("a\r\nb\rc\nd"))).toBe("a\nb\nc\nd");
     expect(withLineBreaksOf("a\nb\nc", "a\r\nb")).toBe("a\r\nb\r\nc");
-    expect(withLineBreaksOf("a\nb", "a\nb\r\nc")).toBe("a\nb");
+    expect(withLineBreaksOf("a\nb", "a\rb\rc")).toBe("a\rb");
     expect(withLineBreaksOf("a\nb", "a")).toBe("a\nb");
   });
 });
@@ -83,6 +83,8 @@ describe("why a cell cannot be edited", () => {
     expect(whyNot(null, 0, text("a"))).toMatch(/still checking/);
     expect(whyNot(rules, 0, undefined)).toMatch(/not been loaded/);
     expect(whyNot(rules, 0, text("a", true))).toMatch(/not shown in full/);
+    expect(whyNot(rules, 0, text("a\nb\r\nc"))).toMatch(/line breaks/);
+    expect(whyNot(rules, 0, text("a\r\nb\r\nc"))).toBeNull();
     expect(whyNot(rules, 0, { t: "bytes", size: 3 })).toMatch(/Binary/);
     expect(whyNot(rules, 0, { t: "unsupported", type: "x" })).toMatch(/cannot show/);
   });

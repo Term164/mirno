@@ -13,7 +13,7 @@ export {
 export { formatCountdown, formatDuration, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
 export { trackPointer, type PointerTrack } from "./drag";
-export { isListKey, nextIndex, type ListKey, type ListNavigation } from "./keys";
+export { isComposing, isListKey, nextIndex, type ListKey, type ListNavigation } from "./keys";
 export { roving, type RovingOptions } from "./roving";
 export { seriesStyle, type SeriesColour, type SeriesMarker, type SeriesStyle } from "./chart/style";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";

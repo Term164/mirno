@@ -340,3 +340,23 @@ async fn a_table_that_no_longer_fits_the_result_is_not_edited() {
     let said = reason(b.editing(&result.result_id).await.unwrap());
     assert!(said.contains("do not match the table plans"), "{said}");
 }
+
+/// Between the query and the edit the key got another column, which the result does not show.
+#[tokio::test]
+async fn the_key_of_the_table_as_it_is_now_decides() {
+    let mut b = Bench::new().await;
+    b.sql(LOCAL, "CREATE TABLE seats (id INTEGER PRIMARY KEY, name TEXT); INSERT INTO seats VALUES (1, 'a');");
+    let result = b.read(LOCAL, "SELECT id, name FROM seats").await;
+    let editing = b.editing(&result.result_id).await.unwrap();
+    assert!(matches!(editing, ResultEditing::Editable { .. }));
+    b.sql(
+        LOCAL,
+        "DROP TABLE seats; CREATE TABLE seats (hall INTEGER, id INTEGER, name TEXT, PRIMARY KEY (hall, id)); INSERT INTO seats VALUES (1, 1, 'a'), (2, 1, 'b');",
+    );
+    let error = b
+        .edit(&result.result_id, vec![cell(&result, 0, 1, Some("x"))])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::CapabilityDisabled);
+    assert!(error.message.contains("Add hall to the query"), "{error:?}");
+}

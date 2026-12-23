@@ -298,13 +298,46 @@ describe("ResultGrid editing", () => {
     expect(edits.list()).toEqual([{ row: 0, col: 1, value: "typed" }]);
   });
 
-  it("says in view why a cell cannot be edited, until the person moves on", async () => {
+  it("says why a cell cannot be edited, in view and aloud, until the person moves on", async () => {
     const { screen, field } = await editable();
+    const inView = () => screen.container.querySelector(".refusal")?.textContent;
     await userEvent.keyboard("{ArrowLeft}{F2}");
-    await expect.element(screen.getByText("This is the key.")).toBeVisible();
+    await expect.poll(inView).toBe("This is the key.");
+    await expect.element(screen.getByRole("status")).toHaveTextContent("This is the key.");
     await expect.element(field).not.toBeInTheDocument();
     await userEvent.keyboard("{ArrowRight}");
-    await expect.element(screen.getByText("This is the key.")).not.toBeInTheDocument();
+    await expect.poll(inView).toBeUndefined();
+  });
+
+  it("sorts and filters what is shown, and an edit does not move its own row", async () => {
+    const { screen, cell } = await editable();
+    await userEvent.keyboard("{ArrowDown}{F2}zebra{Enter}");
+    await expect.element(cell(/^zebra/)).toHaveAttribute("aria-selected", "true");
+    const filter = screen.getByRole("searchbox", { name: "Filter loaded rows" });
+    await filter.fill("zebra");
+    await expect.element(cell("note 3")).not.toBeInTheDocument();
+    await expect.element(cell(/^zebra/)).toBeVisible();
+    await cell(/^zebra/).dblClick();
+    await userEvent.keyboard("horse{Enter}");
+    await expect.element(cell(/^horse/)).toBeVisible();
+  });
+
+  it("stays open when the hint is clicked, and keeps the text when its row is scrolled away", async () => {
+    const { edits, screen, field } = await editable();
+    await userEvent.keyboard("{F2}typed");
+    await screen.getByText(/Enter keeps the edit/).click();
+    await expect.element(field).toHaveFocus();
+    screen.container.querySelector(".scroller")!.scrollTop = 900;
+    await expect.element(field).not.toBeInTheDocument();
+    expect(edits.list()).toEqual([{ row: 0, col: 1, value: "typed" }]);
+  });
+
+  it("shows a selected cell as selected, also when it is edited", async () => {
+    const { cell } = await editable();
+    await userEvent.keyboard("{F2}typed{Enter}{Shift>}{ArrowDown}{/Shift}");
+    const fill = (name: string | RegExp) => getComputedStyle(cell(name).element()).backgroundColor;
+    await expect.element(cell("note 2")).toHaveAttribute("aria-selected", "true");
+    expect(fill(/^typed/)).toBe(fill("note 2"));
   });
 
   it("edits the row a person sees, also when the rows are sorted", async () => {

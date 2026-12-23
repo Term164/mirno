@@ -36,6 +36,13 @@ impl EditedRow {
     }
 }
 
+/// Where the columns that get a new value stand in the result.
+pub(super) fn edited_columns(rows: &[EditedRow]) -> BTreeSet<usize> {
+    rows.iter()
+        .flat_map(|row| row.values.iter().map(|value| value.column))
+        .collect()
+}
+
 /// The new value of one column in every edited row. A row that gets none keeps its own.
 fn assignment(column: &str, at: usize, key: &[String], rows: &[EditedRow]) -> String {
     let distinct: BTreeSet<Option<&str>> = rows.iter().map(|row| row.value(at)).collect();
@@ -72,11 +79,7 @@ pub(super) fn update(
         .iter()
         .map(|&at| name(&source.columns[at].name))
         .collect();
-    let columns: BTreeSet<usize> = rows
-        .iter()
-        .flat_map(|row| row.values.iter().map(|value| value.column))
-        .collect();
-    let assignments: Vec<String> = columns
+    let assignments: Vec<String> = edited_columns(rows)
         .into_iter()
         .map(|at| assignment(&name(&source.columns[at].name), at, &key, rows))
         .collect();

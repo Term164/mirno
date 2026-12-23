@@ -119,7 +119,9 @@ export function changeOf(
         .find((t) => t.name === editing.table.name)
         ?.columns.some((c) => c.name === column.name && c.primaryKeyPosition !== null);
       const cell = stored[at];
-      return inKey && cell && "v" in cell ? [`${quoted(column.name)} = ${String(cell.v)}`] : [];
+      if (!inKey || !cell || !("v" in cell)) return [];
+      const value = cell.t === "int" ? cell.v : literal(String(cell.v));
+      return [`${quoted(column.name)} = ${value}`];
     });
     return `UPDATE ${quoted(editing.table.name)}\nSET ${set.join(",\n    ")}\nWHERE ${where.join(" AND ")}`;
   });

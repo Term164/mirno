@@ -1,7 +1,14 @@
 import type { Cell, ResultEditing } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { copyText } from "../format/cell";
-import { BINARY, CHECKING_EDITING, NOT_LOADED, NOT_SHOWN_IN_FULL, NOT_SUPPORTED } from "./announce";
+import {
+  BINARY,
+  CHECKING_EDITING,
+  MIXED_LINE_BREAKS,
+  NOT_LOADED,
+  NOT_SHOWN_IN_FULL,
+  NOT_SUPPORTED,
+} from "./announce";
 import type { RowSource } from "./rows.svelte";
 
 /** A new value for one cell. `row` counts from zero over the whole result, `null` is NULL. */
@@ -20,10 +27,11 @@ export interface GridEditing {
 
 const LINE_BREAK = /\r\n|\r|\n/g;
 
-/** A text field knows one kind of line break. Text that only has the other kind keeps it. */
+const lineBreaksIn = (text: string): string[] => [...new Set(text.match(LINE_BREAK))];
+
+/** A text field knows one kind of line break. Text that had another kind keeps it. */
 export function withLineBreaksOf(typed: string, before: string): string {
-  const breaks = before.match(LINE_BREAK);
-  return breaks?.every((one) => one === "\r\n") ? typed.replace(/\r?\n/g, "\r\n") : typed;
+  return typed.replace(LINE_BREAK, lineBreaksIn(before)[0] ?? "\n");
 }
 
 /** The text a field starts with, as the field itself would give it back. */
@@ -108,11 +116,12 @@ export function whyNot(
 ): string | null {
   if (!rules) return CHECKING_EDITING;
   if (rules.kind === "readOnly") return rules.reason;
-  const column = rules.columns[col];
-  if (!column) return NOT_LOADED;
-  if (column.readOnly !== null) return column.readOnly;
+  const reason = rules.columns[col]?.readOnly;
+  if (reason) return reason;
   if (!stored) return NOT_LOADED;
   if (stored.t === "bytes") return BINARY;
   if (stored.t === "unsupported") return NOT_SUPPORTED;
-  return copyText(stored).incomplete ? NOT_SHOWN_IN_FULL : null;
+  const { text, incomplete } = copyText(stored);
+  if (incomplete) return NOT_SHOWN_IN_FULL;
+  return lineBreaksIn(text).length > 1 ? MIXED_LINE_BREAKS : null;
 }

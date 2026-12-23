@@ -18,6 +18,7 @@
   import { suggestChart } from "../lib/suggest";
   import ChartBuilder from "./ChartBuilder.svelte";
   import EditBar from "./EditBar.svelte";
+  import OtherEdits from "./OtherEdits.svelte";
   import ResultHead from "./ResultHead.svelte";
   import ResultProvenance from "./ResultProvenance.svelte";
   import ExplainView from "./ExplainView.svelte";
@@ -138,6 +139,7 @@
 
 <div class="pane">
   <ResultHead {tab} />
+  <OtherEdits {tab} />
 
   <div
     id="view-panel-{tab.id}"

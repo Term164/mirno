@@ -28,7 +28,7 @@ export class ProposalsState {
   readonly #host: Host;
   /** The receipt an action is running for, so its buttons wait. */
   working = $state<ReceiptId | null>(null);
-  /** Results the service was asked about, so each is asked about once. */
+  /** Results the service answered for or is asked about, so none is asked about twice. */
   readonly #asked = new WeakSet<ResultSet>();
 
   constructor(host: Host) {
@@ -121,7 +121,7 @@ export class ProposalsState {
     });
   }
 
-  /** Asks once whether the cells of a result can be edited. A failure is the reason they cannot. */
+  /** Asks whether the cells of a result can be edited. After a failure the next look asks again. */
   async checkEditing(result: ResultSet): Promise<void> {
     const { resultId } = result;
     if (!resultId || this.#asked.has(result)) return;
@@ -129,6 +129,7 @@ export class ProposalsState {
     try {
       result.editing = (await this.#host.client.request({ kind: "getEditing", resultId })).editing;
     } catch (error) {
+      this.#asked.delete(result);
       result.editing = { kind: "readOnly", reason: toServiceError(error).message };
     }
   }
@@ -144,7 +145,7 @@ export class ProposalsState {
     result.editError = null;
     try {
       const proposal = await this.#draftEdits(resultId, result);
-      await this.#open(proposal);
+      this.#open(proposal);
     } catch (error) {
       result.editError = toServiceError(error);
     } finally {
@@ -172,7 +173,7 @@ export class ProposalsState {
     await this.#onReceipt(receiptId, async () => {
       const { client } = this.#host;
       const { proposal } = await client.request({ kind: "revertReceipt", receiptId });
-      await this.#open(proposal);
+      this.#open(proposal);
     });
   }
 
@@ -214,14 +215,16 @@ export class ProposalsState {
 
   async #show(make: (client: StateHost["client"]) => Promise<{ proposal: Proposal }>) {
     try {
-      await this.#open((await make(this.#host.client)).proposal);
+      this.#open((await make(this.#host.client)).proposal);
     } catch (error) {
       this.#host.report(error);
     }
   }
 
-  async #open(proposal: Proposal): Promise<void> {
+  /** In its own project, also when the person went to another one meanwhile. */
+  #open(proposal: Proposal): void {
     this.changed(proposal);
-    await this.open(proposal.id);
+    const home = this.#host.workspaceOf(proposal.target.connectionId);
+    home?.tabs.open(new ProposalTab(proposal.id));
   }
 }

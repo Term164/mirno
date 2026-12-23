@@ -102,6 +102,29 @@ describe("proposals", () => {
     expect([result.edits.count, result.editError]).toEqual([0, null]);
   });
 
+  it("asks again whether cells can be edited after it could not find out", async () => {
+    const { app } = await started("fresh");
+    const { result } = await ran(app, "SELECT id, country FROM accounts");
+    const request = vi.spyOn(app.client, "request").mockRejectedValueOnce(new Error("lost"));
+    await app.proposals.checkEditing(result);
+    expect(result.editing?.kind).toBe("readOnly");
+    await app.proposals.checkEditing(result);
+    expect(result.editing?.kind).toBe("editable");
+    await app.proposals.checkEditing(result);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("says which version has edited cells after the query ran again", async () => {
+    const { app } = await started("fresh");
+    const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
+    result.edits.set(0, 1, "Elsewhere", { t: "null" });
+    await app.runner.run(tab);
+    await vi.waitUntil(() => tab.activeVersion === 2 && tab.activeResult?.status === "ready");
+    expect(tab.editedVersions).toEqual([{ version: 1, text: "1 edited cell in 1 row" }]);
+    app.runner.selectVersion(tab, 1);
+    expect(tab.activeResult).toBe(result);
+  });
+
   it("asks before a tab or the window closes over edits, and again after another edit", async () => {
     const { app } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");

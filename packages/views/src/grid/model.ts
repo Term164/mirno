@@ -180,7 +180,7 @@ export function rowMatches(row: readonly Cell[], filter: FilterState): boolean {
  * cannot be compared; the grid says so beside the controls.
  */
 export function buildView(
-  source: RowSource,
+  source: Pick<RowSource, "rowCount" | "rowAt">,
   sort: SortState | null,
   filter: FilterState | null,
 ): ViewRows {

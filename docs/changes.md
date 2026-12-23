@@ -40,13 +40,13 @@ MySQL can set a column such as `updated_at` on its own whenever a row changes. T
 
 ## Editing cells in a result
 
-A person can edit cells of a result with F2 or a double click. The edits stay in the window and are marked there. **Discard edits** drops them, and the database never hears of them. **Propose change** makes one draft of all of them, which goes through the same preview, approval and receipt as any other. Closing the tab or the window with edits is refused once.
+A person can edit cells of a result with F2 or a double click. The edits stay in the window and are marked there. **Discard edits** drops them, and the database never hears of them. **Propose change** makes one draft of all of them, which goes through the same preview, approval and receipt as any other. Closing the tab or the window with edits is refused once. Running the query again shows new rows, and a line above them leads back to the version with the edits.
 
 The window only says which cell of which result gets which text. The service does the rest:
 
 - It takes the statement that gave the rows apart. The rows must come from one ordinary table, one row of the result for each row of the table. A join, a grouped or combined result and a value that the query works out cannot be edited, and Mirno says so.
 - The result must show the whole primary key. The key says which row is meant, so it cannot be edited itself.
-- It takes the key from the rows it kept, not from the window. When the result is no longer kept, the query has to run again. The edits stay in the window until then.
+- It takes the key from the rows it kept, not from the window, and reads the definition of the table again before it writes the draft. When the result is no longer kept, the query has to run again. The edits stay in the window until then.
 - It writes one `UPDATE` with the new values as quoted text. NULL and an empty text are two different edits, each with a button of its own.
 
 A result says at once when its table could not be changed anyway, for example because of a generated column. The rest is found in the review.

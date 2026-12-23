@@ -42,9 +42,12 @@ fn mysql_time(text: &str) -> String {
 pub(super) fn key(dialect: Dialect, cell: &Cell) -> Option<String> {
     match cell {
         Cell::Int { v } => Some(v.clone()),
-        // SQLite would read digits as a binary number. As a text it gets the type of the column.
-        Cell::Decimal { v } if dialect == Dialect::Sqlite => text_literal(dialect, v),
-        Cell::Decimal { v } => Some(v.clone()),
+        // SQLite would read digits as a binary number, and PostgreSQL has decimals that are words,
+        // such as NaN. As a text either gets the type of the column.
+        Cell::Decimal { v } if dialect != Dialect::Sqlite && is_number(v, true, false) => {
+            Some(v.clone())
+        }
+        Cell::Decimal { v } => text_literal(dialect, v),
         Cell::Bool { v } => Some(if *v { "TRUE" } else { "FALSE" }.to_owned()),
         Cell::Timestamp { v, .. } if dialect == Dialect::Mysql => {
             text_literal(dialect, &mysql_time(v))
@@ -224,6 +227,14 @@ mod tests {
         assert_eq!(over(&Cell::int(1), "5.5").as_deref(), Ok("5.5"));
         assert_eq!(over(&Cell::int(1), "five").as_deref(), Ok("'five'"));
         assert_eq!(over(&Cell::text("1"), "5").as_deref(), Ok("'5'"));
+    }
+
+    #[test]
+    fn a_decimal_key_that_is_a_word_is_never_a_name() {
+        let decimal = |v: &str| Cell::Decimal { v: v.into() };
+        assert_eq!(key(Postgres, &decimal("-1.50")).as_deref(), Some("-1.50"));
+        assert_eq!(key(Postgres, &decimal("NaN")).as_deref(), Some("'NaN'"));
+        assert_eq!(key(Sqlite, &decimal("1.50")).as_deref(), Some("'1.50'"));
     }
 
     #[test]

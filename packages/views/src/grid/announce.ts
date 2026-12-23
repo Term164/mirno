@@ -24,6 +24,8 @@ export const CHECKING_EDITING = "Mirno is still checking whether these rows can 
 export const NOT_LOADED = "This row has not been loaded yet.";
 export const NOT_SHOWN_IN_FULL = "The value is not shown in full, so it cannot be edited here.";
 export const NOT_SUPPORTED = "Mirno cannot show this value, so it cannot be edited here.";
+export const MIXED_LINE_BREAKS =
+  "The value mixes different kinds of line breaks, and an edit here would change them all.";
 export const BINARY = "Binary values cannot be edited here.";
 
 export function editAnnouncement(columnName: string, row: number, edited: boolean): string {

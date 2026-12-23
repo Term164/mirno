@@ -2,6 +2,7 @@
   import { defaults } from "@mirno/contracts";
   import { onMount } from "svelte";
   import { inert } from "../format/inert";
+  import { isComposing } from "../keys";
 
   interface Props {
     column: string;
@@ -11,7 +12,8 @@
     /** The cell holds NULL now, which looks like an empty text in the field. */
     isNull: boolean;
     canBeNull: boolean;
-    canBeEmpty: boolean;
+    /** Only a text can be empty without being NULL, or have more than one line. */
+    isText: boolean;
     /** The cell was edited before, so the edit can be undone. */
     edited: boolean;
     /** It opens upwards, so its field is the lowest part and stays on the cell. */
@@ -28,7 +30,7 @@
     text,
     isNull,
     canBeNull,
-    canBeEmpty,
+    isText,
     edited,
     upwards,
     onDone,
@@ -65,7 +67,7 @@
   function onkeydown(event: KeyboardEvent): void {
     // The grid around the editor and the window have keys of their own.
     event.stopPropagation();
-    if (event.isComposing) return;
+    if (isComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       end(() => onCancel(true));
@@ -80,7 +82,7 @@
     finish(false);
   }
 
-  /** A button that takes the focus on the way would end the edit before it is clicked. */
+  /** A click beside the field that takes the focus would end the edit before anything is chosen. */
   const keepFocus = (event: MouseEvent): void => event.preventDefault();
 </script>
 
@@ -97,28 +99,27 @@
   <textarea
     bind:this={field}
     bind:value={typed}
-    rows="1"
+    rows={typed.split("\n").length}
     spellcheck="false"
     autocomplete="off"
     aria-label="New value"
     aria-describedby="{uid}-keys"
     placeholder={isNull ? "NULL" : ""}
     style:max-height="{defaults.grid.editorMaxHeightPx}px"></textarea>
-  <div class="foot">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="foot" onmousedown={keepFocus}>
     {#if canBeNull && !isNull}
-      <button type="button" onmousedown={keepFocus} onclick={() => end(() => onDone(null, true))}>
-        Set to NULL
-      </button>
+      <button type="button" onclick={() => end(() => onDone(null, true))}> Set to NULL </button>
     {/if}
-    {#if canBeEmpty && isNull}
-      <button type="button" onmousedown={keepFocus} onclick={() => end(() => onDone("", true))}>
-        Set to empty text
-      </button>
+    {#if isText && isNull}
+      <button type="button" onclick={() => end(() => onDone("", true))}> Set to empty text </button>
     {/if}
     {#if edited}
-      <button type="button" onmousedown={keepFocus} onclick={() => end(onUndo)}> Undo edit </button>
+      <button type="button" onclick={() => end(onUndo)}> Undo edit </button>
     {/if}
-    <span id="{uid}-keys" class="keys">Enter keeps the edit. Esc cancels.</span>
+    <span id="{uid}-keys" class="keys">
+      Enter keeps the edit. Esc cancels. {isText ? "Shift+Enter starts a new line." : ""}
+    </span>
   </div>
 </div>
 

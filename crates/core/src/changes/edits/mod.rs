@@ -21,10 +21,7 @@ use mirno_contracts::{
 };
 use source::{Placed, Source};
 use statement::{EditedRow, NewValue};
-use std::{
-    collections::{BTreeMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 /// A result whose rows are rows of one table, or why they are not.
 type Traced = Result<Source, String>;
@@ -41,7 +38,8 @@ impl Service {
     ) -> Result<ResultEditing, ServiceError> {
         let meta = self.authorize_result(&Actor::Person, result).await?;
         let rt = self.runtime(&meta.target.connection_id)?;
-        Ok(match self.trace(&rt, &meta).await? {
+        // The definitions are kept for a while, so what does not fit them is looked up once more.
+        Ok(match self.trace(&rt, &meta, &[false, true]).await? {
             Err(reason) => ResultEditing::ReadOnly { reason },
             Ok(source) => ResultEditing::Editable {
                 columns: meta
@@ -59,11 +57,13 @@ impl Service {
         })
     }
 
-    /// Finds the table behind a result, and what about it can be edited.
+    /// Finds the table behind a result, and what about it can be edited. `looks` says for each
+    /// look at the definitions whether they are read from the database again.
     async fn trace(
         self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         meta: &ResultMeta,
+        looks: &[bool],
     ) -> Result<Traced, ServiceError> {
         if rt.revision() != meta.target.revision {
             return Ok(Err(format!(
@@ -85,8 +85,8 @@ impl Service {
                 "{name} has a restricted column. On MySQL, Mirno does not change such a table."
             )));
         }
-        // The definitions are kept for a while, so what does not fit them is looked up once more.
-        for refresh in [false, true] {
+        let mut reason = format!("Mirno does not find a table {name} in this database.");
+        for &refresh in looks {
             let catalog = self.catalog(rt, refresh).await?;
             let schema = if origin.table.schema.is_empty() {
                 rt.default_schema()
@@ -109,10 +109,11 @@ impl Service {
             if let Some(places) = source::places(&origin, table, &meta.columns, same_name) {
                 return Ok(Source::new(table, &places));
             }
+            reason = format!(
+                "The columns of these rows do not match the table {name}, so Mirno cannot tell what an edit would change."
+            );
         }
-        Ok(Err(format!(
-            "The columns of these rows do not match the table {name}, so Mirno cannot tell what an edit would change."
-        )))
+        Ok(Err(reason))
     }
 
     /// Keeps edited cells as a draft of one change. Nothing runs.
@@ -123,8 +124,9 @@ impl Service {
     ) -> Result<Proposal, ServiceError> {
         let meta = self.authorize_result(&Actor::Person, result).await?;
         let rt = self.runtime(&meta.target.connection_id)?;
+        // The key may have changed since the rows were read, and it decides which row is meant.
         let source = self
-            .trace(&rt, &meta)
+            .trace(&rt, &meta, &[true])
             .await?
             .map_err(|reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason))?;
         let rows = self.edited_rows(&rt, &meta, &source, edits)?;
@@ -132,12 +134,9 @@ impl Service {
         // What the review would refuse for its text is said while the edits are still there.
         mirno_policy::read_change(rt.seed.dialect, &sql)?;
 
-        let columns: HashSet<usize> = rows
-            .iter()
-            .flat_map(|row| row.values.iter().map(|value| value.column))
-            .collect();
+        let columns = statement::edited_columns(&rows);
         let table = plain_name(&source.table.name);
-        let title = match columns.iter().next() {
+        let title = match columns.first() {
             Some(&only) if columns.len() == 1 => {
                 format!(
                     "Change {} in {table}",

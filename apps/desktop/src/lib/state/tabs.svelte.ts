@@ -194,6 +194,13 @@ export class QueryTab implements TabBase {
     return [...this.results.values()].flatMap(({ edits }) => edits.list());
   }
 
+  /** The versions with edited cells, each with how many there are. */
+  get editedVersions(): { version: number; text: string }[] {
+    return [...this.results]
+      .filter(([, { edits }]) => edits.count > 0)
+      .map(([version, { edits }]) => ({ version, text: editedText(edits.count, edits.rowCount) }));
+  }
+
   #isAbout(edits: readonly EditedCell[]): boolean {
     const now = this.#unproposed();
     return now.length === edits.length && now.every((cell, at) => cell === edits[at]);
@@ -227,11 +234,9 @@ export class QueryTab implements TabBase {
       this.#refuseClose(message);
       return false;
     }
-    const edited = [...this.results].filter(([, { edits }]) => edits.count > 0);
+    const edited = this.editedVersions;
     if (edited.length === 0) return true;
-    const parts = edited.map(
-      ([version, { edits }]) => `${editedText(edits.count, edits.rowCount)} of version ${version}`,
-    );
+    const parts = edited.map(({ version, text }) => `${text} of version ${version}`);
     const message = `Not proposed yet: ${listOf(parts)}. ${how}`;
     this.#refusedOver = { message, edits: this.#unproposed() };
     this.#refuseClose(message);

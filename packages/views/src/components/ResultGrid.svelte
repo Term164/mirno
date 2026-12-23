@@ -69,11 +69,11 @@
 
   /** Under the cell, or above it in the lower half, so that the whole editor can be seen. */
   const editorPlace = $derived.by(() => {
-    if (!g.editor) return null;
-    const { row, col } = g.editor.at;
+    if (!g.editor || g.editorRow === null) return null;
+    const { col } = g.editor;
     const width = Math.min(g.bodyW, Math.max(g.widths[col] ?? 0, defaults.grid.editorMinPx));
     const left = Math.max(0, Math.min((g.starts[col] ?? 0) - g.scrollLeft, g.bodyW - width));
-    const top = g.rows.offset + (row - g.rows.first) * rowHeight;
+    const top = g.rows.offset + (g.editorRow - g.rows.first) * rowHeight;
     const below = top + rowHeight / 2 < g.bodyH / 2;
     return {
       left: g.gutter + left,
@@ -321,12 +321,12 @@
               >
                 {#key g.editor}
                   <CellEditor
-                    column={columns[g.editor.at.col]?.name ?? "column"}
+                    column={columns[g.editor.col]?.name ?? "column"}
                     row={g.editor.row + 1}
                     text={g.editor.text}
                     isNull={g.editor.isNull}
                     canBeNull={g.editor.canBeNull}
-                    canBeEmpty={g.editor.canBeEmpty}
+                    isText={g.editor.isText}
                     edited={g.editor.edited}
                     upwards={editorPlace.upwards}
                     onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
@@ -359,7 +359,7 @@
   {/if}
 
   {#if g.refusal !== null}
-    <p class="refusal" role="status">{g.refusal}</p>
+    <p class="refusal">{g.refusal}</p>
   {/if}
   {#if truncated}
     <p class="truncation" role="status"><strong>{truncationText}</strong></p>
@@ -656,6 +656,9 @@
     gap: var(--mirno-space-1);
     background: var(--mirno-review-wash);
     box-shadow: inset 3px 0 0 var(--mirno-review);
+  }
+  .cell.edited.selected {
+    background: var(--mirno-selected);
   }
   .cell :global(.mark) {
     flex: none;

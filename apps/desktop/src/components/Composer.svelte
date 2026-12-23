@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ArrowUp, Paperclip, Square, X } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
-  import { StateNotice, TargetBadge } from "@mirno/views";
+  import { StateNotice, TargetBadge, isComposing } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
   import SummaryOffer from "./SummaryOffer.svelte";
@@ -47,7 +47,7 @@
   });
 
   function onKey(event: KeyboardEvent): void {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       if (canSend) void app.threads.composer.send();
     }

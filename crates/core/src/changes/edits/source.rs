@@ -90,6 +90,11 @@ impl Source {
             ));
         }
         let find = |at: usize| places.iter().position(|place| place.at == Some(at));
+        if key.iter().any(|&(_, at)| table.columns[at].restricted) {
+            return Err(format!(
+                "The primary key of {name} is restricted, so Mirno cannot tell its rows apart."
+            ));
+        }
         let missing: Vec<String> = key
             .iter()
             .filter(|(_, at)| find(*at).is_none())
