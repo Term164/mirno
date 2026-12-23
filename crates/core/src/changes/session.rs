@@ -2,8 +2,8 @@
 
 use crate::{Service, util::not_found};
 use mirno_contracts::{
-    ProposalId, ProposalState, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
-    ReviewResponseEnvelope, ReviewSubject, ServiceError,
+    Proposal, ProposalId, ProposalState, Receipt, ReviewRequest, ReviewRequestEnvelope,
+    ReviewResponse, ReviewResponseEnvelope, ReviewSubject, ServiceError,
 };
 use std::sync::Arc;
 
@@ -65,6 +65,12 @@ impl Service {
                     approved,
                 }
             }
+            ReviewRequest::TestOnDump {
+                proposal_id,
+                connection_id,
+            } => ReviewResponse::TestOnDump {
+                proposal_id: self.test_on_dump(&proposal_id, &connection_id).await?.id,
+            },
         })
     }
 
@@ -75,16 +81,26 @@ impl Service {
             .runtime(&proposal.target.connection_id)
             .map_err(|_| not_found("connection"))?
             .view();
-        let receipt = match &proposal.state {
-            ProposalState::Committed { receipt_id }
-            | ProposalState::OutcomeUnknown { receipt_id } => Some(self.receipt(receipt_id).await?),
-            _ => None,
-        };
         Ok(ReviewSubject {
             project_name: project.name,
             connection,
+            receipt: self.receipt_of(&proposal).await?,
+            dumps: self.dumps_for(&proposal)?,
+            tests: self.tests_of(&proposal).await?,
+            meant_for: self.meant_for(&proposal).await?,
             proposal,
-            receipt,
+        })
+    }
+
+    /// The receipt of a change that was applied or may have been.
+    pub(super) async fn receipt_of(
+        &self,
+        proposal: &Proposal,
+    ) -> Result<Option<Receipt>, ServiceError> {
+        Ok(match &proposal.state {
+            ProposalState::Committed { receipt_id }
+            | ProposalState::OutcomeUnknown { receipt_id } => Some(self.receipt(receipt_id).await?),
+            _ => None,
         })
     }
 

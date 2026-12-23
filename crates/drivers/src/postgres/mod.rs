@@ -24,4 +24,5 @@ mod transport;
 mod value;
 
 pub(crate) use change::{check_writer, open_writer};
+pub(crate) use run::data_of;
 pub(crate) use session::connect;

@@ -35,6 +35,7 @@ function draft(service: MemoryService, drafted: Drafted): Proposal {
     threadId: null,
     actor: { kind: "person" },
     reverts: null,
+    testOf: null,
     state: { kind: "draft" },
     createdAt: new Date().toISOString(),
     ...drafted,

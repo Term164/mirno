@@ -4,6 +4,7 @@ import type { ProposalId } from "./ProposalId";
 import type { ProposalState } from "./ProposalState";
 import type { ReceiptId } from "./ReceiptId";
 import type { Target } from "./Target";
+import type { TestOf } from "./TestOf";
 import type { ThreadId } from "./ThreadId";
 
 export type Proposal = {
@@ -18,6 +19,10 @@ export type Proposal = {
    * Set when this is the inverse of an earlier receipt.
    */
   reverts: ReceiptId | null;
+  /**
+   * Set when this is a test of another proposal on a production dump.
+   */
+  testOf: TestOf | null;
   state: ProposalState;
   createdAt: string;
 };

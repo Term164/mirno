@@ -20,7 +20,7 @@ use std::{sync::Arc, time::Instant};
 
 /// Whether the rows of a proposal may be looked up. One that was or may have been applied is the
 /// record of that. The ones that ended without a change can be tried again.
-fn can_be_previewed(state: &ProposalState) -> bool {
+pub(super) fn can_be_previewed(state: &ProposalState) -> bool {
     match state {
         ProposalState::Draft
         | ProposalState::Previewed { .. }
@@ -35,7 +35,7 @@ fn can_be_previewed(state: &ProposalState) -> bool {
     }
 }
 
-fn acted_on() -> ServiceError {
+pub(super) fn acted_on() -> ServiceError {
     ServiceError::new(
         ErrorCode::Conflict,
         "This proposal has already been acted on and cannot be reviewed again.",
@@ -60,9 +60,21 @@ enum Found {
 
 impl Service {
     /// The connection a proposal was written for, as long as it is still the same one.
-    fn reviewed_runtime(&self, proposal: &Proposal) -> Result<Arc<ConnRuntime>, ServiceError> {
+    pub(super) fn reviewed_runtime(
+        &self,
+        proposal: &Proposal,
+    ) -> Result<Arc<ConnRuntime>, ServiceError> {
         let rt = self.runtime(&proposal.target.connection_id)?;
         if rt.revision() != proposal.target.revision {
+            if proposal.test_of.is_some() {
+                return Err(ServiceError::new(
+                    ErrorCode::TargetChanged,
+                    format!(
+                        "{} was reconfigured after this test was started. Go back to the change and test it again.",
+                        rt.name()
+                    ),
+                ));
+            }
             return Err(ServiceError::new(
                 ErrorCode::TargetChanged,
                 format!(
@@ -76,7 +88,8 @@ impl Service {
     }
 
     /// Reads the rows the proposal would change and keeps them for one approval. An earlier
-    /// preview of it ends, whatever comes out.
+    /// preview of it ends, whatever comes out. When this look is ended before it is done, for
+    /// example because a test on a dump was started, nothing of it is kept.
     pub(super) async fn preview_change(
         self: &Arc<Self>,
         request_id: &str,
@@ -90,6 +103,7 @@ impl Service {
         }
         self.expire(id).await?;
         let rt = self.reviewed_runtime(&proposal)?;
+        let look = self.changes.begin_look(id);
         let found = self.look_up(&rt, &proposal).await?;
         let (next, preview) = match found {
             Found::Not(state) => (*state, None),
@@ -107,17 +121,29 @@ impl Service {
                 (state, Some(preview))
             }
         };
-        let key = id.clone();
+        let (service, key, current) = (Arc::clone(self), id.clone(), look.clone());
         let moved = self
-            .db(move |db| db.move_proposal(&key, |state| can_be_previewed(state).then_some(next)))
+            .db(move |db| {
+                db.move_proposal(&key, |state| {
+                    let wanted =
+                        can_be_previewed(state) && service.changes.is_looking(&key, &current);
+                    wanted.then_some(next)
+                })
+            })
             .await?
             .ok_or_else(|| not_found("proposal"))?;
-        let Moved::Done(proposal) = moved else {
-            return Err(acted_on());
+        let proposal = match moved {
+            Moved::Done(proposal) => proposal,
+            Moved::Refused(proposal) if can_be_previewed(&proposal.state) => return Ok(proposal),
+            Moved::Refused(_) => return Err(acted_on()),
         };
         let rows = preview.as_ref().map(|p| p.set.rows.len());
-        if let Some(preview) = preview {
-            self.changes.keep_preview(id.clone(), preview);
+        if let Some(preview) = preview
+            && !self.changes.keep_preview(id, &look, preview)
+        {
+            // Ended after the state was stored, so the state follows.
+            self.expire(id).await?;
+            return self.proposal(id).await;
         }
         self.record(Audit {
             kind: AuditKind::Change,
@@ -165,6 +191,11 @@ impl Service {
         let mut session = self.open_db_session(rt, SessionRole::Console).await?;
         let capabilities = self.with_changes(rt, session.capabilities());
         if let Some(reason) = capabilities.transactional_writes.reason() {
+            return Ok(ineligible(reason));
+        }
+        if let Some(test) = &proposal.test_of
+            && let Some(reason) = self.same_database(test, rt, session.identity()).await?
+        {
             return Ok(ineligible(reason));
         }
         match &proposal.reverts {

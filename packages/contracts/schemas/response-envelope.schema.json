@@ -843,6 +843,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "testOnDump"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "openReview"
             }
           },
@@ -3312,6 +3329,17 @@
             "null"
           ]
         },
+        "testOf": {
+          "description": "Set when this is a test of another proposal on a production dump.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestOf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/ProposalState"
         },
@@ -3329,6 +3357,26 @@
         "proposedSql",
         "state",
         "createdAt"
+      ]
+    },
+    "TestOf": {
+      "description": "Says that a proposal tries out another one on a production dump. What comes of it is\nevidence. It never approves the other one.",
+      "type": "object",
+      "properties": {
+        "proposalId": {
+          "type": "string"
+        },
+        "snapshotAt": {
+          "description": "The day the dump was from when the test was started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "proposalId"
       ]
     },
     "ProposalState": {

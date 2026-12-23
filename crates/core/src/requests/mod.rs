@@ -263,6 +263,12 @@ impl Service {
             } => Response::CopyProposal {
                 proposal: self.copy_proposal(&proposal_id, &connection_id).await?,
             },
+            Request::TestOnDump {
+                proposal_id,
+                connection_id,
+            } => Response::TestOnDump {
+                proposal: self.test_on_dump(&proposal_id, &connection_id).await?,
+            },
             Request::DraftChange {
                 connection_id,
                 title,

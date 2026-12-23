@@ -81,6 +81,28 @@
             "proposalId",
             "previewId"
           ]
+        },
+        {
+          "description": "Drafts the same change for a production dump, to be reviewed and approved there. The\npreview of this one ends, so it needs a fresh one afterwards.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "testOnDump"
+            },
+            "proposalId": {
+              "type": "string"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId",
+            "connectionId"
+          ]
         }
       ]
     },

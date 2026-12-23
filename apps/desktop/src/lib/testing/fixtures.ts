@@ -288,6 +288,7 @@ function proposal(state: Proposal["state"], id = "prp_accounts"): Proposal {
     intent: "Set status to inactive for the active test accounts 104, 118 and 203.",
     proposedSql: "UPDATE core.accounts SET status = 'inactive' WHERE id IN (104, 118, 203);",
     reverts: null,
+    testOf: null,
     state,
     createdAt: minutes(5),
   };

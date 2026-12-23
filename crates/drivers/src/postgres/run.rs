@@ -40,6 +40,13 @@ pub(super) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||
 /// How the fingerprint of a server that only replays another one ends.
 pub(super) const STANDBY: &str = ":standby";
 
+/// The part of a fingerprint that stands for the data. A server and one that replays it have the
+/// same data, and only the end says which of the two answered.
+pub(crate) fn data_of(fingerprint: &str) -> Option<&str> {
+    let named = fingerprint.strip_prefix("postgres:")?;
+    named.rsplit_once(':').map(|(data, _role)| data)
+}
+
 /// A name as an identifier.
 pub(super) fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))

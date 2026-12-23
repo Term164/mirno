@@ -38,6 +38,20 @@ MySQL can set a column such as `updated_at` on its own whenever a row changes. T
 5. **Record, then commit.** The way back and a pending receipt are written to Mirno's own encrypted file and forced to disk before the commit. If that fails, the change is rolled back.
 6. **Receipt.** The commit is confirmed, was refused, or its outcome is unknown.
 
+## Testing on a dump first
+
+A change for production can be tried on a production dump: another connection of the project that is marked as one and holds the same kind of database. **Test on** and the name of the dump is in the review window, between Cancel and the approval, and in the main window with the change. It is not there when the project has no such dump.
+
+A test is a proposal of its own with the same SQL. It looks up the rows of the dump, and it is reviewed, approved in the system dialog, written and reverted there like any other change. Then the person goes back to the change:
+
+- Starting a test ends the preview of the change, also one that is still being looked up. So production is always looked at again before it can be approved.
+- The review shows what came of the test, with the day of the dump. While a preview is shown, it also counts how many rows were the same with the same old values, had other old values, or are only on one side. The new values are not compared, because they follow from the old ones and a time stamp would always differ.
+- None of this approves anything. A change can be approved without a test, and a test that went well still needs the review and the system dialog for production.
+
+Before a test looks up its rows, Mirno asks both databases who they are. If the dump leads to the database that the change is meant for, also under another name or over a PostgreSQL server that follows it, the test is refused. If production cannot be asked, for example because it is disconnected, or was set up differently since the change was written, there is no test. An exact copy of a whole server can call itself the same as the original. Then Mirno cannot tell the two apart and refuses the test as well.
+
+Mirno does not make a dump or bring it up to date. A tested dump keeps the change until it is reverted or restored.
+
 ## Editing cells in a result
 
 A person can edit cells of a result with F2 or a double click. The edits stay in the window and are marked there. **Discard edits** drops them, and the database never hears of them. **Propose change** makes one draft of all of them, which goes through the same preview, approval and receipt as any other. Closing the tab or the window with edits is refused once. Running the query again shows new rows, and a line above them leads back to the version with the edits.
@@ -63,12 +77,12 @@ At the next start, a receipt that is still pending becomes unknown. A change tha
 
 ## Who can do what
 
-| Surface             | Can                                                                                           | Cannot                                 |
-| ------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Agents and programs | Draft                                                                                         | Preview, approve, see receipts         |
-| Main window         | Draft, edit cells, discard, open the review, ask for a revert, an outcome check or a deletion | Approve                                |
-| Review window       | Preview, ask for the system dialog                                                            | Approve, reach any other part of Mirno |
-| System dialog       | Approve once, settle an unknown outcome, delete a way back                                    |                                        |
+| Surface             | Can                                                                                                         | Cannot                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Agents and programs | Draft                                                                                                       | Preview, approve, see receipts         |
+| Main window         | Draft, edit cells, start a test, discard, open the review, ask for a revert, an outcome check or a deletion | Approve                                |
+| Review window       | Preview, start a test, ask for the system dialog                                                            | Approve, reach any other part of Mirno |
+| System dialog       | Approve once, settle an unknown outcome, delete a way back                                                  |                                        |
 
 Changes are off when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
 
@@ -106,4 +120,6 @@ A trigger that leaves the reviewed values as they are does not stop the change.
 - After a change, any alteration of the table, also a new column, ends its revert and the outcome check. The old values are then no longer comparable with whole rows.
 - An edit that was made and taken back in between is not noticed. The rows are then as they were reviewed.
 - On PostgreSQL, columns that the reading account may not read are not compared. An edit of such a column in between is not noticed. The change does not touch it.
+- A test shows what happened on the dump. Production can have other rows, triggers, rights and load, and it goes on changing.
+- A MySQL server that follows another one has an identity of its own. If production is set up with the follower and the dump by mistake with the main server, Mirno does not notice that both have the same data. The review names the server and the database.
 - A receipt proves what Mirno saw. It is not a backup. To go further back, restore one.

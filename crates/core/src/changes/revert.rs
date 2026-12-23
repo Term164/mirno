@@ -8,7 +8,7 @@ use crate::{
 };
 use mirno_contracts::{
     Actor, Environment, ErrorCode, Proposal, ProposalId, ProposalState, Receipt, ReceiptId,
-    ReceiptState, RecoveryCoverage, ServiceError,
+    ReceiptState, RecoveryCoverage, ServiceError, Target,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -38,17 +38,17 @@ fn refused(message: impl Into<String>) -> ServiceError {
 }
 
 impl Service {
-    /// The names come from the store, so a receipt of a removed connection still has them.
-    pub(super) async fn place_of(&self, receipt: &Receipt) -> Result<Place, ServiceError> {
-        let project = self.project(&receipt.target.project_id).await?;
-        if let Some(rt) = self.connections.get(&receipt.target.connection_id) {
+    /// The names come from the store, so a change of a removed connection still has them.
+    pub(super) async fn place_of(&self, target: &Target) -> Result<Place, ServiceError> {
+        let project = self.project(&target.project_id).await?;
+        if let Some(rt) = self.connections.get(&target.connection_id) {
             return Ok(Place {
                 project_name: project.name,
                 connection_name: rt.name(),
                 environment: rt.seed.environment,
             });
         }
-        let id = receipt.target.connection_id.clone();
+        let id = target.connection_id.clone();
         let record = self
             .db(move |db| db.get_connection(&id))
             .await?
@@ -58,6 +58,25 @@ impl Service {
             connection_name: record.name,
             environment: record.environment,
         })
+    }
+
+    /// The proposal a person can go on with instead of a new one, on the connection as it is now.
+    pub(super) async fn open_proposal(
+        &self,
+        target: &Target,
+        is_same: impl Fn(&Proposal) -> bool + Send + 'static,
+    ) -> Result<Option<Proposal>, ServiceError> {
+        let target = target.clone();
+        self.db(move |db| {
+            let proposals = db.list_proposals(&target.project_id)?;
+            Ok(proposals.into_iter().find(|proposal| {
+                proposal.target.connection_id == target.connection_id
+                    && proposal.target.revision == target.revision
+                    && is_open(&proposal.state)
+                    && is_same(proposal)
+            }))
+        })
+        .await
     }
 
     /// Drafts the way back. It is reviewed and approved like any other change. When one is open
@@ -75,17 +94,9 @@ impl Service {
         };
         let rt = self.runtime(&receipt.target.connection_id)?;
         let target = rt.target();
-        let (project, wanted, revision) = (target.project_id.clone(), id.clone(), target.revision);
-        let open = self
-            .db(move |db| {
-                Ok(db.list_proposals(&project)?.into_iter().find(|proposal| {
-                    proposal.reverts.as_ref() == Some(&wanted)
-                        && proposal.target.revision == revision
-                        && is_open(&proposal.state)
-                }))
-            })
-            .await?;
-        if let Some(open) = open {
+        let wanted = id.clone();
+        let is_same = move |proposal: &Proposal| proposal.reverts.as_ref() == Some(&wanted);
+        if let Some(open) = self.open_proposal(&target, is_same).await? {
             return Ok(open);
         }
         let set = way_back.set.inverse();
@@ -101,6 +112,7 @@ impl Service {
             ),
             proposed_sql: set.sql,
             reverts: Some(id.clone()),
+            test_of: None,
             state: ProposalState::Draft,
             created_at: stamp(self.clock.now()),
         };
@@ -125,7 +137,7 @@ impl Service {
         if let RecoveryCoverage::None { reason } = &receipt.recovery {
             return Err(refused(reason.clone()));
         }
-        let place = self.place_of(&receipt).await?;
+        let place = self.place_of(&receipt.target).await?;
         let prompt = ForgetPrompt {
             project_name: place.project_name,
             connection_name: place.connection_name,

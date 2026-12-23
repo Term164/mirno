@@ -1,6 +1,7 @@
 import {
   requestOf,
   toServiceError,
+  type ConnectionId,
   type PreviewId,
   type ProposalId,
   type ReviewRequest,
@@ -80,6 +81,25 @@ export class ReviewState {
       this.failure = failure;
     } finally {
       this.busy = null;
+    }
+  }
+
+  /**
+   * Drafts the change for a production dump and says which proposal that is. The preview shown
+   * here is over then, so nothing can be asked until the window has moved on to the test.
+   */
+  async testOnDump(connectionId: ConnectionId): Promise<ProposalId | null> {
+    if (this.busy) return null;
+    this.busy = "testOnDump";
+    this.failure = null;
+    this.declined = false;
+    try {
+      const proposalId = this.#proposalId;
+      return (await this.#request({ kind: "testOnDump", proposalId, connectionId })).proposalId;
+    } catch (error) {
+      this.failure = toServiceError(error);
+      this.busy = null;
+      return null;
     }
   }
 

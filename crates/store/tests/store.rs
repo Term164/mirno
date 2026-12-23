@@ -645,6 +645,7 @@ fn proposal(id: &str) -> Proposal {
         intent: "One row".into(),
         proposed_sql: "UPDATE people SET name = 'B'".into(),
         reverts: None,
+        test_of: None,
         state: ProposalState::Draft,
         created_at: "2026-12-22T09:00:00Z".into(),
     }

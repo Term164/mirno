@@ -8,6 +8,8 @@
 //! - [`approve`]: a person approves exactly those, once, in a native dialog.
 //! - [`apply`]: they are written, with the way back kept before the commit.
 //! - [`journal`]: what became of it is written down, all in one place.
+//! - [`dump_test`]: the same change is tried on a production dump first. What comes of it is shown
+//!   with the change and never approves it.
 //! - [`outcome`] and [`revert`]: what a person can do with a receipt.
 //! - [`restart`]: what the last run left open.
 //!
@@ -17,6 +19,7 @@
 mod apply;
 mod approve;
 mod draft;
+mod dump_test;
 mod edits;
 mod journal;
 mod outcome;
@@ -59,11 +62,18 @@ pub(crate) struct Preview {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Where a proposal is on the way to its approval.
+enum Look {
+    /// Its rows are being looked up. The id tells one look from the next.
+    Running(PreviewId),
+    Done(Arc<Preview>),
+}
+
 /// Everything the service keeps for changes. One per service.
 pub(crate) struct ChangesState {
     pub limits: Changes,
-    /// The newest preview of each proposal.
-    previews: Mutex<HashMap<ProposalId, Arc<Preview>>>,
+    /// The newest look at each proposal. Ending a preview also ends the look that would give one.
+    looks: Mutex<HashMap<ProposalId, Look>>,
     /// Held while a person is asked about a change.
     asking: tokio::sync::Mutex<()>,
     /// Changes whose commit did not answer in time and is still running.
@@ -74,7 +84,7 @@ impl ChangesState {
     pub(crate) fn new(limits: Changes) -> Self {
         Self {
             limits,
-            previews: Mutex::default(),
+            looks: Mutex::default(),
             asking: tokio::sync::Mutex::default(),
             running: Mutex::default(),
         }
@@ -102,25 +112,49 @@ impl ChangesState {
         })
     }
 
-    /// Replaces an earlier preview of the same proposal.
-    fn keep_preview(&self, proposal: ProposalId, preview: Arc<Preview>) {
-        self.previews.guard().insert(proposal, preview);
+    /// Starts to look a proposal up. An earlier preview of it, or look at it, is over.
+    fn begin_look(&self, proposal: &ProposalId) -> PreviewId {
+        let look = PreviewId::generate();
+        let mut looks = self.looks.guard();
+        looks.insert(proposal.clone(), Look::Running(look.clone()));
+        look
+    }
+
+    /// Whether nothing ended this look since it began.
+    fn is_looking(&self, proposal: &ProposalId, look: &PreviewId) -> bool {
+        matches!(self.looks.guard().get(proposal), Some(Look::Running(id)) if id == look)
+    }
+
+    /// Keeps what a look found, unless it was ended. Says whether it was kept.
+    fn keep_preview(&self, proposal: &ProposalId, look: &PreviewId, preview: Arc<Preview>) -> bool {
+        let mut looks = self.looks.guard();
+        let wanted = matches!(looks.get(proposal), Some(Look::Running(id)) if id == look);
+        if wanted {
+            looks.insert(proposal.clone(), Look::Done(preview));
+        }
+        wanted
     }
 
     fn preview(&self, proposal: &ProposalId, id: &PreviewId) -> Option<Arc<Preview>> {
-        let previews = self.previews.guard();
-        previews.get(proposal).filter(|p| p.id == *id).cloned()
+        match self.looks.guard().get(proposal) {
+            Some(Look::Done(preview)) if preview.id == *id => Some(Arc::clone(preview)),
+            _ => None,
+        }
     }
 
     /// Takes the preview out, so of two approvals only one gets it.
     fn take_preview(&self, proposal: &ProposalId, id: &PreviewId) -> Option<Arc<Preview>> {
-        let mut previews = self.previews.guard();
-        previews.get(proposal).filter(|p| p.id == *id)?;
-        previews.remove(proposal)
+        let mut looks = self.looks.guard();
+        let found = match looks.get(proposal) {
+            Some(Look::Done(preview)) if preview.id == *id => Arc::clone(preview),
+            _ => return None,
+        };
+        looks.remove(proposal);
+        Some(found)
     }
 
     pub(crate) fn end_preview(&self, proposal: &ProposalId) {
-        self.previews.guard().remove(proposal);
+        self.looks.guard().remove(proposal);
     }
 
     /// Ends the previews that would take back this change, because they hold what it wrote.
@@ -129,14 +163,14 @@ impl ChangesState {
     }
 
     fn end_where(&self, over: impl Fn(&Preview) -> bool) -> Vec<ProposalId> {
-        let mut previews = self.previews.guard();
-        let ended: Vec<ProposalId> = previews
+        let mut looks = self.looks.guard();
+        let ended: Vec<ProposalId> = looks
             .iter()
-            .filter(|(_, preview)| over(preview))
+            .filter(|(_, look)| matches!(look, Look::Done(preview) if over(preview)))
             .map(|(id, _)| id.clone())
             .collect();
         for id in &ended {
-            previews.remove(id);
+            looks.remove(id);
         }
         ended
     }

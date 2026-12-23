@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { ChangePlan, Dialect, Environment, RecoveryCoverage } from "@mirno/contracts";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
   import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
@@ -24,6 +24,8 @@
     /** Seconds until the preview expires. Null when unknown. */
     secondsRemaining: number | null;
     review: ReviewMode;
+    /** What is known about the change from elsewhere, shown under its rows. */
+    evidence?: Snippet;
     cancelLabel?: string;
     onCancel: () => void;
   }
@@ -40,6 +42,7 @@
     recovery,
     secondsRemaining,
     review,
+    evidence,
     cancelLabel = "Cancel",
     onCancel,
   }: Props = $props();
@@ -50,6 +53,7 @@
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, envText));
   const tone = $derived(reviewTone(environment));
+  const locked = $derived(review.mode === "ask" && (review.waiting || review.busy === true));
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
   onMount(() => cancelButton.focus());
@@ -103,6 +107,8 @@
       </div>
     {/if}
 
+    {#if evidence}<div class="evidence">{@render evidence()}</div>{/if}
+
     <button type="button" class="link" aria-expanded={sqlOpen} onclick={() => (sqlOpen = !sqlOpen)}>
       {sqlOpen ? "Hide SQL" : "View SQL"}
     </button>
@@ -140,10 +146,15 @@
       </button>
       <span class="spacer"></span>
       {#if review.mode === "ask"}
+        {#each review.tests ?? [] as test (test.label)}
+          <button type="button" class="btn test" disabled={locked} onclick={test.onclick}>
+            {test.label}
+          </button>
+        {/each}
         <button
           type="button"
           class="btn final"
-          disabled={review.waiting || secondsRemaining === 0}
+          disabled={locked || secondsRemaining === 0}
           onclick={review.onAsk}
         >
           {approveLabel(plan.rows.length)}
@@ -271,10 +282,14 @@
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }
-  .warnings {
+  .warnings,
+  .evidence {
     display: grid;
     gap: var(--mirno-space-2);
     margin-top: var(--mirno-space-3);
+  }
+  .evidence {
+    margin-bottom: var(--mirno-space-2);
   }
   .recovery {
     margin: var(--mirno-space-4) 0 var(--mirno-space-2);
@@ -291,7 +306,10 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    /* In a narrow window the approval goes to a line of its own and stays on its side. */
+    justify-content: flex-end;
     gap: var(--mirno-space-3);
     margin-top: var(--mirno-space-4);
   }
@@ -318,6 +336,11 @@
   }
   .cancel {
     background: var(--mirno-selected);
+    color: var(--mirno-accent);
+  }
+  .test {
+    border-color: var(--mirno-rule);
+    background: var(--mirno-surface);
     color: var(--mirno-accent);
   }
   .final {

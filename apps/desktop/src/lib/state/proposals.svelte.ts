@@ -28,6 +28,8 @@ export class ProposalsState {
   readonly #host: Host;
   /** The receipt an action is running for, so its buttons wait. */
   working = $state<ReceiptId | null>(null);
+  /** A test is being drafted, so a second click does not start another. */
+  drafting = $state(false);
   /** Results the service answered for or is asked about, so none is asked about twice. */
   readonly #asked = new WeakSet<ResultSet>();
 
@@ -109,6 +111,22 @@ export class ProposalsState {
     await this.#show(async (client) =>
       client.request({ kind: "copyProposal", proposalId, connectionId }),
     );
+  }
+
+  /** Drafts the change for a production dump and shows its review. Production is not touched. */
+  async testOnDump(proposalId: ProposalId, connectionId: ConnectionId): Promise<void> {
+    if (this.drafting) return;
+    this.drafting = true;
+    try {
+      const { client } = this.#host;
+      const { proposal } = await client.request({ kind: "testOnDump", proposalId, connectionId });
+      this.#open(proposal);
+      await this.openReview(proposal.id);
+    } catch (error) {
+      this.#host.report(error);
+    } finally {
+      this.drafting = false;
+    }
   }
 
   /** Keeps the statement at the caret as a draft, from the text as it is now. Nothing runs. */

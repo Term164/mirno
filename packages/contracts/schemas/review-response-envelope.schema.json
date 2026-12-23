@@ -118,6 +118,24 @@
             "subject",
             "approved"
           ]
+        },
+        {
+          "description": "The test, which has a review of its own.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "testOnDump"
+            },
+            "proposalId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId"
+          ]
         }
       ]
     },
@@ -144,13 +162,36 @@
               "type": "null"
             }
           ]
+        },
+        "dumps": {
+          "description": "The production dumps this change can be tried on.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Connection"
+          }
+        },
+        "tests": {
+          "description": "Newest first. On each dump they go back to the last test that was applied.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DumpTest"
+          }
+        },
+        "meantFor": {
+          "description": "When this is a test: the name of the connection the change is meant for.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "additionalProperties": false,
       "required": [
         "projectName",
         "connection",
-        "proposal"
+        "proposal",
+        "dumps",
+        "tests"
       ]
     },
     "Connection": {
@@ -549,6 +590,17 @@
             "null"
           ]
         },
+        "testOf": {
+          "description": "Set when this is a test of another proposal on a production dump.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TestOf"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "state": {
           "$ref": "#/$defs/ProposalState"
         },
@@ -672,6 +724,26 @@
         "connectionId",
         "revision",
         "database"
+      ]
+    },
+    "TestOf": {
+      "description": "Says that a proposal tries out another one on a production dump. What comes of it is\nevidence. It never approves the other one.",
+      "type": "object",
+      "properties": {
+        "proposalId": {
+          "type": "string"
+        },
+        "snapshotAt": {
+          "description": "The day the dump was from when the test was started.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "proposalId"
       ]
     },
     "ProposalState": {
@@ -1368,6 +1440,78 @@
         "newValues",
         "oldValues",
         "other"
+      ]
+    },
+    "DumpTest": {
+      "description": "What came of trying a change on a production dump. Evidence for a person, nothing else.",
+      "type": "object",
+      "properties": {
+        "proposal": {
+          "description": "The test itself, a proposal for the dump.",
+          "$ref": "#/$defs/Proposal"
+        },
+        "receipt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Receipt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "connectionName": {
+          "type": "string"
+        },
+        "compared": {
+          "description": "While a preview is shown and the values of the test are kept.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RowsCompared"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "proposal",
+        "connectionName"
+      ]
+    },
+    "RowsCompared": {
+      "description": "The rows a test changed next to the rows of the preview that is shown. Rows are matched by\nkey. Only the old values are compared, because the new ones follow from them.",
+      "type": "object",
+      "properties": {
+        "same": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "otherValues": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "onlyHere": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "onlyInTest": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "same",
+        "otherValues",
+        "onlyHere",
+        "onlyInTest"
       ]
     }
   }

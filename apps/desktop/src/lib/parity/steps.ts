@@ -72,6 +72,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   getProposal: "step",
   discardProposal: "step",
   copyProposal: "step",
+  testOnDump: "step",
   openReview: "step",
   listReceipts: "step",
   draftChange: "step",
@@ -90,6 +91,8 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
 const PROJECT = "prj_lumen";
 const LOCAL = "con_lumen_local";
 const SANDBOX = "con_lumen_sandbox";
+const DUMP = "con_lumen_dump";
+const PRODUCTION = "con_lumen_production";
 const MISSING = "missing_thing";
 const SELECT = "SELECT 1 AS one";
 const SLOW_ENOUGH = 400;
@@ -578,6 +581,36 @@ export const STEPS: Step[] = [
   {
     name: "copy an unknown proposal",
     request: () => ({ kind: "copyProposal", proposalId: MISSING, connectionId: LOCAL }),
+  },
+  {
+    name: "test an unknown proposal on a dump",
+    request: () => ({ kind: "testOnDump", proposalId: MISSING, connectionId: DUMP }),
+  },
+  {
+    name: "draft a change for production",
+    request: () => ({
+      kind: "draftChange",
+      connectionId: PRODUCTION,
+      title: "Disable an account",
+      sql: "UPDATE accounts SET status = 'inactive' WHERE id = 1",
+    }),
+    capture: keep("change", (r) => (r.kind === "draftChange" ? r.proposal.id : undefined)),
+    settleMs: SETTLE_MS,
+  },
+  {
+    name: "test it on a connection that is no dump",
+    request: (c) => ({ kind: "testOnDump", proposalId: id(c, "change"), connectionId: SANDBOX }),
+  },
+  {
+    name: "test it on the dump",
+    request: (c) => ({ kind: "testOnDump", proposalId: id(c, "change"), connectionId: DUMP }),
+    capture: keep("test", (r) => (r.kind === "testOnDump" ? r.proposal.id : undefined)),
+    settleMs: SETTLE_MS,
+    compareEvents: true,
+  },
+  {
+    name: "test a test",
+    request: (c) => ({ kind: "testOnDump", proposalId: id(c, "test"), connectionId: DUMP }),
   },
   {
     name: "open the review of an unknown proposal",

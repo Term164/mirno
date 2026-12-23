@@ -244,11 +244,14 @@ fn the_review_window_can_only_name_what_the_service_holds() {
     field_names(schemars::schema_for!(ReviewRequest).as_value(), &mut fields);
     fields.sort();
     fields.dedup();
-    assert_eq!(fields, ["kind", "previewId", "proposalId"]);
+    assert_eq!(fields, ["connectionId", "kind", "previewId", "proposalId"]);
     let approval = r#"{"kind":"askApproval","proposalId":"p","previewId":"v"}"#;
     assert!(serde_json::from_str::<ReviewRequest>(approval).is_ok());
     assert!(serde_json::from_str::<Request>(approval).is_err());
     assert!(serde_json::from_str::<SetupRequest>(approval).is_err());
+    // Only a test names a connection. An approval is for the target of its own preview.
+    let elsewhere = r#"{"kind":"askApproval","proposalId":"p","previewId":"v","connectionId":"c"}"#;
+    assert!(serde_json::from_str::<ReviewRequest>(elsewhere).is_err());
 }
 
 #[test]
@@ -384,13 +387,13 @@ fn every_field_is_camel_case_on_the_wire() {
 const TOOL_CALLS: &str = "describe_table explain_query list_targets open_workspace propose_change \
     run_read_query search_schema show_result";
 /// The review window asks for an approval. None of these gives one.
-const REVIEW_REQUESTS: &str = "loadReview preview askApproval";
+const REVIEW_REQUESTS: &str = "loadReview preview askApproval testOnDump";
 const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog listThreads \
     createThread getThread updateThread deleteThread listArtifacts getArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
-    listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal \
+    listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal testOnDump \
     openReview listReceipts draftChange getEditing draftEdits revertReceipt checkOutcome settleOutcome forgetRecovery openSetup";
 
 #[test]

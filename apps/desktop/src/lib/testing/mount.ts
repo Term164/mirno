@@ -33,6 +33,8 @@ export async function mountFixture(target: HTMLElement, name: string): Promise<v
         transport: createMemoryReview({ dialog: () => sleep(dialogMs) }),
         startupError: null,
         proposalId: "prp_accounts",
+        // The sample holds one change, so there is no other one to go to.
+        show: () => undefined,
       },
     });
     return;
