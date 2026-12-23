@@ -1,11 +1,11 @@
 //! Shared stop flags for the worker thread, usable from any thread while a job runs.
 
-use crate::stop::Stop;
+use crate::stop::{Stop, StopCell};
 use rusqlite::InterruptHandle;
 use std::{
     sync::{
         Mutex,
-        atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Instant,
 };
@@ -28,7 +28,7 @@ enum Life {
 
 pub(crate) struct Control {
     active: Mutex<Option<u64>>,
-    stop: AtomicU8,
+    stop: StopCell,
     next_id: AtomicU64,
     interrupt: InterruptHandle,
     life: Mutex<Life>,
@@ -40,7 +40,7 @@ impl Control {
     pub fn new(interrupt: InterruptHandle) -> Self {
         Self {
             active: Mutex::new(None),
-            stop: AtomicU8::new(0),
+            stop: StopCell::new(),
             next_id: AtomicU64::new(1),
             interrupt,
             life: Mutex::new(Life::Running),
@@ -82,8 +82,8 @@ impl Control {
     /// Called by the worker when it picks a job up.
     pub fn begin(&self, id: u64) {
         if let Ok(mut active) = self.active.lock() {
-            if self.stop.load(Ordering::SeqCst) != Stop::Shutdown.raw() {
-                self.stop.store(0, Ordering::SeqCst);
+            if self.stop.get() != Some(Stop::Shutdown) {
+                self.stop.clear();
             }
             *active = Some(id);
         }
@@ -111,12 +111,7 @@ impl Control {
         };
         match *active {
             Some(running) if id.is_none_or(|wanted| wanted == running) => {
-                let _ = self.stop.compare_exchange(
-                    0,
-                    Stop::Cancel.raw(),
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                );
+                self.stop.record(Stop::Cancel);
                 self.interrupt.interrupt();
                 self.cancelled.notify_one();
                 true
@@ -127,19 +122,17 @@ impl Control {
 
     /// Ends the session: stops whatever is running and refuses further work.
     pub fn shutdown(&self) {
-        self.stop.store(Stop::Shutdown.raw(), Ordering::SeqCst);
+        self.stop.overwrite(Stop::Shutdown);
         self.interrupt.interrupt();
     }
 
     /// Records a stop reason unless one is already set.
     pub fn record(&self, stop: Stop) {
-        let _ = self
-            .stop
-            .compare_exchange(0, stop.raw(), Ordering::SeqCst, Ordering::SeqCst);
+        self.stop.record(stop);
     }
 
     pub fn stopped(&self) -> Option<Stop> {
-        Stop::from_raw(self.stop.load(Ordering::SeqCst))
+        self.stop.get()
     }
 
     /// The current stop reason, treating an expired deadline as a timeout.
