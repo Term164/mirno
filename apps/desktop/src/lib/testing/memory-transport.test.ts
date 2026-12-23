@@ -48,6 +48,11 @@ describe("the in-memory service", () => {
     const spans = analyze("SELECT ?, ?; DELETE FROM t");
     expect(spans.map((s) => s.classification.kind)).toEqual(["read", "write"]);
     expect(spans[0]?.classification).toEqual({ kind: "read", parameters: 2 });
+    // A span ends before its semicolon, like the service's.
+    expect(spans.map((s) => [s.start, s.end])).toEqual([
+      [0, 11],
+      [13, 26],
+    ]);
   });
 
   it("lists proposals, receipts and saved queries of the asked project only", async () => {

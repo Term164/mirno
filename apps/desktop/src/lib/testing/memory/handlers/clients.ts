@@ -13,8 +13,13 @@ export const clientHandlers = {
   }),
   pairClient: async (service, request) => {
     const name = request.name.trim();
-    if (name === "" || [...name].length > defaults.pairing.nameMaxChars)
-      throw new Failure({ code: "INVALID_REQUEST", message: "Enter a shorter program name." });
+    if (name === "")
+      throw new Failure({ code: "INVALID_REQUEST", message: "Fill in the program name." });
+    if ([...name].length > defaults.pairing.nameMaxChars)
+      throw new Failure({
+        code: "INVALID_REQUEST",
+        message: `The program name is longer than ${defaults.pairing.nameMaxChars} characters.`,
+      });
     if (service.clients.some((c) => c.name.toLowerCase() === name.toLowerCase()))
       throw new Failure({
         code: "NAME_TAKEN",

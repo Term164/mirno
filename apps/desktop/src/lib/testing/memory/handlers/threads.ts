@@ -1,5 +1,5 @@
 import { defaults, type Message, type Thread, type ThreadSummary } from "@mirno/contracts";
-import { Failure } from "../failure";
+import { Failure, notFound } from "../failure";
 import { draftSummary } from "../summary";
 import type { Handlers } from "./types";
 
@@ -17,7 +17,8 @@ function titleFrom(text: string): string {
     : `${characters.slice(0, most - 1).join("")}…`;
 }
 
-const missing = () => new Failure({ code: "NOT_FOUND", message: "That thread does not exist." });
+/** The service says "record" where it found nothing while changing or creating. */
+const missing = (what = "thread") => notFound(what);
 
 export const threadHandlers = {
   listThreads: (service, request) => {
@@ -31,7 +32,7 @@ export const threadHandlers = {
     };
   },
   createThread: (service, request) => {
-    if (!service.projects.some((p) => p.id === request.projectId)) throw missing();
+    if (!service.projects.some((p) => p.id === request.projectId)) throw missing("record");
     const thread: ThreadSummary = {
       id: service.id("thr"),
       projectId: request.projectId,
@@ -59,7 +60,7 @@ export const threadHandlers = {
   },
   updateThread: (service, request) => {
     const found = service.threads.find((t) => t.id === request.threadId);
-    if (!found) throw missing();
+    if (!found) throw missing("record");
     const next = {
       ...found,
       title: request.title ?? found.title,
@@ -70,7 +71,7 @@ export const threadHandlers = {
     return { kind: "updateThread", thread: next };
   },
   deleteThread: (service, request) => {
-    if (!service.threads.some((t) => t.id === request.threadId)) throw missing();
+    if (!service.threads.some((t) => t.id === request.threadId)) throw missing("record");
     if (service.agent.activeTurn(request.threadId))
       throw busy("The agent is still answering in this thread. Stop it first.");
     service.threads = service.threads.filter((t) => t.id !== request.threadId);

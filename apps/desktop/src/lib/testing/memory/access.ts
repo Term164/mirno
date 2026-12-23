@@ -8,7 +8,7 @@ import {
   type GrantAction,
   type TableRef,
 } from "@mirno/contracts";
-import { Failure, sleep } from "./failure";
+import { Failure, notFound, sleep } from "./failure";
 import type { MemoryState } from "./state";
 
 interface Waiting {
@@ -96,8 +96,7 @@ export class AccessDesk {
   async resolve(requestId: string, allow: boolean, deniedColumns: string[]): Promise<Grant | null> {
     const state = this.#state;
     const waiting = this.#waiting.get(requestId);
-    if (!waiting || waiting.settled)
-      throw new Failure({ code: "NOT_FOUND", message: "This request was already answered." });
+    if (!waiting || waiting.settled) throw notFound("access request");
     const deny = (): null => {
       waiting.settled = true;
       state.emit({
