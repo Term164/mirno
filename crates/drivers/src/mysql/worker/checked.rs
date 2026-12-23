@@ -87,7 +87,7 @@ impl Worker {
             "{}; SET SESSION max_execution_time = {millis}, \
              lock_wait_timeout = {lock_wait}, innodb_lock_wait_timeout = {lock_wait}, \
              information_schema_stats_expiry = {statistics}, \
-             transaction_read_only = ON, autocommit = ON",
+             transaction_isolation = 'REPEATABLE-READ', transaction_read_only = ON, autocommit = ON",
             engine::fixed_session_settings(),
         )
     }

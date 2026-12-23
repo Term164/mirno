@@ -11,7 +11,7 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | M4 · Recovery          | In progress |
 | M5 · Release candidate | Not started |
 
-**Next incomplete criterion:** M4, changes on MySQL. M3 also waits for a real answer from Codex, which needs an account with usage left.
+**Next incomplete criterion:** M4, editing cells in the grid and testing a change on a dump. M3 also waits for a real answer from Codex, which needs an account with usage left.
 
 ## Gates
 
@@ -57,22 +57,22 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 | Choosing the agent's program by hand       | Built. Tested with a stand-in that lies where Mirno does not look. The system's file dialog was seen on macOS.                    |
 | Reviewed summary when the provider changes | Built. Mirno drafts it, a person checks it, and only then it goes along.                                                          |
 
-**M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Open. SQLite and PostgreSQL work; MySQL is next. How it works is in [`docs/changes.md`](docs/changes.md).
+**M4 · Recovery.** "Local staged edits, typed plans, journal, conditional reverts and independent review. Concurrency, crash and authorization tests pass on each eligible engine." Open. Changes work on all three engines. Two parts are not built, see the table. How it works is in [`docs/changes.md`](docs/changes.md).
 
 - By hand with `pnpm dev:web` on sample data on 2026-12-23: the agent proposed to disable the three test accounts, the review showed the rows, and the change was saved. An edit from outside stopped the revert without writing anything. After current values were fetched, the revert was saved.
 - By hand in the macOS app on 2026-12-23, on sample data: Cancel in the system dialog wrote nothing, an approval saved the three rows, and the revert put the old values back.
 - By hand with `pnpm dev:web --engine postgres` on sample data on 2026-12-23: three rows were changed after a review. An edit from outside stopped the revert, and after it was taken back the revert put the old values back. The macOS app has not been looked at with this version.
+- By hand with `pnpm dev:web --engine mysql` on sample data on 2026-12-23: the same round on MySQL, with an emoji and amounts of 18 decimals. The table with a restricted column was refused. The macOS app has not been looked at with this version either.
 - `crates/core/tests/changes.rs` covers conflicts, one-time approval, expiry, a refused journal, a lost answer, a stop at the commit and a restart, on real SQLite files.
-- `crates/drivers/tests/postgres_changes.rs` covers conflicts, rights, rules of the table, a cut and a held connection at the commit, on a real PostgreSQL 18. `crates/bridge/tests/setup_servers.rs` runs the script for the account, then makes a change with it and reverts it.
+- `crates/drivers/tests/postgres_changes.rs` covers conflicts, rights, rules of the table, a cut and a held connection at the commit, on a real PostgreSQL 18, and `mysql_changes.rs` the same on MySQL 8.4, with triggers and cascades. `crates/bridge/tests/setup_servers.rs` runs the script for the account on both servers, then makes a change with it and reverts it.
 
-| Part of M4                        | State                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------- |
-| Review, approval and receipts     | Works on SQLite and PostgreSQL                                                        |
-| Revert and unknown outcomes       | Works on SQLite and PostgreSQL                                                        |
-| A person writes the change        | As an `UPDATE` in a tab, with Propose change. Editing cells in the grid is not built. |
-| An account of its own for changes | Built for PostgreSQL, with a script that makes it. The check says whether it fits.    |
-| MySQL                             | Not built. The review gives the reason.                                               |
-| Testing a change on a dump first  | Not built.                                                                            |
+| Part of M4                        | State                                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------------------------- |
+| Review, approval and receipts     | Works on SQLite, PostgreSQL and MySQL                                                        |
+| Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                        |
+| A person writes the change        | As an `UPDATE` in a tab, with Propose change. Editing cells in the grid is not built.        |
+| An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits. |
+| Testing a change on a dump first  | Not built.                                                                                   |
 
 ## Known gaps
 
@@ -85,7 +85,7 @@ Updated 2026-12-23. What was decided on the way is in [`docs/decisions.md`](docs
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
-- Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not.
+- Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not. Neither was MySQL 8.0.19, the oldest that changes are offered on.
 - The tests use a stand-in for the credential store. The macOS Keychain was only used by hand.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - The checks run on one Mac. The Rust tests passed on Linux before pairing was added, and not since.

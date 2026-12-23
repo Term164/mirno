@@ -113,11 +113,6 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
     if input.dialect == Dialect::Sqlite {
         return AccessScript::NotNeeded;
     }
-    if input.dialect == Dialect::Mysql && input.purpose == Purpose::Change {
-        return AccessScript::Unavailable {
-            reason: "Mirno does not change data on MySQL yet.".to_owned(),
-        };
-    }
     let tables: Option<Vec<&CatalogTable>> = input.catalog.map(|catalog| {
         catalog
             .iter()
@@ -252,8 +247,9 @@ impl Grant {
                 purpose.on_tables(),
                 format!("{database}.{}", my_ident(table)),
             ),
+            // Such a table is never changed, but it can refer to one that is.
             Self::Columns { table, columns } => (
-                purpose.on_columns(&columns.iter().map(|c| my_ident(c)).collect::<Vec<_>>()),
+                Purpose::Read.on_columns(&columns.iter().map(|c| my_ident(c)).collect::<Vec<_>>()),
                 format!("{database}.{}", my_ident(table)),
             ),
         };
@@ -322,6 +318,18 @@ fn grants(
         "Each table that has a restricted column gets a column list without it. Tables created later need another grant."
             .to_owned(),
     );
+    if input.purpose == Purpose::Change && input.dialect == Dialect::Mysql {
+        if !out.iter().any(|grant| matches!(grant, Grant::Table(_))) {
+            return Err(
+                "Every table has a restricted column, and on MySQL Mirno does not change such a table."
+                    .to_owned(),
+            );
+        }
+        notes.push(
+            "On MySQL Mirno does not change a table that has a restricted column, so the account may only read those."
+                .to_owned(),
+        );
+    }
     if views {
         notes.push("Views are not granted, because a view can show a restricted column with its owner's rights.".to_owned());
     }

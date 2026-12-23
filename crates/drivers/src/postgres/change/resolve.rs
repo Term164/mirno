@@ -5,12 +5,13 @@ use super::{
         error::unexpected,
         run::{Env, checked, quote_ident},
     },
-    rows::{RowReader, stored},
-    shape::{Chosen, Shape, Unfit},
+    rows::{RowReader, mark_of, stored},
+    shape::{Chosen, Shape},
 };
 use crate::{
-    ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StatementNames,
-    StoredValue,
+    ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
+    change::server::{Matched, Unfit, changed_rows, count_fits, positions},
+    messages::change as say,
 };
 use mirno_contracts::{Dialect, ErrorCode};
 use mirno_policy::ChangeStatement;
@@ -35,12 +36,6 @@ pub(in crate::postgres) fn names_in(
             after_dot: read.names.after_dot,
         })
         .map_err(|error| DriverError::new(error.code, error.message))
-}
-
-/// The key of a row that a change matches, with its new values as the columns would hold them.
-struct Matched {
-    key: Vec<StoredValue>,
-    after: Vec<StoredValue>,
 }
 
 /// The table and the columns a change is about, once both are known to fit.
@@ -70,9 +65,7 @@ impl Subject {
             .collect();
         Ok(match env.sup.run(shape.changeable(tx, &names)).await? {
             Ok(chosen) => match shape.unreadable(&chosen) {
-                Some(column) => Err(Unfit(format!(
-                    "The account that reads may not see {column}, so a change of it cannot be reviewed."
-                ))),
+                Some(column) => Err(Unfit(say::hidden_from_reader(&column))),
                 None => Ok(Self { shape, chosen }),
             },
             Err(unfit) => Err(unfit),
@@ -154,14 +147,8 @@ async fn settle(
     Subject { shape, chosen }: Subject,
     request: &ChangeRequest,
 ) -> Result<Resolved, DriverError> {
-    if rows.is_empty() {
-        return refused("No row matches, so there is nothing to change.");
-    }
-    if rows.len() > request.rows_max as usize {
-        return refused(format!(
-            "This would change more than {} rows, which is the most one change may.",
-            request.rows_max
-        ));
+    if let Err(Unfit(reason)) = count_fits(rows.len(), request.rows_max) {
+        return refused(reason);
     }
     let bytes_max = request.value_max_bytes;
     let mut matched = Vec::with_capacity(rows.len());
@@ -173,11 +160,7 @@ async fn settle(
     }
     let compared = shape.readable_names();
     let changed_columns = shape.chosen_names(&chosen);
-    let at: Vec<usize> = changed_columns
-        .iter()
-        .map(|name| compared.iter().position(|other| other == name))
-        .collect::<Option<_>>()
-        .ok_or_else(unexpected)?;
+    let at = positions(&changed_columns, &compared).ok_or_else(unexpected)?;
     let reader = env
         .sup
         .run(RowReader::new(
@@ -189,31 +172,14 @@ async fn settle(
         .run(reader.read(matched.iter().map(|row| row.key.as_slice())))
         .await?;
     let kinds = shape.chosen_kinds(&chosen);
-    let mut changed = Vec::with_capacity(matched.len());
-    let mut unchanged = 0;
-    for (Matched { key, after }, row) in matched.into_iter().zip(found) {
-        let Some(row) = row else {
-            return refused("A key does not name a row, so the rows cannot be told apart.");
-        };
-        let (digest_before, digest_after) = (row.digest(), row.digest_with(&at, &after));
-        if digest_before == digest_after {
-            unchanged += 1;
-            continue;
-        }
-        let Some(before) = row.values(&kinds, bytes_max) else {
-            return refused(too_long(bytes_max));
-        };
-        changed.push(ChangedRow {
-            key,
-            before,
-            after,
-            digest_before,
-            digest_after,
-        });
-    }
-    if changed.is_empty() {
-        return refused("Every row that matches has these values already.");
-    }
+    let found = found
+        .into_iter()
+        .map(|row| row.map(|row| row.standing(&kinds, bytes_max)))
+        .collect();
+    let (changed, unchanged) = match changed_rows(matched, found, &at, at.len()) {
+        Ok(changed) => changed,
+        Err(Unfit(reason)) => return refused(reason),
+    };
     Ok(Resolved::Ready {
         set: ChangeSet {
             sql: shape.update_row(&chosen),
@@ -225,13 +191,8 @@ async fn settle(
             compared_columns: compared,
         },
         unchanged,
+        notes: Vec::new(),
     })
-}
-
-fn too_long(bytes_max: usize) -> String {
-    format!(
-        "A value that would change is longer than {bytes_max} bytes, so it cannot be shown in full."
-    )
 }
 
 /// Takes apart one row of [`Shape::matched_rows`].
@@ -269,10 +230,11 @@ fn read_matched(
         }
         match stored(*kind, text(at)?, bytes_max) {
             Some(value) => after.push(value),
-            None => return Ok(Err(Unfit(too_long(bytes_max)))),
+            None => return Ok(Err(Unfit(say::too_long(bytes_max)))),
         }
     }
-    Ok(Ok(Matched { key, after }))
+    let marks = after.iter().map(mark_of).collect();
+    Ok(Ok(Matched { key, after, marks }))
 }
 
 /// Says how the rows of a change are now.

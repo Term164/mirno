@@ -123,8 +123,18 @@ How it works is in [Changing data](changes.md).
   Why: It changes data like any other change, so nothing about it may be easier. (2026-12-23)
 - Tables with triggers, generated columns, or references to a changed column are refused, not handled.
   Why: Their effects reach rows that the review does not show and the way back does not hold. (2026-12-23)
-- Changes start on SQLite. PostgreSQL and MySQL give a reason until their own writer passes the same tests.
+- Changes started on SQLite. PostgreSQL and MySQL gave a reason until their own writer passed the same tests.
   Why: The brief enables updates only for each verified capability. (2026-12-23)
+- On MySQL a trigger is found by its locks and by the number of written rows, at the write and not in the preview.
+  Why: Only an account that may create triggers can see them, and an account with that right is refused. (2026-12-23)
+- On MySQL a table is only changed when both accounts can read it as a whole, so a table with a restricted column is not changed there.
+  Why: A trigger that sets a column of its own row takes no lock and is not counted. Only reading every column back finds it, and a restricted column that an account may read is no longer restricted. (2026-12-23)
+- On MySQL any warning of the server refuses a change.
+  Why: Where an `UPDATE` would fail, a `SELECT` only warns and guesses. The review would show the guess. (2026-12-23)
+- Changes on MySQL need the settings that keep a finished change after a crash. Mirno reads them and does not try to set them.
+  Why: A receipt says that a change was made. Only an administrator can change these settings, for the whole server. (2026-12-23)
+- A column that MySQL sets by itself on every change is part of the review, with the time of the preview.
+  Why: Otherwise the review would leave out a value that changes, and the revert would not put it back. (2026-12-23)
 - The left pane lists all changes of a project.
   Why: A change that a person wrote and a revert belong to no thread, so closing the tab would have hidden the receipt and its revert. (2026-12-23)
 

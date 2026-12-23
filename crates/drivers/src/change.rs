@@ -3,9 +3,11 @@
 //! A [`ChangeSet`] is what a person reviews, what the writer applies and, turned around, what a
 //! revert applies. It holds no condition and no expression, so nothing is looked up again.
 
+pub(crate) mod server;
+
 use crate::{DriverError, ReadScope};
 use async_trait::async_trait;
-use mirno_contracts::{Cell, ColumnType, ErrorCode, TableRef};
+use mirno_contracts::{Cell, ColumnType, TableRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -171,6 +173,8 @@ pub enum Resolved {
         set: ChangeSet,
         /// Rows that match and hold the new values already. They are not part of the set.
         unchanged: u32,
+        /// What a person should know before approving. Sentences without a value of a row.
+        notes: Vec<String>,
     },
     /// Mirno does not apply this change. A sentence for people, without a value of a row.
     Refused { reason: String },
@@ -250,13 +254,6 @@ pub trait ChangeWriter: Send {
     /// After [`CommitOutcome::Unanswered`]: waits for as long as the database takes. Never answers
     /// [`CommitOutcome::Unanswered`] itself.
     async fn last_answer(self: Box<Self>) -> CommitOutcome;
-}
-
-/// Said by engines that cannot apply a reviewed change yet.
-pub(crate) const NOT_ON_THIS_ENGINE: &str = "Mirno cannot apply changes on this kind of database yet. The draft can be copied and run elsewhere.";
-
-pub(crate) fn not_on_this_engine() -> DriverError {
-    DriverError::new(ErrorCode::CapabilityDisabled, NOT_ON_THIS_ENGINE)
 }
 
 #[cfg(test)]

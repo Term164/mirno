@@ -1,6 +1,9 @@
 import type { Classification, StatementSpan } from "@mirno/contracts";
 import { byteOffsetToIndex } from "./utf8";
 
+/** Why there is nothing to propose. */
+export const NO_CHANGE_AT_CARET = "The statement at the cursor changes nothing.";
+
 export interface LocatedStatement {
   /** UTF-16 range in the editor text. */
   from: number;
@@ -68,6 +71,12 @@ const total = (statements: readonly LocatedStatement[]): number =>
 /** How many values the statement at the caret takes. */
 export const parametersAt = (statements: readonly LocatedStatement[], caret: Caret): number =>
   parametersOf(statementAt(statements, caret.cursor));
+
+/** The statement at the caret when it would change data. */
+export function writeAt(statements: readonly LocatedStatement[], caret: Caret): string | null {
+  const statement = statementAt(statements, caret.cursor);
+  return statement?.classification.kind === "write" ? statement.sql : null;
+}
 
 /** Picks what to run: the whole text, the selection, or the statement the caret is in. */
 export async function chooseStatement(

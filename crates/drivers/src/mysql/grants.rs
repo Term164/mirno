@@ -661,6 +661,41 @@ pub(crate) fn assess(lines: &[Line], complete: bool) -> (Rights, Option<Violatio
     (rights, found.into_iter().min())
 }
 
+/// The rule that an account for changes breaks. It may do what a verified reader may and update
+/// rows, both on schemas and tables that the grant names. Nothing else is set aside, so an
+/// `UPDATE` on everything or on a system schema still counts.
+pub(crate) fn writer_rule(lines: &[Line], complete: bool) -> Option<Violation> {
+    let read_only: Vec<Line> = lines.iter().map(without_update).collect();
+    assess(&read_only, complete).1
+}
+
+fn without_update(line: &Line) -> Line {
+    match line {
+        Line::Grant {
+            privileges,
+            object,
+            grant_option,
+        } if is_own_data(object) => Line::Grant {
+            privileges: privileges
+                .iter()
+                .filter(|privilege| privilege.name != "UPDATE")
+                .cloned()
+                .collect(),
+            object: object.clone(),
+            grant_option: *grant_option,
+        },
+        other => other.clone(),
+    }
+}
+
+fn is_own_data(object: &Object) -> bool {
+    match object {
+        Object::Schema(pattern) => !pattern_touches_system_schema(pattern),
+        Object::Table { schema, .. } => !literal_touches_system_schema(schema),
+        Object::Global | Object::Other => false,
+    }
+}
+
 fn assess_grant(
     privileges: &[Privilege],
     object: &Object,

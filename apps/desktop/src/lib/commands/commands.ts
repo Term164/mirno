@@ -1,5 +1,6 @@
 import type { ShortcutName } from "@mirno/contracts";
 import { matchesShortcut, shortcut, shortcutLabel } from "../shortcuts";
+import { NO_CHANGE_AT_CARET } from "../statements";
 import type { QueryTab } from "../state/tabs.svelte";
 import type { RailView, SettingsSection } from "../state/ui.svelte";
 
@@ -56,7 +57,7 @@ export interface CommandContext {
   run(tab: QueryTab, scope: "statement" | "script"): void | Promise<void>;
   cancel(tab: QueryTab): void | Promise<void>;
   /** Keeps the statement as a draft. Nothing runs. */
-  proposeChange(tab: QueryTab, sql: string): void | Promise<void>;
+  proposeChange(tab: QueryTab): void | Promise<void>;
   newTab(): void | Promise<void>;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
@@ -103,7 +104,6 @@ function define(name: CommandName, definition: Definition): Command {
 export function buildCommands(ctx: CommandContext): Record<CommandName, Command> {
   const tab = ctx.activeQuery;
   const blocked = tab ? (ctx.runBlockReason(tab) ?? undefined) : NO_TAB;
-  const write = tab?.writeAtCaret ?? null;
   const runIn = (scope: "statement" | "script") => () => {
     if (tab) return ctx.run(tab, scope);
   };
@@ -149,9 +149,9 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     }),
     proposeChange: define("proposeChange", {
       label: "Propose this change",
-      disabled: write ? undefined : tab ? "The statement at the cursor changes nothing." : NO_TAB,
+      disabled: tab ? (tab.writeAtCaret ? undefined : NO_CHANGE_AT_CARET) : NO_TAB,
       run: () => {
-        if (tab && write) return ctx.proposeChange(tab, write);
+        if (tab) return ctx.proposeChange(tab);
       },
     }),
     addConnection: define("addConnection", {

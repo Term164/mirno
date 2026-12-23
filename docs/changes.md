@@ -1,6 +1,6 @@
 # Changing data
 
-How a proposed change becomes a change in a database, and how it is undone. This is the recovery contract of the [brief](spec/implementation-brief.md) as it is built. It works on SQLite and PostgreSQL. MySQL says why it cannot do it yet.
+How a proposed change becomes a change in a database, and how it is undone. This is the recovery contract of the [brief](spec/implementation-brief.md) as it is built. It works on SQLite, PostgreSQL and MySQL.
 
 ## What can be changed
 
@@ -18,6 +18,16 @@ PostgreSQL rules out more, because a server can do more on its own:
 - a table whose rules or indexes call a function written for this database
 - a column of a type that Mirno cannot show in full, such as an array, or a key of a type whose text does not name one row for certain
 - a condition or a new value that calls a function outside the list of approved ones
+
+MySQL rules out these as well:
+
+- a table that InnoDB does not keep, because a change there cannot be undone
+- a column of a type that Mirno cannot show in full, such as a `SET` or a binary one, or a key of a type whose text does not name one row for certain
+- a value or a condition that the server would have to convert by a guess, such as a text used as a number. The server only warns about it when it reads, so any warning refuses the change
+- a table with a restricted column, or one that either account may not read as a whole, see [triggers](#triggers-on-mysql)
+- a value that uses a column which the same change sets before it. MySQL would take the new value there
+
+MySQL can set a column such as `updated_at` on its own whenever a row changes. The review shows such a column with the others, and it gets the time of the preview.
 
 ## From draft to receipt
 
@@ -53,14 +63,27 @@ Changes are off when Mirno cannot keep its own file encrypted, because the way b
 
 On SQLite an authorizer allows it to read, to begin and end a transaction, and to update the columns of the change in its one table. It refuses every other statement. Triggers and cascades are switched off in the engine as well, although such tables are refused before. Foreign keys are checked.
 
-On PostgreSQL the connection signs in with **another account** than the one that reads. The person adds it to the connection as the account for changes, and without it the connection only reads. Mirno signs in with it only to check the account and to make an approved change. No query of a person or an agent runs with it, and the reading account never writes.
+On PostgreSQL and MySQL the connection signs in with **another account** than the one that reads. The person adds it to the connection as the account for changes, and without it the connection only reads. Mirno signs in with it only to check the account and to make an approved change. No query of a person or an agent runs with it, and the reading account never writes.
 
 - Its password is a secret of its own in the credential store. It belongs to that user on that server, so it has to be entered again when either changes.
 - Each time it signs in, the server is asked what the account can do. It may read and update rows. It is refused when it can insert or delete rows, owns something, can create something, or has an administrative right. The setup window offers a script that makes an account with the right to read and update, and no more.
-- Its one transaction locks the table against alterations and the rows against other writers. It sets the reviewed values by key, with one prepared statement, and checks rules that the table checks late before the commit.
-- The server reports the commit only once it is on its disk, also when the account is set up otherwise.
+- Its one transaction locks the table against alterations and the rows against other writers. It sets the reviewed values by key, with one prepared statement. On PostgreSQL it checks rules that the table checks late before the commit.
 
 It needs the main server. A copy that follows another server cannot be changed.
+
+A reported commit is on the disk of the server. On PostgreSQL the connection asks for that itself. On MySQL only an administrator can set it, so Mirno reads the settings and offers no changes unless `innodb_flush_log_at_trx_commit` is 1 and, with a binary log, `sync_binlog` is 1. It needs MySQL 8.0.19 or later.
+
+### Triggers on MySQL
+
+MySQL shows a trigger only to an account that could also create one, and such an account may do too much. The preview can therefore not see triggers. They are found when the change is written, and then all of it is undone:
+
+1. Before anything is written, the server plans the update and takes its locks. They name every table that a trigger could write to. A table that the review did not mention, and that no visible foreign key leads to, stops the change.
+2. The server counts the rows it writes for the connection. The count must be the number of reviewed rows.
+3. Each row is read back and must be as reviewed. This finds a trigger that changes the row in another way.
+
+The third check only works for columns that can be read, and the first two do not notice a trigger that sets a column of its own row. So both accounts must have the right to read the table as a whole. A right on single columns is not enough, even when it names all of them. This is why a table with a restricted column can be read on MySQL but not changed.
+
+A trigger that leaves the reviewed values as they are does not stop the change.
 
 ## Limits
 

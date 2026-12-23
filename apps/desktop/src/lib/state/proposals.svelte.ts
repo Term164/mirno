@@ -1,10 +1,21 @@
-import type { ConnectionId, Proposal, ProposalId, Receipt, ReceiptId } from "@mirno/contracts";
+import type {
+  ConnectionId,
+  Proposal,
+  ProposalId,
+  Receipt,
+  ReceiptId,
+  ServiceError,
+} from "@mirno/contracts";
+import { NO_CHANGE_AT_CARET } from "../statements";
 import { TAB_BLOCKED } from "../surface-page";
+import { changeTitle } from "../text";
 import type { StateHost, StillWanted } from "./host";
-import { ProposalTab } from "./tabs.svelte";
+import { ProposalTab, type QueryTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
 type Host = Pick<StateHost, "client" | "workspace" | "workspaceOf" | "report" | "pageOpener">;
+
+const NOTHING_TO_PROPOSE: ServiceError = { code: "INVALID_REQUEST", message: NO_CHANGE_AT_CARET };
 
 /**
  * The proposed changes and the receipts of those that ran, for each project. Nothing here
@@ -95,11 +106,14 @@ export class ProposalsState {
     );
   }
 
-  /** Keeps a statement a person wrote as a draft. Nothing runs. */
-  async draft(connectionId: ConnectionId, title: string, sql: string): Promise<void> {
-    await this.#show(async (client) =>
-      client.request({ kind: "draftChange", connectionId, title, sql }),
-    );
+  /** Keeps the statement at the caret as a draft, from the text as it is now. Nothing runs. */
+  async propose(tab: Pick<QueryTab, "connectionId" | "currentWrite">): Promise<void> {
+    const { connectionId } = tab;
+    await this.#show(async (client) => {
+      const sql = await tab.currentWrite();
+      if (sql === null) throw NOTHING_TO_PROPOSE;
+      return client.request({ kind: "draftChange", connectionId, title: changeTitle(sql), sql });
+    });
   }
 
   /** Drafts the way back from a receipt and shows it. It needs its own review. */

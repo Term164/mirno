@@ -312,11 +312,6 @@ fn validate_server(
     let user = rules.user("user name", &server.user)?;
     let change_user = match server.change_user.as_deref().map(str::trim) {
         None | Some("") => None,
-        Some(_) if dialect == Dialect::Mysql => {
-            return Err(invalid(
-                "Mirno does not change data on MySQL yet. Leave the account for changes empty.",
-            ));
-        }
         Some(other) if other == user => {
             return Err(invalid(
                 "The account for changes must be another one than the account that reads.",

@@ -18,12 +18,17 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
+    change::server::{
+        Commit, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
+        wrong_database,
+    },
+    messages::change as say,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
 use mirno_contracts::ErrorCode;
 use std::{sync::Arc, time::Duration};
-use tokio::{sync::oneshot, time::timeout};
+use tokio::time::timeout;
 use tokio_postgres::{Client, error::Severity};
 
 const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE";
@@ -45,27 +50,7 @@ struct PgWriter {
     limits: WriteLimits,
     /// Every row is as the set says, and the transaction is open.
     applied: bool,
-    /// Set once a commit was asked for.
-    answer: Option<oneshot::Receiver<CommitOutcome>>,
-}
-
-fn cannot_write(message: impl Into<String>) -> DriverError {
-    DriverError::new(ErrorCode::DatabaseError, message)
-}
-
-fn stopped() -> DriverError {
-    DriverError::new(
-        ErrorCode::Internal,
-        "The writing connection ended before it was asked to commit.",
-    )
-}
-
-fn took_too_long() -> DriverError {
-    DriverError::new(ErrorCode::TimedOut, "The change took too long.")
-}
-
-fn unexpected() -> DriverError {
-    cannot_write("The database did not store exactly what was reviewed, so the change was undone.")
+    commit: Commit,
 }
 
 /// Signs in with the account for changes, on the database `expected` and no other.
@@ -76,22 +61,14 @@ async fn admit(
 ) -> Result<SignedIn, DriverError> {
     let signed_in = sign_in(server, credentials).await?;
     if signed_in.identity.fingerprint != expected.fingerprint {
-        return Err(DriverError::new(
-            ErrorCode::IdentityMismatch,
-            "The account for changes reaches another database than the one that is read.",
-        ));
+        return Err(wrong_database());
     }
-    let unfit = |reason: String| DriverError::new(ErrorCode::CapabilityDisabled, reason);
     if let Some(reason) = signed_in.cannot_change() {
-        return Err(unfit(reason.to_owned()));
+        return Err(DriverError::new(ErrorCode::CapabilityDisabled, reason));
     }
     account::verify_writer(&signed_in.link.client, signed_in.version)
         .await
-        .map_err(|reason| {
-            unfit(format!(
-                "{reason} Changes need an account that can only read and update rows."
-            ))
-        })?;
+        .map_err(unfit_account)?;
     Ok(signed_in)
 }
 
@@ -120,7 +97,7 @@ pub(crate) async fn open(
         set,
         limits,
         applied: false,
-        answer: None,
+        commit: Commit::default(),
     }))
 }
 
@@ -128,9 +105,9 @@ pub(crate) async fn open(
 impl ChangeWriter for PgWriter {
     async fn apply(&mut self) -> Result<(), NotApplied> {
         if self.applied {
-            return Err(stopped().into());
+            return Err(ended_early().into());
         }
-        let link = self.link.take().ok_or_else(stopped)?;
+        let link = self.link.take().ok_or_else(ended_early)?;
         let limit = self.limits.write + Duration::from_millis(crate::limits::SERVER_STOP_GRACE_MS);
         match timeout(limit, self.write(&link.client)).await {
             Ok(Ok(())) => {
@@ -157,27 +134,15 @@ impl ChangeWriter for PgWriter {
         let link = match self.link.take() {
             // Nothing was sent, so the server undid the change when the connection ended.
             Some(link) if self.applied && !link.client.is_closed() => link,
-            _ => return CommitOutcome::NotCommitted(stopped()),
+            _ => return CommitOutcome::NotCommitted(ended_early()),
         };
-        let (reply, answer) = oneshot::channel();
-        let longest = self.limits.commit + Duration::from_millis(limits::LAST_ANSWER_MS);
-        // Apart from this call, so that the connection stays open when the answer is late.
-        tokio::spawn(async move {
-            let outcome = timeout(longest, ask_to_commit(&link.client)).await;
-            let _ = reply.send(outcome.unwrap_or(CommitOutcome::Unknown));
-        });
-        let answer = self.answer.insert(answer);
-        match timeout(self.limits.commit, answer).await {
-            Ok(answered) => answered.unwrap_or(CommitOutcome::Unknown),
-            Err(_) => CommitOutcome::Unanswered,
-        }
+        let longest = self.limits.commit + Duration::from_millis(crate::limits::LAST_ANSWER_MS);
+        let work = async move { ask_to_commit(&link.client).await };
+        self.commit.ask(work, self.limits.commit, longest).await
     }
 
     async fn last_answer(mut self: Box<Self>) -> CommitOutcome {
-        match self.answer.take() {
-            Some(answer) => answer.await.unwrap_or(CommitOutcome::Unknown),
-            None => CommitOutcome::NotCommitted(stopped()),
-        }
+        self.commit.last_answer().await
     }
 }
 
@@ -233,7 +198,7 @@ impl PgWriter {
             &shape,
             &chosen,
             &set.compared_columns,
-            limits::CONFLICT_VALUE_BYTES,
+            crate::limits::CONFLICT_VALUE_BYTES,
             true,
         )
         .await
@@ -252,7 +217,7 @@ impl PgWriter {
         .await
         .map_err(engine)?;
         if written.iter().any(|&rows| rows != 1) {
-            return Err(unexpected().into());
+            return Err(not_as_reviewed().into());
         }
         // A rule that the table checks at the end is checked now, while the change can still be
         // refused with a reason.
@@ -262,7 +227,7 @@ impl PgWriter {
             .map_err(engine)?;
         let after = reader.compare(set).await.map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
-            return Err(unexpected().into());
+            return Err(not_as_reviewed().into());
         }
         Ok(())
     }
@@ -277,7 +242,7 @@ impl PgWriter {
             // The way back is kept between the last statement and the commit.
             idle: self.limits.write
                 + self.limits.commit
-                + Duration::from_millis(limits::IDLE_TRANSACTION_GRACE_MS),
+                + Duration::from_millis(crate::limits::IDLE_TRANSACTION_GRACE_MS),
         };
         let answered = client
             .simple_query(&setup_sql(&self.schema, waits))
@@ -310,10 +275,10 @@ fn write_error(error: &tokio_postgres::Error) -> DriverError {
             ErrorCode::PermissionDenied,
             "The account for changes is not allowed to read or change that.",
         ),
-        "23505" => cannot_write("A new value is already used by another row (UNIQUE)."),
-        "23514" => cannot_write("A new value breaks a rule of the table (CHECK)."),
-        "23502" => cannot_write("A new value is missing where the table needs one (NOT NULL)."),
-        "23503" => cannot_write("A new value refers to a row that does not exist (FOREIGN KEY)."),
+        "23505" => cannot_write(say::BREAKS_UNIQUE),
+        "23514" => cannot_write(say::BREAKS_CHECK),
+        "23502" => cannot_write(say::BREAKS_NOT_NULL),
+        "23503" => cannot_write(say::BREAKS_FOREIGN_KEY),
         "23P01" => cannot_write("A new value overlaps with another row (EXCLUDE)."),
         "55P03" => cannot_write("Another session is using these rows or this table. Try again."),
         "40P01" | "40001" => {

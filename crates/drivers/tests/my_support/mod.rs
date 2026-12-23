@@ -89,6 +89,8 @@ pub async fn fixture(database: &str) -> Box<dyn Session> {
 pub struct Scratch {
     pub database: String,
     pub login: Login,
+    /// Every account of this test, to be removed with it.
+    users: Vec<String>,
     servers: Servers,
     cleaned: bool,
 }
@@ -105,6 +107,7 @@ impl Scratch {
         };
         let scratch = Self {
             database,
+            users: vec![login.user.clone()],
             login,
             servers,
             cleaned: false,
@@ -121,6 +124,21 @@ impl Scratch {
         .expect("create user");
         conn.disconnect().await.expect("disconnect");
         scratch
+    }
+
+    /// Another account that may do nothing yet.
+    pub async fn another_login(&mut self) -> Login {
+        let login = Login {
+            user: format!("{}_{}", self.login.user, self.users.len()),
+            password: uuid::Uuid::new_v4().simple().to_string(),
+        };
+        self.users.push(login.user.clone());
+        self.grant(&format!(
+            "CREATE USER '{}'@'%' IDENTIFIED BY '{}' REQUIRE SSL",
+            login.user, login.password
+        ))
+        .await;
+        login
     }
 
     /// A database with the objects in `setup`, and an account that may read all of it.
@@ -150,11 +168,16 @@ impl Scratch {
         conn.disconnect().await.expect("disconnect");
     }
 
+    /// A connection of the admin inside this database.
+    pub async fn admin(&self) -> Conn {
+        Conn::new(admin_opts(&self.servers, Some(&self.database)))
+            .await
+            .expect("admin")
+    }
+
     /// Runs statements separated by `;;` as the admin, inside this database.
     pub async fn admin_script(&self, script: &str) {
-        let mut conn = Conn::new(admin_opts(&self.servers, Some(&self.database)))
-            .await
-            .expect("admin");
+        let mut conn = self.admin().await;
         for statement in script.split(";;") {
             let statement = self.fill(statement);
             if !statement.trim().is_empty() {
@@ -166,9 +189,7 @@ impl Scratch {
 
     /// Reads one value as the admin, as text, independent of the driver under test.
     pub async fn admin_text(&self, sql: &str) -> Vec<Vec<Option<String>>> {
-        let mut conn = Conn::new(admin_opts(&self.servers, Some(&self.database)))
-            .await
-            .expect("admin");
+        let mut conn = self.admin().await;
         let rows: Vec<mysql_async::Row> = conn.query(self.fill(sql)).await.expect("query");
         conn.disconnect().await.expect("disconnect");
         rows.into_iter()
@@ -223,22 +244,24 @@ impl Scratch {
     /// Removes the database and the account. Runs on drop as well, in case a test panics.
     pub async fn cleanup(mut self) {
         self.cleaned = true;
-        drop_everything(&self.servers, &self.database, &self.login.user).await;
+        drop_everything(&self.servers, &self.database, &self.users).await;
     }
 }
 
-async fn drop_everything(servers: &Servers, database: &str, user: &str) {
+async fn drop_everything(servers: &Servers, database: &str, users: &[String]) {
     if let Ok(mut conn) = Conn::new(admin_opts(servers, None)).await {
         let _ = conn
             .query_drop(format!("DROP DATABASE IF EXISTS `{database}`"))
             .await;
-        let _ = conn
-            .query_drop(format!("DROP USER IF EXISTS '{user}'@'%'"))
-            .await;
-        // Tests that make a role for the account name it after the account.
-        let _ = conn
-            .query_drop(format!("DROP ROLE IF EXISTS '{user}_r'@'%'"))
-            .await;
+        for user in users {
+            let _ = conn
+                .query_drop(format!("DROP USER IF EXISTS '{user}'@'%'"))
+                .await;
+            // Tests that make a role for the account name it after the account.
+            let _ = conn
+                .query_drop(format!("DROP ROLE IF EXISTS '{user}_r'@'%'"))
+                .await;
+        }
         let _ = conn.disconnect().await;
     }
 }
@@ -250,13 +273,13 @@ impl Drop for Scratch {
         }
         let servers = self.servers.clone();
         let database = self.database.clone();
-        let user = self.login.user.clone();
+        let users = self.users.clone();
         let _ = std::thread::spawn(move || {
             if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
             {
-                runtime.block_on(drop_everything(&servers, &database, &user));
+                runtime.block_on(drop_everything(&servers, &database, &users));
             }
         })
         .join();

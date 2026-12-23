@@ -213,19 +213,19 @@ async fn adding_and_removing_one_starts_a_new_revision_and_leaves_no_password() 
 }
 
 #[tokio::test]
-async fn it_must_be_another_account_and_only_postgresql_takes_one() {
+async fn it_must_be_another_account_on_either_server() {
     let h = Harness::new().await;
     let p = project(&h, "Mine").await;
     let error = save(&h, with_account(&p, " reader "), both())
         .await
         .unwrap_err();
     assert!(error.message.contains("another one"), "{error:?}");
-    let mut d = with_account(&p, "writer");
+    let mut d = with_account(&p, " reader ");
     if let DraftEndpoint::Postgres { server } = d.endpoint.clone() {
         d.endpoint = DraftEndpoint::Mysql { server };
     }
     let error = save(&h, d.clone(), both()).await.unwrap_err();
-    assert!(error.message.contains("MySQL"), "{error:?}");
+    assert!(error.message.contains("another one"), "{error:?}");
     // A password without an account has nothing to belong to.
     set_account(&mut d, Some("  "));
     let error = save(&h, d, both()).await.unwrap_err();

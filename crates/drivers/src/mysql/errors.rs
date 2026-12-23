@@ -4,7 +4,12 @@
 //! being prepared may be forwarded, and only for codes that quote nothing but the SQL text and
 //! schema names. Everything else becomes a fixed sentence chosen by the error code.
 
-use crate::{DriverError, FailureCategory, messages, stop};
+use crate::{
+    DriverError, FailureCategory,
+    change::server::{cannot_write, took_too_long},
+    messages::{self, change as say},
+    stop,
+};
 use mirno_contracts::ErrorCode;
 use mysql_async::{DriverError as Driver, Error, IoError, TlsError};
 
@@ -52,6 +57,26 @@ mod codes {
     pub const TOO_MANY_ROWS: &[u16] = &[1104, 3170];
     /// A view or routine runs as an account that is gone or may not be used.
     pub const DEFINER_UNAVAILABLE: &[u16] = &[1449, 1405, 1733];
+    /// An unknown table, column or database.
+    pub const MISSING_OBJECT: &[u16] = &[1146, 1054, 1049, 1051];
+    pub const DUPLICATE: &[u16] = &[1062, 1586];
+    pub const CHECK_FAILED: u16 = 3819;
+    pub const VALUE_MISSING: &[u16] = &[1048, 1364];
+    pub const NO_SUCH_PARENT: &[u16] = &[1216, 1452];
+    pub const STILL_REFERRED_TO: &[u16] = &[1217, 1451];
+    pub const DISK_FULL: &[u16] = &[1021, 1114];
+    /// `SIGNAL` in a trigger.
+    pub const RAISED: u16 = 1644;
+    /// The server was made read-only while it was running.
+    pub const READ_ONLY_MODE: u16 = 1836;
+    /// A group of servers did not agree on the change and undid it.
+    pub const GROUP_REFUSED: u16 = 3101;
+
+    /// The server refuses the commit itself for these.
+    pub fn is_refused_at_commit(code: u16) -> bool {
+        matches!(code, DEADLOCK | GROUP_REFUSED | 1290 | READ_ONLY_MODE)
+    }
+
     pub const NOT_PREPARABLE: &[u16] = &[1235, 1295];
     /// Server errors that come with the end of the connection that got them.
     pub const ENDS_CONNECTION: &[u16] = &[1053, 1077, 1152, 1927];
@@ -84,6 +109,64 @@ pub(crate) mod number {
     pub const ER_NOT_SUPPORTED_YET: u16 = 1235;
     pub const ER_UNSUPPORTED_PS: u16 = 1295;
     pub const ER_VIEW_NO_EXPLAIN: u16 = 1345;
+}
+
+/// The table or a column of it is not there any more.
+pub(crate) fn is_missing_object(error: &Error) -> bool {
+    matches!(error, Error::Server(failure) if codes::MISSING_OBJECT.contains(&failure.code))
+}
+
+/// The account has no right to what it asked for.
+pub(crate) fn is_refused_right(error: &Error) -> bool {
+    matches!(error, Error::Server(failure) if codes::ACCESS_DENIED.contains(&failure.code))
+}
+
+/// Whether an error that a `COMMIT` got says for certain that everything was undone or will be
+/// with the end of the connection.
+pub(crate) fn is_rolled_back(error: &Error) -> bool {
+    matches!(error, Error::Server(failure) if codes::is_refused_at_commit(failure.code))
+}
+
+/// Why a change was not written. Never repeats the server's text, which can quote values.
+pub(crate) fn write_error(error: &Error) -> DriverError {
+    let Error::Server(failure) = error else {
+        return cannot_write(
+            "The connection to the server was lost before the change was finished. It was undone.",
+        );
+    };
+    match failure.code {
+        code if codes::TIMED_OUT.contains(&code) || code == codes::INTERRUPTED => took_too_long(),
+        code if codes::ACCESS_DENIED.contains(&code) => DriverError::new(
+            ErrorCode::PermissionDenied,
+            "The account for changes is not allowed to read or change that.",
+        ),
+        code if codes::DUPLICATE.contains(&code) => cannot_write(say::BREAKS_UNIQUE),
+        codes::CHECK_FAILED => cannot_write(say::BREAKS_CHECK),
+        code if codes::VALUE_MISSING.contains(&code) => cannot_write(say::BREAKS_NOT_NULL),
+        code if codes::NO_SUCH_PARENT.contains(&code) => cannot_write(say::BREAKS_FOREIGN_KEY),
+        code if codes::STILL_REFERRED_TO.contains(&code) => {
+            cannot_write("Another table still refers to an old value (FOREIGN KEY).")
+        }
+        code if codes::LOCK_WAIT.contains(&code) => {
+            cannot_write("Another session is using these rows or this table. Try again.")
+        }
+        codes::DEADLOCK | codes::GROUP_REFUSED => {
+            cannot_write("The server stopped the change because of a conflict. Try again.")
+        }
+        code if codes::READ_ONLY.contains(&code) || code == codes::READ_ONLY_MODE => {
+            cannot_write("The server only allows reading right now.")
+        }
+        code if codes::DISK_FULL.contains(&code) => {
+            cannot_write("The server ran out of disk space.")
+        }
+        codes::RAISED => cannot_write("A trigger of the table refused the change."),
+        code if codes::NOT_CONVERTIBLE.contains(&code) || codes::OUT_OF_RANGE.contains(&code) => {
+            cannot_write("A new value is not of the type the column takes.")
+        }
+        code => cannot_write(format!(
+            "The database could not apply the change. Code {code}."
+        )),
+    }
 }
 
 /// The server will not explain a statement that is not a read: it does not parse, or it is of a

@@ -21,7 +21,7 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     runBlockReason: () => null,
     run: (_tab, scope) => note("run")(scope),
     cancel: note("cancel"),
-    proposeChange: (_tab, sql) => note("propose")(sql),
+    proposeChange: () => note("propose")(),
     newTab: note("newTab"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
@@ -99,7 +99,7 @@ describe("the command list", () => {
     expect(command.disabled).toBeUndefined();
     expect(command.shortcut).toBeNull();
     await command.run();
-    expect(calls).toEqual(["propose UPDATE a SET b = 1"]);
+    expect(calls).toEqual(["propose"]);
   });
 
   it("can stop only what runs", () => {

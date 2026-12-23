@@ -32,7 +32,7 @@ fn startup_options() -> String {
          -c statement_timeout={} -c lock_timeout={} -c idle_in_transaction_session_timeout={}",
         crate::limits::CHECK_TIMEOUT_MS,
         limits::LOCK_TIMEOUT_MS,
-        crate::limits::CHECK_TIMEOUT_MS + limits::IDLE_TRANSACTION_GRACE_MS
+        crate::limits::CHECK_TIMEOUT_MS + crate::limits::IDLE_TRANSACTION_GRACE_MS
     )
 }
 

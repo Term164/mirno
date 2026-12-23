@@ -386,6 +386,23 @@ impl mirno_drivers::Session for SpySession {
     ) -> Result<mirno_drivers::Plan, mirno_drivers::DriverError> {
         self.inner.explain(request).await
     }
+    async fn resolve_change(
+        &mut self,
+        request: mirno_drivers::ChangeRequest,
+    ) -> Result<mirno_drivers::Resolved, mirno_drivers::DriverError> {
+        self.scopes.lock().unwrap().push(request.scope.clone());
+        self.inner.resolve_change(request).await
+    }
+    async fn compare_change(
+        &mut self,
+        set: mirno_drivers::ChangeSet,
+        value_max_bytes: usize,
+        timeout: std::time::Duration,
+    ) -> Result<mirno_drivers::Compared, mirno_drivers::DriverError> {
+        self.inner
+            .compare_change(set, value_max_bytes, timeout)
+            .await
+    }
 }
 
 #[tokio::test]

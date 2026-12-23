@@ -5,9 +5,13 @@ use super::{
     shape::{Chosen, Shape},
 };
 use crate::{
-    ChangeSet, RowDigest, RowNow, RowState, StoredValue,
+    ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
-    change::hex,
+    change::{
+        hex,
+        server::{Mark, Marks, Standing, Unfit, keys_of, row_now},
+    },
+    messages::change as say,
 };
 use futures_util::future::try_join_all;
 use mirno_contracts::{Cell, ColumnType};
@@ -42,7 +46,7 @@ pub(super) fn stored(
 
 /// Stands for one value of a column. The server makes the same out of what it holds, so a value
 /// that is not part of a change never has to be sent.
-pub(super) fn mark_of(value: &StoredValue) -> Option<String> {
+pub(super) fn mark_of(value: &StoredValue) -> Mark {
     match value {
         StoredValue::Null => None,
         StoredValue::Typed { text, .. } | StoredValue::Text(text) => {
@@ -58,7 +62,7 @@ pub(super) fn mark_of(value: &StoredValue) -> Option<String> {
 /// One row as it is: the texts of the changed columns and a mark for each compared column.
 pub(super) struct Found {
     texts: Vec<Option<String>>,
-    marks: Vec<Option<String>>,
+    marks: Marks,
 }
 
 impl Found {
@@ -69,48 +73,21 @@ impl Found {
         let (texts, marks) = all.split_at(chosen);
         Ok(Self {
             texts: texts.to_vec(),
-            marks: marks.to_vec(),
+            marks: Marks(marks.to_vec()),
         })
     }
 
-    /// `None` when one of them is too long to be shown in full.
-    pub(super) fn values(
-        &self,
-        kinds: &[ColumnType],
-        bytes_max: usize,
-    ) -> Option<Vec<StoredValue>> {
-        kinds
+    pub(super) fn standing(self, kinds: &[ColumnType], bytes_max: usize) -> Standing {
+        let before: Option<Vec<StoredValue>> = kinds
             .iter()
-            .zip(&self.texts)
-            .map(|(&kind, text)| stored(kind, text.clone(), bytes_max))
-            .collect()
+            .zip(self.texts)
+            .map(|(&kind, text)| stored(kind, text, bytes_max))
+            .collect();
+        Standing {
+            before: before.ok_or_else(|| Unfit(say::too_long(bytes_max))),
+            marks: self.marks,
+        }
     }
-
-    pub(super) fn digest(&self) -> RowDigest {
-        digest(self.marks.iter().map(Option::as_deref))
-    }
-
-    /// The digest of this row with other values in some of its columns. `at` says where each of
-    /// `values` stands among the marks.
-    pub(super) fn digest_with(&self, at: &[usize], values: &[StoredValue]) -> RowDigest {
-        let new: Vec<Option<String>> = values.iter().map(mark_of).collect();
-        digest(self.marks.iter().enumerate().map(|(position, old)| {
-            at.iter()
-                .position(|&changed| changed == position)
-                .map_or(old, |index| &new[index])
-                .as_deref()
-        }))
-    }
-}
-
-/// A missing value and a mark never give the same bytes, because every mark has the same length.
-fn digest<'a>(marks: impl Iterator<Item = Option<&'a str>>) -> RowDigest {
-    let mut hash = Sha256::new();
-    for mark in marks {
-        hash.update(mark.unwrap_or("-"));
-        hash.update([b'\n']);
-    }
-    RowDigest::finish(hash)
 }
 
 /// Reads rows of one table by key.
@@ -164,31 +141,16 @@ impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
         &self,
         set: &ChangeSet,
     ) -> Result<Vec<RowNow>, tokio_postgres::Error> {
-        let found = self
-            .read(set.rows.iter().map(|row| row.key.as_slice()))
-            .await?;
+        let found = self.read(keys_of(set)).await?;
         Ok(set
             .rows
             .iter()
             .zip(found)
             .map(|(wanted, row)| {
-                let Some(row) = row else {
-                    return RowNow {
-                        state: RowState::Other,
-                        values: None,
-                    };
-                };
-                let digest = row.digest();
-                RowNow {
-                    state: if digest == wanted.digest_before {
-                        RowState::Before
-                    } else if digest == wanted.digest_after {
-                        RowState::After
-                    } else {
-                        RowState::Other
-                    },
-                    values: Some(self.shown(&row)),
-                }
+                row_now(
+                    wanted,
+                    row.map(|row| (row.marks.digest(), self.shown(&row))),
+                )
             })
             .collect())
     }
@@ -215,45 +177,6 @@ impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn text(text: &str) -> StoredValue {
-        StoredValue::Typed {
-            kind: ColumnType::Text,
-            text: text.to_owned(),
-        }
-    }
-
-    fn row(values: &[StoredValue]) -> Found {
-        Found {
-            texts: Vec::new(),
-            marks: values.iter().map(mark_of).collect(),
-        }
-    }
-
-    #[test]
-    fn rows_that_differ_in_a_missing_value_or_in_where_a_value_ends_have_other_digests() {
-        let rows = [
-            [StoredValue::Null, text("")],
-            [text(""), StoredValue::Null],
-            [text("-"), text("")],
-            [text("ab"), text("c")],
-            [text("a"), text("bc")],
-        ];
-        let digests: Vec<RowDigest> = rows.iter().map(|values| row(values).digest()).collect();
-        for (at, one) in digests.iter().enumerate() {
-            assert!(!digests[at + 1..].contains(one), "row {at}");
-        }
-    }
-
-    #[test]
-    fn a_digest_with_other_values_is_the_digest_of_the_changed_row() {
-        let before = row(&[text("1"), StoredValue::Null, text("3")]);
-        let after = row(&[text("9"), StoredValue::Null, StoredValue::Null]);
-        assert_eq!(
-            before.digest_with(&[2, 0], &[StoredValue::Null, text("9")]),
-            after.digest()
-        );
-    }
 
     #[test]
     fn a_text_that_cannot_be_shown_in_full_is_no_value() {

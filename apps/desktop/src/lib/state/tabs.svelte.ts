@@ -18,7 +18,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
-import { parametersAt, statementAt, type Caret, type LocatedStatement } from "../statements";
+import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
 import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
@@ -220,10 +220,18 @@ export class QueryTab implements TabBase {
     return bindingsFor(this.params, parametersAt(this.statements, this.caret));
   }
 
-  /** The statement at the caret when it would change data. It can be proposed, never run here. */
+  /**
+   * The statement at the caret when it would change data. It can be proposed, never run here. For
+   * display only, because it lags behind while someone types.
+   */
   get writeAtCaret(): string | null {
-    const statement = statementAt(this.statements, this.caret.cursor);
-    return statement?.classification.kind === "write" ? statement.sql : null;
+    return writeAt(this.statements, this.caret);
+  }
+
+  /** The same, of exactly the text on screen. */
+  async currentWrite(): Promise<string | null> {
+    const { caret } = this;
+    return writeAt(await this.editor.statementsOf(this.editor.text), caret);
   }
 
   setSql(sql: string): void {

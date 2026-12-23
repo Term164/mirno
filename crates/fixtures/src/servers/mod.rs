@@ -48,8 +48,6 @@ pub fn write_server_files(dir: &Path) -> io::Result<Servers> {
     "postgres".clone_into(&mut postgres.admin.user);
     let mut mysql = logins();
     "root".clone_into(&mut mysql.admin.user);
-    // Reviewed changes are not on MySQL yet.
-    mysql.writers.clear();
     fs::write(
         dir.join("postgres/init.sql"),
         init_script(Dialect::Postgres, &postgres),

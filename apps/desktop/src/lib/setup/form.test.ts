@@ -57,7 +57,7 @@ describe("drafts", () => {
     expect(toDraft(fromDraft(draft))).toEqual(draft);
   });
 
-  it("sends the account for changes, and none for an empty field or another engine", () => {
+  it("sends the account for changes, and none for an empty field", () => {
     const sent = (over: Partial<FormValues>) => {
       const { endpoint } = toDraft(server({ changeUser: " writer ", ...over }));
       if (endpoint.kind === "sqlite") throw new Error("unexpected");
@@ -65,7 +65,7 @@ describe("drafts", () => {
     };
     expect(sent({})).toBe("writer");
     expect(sent({ changeUser: " " })).toBeNull();
-    expect(sent({ engine: "mysql" })).toBeNull();
+    expect(sent({ engine: "mysql" })).toBe("writer");
   });
 
   it("sends the schema only for PostgreSQL and drops blank restricted rows", () => {
@@ -178,7 +178,8 @@ describe("secrets", () => {
       secretChanges(server(over), inputs, stored).changePassword;
     expect(change({ changeUser: "writer" })).toEqual(set);
     expect(change({ changeUser: "  " })).toEqual({ kind: "clear" });
-    expect(change({ changeUser: "writer", engine: "mysql" })).toEqual({ kind: "clear" });
+    expect(change({ changeUser: "writer", engine: "mysql" })).toEqual(set);
+    expect(change({ changeUser: "writer", engine: "sqlite" })).toEqual({ kind: "clear" });
   });
 
   it("counts only the fields the form still shows", () => {

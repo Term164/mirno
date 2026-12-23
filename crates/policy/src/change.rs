@@ -6,7 +6,9 @@
 use mirno_contracts::{Dialect, ErrorCode, ServiceError, TableRef};
 use sqlparser::ast::{
     Assignment, AssignmentTarget, Expr, Statement, TableFactor, TableWithJoins, Update,
+    visit_expressions,
 };
+use std::ops::ControlFlow;
 
 use crate::ChangeStatement;
 use crate::names::{echo, ident_name, plain_parts};
@@ -131,6 +133,31 @@ fn assignment(dialect: Dialect, assignment: &Assignment) -> Result<(String, Expr
     }
 }
 
+/// The column of an earlier assignment that a later value names. MySQL would read its new value
+/// there, where the preview reads the old one and every other database does as well.
+fn reads_a_new_value(dialect: Dialect, assignments: &[(String, Expr)]) -> Option<String> {
+    let mut set: Vec<&str> = Vec::new();
+    for (column, value) in assignments {
+        let found = visit_expressions(value, |part| {
+            let name = match part {
+                Expr::Identifier(ident) => Some(ident),
+                Expr::CompoundIdentifier(parts) => parts.last(),
+                _ => None,
+            };
+            let name = name.map(|ident| ident_name(dialect, ident).to_lowercase());
+            match set.iter().find(|known| Some(known.to_lowercase()) == name) {
+                Some(known) => ControlFlow::Break((*known).to_owned()),
+                None => ControlFlow::Continue(()),
+            }
+        });
+        if let ControlFlow::Break(known) = found {
+            return Some(known);
+        }
+        set.push(column);
+    }
+    None
+}
+
 fn read_change_now(dialect: Dialect, sql: &str) -> Result<ChangeStatement, ServiceError> {
     let review = review(dialect, sql)?;
     let statement = parse_single(dialect, sql)?;
@@ -150,7 +177,7 @@ fn read_change_now(dialect: Dialect, sql: &str) -> Result<ChangeStatement, Servi
         ));
     }
     let (table, source) = changed_table(dialect, &update.table)?;
-    let mut assignments: Vec<(String, String)> = Vec::with_capacity(update.assignments.len());
+    let mut assignments: Vec<(String, Expr)> = Vec::with_capacity(update.assignments.len());
     for item in &update.assignments {
         let (column, value) = assignment(dialect, item)?;
         let folded = column.to_lowercase();
@@ -163,13 +190,24 @@ fn read_change_now(dialect: Dialect, sql: &str) -> Result<ChangeStatement, Servi
                 echo(&column)
             )));
         }
-        assignments.push((column, value.to_string()));
+        assignments.push((column, value));
+    }
+    if dialect == Dialect::Mysql
+        && let Some(column) = reads_a_new_value(dialect, &assignments)
+    {
+        return Err(unsupported(format!(
+            "A later value uses {}, which this change sets first. MySQL would take its new value there. Set that column last, or in a change of its own.",
+            echo(&column)
+        )));
     }
     let condition = update.selection.as_ref().map(ToString::to_string);
     let change = ChangeStatement {
         table,
         source,
-        assignments,
+        assignments: assignments
+            .into_iter()
+            .map(|(column, value)| (column, value.to_string()))
+            .collect(),
         condition,
     };
     classify_read_now(dialect, &change.values_query(&[]))?;

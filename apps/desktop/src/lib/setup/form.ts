@@ -283,9 +283,9 @@ export function usesPassword(values: FormValues): boolean {
   return values.engine !== "sqlite";
 }
 
-/** Only PostgreSQL connections change data through an account of its own so far. */
+/** A file has no accounts. */
 export function takesChangeAccount(values: FormValues): boolean {
-  return values.engine === "postgres";
+  return values.engine !== "sqlite";
 }
 
 export function usesChangePassword(values: FormValues): boolean {

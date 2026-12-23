@@ -2,13 +2,13 @@
 
 use super::super::catalog::SCHEMA;
 use super::quoted;
-use crate::change::hex;
+use crate::{
+    change::{hex, server::Unfit},
+    messages::change as say,
+};
 use mirno_contracts::TableRef;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
-
-/// Why a table or a column cannot take part. A sentence for people.
-pub(super) struct Unfit(pub String);
 
 fn unfit<T>(reason: impl Into<String>) -> rusqlite::Result<Result<T, Unfit>> {
     Ok(Err(Unfit(reason.into())))
@@ -138,9 +138,7 @@ impl Shape {
             });
         }
         if keys.is_empty() {
-            return unfit(format!(
-                "{name} has no primary key, so its rows cannot be told apart."
-            ));
+            return unfit(say::no_key(&name));
         }
         keys.sort_unstable();
         let text: String = db.query_row(
@@ -176,14 +174,10 @@ impl Shape {
             };
             let column = &self.columns[position].name;
             if self.keys.contains(&position) {
-                return unfit(format!(
-                    "{column} is part of the primary key. A change of a key cannot be reviewed."
-                ));
+                return unfit(say::part_of_key(column));
             }
             if let Some(other) = self.referenced_by(db, column)? {
-                return unfit(format!(
-                    "{other} refers to {column}, so a change could reach its rows as well."
-                ));
+                return unfit(say::referred_to(&other, column));
             }
             chosen.push(position);
         }

@@ -215,16 +215,36 @@ impl Rig {
         }
     }
 
-    /// Reviews a proposal, approves it and returns the receipt.
-    async fn apply(&self, proposal: &Proposal) -> Receipt {
+    async fn draft_change(&self, connection: &Connection, sql: &str) -> Proposal {
+        let drafted = self
+            .ask(Request::DraftChange {
+                connection_id: connection.id.clone(),
+                title: "Change one row".into(),
+                sql: sql.into(),
+            })
+            .await
+            .unwrap();
+        let Response::DraftChange { proposal } = drafted else {
+            panic!()
+        };
+        proposal
+    }
+
+    async fn preview(&self, proposal: &Proposal) -> Proposal {
         let request = ReviewRequest::Preview {
             proposal_id: proposal.id.clone(),
         };
         let ReviewResponse::Preview { subject } = self.ask_review(request).await else {
             panic!()
         };
-        let ProposalState::Previewed { preview_id, .. } = subject.proposal.state else {
-            panic!("{:?}", subject.proposal.state)
+        subject.proposal
+    }
+
+    /// Reviews a proposal, approves it and returns the receipt.
+    async fn apply(&self, proposal: &Proposal) -> Receipt {
+        let state = self.preview(proposal).await.state;
+        let ProposalState::Previewed { preview_id, .. } = state else {
+            panic!("{state:?}")
         };
         let request = ReviewRequest::AskApproval {
             proposal_id: proposal.id.clone(),
@@ -789,21 +809,39 @@ async fn mysql_access_script_makes_a_verified_reader() {
 
 // ---------- the account for changes, made by its script and used for real ----------
 
-const CHANGE: &str = "UPDATE accounts SET status = 'inactive' WHERE id = 104";
+const CHANGE_ACCOUNT: &str = "UPDATE accounts SET status = 'inactive' WHERE id = 104";
+const CHANGE_ENTRY: &str =
+    "UPDATE ledger_entries SET memo = 'Checked' WHERE id = 9223372036854775603";
 
-/// The row this test changes, read by the administrator.
-async fn row(admin: &Admin) -> String {
-    let Admin::Postgres(client) = admin else {
-        panic!()
-    };
-    client
-        .query_one("SELECT a::text FROM core.accounts a WHERE id = 104", &[])
-        .await
-        .unwrap()
-        .get(0)
+/// MySQL does not change a table with a restricted column, which `accounts` is.
+fn change(dialect: Dialect) -> &'static str {
+    match dialect {
+        Dialect::Mysql => CHANGE_ENTRY,
+        _ => CHANGE_ACCOUNT,
+    }
 }
 
-async fn change_flow(rig: &Rig, admin: &mut Admin, writer: &str) {
+/// The row this test changes, read by the administrator.
+async fn row(admin: &mut Admin) -> String {
+    match admin {
+        Admin::Postgres(client) => client
+            .query_one("SELECT a::text FROM core.accounts a WHERE id = 104", &[])
+            .await
+            .unwrap()
+            .get(0),
+        Admin::Mysql(conn) => {
+            use mysql_async::prelude::Queryable;
+            let row: mysql_async::Row = conn
+                .query_first("SELECT * FROM ledger_entries WHERE id = 9223372036854775603")
+                .await
+                .unwrap()
+                .unwrap();
+            format!("{:?}", row.unwrap())
+        }
+    }
+}
+
+async fn change_flow(rig: &Rig, admin: &mut Admin, dialect: Dialect, writer: &str) {
     let reader = rig.reader();
     let planned = &mirno_contracts::defaults().setup.script_change_user;
     let mut draft = rig.reader_draft("Changes");
@@ -815,16 +853,11 @@ async fn change_flow(rig: &Rig, admin: &mut Admin, writer: &str) {
     let script = script_of(&report.change_script);
     assert!(!script.contains("recovery_code"), "{script}");
     let password = generated_password();
-    run_script(
-        admin,
-        Dialect::Postgres,
-        &script,
-        (planned, writer),
-        &password,
-    )
-    .await;
+    run_script(admin, dialect, &script, (planned, writer), &password).await;
 
-    let DraftEndpoint::Postgres { server } = &mut draft.endpoint else {
+    let (DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server }) =
+        &mut draft.endpoint
+    else {
         panic!()
     };
     server.change_user = Some(writer.into());
@@ -852,17 +885,14 @@ async fn change_flow(rig: &Rig, admin: &mut Admin, writer: &str) {
     let connection = rig.save_with(draft, secrets(&password)).await;
 
     let before = row(admin).await;
-    let drafted = rig
-        .ask(Request::DraftChange {
-            connection_id: connection.id.clone(),
-            title: "Disable one test account".into(),
-            sql: CHANGE.into(),
-        })
-        .await
-        .unwrap();
-    let Response::DraftChange { proposal } = drafted else {
-        panic!()
-    };
+    if dialect == Dialect::Mysql {
+        let refused = rig.draft_change(&connection, CHANGE_ACCOUNT).await;
+        let ProposalState::Ineligible { reason, .. } = rig.preview(&refused).await.state else {
+            panic!("a table with a restricted column was reviewed")
+        };
+        assert!(reason.contains("restricted column"), "{reason}");
+    }
+    let proposal = rig.draft_change(&connection, change(dialect)).await;
     let receipt = rig.apply(&proposal).await;
     assert_eq!((receipt.state, receipt.rows), (ReceiptState::Committed, 1));
     let changed = row(admin).await;
@@ -881,27 +911,40 @@ async fn change_flow(rig: &Rig, admin: &mut Admin, writer: &str) {
     assert_eq!(row(admin).await, before);
 }
 
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn postgres_change_script_makes_an_account_that_changes_and_reverts() {
-    let rig = Rig::start(Dialect::Postgres).await;
-    let mut admin = Admin::connect(&rig.servers, Dialect::Postgres).await;
+async fn change_script_flow(dialect: Dialect) {
+    let rig = Rig::start(dialect).await;
+    let mut admin = Admin::connect(&rig.servers, dialect).await;
     let writer = account_name();
-    let original = row(&admin).await;
-    let outcome = std::panic::AssertUnwindSafe(change_flow(&rig, &mut admin, &writer))
+    let original = row(&mut admin).await;
+    let outcome = std::panic::AssertUnwindSafe(change_flow(&rig, &mut admin, dialect, &writer))
         .catch_unwind()
         .await;
-    let after = row(&admin).await;
+    let after = row(&mut admin).await;
     if admin.has_account(&writer).await {
-        drop_account(&mut admin, Dialect::Postgres, &writer).await;
+        drop_account(&mut admin, dialect, &writer).await;
     }
     if let Err(panic) = outcome {
         // The row other tests read goes back as well.
-        admin
-            .execute("UPDATE core.accounts SET status = 'active' WHERE id = 104")
-            .await
-            .unwrap();
+        let undo = match dialect {
+            Dialect::Mysql => {
+                "UPDATE ledger_entries SET memo = NULL WHERE id = 9223372036854775603"
+            }
+            _ => "UPDATE core.accounts SET status = 'active' WHERE id = 104",
+        };
+        admin.execute(undo).await.unwrap();
         std::panic::resume_unwind(panic);
     }
     assert_eq!(after, original);
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn postgres_change_script_makes_an_account_that_changes_and_reverts() {
+    change_script_flow(Dialect::Postgres).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn mysql_change_script_makes_an_account_that_changes_and_reverts() {
+    change_script_flow(Dialect::Mysql).await;
 }

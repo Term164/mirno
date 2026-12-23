@@ -6,7 +6,7 @@ The SQL check in `crates/policy` runs first on every engine, but nothing below r
 
 ## Who may connect
 
-Each connection reads with one database account. On PostgreSQL it can have a second one that is used only to make an approved change, see [changing data](changes.md). People may read with any account: every statement still runs in a read-only transaction.
+Each connection reads with one database account. It can have a second one that is used only to make an approved change, see [changing data](changes.md). People may read with any account: every statement still runs in a read-only transaction.
 
 An agent session opens only when the account is a **verified reader**. The driver asks the server what the account can do and refuses anything it does not recognise. The capability `safeReads` is then disabled with the reason, such as "This account can change data".
 
@@ -120,7 +120,7 @@ Not covered, and why:
 
 - On PostgreSQL a function that reads a table and then undoes its own step leaves no lock. `SECURITY DEFINER` functions are therefore refused outright, and a statement that names a function that exists in the connection's schema is refused for an agent. The check runs just before the statement, not inside its transaction, so a function created by another account in between is not seen.
 - Views can call any function their author put in them, and so can index expressions and operator-class functions. They are trusted as much as the account that owns them, so a view's author should be someone who may read what the view reads.
-- MySQL does not show triggers to an account that cannot create them, so the catalog leaves them out.
+- MySQL does not show triggers to an account that cannot create them, so the catalog leaves them out. A change finds them by what they do, and is refused on a table that cannot be read as a whole, see [changing data](changes.md#triggers-on-mysql).
 - The rule for tables that take no lock on MySQL reads the shape of `EXPLAIN FORMAT=JSON` and was checked on 8.4. A server that prints another shape makes the statement refuse, never pass.
 - Tests run on PostgreSQL 18 and MySQL 8.4. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, have not been tested.
 - On MySQL a `PROXY` grant and `partial_revokes` are covered by unit tests only.
