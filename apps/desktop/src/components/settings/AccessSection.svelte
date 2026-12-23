@@ -28,7 +28,7 @@
           <span class="muted">· {inert(text.actor)}</span>
           <p class="detail">
             {inert(text.tables)}
-            · {text.actions}
+            · {inert(text.actions)}
             {#if text.hidden}
               · hidden columns: {inert(text.hidden)}{/if}
           </p>

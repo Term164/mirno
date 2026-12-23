@@ -1,4 +1,4 @@
-import type { Actor, Catalog, Grant, TableRef } from "@mirno/contracts";
+import type { Actor, Catalog, Grant, GrantAction, TableRef } from "@mirno/contracts";
 import { tableKey } from "../sql";
 
 /** A grant works until it is revoked or its time is up. */
@@ -29,6 +29,21 @@ export function actorLabel(actor: Actor): string {
   }
 }
 
+/** What an action lets the one that asks do. A program has a name; an agent has a provider. */
+export function actionLabel(action: GrantAction, actor: Actor): string {
+  const program = actor.kind === "externalClient" ? actor.name : null;
+  switch (action) {
+    case "readMetadata":
+      return "Read table and column definitions";
+    case "runQuery":
+      return "Run read-only queries";
+    case "shareWithProvider":
+      return `Send rows to ${program ?? "the model provider"}`;
+    case "showInHost":
+      return `Show results in ${program ?? "this window"}`;
+  }
+}
+
 /** The tables a grant or a request covers. Empty means everything the restricted reader can see. */
 export function tablesText(tables: readonly TableRef[]): string {
   return tables.length === 0
@@ -48,7 +63,7 @@ export function describeGrant(grant: Grant): GrantDescription {
   return {
     actor: actorLabel(grant.actor),
     tables: tablesText(grant.tables),
-    actions: grant.actions.join(", "),
+    actions: grant.actions.map((action) => actionLabel(action, grant.actor)).join(" · "),
     hidden: grant.deniedColumns.length > 0 ? grant.deniedColumns.join(", ") : null,
   };
 }

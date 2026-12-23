@@ -93,7 +93,10 @@ describe("describing a grant", () => {
       actions: ["runQuery", "readMetadata"],
       deniedColumns: [],
     } as never);
-    expect(shown).toMatchObject({ actions: "runQuery, readMetadata", hidden: null });
+    expect(shown).toMatchObject({
+      actions: "Run read-only queries · Read table and column definitions",
+      hidden: null,
+    });
     expect(
       describeGrant({
         actor: { kind: "person" },

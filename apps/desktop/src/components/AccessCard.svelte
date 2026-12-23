@@ -1,9 +1,8 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
-  import type { GrantAction } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
   import { useApp } from "../context";
-  import { hideableColumns, tablesText } from "../lib/rules/grants";
+  import { actionLabel, hideableColumns, tablesText } from "../lib/rules/grants";
   import { tableKey } from "../lib/sql";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
@@ -18,13 +17,6 @@
 
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
-
-  const actionText: Record<GrantAction, string> = $derived({
-    readMetadata: "Read table and column definitions",
-    runQuery: "Run read-only queries",
-    shareWithProvider: `Send rows to ${program ?? "the model provider"}`,
-    showInHost: `Show results in ${program ?? "this window"}`,
-  });
 
   const columns = $derived(hideableColumns(catalog, request.tables));
 
@@ -75,7 +67,9 @@
     <dt>Actions</dt>
     <dd>
       <ul>
-        {#each request.actions as action (action)}<li>{actionText[action]}</li>{/each}
+        {#each request.actions as action (action)}<li>
+            {inert(actionLabel(action, request.actor))}
+          </li>{/each}
       </ul>
     </dd>
     <dt>{program ? "Program" : "Provider"}</dt>
