@@ -7,8 +7,8 @@ use mirno_contracts::{
 };
 use mirno_core::Connector;
 use mirno_drivers::{
-    CancelHandle, ChangeSet, ChangeWriter, Credentials, DriverError, DriverEvent, Endpoint,
-    QueryStats, ReadQuery, ServerIdentity, Session, SessionRole, WriteLimits,
+    CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Credentials, DriverError, DriverEvent,
+    Endpoint, QueryStats, ReadQuery, Resolved, ServerIdentity, Session, SessionRole, WriteLimits,
 };
 use std::{
     collections::HashMap,
@@ -253,6 +253,12 @@ impl Session for FakeSession {
                     .session_lost(),
             )
         }
+    }
+    async fn resolve_change(&mut self, request: ChangeRequest) -> Result<Resolved, DriverError> {
+        self.db.scopes.lock().unwrap().push(request.scope);
+        Ok(Resolved::Refused {
+            reason: "A fake database has no rows to change.".into(),
+        })
     }
     async fn query(
         &mut self,

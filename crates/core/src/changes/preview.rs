@@ -78,7 +78,7 @@ impl Service {
     /// Reads the rows the proposal would change and keeps them for one approval. An earlier
     /// preview of it ends, whatever comes out.
     pub(super) async fn preview_change(
-        &self,
+        self: &Arc<Self>,
         request_id: &str,
         id: &ProposalId,
     ) -> Result<Proposal, ServiceError> {
@@ -153,7 +153,7 @@ impl Service {
     }
 
     async fn look_up(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         proposal: &Proposal,
     ) -> Result<Found, ServiceError> {
@@ -195,7 +195,7 @@ impl Service {
     }
 
     async fn look_up_draft(
-        &self,
+        self: &Arc<Self>,
         rt: &Arc<ConnRuntime>,
         proposal: &Proposal,
         session: &mut dyn Session,
@@ -216,7 +216,7 @@ impl Service {
         }
         let limits = &self.changes.limits;
         let request = ChangeRequest {
-            scope: change_scope(rt),
+            scope: self.change_scope(rt).await?,
             rows_max: limits.rows_max,
             value_max_bytes: limits.value_max_bytes,
             timeout: self.changes.read_timeout(),
@@ -238,6 +238,27 @@ impl Service {
                 ineligible(error.message)
             }
             Err(error) => return Err(error.into()),
+        })
+    }
+
+    /// What the conditions and new values may read. A person may see restricted columns, but the
+    /// text can come from an agent, which would learn from the outcome.
+    ///
+    /// # Errors
+    /// Fails when columns are restricted and the table definitions cannot be read. They say in
+    /// which schemas a restricted table is.
+    async fn change_scope(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+    ) -> Result<ReadScope, ServiceError> {
+        let known = if rt.restricted.is_empty() {
+            Vec::new()
+        } else {
+            self.catalog(rt, false).await?.tables
+        };
+        Ok(ReadScope {
+            tables: None,
+            denied_columns: denied_columns(&rt.default_schema(), &known, &rt.restricted, &[]),
         })
     }
 
@@ -280,20 +301,6 @@ impl Service {
                 },
             },
         })
-    }
-}
-
-/// What the conditions and new values may read. A person may see restricted columns, but the text
-/// can come from an agent, which would learn from the outcome.
-fn change_scope(rt: &ConnRuntime) -> ReadScope {
-    let catalog = rt.cached_catalog();
-    let known = catalog
-        .as_ref()
-        .map(|catalog| catalog.tables.as_slice())
-        .unwrap_or_default();
-    ReadScope {
-        tables: None,
-        denied_columns: denied_columns(&rt.default_schema(), known, &rt.restricted, &[]),
     }
 }
 

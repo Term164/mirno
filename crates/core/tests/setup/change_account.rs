@@ -247,3 +247,83 @@ async fn an_account_that_does_not_fit_is_a_warning_because_reading_still_works()
     assert_eq!(step.status, StepStatus::Warning);
     assert!(step.message.contains("owns objects"), "{}", step.message);
 }
+
+/// A connection that restricts `people.email`, where another schema has a table of that name too,
+/// and a change on it whose text reads that column.
+async fn reads_a_restricted_column_elsewhere(h: &Harness, db: &FakeDb) -> ProposalId {
+    *db.writes.lock().unwrap() = Capability::Available;
+    *db.catalog.lock().unwrap() = ["public", "archive"]
+        .map(|schema| CatalogTable {
+            schema: schema.into(),
+            name: "people".into(),
+            kind: RelationKind::Table,
+            columns: vec![column("id", "INTEGER"), column("email", "TEXT")],
+            indexes: vec![],
+            foreign_keys: vec![],
+            triggers: vec![],
+            approximate_rows: None,
+            comment: None,
+        })
+        .into();
+    let p = project(h, "Mine").await;
+    let mut d = with_account(&p, "writer");
+    d.restricted_columns = vec![RestrictedColumn {
+        table: "people".into(),
+        column: "email".into(),
+    }];
+    let (c, _, _) = save(h, d, both()).await.unwrap();
+    let request = Request::DraftChange {
+        connection_id: c.id,
+        title: "Copy".into(),
+        sql: "UPDATE archive.people SET name = email WHERE id = 1".into(),
+    };
+    match h.req(request).await.unwrap() {
+        Response::DraftChange { proposal } => proposal.id,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_change_knows_the_restricted_columns_of_every_schema_before_anything_else_ran() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    let proposal_id = reads_a_restricted_column_elsewhere(&h, &db).await;
+    // Nothing has asked for the table definitions since the start.
+    let h = h.restart().await;
+    db.scopes.lock().unwrap().clear();
+    h.review(ReviewRequest::Preview { proposal_id })
+        .await
+        .unwrap();
+    let scopes = db.scopes.lock().unwrap().clone();
+    let denied: Vec<String> = scopes[0]
+        .denied_columns
+        .iter()
+        .filter_map(|denied| {
+            Some(format!(
+                "{}.{}",
+                denied.table.as_ref()?.schema,
+                denied.column
+            ))
+        })
+        .collect();
+    assert_eq!(denied, ["public.email", "archive.email"]);
+}
+
+#[tokio::test]
+async fn a_change_is_not_looked_up_when_the_restricted_columns_cannot_be_placed() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    let proposal_id = reads_a_restricted_column_elsewhere(&h, &db).await;
+    let h = h.restart().await;
+    db.scopes.lock().unwrap().clear();
+    *db.catalog_failure.lock().unwrap() = Some(DriverError::new(
+        ErrorCode::TimedOut,
+        "The server took too long.",
+    ));
+    let error = h
+        .review(ReviewRequest::Preview { proposal_id })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::TimedOut);
+    assert!(db.scopes.lock().unwrap().is_empty());
+}
