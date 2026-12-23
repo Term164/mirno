@@ -146,6 +146,8 @@ async fn a_turn_runs_a_query_creates_a_tab_and_summarises_tools_in_the_past_tens
     };
     assert_eq!(artifact.versions[0].note.as_deref(), Some("UTC weeks"));
     assert_eq!(artifact.versions[0].message_id, Some(agent.id.clone()));
+    assert_eq!(artifact.versions[0].author, agent.author);
+    assert!(agent.author.is_some());
     assert_eq!(artifact.thread_id, Some(thread));
 }
 

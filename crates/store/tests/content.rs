@@ -71,6 +71,7 @@ fn artifact() -> Artifact {
             chart: None,
             note: Some(MARK.into()),
             message_id: None,
+            author: None,
             created_at: NOW.into(),
             result: None,
             result_available: false,

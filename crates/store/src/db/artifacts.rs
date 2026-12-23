@@ -241,7 +241,7 @@ impl Db<'_> {
 
     fn artifact_from_raw(&self, raw: ArtifactRaw) -> Result<Artifact, StoreError> {
         let mut stmt = self.conn.prepare(
-            "SELECT version, mirno_open('artifact_versions.sql', artifact_id || '#' || version, sql), mirno_open('artifact_versions.params_json', artifact_id || '#' || version, params_json), mirno_open('artifact_versions.chart_json', artifact_id || '#' || version, chart_json), mirno_open('artifact_versions.note', artifact_id || '#' || version, note), message_id, created_at, mirno_open('artifact_versions.result_json', artifact_id || '#' || version, result_json)
+            "SELECT version, mirno_open('artifact_versions.sql', artifact_id || '#' || version, sql), mirno_open('artifact_versions.params_json', artifact_id || '#' || version, params_json), mirno_open('artifact_versions.chart_json', artifact_id || '#' || version, chart_json), mirno_open('artifact_versions.note', artifact_id || '#' || version, note), message_id, (SELECT author FROM messages WHERE messages.id = message_id), created_at, mirno_open('artifact_versions.result_json', artifact_id || '#' || version, result_json)
              FROM artifact_versions WHERE artifact_id = ?1 ORDER BY version",
         )?;
         let rows = stmt
@@ -253,13 +253,15 @@ impl Db<'_> {
                     r.get::<_, Option<String>>(3)?,
                     r.get::<_, Option<String>>(4)?,
                     r.get::<_, Option<String>>(5)?,
-                    r.get::<_, String>(6)?,
-                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(6)?,
+                    r.get::<_, String>(7)?,
+                    r.get::<_, Option<String>>(8)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         let mut versions = Vec::with_capacity(rows.len());
-        for (version, sql, params_text, chart, note, message_id, created_at, result) in rows {
+        for (version, sql, params_text, chart, note, message_id, author, created_at, result) in rows
+        {
             versions.push(ArtifactVersion {
                 version,
                 sql,
@@ -267,6 +269,7 @@ impl Db<'_> {
                 chart: chart.as_deref().map(unjson).transpose()?,
                 note,
                 message_id: message_id.map(MessageId::from),
+                author,
                 created_at,
                 result: result.as_deref().map(unjson).transpose()?,
                 result_available: false,

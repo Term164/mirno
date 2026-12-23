@@ -172,6 +172,7 @@ export class QueryEngine {
           ? "07–13 Dec vs 14–20 Dec 2026, UTC"
           : null,
       messageId: null,
+      author: null,
       createdAt: created,
       result: null,
       resultAvailable: true,

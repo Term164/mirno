@@ -16,7 +16,6 @@
 .s-choice input {
   flex: none;
   margin: 4px 0 0;
-  accent-color: var(--mirno-accent);
 }
 
 .s-choice .note {

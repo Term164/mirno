@@ -23,15 +23,6 @@
     else tab.sqlOpen = !tab.sqlOpen;
   }
 
-  function origin(): string {
-    if (!version?.messageId) return "you";
-    for (const conversation of app.threads.conversations.values()) {
-      const message = conversation.messages.find((m) => m.id === version.messageId);
-      if (message) return message.author ?? "an agent";
-    }
-    return "an agent";
-  }
-
   async function openSource(): Promise<void> {
     const threadId = tab.artifact.threadId;
     if (threadId) await app.threads.open(threadId);
@@ -45,7 +36,7 @@
       {targetName}
       revision={result?.summary?.target.revision ?? tab.artifact.target.revision}
       generatedAt={result?.summary?.executedAt ?? version.createdAt}
-      origin={version.messageId ? origin() : null}
+      origin={version.messageId ? (version.author ?? "an agent") : null}
       note={version.note}
       sqlOpen={tab.sqlOpen && !sameSql}
       onToggleSql={toggleSql}

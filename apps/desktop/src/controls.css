@@ -18,6 +18,11 @@
     font-size: var(--mirno-text-code);
   }
 
+  /* The Mac's web view gives a menu its own height and ignores the smallest one. */
+  select.m-input {
+    height: var(--mirno-row-height);
+  }
+
   .m-input::placeholder {
     color: var(--mirno-muted);
     opacity: 1;
@@ -105,5 +110,9 @@
   .m-input.small {
     min-height: var(--mirno-hit);
     padding: 0 6px;
+  }
+
+  select.m-input.small {
+    height: var(--mirno-hit);
   }
 }

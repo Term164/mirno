@@ -375,6 +375,7 @@ impl Service {
         };
         let prompt = AccessPrompt {
             request: request.clone(),
+            asker_name: self.asker_name(&request.actor),
             project_name,
             connection_name,
             environment,

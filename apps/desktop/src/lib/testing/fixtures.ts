@@ -149,6 +149,7 @@ function signupArtifact(resultId: string, resultAvailable = true): Artifact {
         },
         note: "07–13 Dec vs 14–20 Dec 2026, UTC",
         messageId: "msg_agent_signups",
+        author: "Codex",
         createdAt: minutes(12),
         result: {
           resultId,

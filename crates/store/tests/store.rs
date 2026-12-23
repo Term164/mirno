@@ -193,6 +193,7 @@ fn versions_append_and_deleting_a_thread_closes_artifacts() {
         chart: None,
         note: None,
         message_id: None,
+        author: None,
         created_at: "y".into(),
         result: None,
         result_available: false,

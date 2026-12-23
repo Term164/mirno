@@ -4,7 +4,6 @@
   import { useApp } from "../../context";
   import { announcer } from "../../lib/announce.svelte";
   import { providerObstacle, providerStatusText } from "../../lib/rules/provider";
-  import { isMac } from "../../lib/shortcuts";
 
   const app = useApp();
   const programs = app.agentPrograms;
@@ -82,11 +81,7 @@
           </div>
         </div>
         {#if programs.busy === provider.id}
-          <p role="status">
-            {isMac
-              ? "Waiting for the program. In the file dialog, Command-Shift-Period shows hidden folders."
-              : "Waiting for the program."}
-          </p>
+          <p role="status">Waiting for the program.</p>
         {/if}
       {/if}
       {#if programs.failure?.providerId === provider.id}

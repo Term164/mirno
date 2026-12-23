@@ -1898,6 +1898,13 @@
             "null"
           ]
         },
+        "author": {
+          "description": "The agent that wrote that message, by name. Read from the message, so a version alone\nsays who asked. None when a person ran it or the message is gone.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "createdAt": {
           "type": "string"
         },

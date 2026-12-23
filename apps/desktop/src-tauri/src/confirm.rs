@@ -25,7 +25,7 @@
 
 use async_trait::async_trait;
 use mirno_contracts::{
-    AccessRequest, Actor, Environment, GrantAction,
+    Actor, Environment, GrantAction,
     defaults::{DialogLimits, defaults},
 };
 use mirno_core::{AccessPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, TrustedConfirmation};
@@ -164,13 +164,13 @@ fn action_label(action: GrantAction) -> &'static str {
     }
 }
 
-fn who(request: &AccessRequest) -> String {
-    match &request.actor {
-        Actor::Agent { provider_id, .. } => {
-            format!("Agent {}", name(provider_id))
-        }
-        Actor::ExternalClient { name: client, .. } => format!("Program {}", name(client)),
-        Actor::Person => "Someone".to_owned(),
+/// The one that asks. "Agent" and "Program" come first, so a name cannot pass for something else.
+fn who(prompt: &AccessPrompt) -> String {
+    let asker = name(&prompt.asker_name);
+    match prompt.request.actor {
+        Actor::Agent { .. } => format!("Agent \u{201C}{asker}\u{201D}"),
+        Actor::ExternalClient { .. } => format!("Program \u{201C}{asker}\u{201D}"),
+        Actor::Person => asker,
     }
 }
 
@@ -286,7 +286,7 @@ fn render(prompt: &AccessPrompt) -> String {
         } else {
             "The agent"
         },
-        who = who(request),
+        who = who(prompt),
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
@@ -297,7 +297,7 @@ fn render(prompt: &AccessPrompt) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirno_contracts::{AccessRequestId, TableRef, Target, ThreadId};
+    use mirno_contracts::{AccessRequest, AccessRequestId, TableRef, Target, ThreadId};
 
     fn buttons(cancel_first: bool) -> MessageButtons {
         buttons_for(cancel_first, ALLOW_LABEL)
@@ -341,6 +341,7 @@ mod tests {
                 provider_name: leaves_device.then(|| "Example Provider".to_owned()),
                 leaves_device,
             },
+            asker_name: "Simulated agent".to_owned(),
             project_name: project.to_owned(),
             connection_name: connection.to_owned(),
             environment: Environment::Production,
@@ -425,6 +426,12 @@ mod tests {
             };
             assert!([first, second].contains(&REMOVE_LABEL.to_owned()));
         }
+    }
+
+    #[test]
+    fn names_the_agent_as_the_window_does() {
+        let text = render(&prompt("Lumen", "Production", false));
+        assert!(text.starts_with("Agent \u{201C}Simulated agent\u{201D} asks for access."));
     }
 
     #[test]

@@ -14,6 +14,7 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
+use crate::open_panel::keep_links;
 use crate::{MAIN_WINDOW, SETUP_WINDOW, is_app_url};
 
 /// The page address the setup window opens: the app's own page plus its surface and target.
@@ -53,12 +54,14 @@ impl<R: Runtime> NativeSetupHost<R> {
 }
 
 impl<R: Runtime> NativeSetupHost<R> {
-    /// Shows a file dialog over a window. `None` when the person closes it.
+    /// Shows a file dialog over a window. `None` when the person closes it. `opened` runs once
+    /// the dialog is on screen.
     async fn pick(
         &self,
         window: &'static str,
         no_window: &'static str,
         prepared: impl FnOnce(AsyncFileDialog) -> AsyncFileDialog + Send + 'static,
+        opened: fn(),
     ) -> Result<Option<PathBuf>, ServiceError> {
         let parent = self
             .app
@@ -69,6 +72,7 @@ impl<R: Runtime> NativeSetupHost<R> {
         self.app
             .run_on_main_thread(move || {
                 let picked = prepared(AsyncFileDialog::new().set_parent(&parent)).pick_file();
+                opened();
                 std::thread::spawn(move || {
                     let handle = tauri::async_runtime::block_on(picked);
                     let _ = answer.send(handle.map(|file| file.path().to_path_buf()));
@@ -127,6 +131,7 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
             SETUP_WINDOW,
             "Open the setup window to choose a file.",
             prepared,
+            || {},
         )
         .await
     }
@@ -139,7 +144,8 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
         let title = format!("Choose the program of {name}");
         let folder = near.as_deref().and_then(Path::parent).map(Path::to_owned);
         let prepared = move |dialog: AsyncFileDialog| {
-            let dialog = dialog.set_title(title);
+            // Installers put programs in hidden folders.
+            let dialog = dialog.set_title(title).set_show_hidden_files(true);
             match folder {
                 Some(folder) => dialog.set_directory(folder),
                 None => dialog,
@@ -149,6 +155,7 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
             MAIN_WINDOW,
             "Open the main window to choose a program.",
             prepared,
+            keep_links,
         )
         .await
     }

@@ -17,6 +17,11 @@ export type ArtifactVersion = {
    */
   note: string | null;
   messageId: MessageId | null;
+  /**
+   * The agent that wrote that message, by name. Read from the message, so a version alone
+   * says who asked. None when a person ran it or the message is gone.
+   */
+  author: string | null;
   createdAt: string;
   result: ResultSummary | null;
   /**

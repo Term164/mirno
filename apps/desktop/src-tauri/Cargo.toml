@@ -43,3 +43,16 @@ tauri-plugin-single-instance = "2.5.5"
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# Only for the one setting of the file dialog that rfd does not offer. The version rfd itself uses.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSApplication",
+    "NSOpenPanel",
+    "NSPanel",
+    "NSResponder",
+    "NSSavePanel",
+    "NSWindow",
+] }

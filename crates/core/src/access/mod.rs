@@ -101,6 +101,18 @@ impl Service {
         }
     }
 
+    /// What a person calls the one that asks. An agent the app no longer has keeps its identifier.
+    fn asker_name(&self, actor: &Actor) -> String {
+        match actor {
+            Actor::Person => "Someone".to_owned(),
+            Actor::Agent { provider_id, .. } => self
+                .actor_provider(actor)
+                .1
+                .unwrap_or_else(|| provider_id.clone()),
+            Actor::ExternalClient { name, .. } => name.clone(),
+        }
+    }
+
     fn required_actions(&self, actor: &Actor, base: &[GrantAction]) -> Vec<GrantAction> {
         let mut actions = base.to_vec();
         if self.actor_provider(actor).0 {

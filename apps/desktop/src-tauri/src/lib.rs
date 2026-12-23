@@ -7,6 +7,7 @@ mod host;
 mod logging;
 #[cfg(target_os = "macos")]
 mod menu;
+mod open_panel;
 mod sanitize;
 mod setup;
 mod startup;
