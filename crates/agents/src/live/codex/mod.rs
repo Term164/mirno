@@ -7,7 +7,11 @@ mod calls;
 mod wire;
 
 use super::{
-    Surroundings, briefing, installation::Installation, process::Running, trouble::failed,
+    Surroundings, briefing,
+    installation::Installation,
+    process::Running,
+    session::{Speech, conclude, say, until_stopped},
+    trouble::failed,
 };
 use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
@@ -20,7 +24,7 @@ use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
+    sync::Arc,
     time::Duration,
 };
 use tokio::sync::{mpsc, watch};
@@ -28,9 +32,8 @@ use wire::Heard;
 
 pub struct Codex {
     surroundings: Arc<Surroundings>,
+    /// Its models are what Codex listed when Mirno last looked. The first one is its own choice.
     installation: Installation,
-    /// What Codex listed when Mirno last looked. The first one is its own choice.
-    models: RwLock<Vec<String>>,
 }
 
 /// Only what is needed. The answer also holds an address and a plan.
@@ -221,7 +224,7 @@ impl Session {
             "input": [{ "type": "text", "text": briefing::message(prompt) }],
         });
         let asked = self.request("turn/start", question).await?;
-        let mut spoke = false;
+        let mut speech = Speech::default();
         loop {
             let heard = tokio::select! {
                 answer = calls.answered() => {
@@ -233,7 +236,9 @@ impl Session {
             };
             let text = match heard {
                 Heard::Call(call) => {
-                    calls.start(call);
+                    if let Some(refusal) = calls.start(call) {
+                        self.running.say(&refusal).await.map_err(broken)?;
+                    }
                     continue;
                 }
                 Heard::Finished(outcome) => {
@@ -243,17 +248,14 @@ impl Session {
                     return Err(refused("take the question"));
                 }
                 Heard::NotIsolated => return Err(not_isolated()),
-                Heard::NewText if spoke => "\n\n".to_owned(),
-                Heard::Text(text) => {
-                    spoke = true;
-                    text
-                }
-                Heard::Answer { .. } | Heard::NewText | Heard::Nothing => continue,
+                Heard::NewText => match speech.paragraph() {
+                    Some(text) => text,
+                    None => continue,
+                },
+                Heard::Text(text) => speech.text(text),
+                Heard::Answer { .. } | Heard::Nothing => continue,
             };
-            // Nobody listens any more, so there is nobody to answer.
-            if events.send(ProviderEvent::Text(text)).await.is_err() {
-                return Err(failed("The conversation has ended."));
-            }
+            say(events, text).await?;
         }
     }
 }
@@ -264,7 +266,6 @@ impl Codex {
         Self {
             surroundings,
             installation: Installation::new(&defaults().agents.codex),
-            models: RwLock::default(),
         }
     }
 
@@ -288,23 +289,10 @@ impl Codex {
         })
     }
 
-    fn models(&self) -> Vec<String> {
-        self.models
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
     async fn status(&self) -> ProviderStatus {
-        if let Err(status) = self.installation.installed() {
-            return status;
-        }
-        let folder = match self.surroundings.folder() {
-            Ok(folder) => folder,
-            Err(reason) => return ProviderStatus::Unavailable { reason },
-        };
-        let found = match self.installation.look(folder).await {
-            Ok(found) => found,
+        let folder = self.surroundings.folder();
+        let (found, folder) = match self.installation.probe(folder).await {
+            Ok(probed) => probed,
             Err(status) => return status,
         };
         let Ok(mut session) = self.open(&found.program, folder) else {
@@ -335,8 +323,7 @@ impl Codex {
             let list = session.ask::<Models>("model/list", json!({}), "list its models");
             let listed = tokio::time::timeout(limit, list).await;
             let models = listed.ok().and_then(Result::ok).map(in_order);
-            *self.models.write().unwrap_or_else(PoisonError::into_inner) =
-                models.unwrap_or_default();
+            self.installation.set_models(models.unwrap_or_default());
         }
         session.running.finish().await;
         status
@@ -352,10 +339,7 @@ fn in_order(mut models: Models) -> Vec<String> {
 #[async_trait]
 impl AgentProvider for Codex {
     fn at_start(&self) -> Option<Provider> {
-        Some(
-            self.installation
-                .described(ProviderStatus::Checking, self.models()),
-        )
+        Some(self.installation.described(ProviderStatus::Checking))
     }
 
     fn program_choice(&self) -> Option<&ProgramChoice> {
@@ -364,7 +348,7 @@ impl AgentProvider for Codex {
 
     async fn discover(&self) -> Provider {
         let status = self.status().await;
-        self.installation.described(status, self.models())
+        self.installation.described(status)
     }
 
     async fn prompt(
@@ -372,40 +356,30 @@ impl AgentProvider for Codex {
         prompt: Prompt,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
-        mut stop: watch::Receiver<bool>,
+        stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
         let folder = self
             .surroundings
             .folder()
             .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
-        // Only a name from the list, so a caller cannot pass anything else to the program.
-        let models = self.models();
-        let model = prompt.model.clone().filter(|model| models.contains(model));
+        let model = self.installation.model_for(prompt.model.as_ref())?;
         let mut session = self.open(&self.installation.program()?, folder)?;
         let mut calls = Calls::new(tools);
         let limit = Duration::from_millis(defaults().agents.start_timeout_ms);
-        let end = tokio::select! {
-            // A service that has gone away counts as a stop.
-            _ = stop.wait_for(|stopped| *stopped) => Ok(TurnOutcome::Stopped),
-            result = async {
-                let thread = tokio::time::timeout(limit, session.begin(&prompt, model))
-                    .await
-                    .map_err(|_| failed(format!("{} did not start in time.", name())))??;
-                session.converse(&prompt, &thread, &mut calls, &events).await
-            } => result.map(|()| TurnOutcome::Completed),
-        };
+        let end = until_stopped(stop, async {
+            let thread = tokio::time::timeout(limit, session.begin(&prompt, model))
+                .await
+                .map_err(|_| failed(format!("{} did not start in time.", name())))??;
+            session
+                .converse(&prompt, &thread, &mut calls, &events)
+                .await
+                .map(Ok)
+        })
+        .await;
         // The calls go first, so nothing is read while the program takes its time to leave.
         calls.end().await;
-        if matches!(end, Ok(TurnOutcome::Completed)) {
-            session.running.finish().await;
-        } else {
-            session.running.end().await;
-        }
-        end
+        conclude(end, session.running).await
     }
-
-    /// Nothing runs between answers, and an answer in progress is stopped by its turn.
-    async fn shutdown(&self) {}
 }
 
 #[cfg(all(test, unix))]

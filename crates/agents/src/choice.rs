@@ -1,3 +1,4 @@
+use crate::platform::can_run;
 use std::{
     path::{Path, PathBuf},
     sync::{PoisonError, RwLock},
@@ -51,15 +52,4 @@ impl ProgramChoice {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
-}
-
-#[cfg(unix)]
-pub(crate) fn can_run(file: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn can_run(file: &Path) -> bool {
-    file.is_file()
 }

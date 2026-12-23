@@ -150,9 +150,6 @@ impl Service {
                 })
                 .await;
             }
-            ProviderEvent::Notice(text) => {
-                self.push_part(turn, MessagePart::Notice { text }).await;
-            }
         }
     }
 

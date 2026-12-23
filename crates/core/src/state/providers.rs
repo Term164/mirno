@@ -125,10 +125,4 @@ impl Providers {
         let entry = self.entry(id)?;
         Some((Arc::clone(&entry.adapter), entry.found()?))
     }
-
-    pub(crate) async fn shutdown(&self) {
-        for entry in &self.entries {
-            entry.adapter.shutdown().await;
-        }
-    }
 }

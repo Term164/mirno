@@ -18,11 +18,6 @@ use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use turn::Turn;
 
-pub use data::{ScenarioKind, normalise};
-pub use sql::{
-    AccountsShape, Statement, active_test_accounts, disable_accounts, signup_change, weekly_signups,
-};
-
 pub const SIMULATOR_ID: &str = "simulator";
 
 #[derive(Debug, Clone, Copy)]
@@ -50,12 +45,6 @@ impl Simulator {
     #[must_use]
     pub fn new(config: SimulatorConfig) -> Self {
         Self { config }
-    }
-
-    /// The scenario a prompt selects, or `None` when the fallback answers it.
-    #[must_use]
-    pub fn scenario_for(prompt: &str) -> Option<ScenarioKind> {
-        data::data().select(prompt)
     }
 
     /// The prompts the simulator answers, as written in the scenario file.
@@ -110,8 +99,6 @@ impl AgentProvider for Simulator {
             Err(halt) => turn.finish(halt).await,
         })
     }
-
-    async fn shutdown(&self) {}
 }
 
 #[cfg(test)]

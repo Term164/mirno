@@ -3,7 +3,8 @@
 use super::{Db, json, label, unjson, unlabel};
 use crate::{ConnectionRecord, ConnectionUpsert, SecretHome, StoreError, UserConnectionRecord};
 use mirno_contracts::{ConnectionId, ProjectId};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{OptionalExtension, Row, named_params, params};
+use std::sync::LazyLock;
 
 impl Db<'_> {
     /// Upserts by id. A changed endpoint, environment, restricted column set or policy version
@@ -41,31 +42,23 @@ impl Db<'_> {
             record.revision = 1;
         }
         self.conn.execute(
-            "INSERT INTO connections (id, project_id, name, environment, dialect, revision, policy_version,
-                identity_fingerprint, config_fingerprint, endpoint_label, database_name, schema_name, snapshot_at, restricted_json)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
-             ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, name = excluded.name,
-                environment = excluded.environment, dialect = excluded.dialect, revision = excluded.revision,
-                policy_version = excluded.policy_version, identity_fingerprint = excluded.identity_fingerprint,
-                config_fingerprint = excluded.config_fingerprint, endpoint_label = excluded.endpoint_label,
-                database_name = excluded.database_name, schema_name = excluded.schema_name,
-                snapshot_at = excluded.snapshot_at, restricted_json = excluded.restricted_json",
-            params![
-                record.id.as_str(),
-                record.project_id.as_str(),
-                record.name,
-                label(&record.environment)?,
-                label(&record.dialect)?,
-                record.revision,
-                record.policy_version,
-                record.identity_fingerprint,
-                record.config_fingerprint,
-                record.endpoint_label,
-                record.database,
-                record.schema,
-                record.snapshot_at,
-                json(&record.restricted_columns)?,
-            ],
+            &UPSERT,
+            named_params! {
+                ":id": record.id.as_str(),
+                ":project_id": record.project_id.as_str(),
+                ":name": record.name,
+                ":environment": label(&record.environment)?,
+                ":dialect": label(&record.dialect)?,
+                ":revision": record.revision,
+                ":policy_version": record.policy_version,
+                ":identity_fingerprint": record.identity_fingerprint,
+                ":config_fingerprint": record.config_fingerprint,
+                ":endpoint_label": record.endpoint_label,
+                ":database_name": record.database,
+                ":schema_name": record.schema,
+                ":snapshot_at": record.snapshot_at,
+                ":restricted_json": json(&record.restricted_columns)?,
+            },
         )?;
         Ok(ConnectionUpsert {
             record,
@@ -77,25 +70,15 @@ impl Db<'_> {
         &self,
         id: &ConnectionId,
     ) -> Result<Option<ConnectionRecord>, StoreError> {
-        let row = self
-            .conn
-            .query_row(
-                &format!("{CONNECTION_SELECT} WHERE id = ?1"),
-                [id.as_str()],
-                connection_raw,
-            )
-            .optional()?;
-        row.map(connection_from_raw).transpose()
+        self.query_one(
+            &format!("{} WHERE id = ?1", *SELECT),
+            [id.as_str()],
+            connection,
+        )
     }
 
     pub fn list_connections(&self) -> Result<Vec<ConnectionRecord>, StoreError> {
-        let mut stmt = self
-            .conn
-            .prepare(&format!("{CONNECTION_SELECT} ORDER BY name, id"))?;
-        let raws = stmt
-            .query_map([], connection_raw)?
-            .collect::<Result<Vec<_>, _>>()?;
-        raws.into_iter().map(connection_from_raw).collect()
+        self.query(&format!("{} ORDER BY name, id", *SELECT), [], connection)
     }
 
     /// Records which database a connection reached first. False when the connection has moved on
@@ -150,34 +133,28 @@ impl Db<'_> {
         &self,
         id: &ConnectionId,
     ) -> Result<Option<UserConnectionRecord>, StoreError> {
-        let raw = self
-            .conn
-            .query_row(
-                &format!("{USER_SELECT} WHERE user_connections.id = ?1"),
-                [id.as_str()],
-                user_raw,
-            )
-            .optional()?;
-        raw.map(user_from_raw).transpose()
+        self.query_one(
+            &format!("{USER_SELECT} WHERE user_connections.id = ?1"),
+            [id.as_str()],
+            user_connection,
+        )
     }
 
     /// Every connection people added and have not removed, with its general record.
     pub fn list_user_connections(
         &self,
     ) -> Result<Vec<(ConnectionRecord, UserConnectionRecord)>, StoreError> {
-        let mut statement = self
-            .conn
-            .prepare(&format!("{USER_SELECT} ORDER BY user_connections.id"))?;
-        let raws = statement
-            .query_map([], user_raw)?
-            .collect::<Result<Vec<_>, _>>()?;
-        raws.into_iter()
-            .map(|raw| {
-                let user = user_from_raw(raw)?;
-                let record = self.get_connection(&user.id)?.ok_or(StoreError::NotFound)?;
-                Ok((record, user))
-            })
-            .collect()
+        self.query(
+            &format!("{USER_SELECT} ORDER BY user_connections.id"),
+            [],
+            user_connection,
+        )?
+        .into_iter()
+        .map(|user| {
+            let record = self.get_connection(&user.id)?.ok_or(StoreError::NotFound)?;
+            Ok((record, user))
+        })
+        .collect()
     }
 
     /// Ends a connection people added. Its general row stays, marked removed, because threads
@@ -219,60 +196,58 @@ impl Db<'_> {
     }
 }
 
-const CONNECTION_SELECT: &str = "SELECT id, project_id, name, environment, dialect, revision, policy_version, identity_fingerprint, config_fingerprint, endpoint_label, database_name, schema_name, snapshot_at, restricted_json FROM connections";
+/// Every column of `connections` that a record holds. The statements below are made from this
+/// list, and a record reads each column by its name.
+const COLUMNS: [&str; 14] = [
+    "id",
+    "project_id",
+    "name",
+    "environment",
+    "dialect",
+    "revision",
+    "policy_version",
+    "identity_fingerprint",
+    "config_fingerprint",
+    "endpoint_label",
+    "database_name",
+    "schema_name",
+    "snapshot_at",
+    "restricted_json",
+];
 
-type ConnectionRaw = (
-    String,
-    String,
-    String,
-    String,
-    String,
-    u32,
-    u32,
-    Option<String>,
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<String>,
-    String,
-);
+static SELECT: LazyLock<String> =
+    LazyLock::new(|| format!("SELECT {} FROM connections", COLUMNS.join(", ")));
 
-fn connection_raw(r: &Row<'_>) -> rusqlite::Result<ConnectionRaw> {
-    Ok((
-        r.get(0)?,
-        r.get(1)?,
-        r.get(2)?,
-        r.get(3)?,
-        r.get(4)?,
-        r.get(5)?,
-        r.get(6)?,
-        r.get(7)?,
-        r.get(8)?,
-        r.get(9)?,
-        r.get(10)?,
-        r.get(11)?,
-        r.get(12)?,
-        r.get(13)?,
-    ))
-}
+static UPSERT: LazyLock<String> = LazyLock::new(|| {
+    let names = COLUMNS.join(", ");
+    let values = COLUMNS.map(|column| format!(":{column}")).join(", ");
+    let changes = COLUMNS
+        .iter()
+        .filter(|column| **column != "id")
+        .map(|column| format!("{column} = excluded.{column}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO connections ({names}) VALUES ({values}) ON CONFLICT(id) DO UPDATE SET {changes}"
+    )
+});
 
-fn connection_from_raw(raw: ConnectionRaw) -> Result<ConnectionRecord, StoreError> {
+fn connection(r: &Row<'_>) -> Result<ConnectionRecord, StoreError> {
     Ok(ConnectionRecord {
-        id: ConnectionId::from(raw.0),
-        project_id: ProjectId::from(raw.1),
-        name: raw.2,
-        environment: unlabel(&raw.3)?,
-        dialect: unlabel(&raw.4)?,
-        revision: raw.5,
-        policy_version: raw.6,
-        identity_fingerprint: raw.7,
-        config_fingerprint: raw.8,
-        endpoint_label: raw.9,
-        database: raw.10,
-        schema: raw.11,
-        snapshot_at: raw.12,
-        restricted_columns: unjson(&raw.13)?,
+        id: ConnectionId::from(r.get::<_, String>("id")?),
+        project_id: ProjectId::from(r.get::<_, String>("project_id")?),
+        name: r.get("name")?,
+        environment: unlabel(&r.get::<_, String>("environment")?)?,
+        dialect: unlabel(&r.get::<_, String>("dialect")?)?,
+        revision: r.get("revision")?,
+        policy_version: r.get("policy_version")?,
+        identity_fingerprint: r.get("identity_fingerprint")?,
+        config_fingerprint: r.get("config_fingerprint")?,
+        endpoint_label: r.get("endpoint_label")?,
+        database: r.get("database_name")?,
+        schema: r.get("schema_name")?,
+        snapshot_at: r.get("snapshot_at")?,
+        restricted_columns: unjson(&r.get::<_, String>("restricted_json")?)?,
     })
 }
 
@@ -295,21 +270,15 @@ fn home_from(text: &str) -> Result<SecretHome, StoreError> {
     }
 }
 
-const USER_SELECT: &str = "SELECT user_connections.id, endpoint_json, epoch, password_home, passphrase_home
+const USER_SELECT: &str = "SELECT user_connections.id AS id, endpoint_json, epoch, password_home, passphrase_home
     FROM user_connections JOIN connections ON connections.id = user_connections.id AND connections.removed_at IS NULL";
 
-type UserRaw = (String, String, u32, String, String);
-
-fn user_raw(r: &Row<'_>) -> rusqlite::Result<UserRaw> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-}
-
-fn user_from_raw(raw: UserRaw) -> Result<UserConnectionRecord, StoreError> {
+fn user_connection(r: &Row<'_>) -> Result<UserConnectionRecord, StoreError> {
     Ok(UserConnectionRecord {
-        id: ConnectionId::from(raw.0),
-        endpoint: unjson(&raw.1)?,
-        epoch: raw.2,
-        password: home_from(&raw.3)?,
-        ssh_passphrase: home_from(&raw.4)?,
+        id: ConnectionId::from(r.get::<_, String>("id")?),
+        endpoint: unjson(&r.get::<_, String>("endpoint_json")?)?,
+        epoch: r.get("epoch")?,
+        password: home_from(&r.get::<_, String>("password_home")?)?,
+        ssh_passphrase: home_from(&r.get::<_, String>("passphrase_home")?)?,
     })
 }

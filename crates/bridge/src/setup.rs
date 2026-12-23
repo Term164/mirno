@@ -214,10 +214,15 @@ fn dev_secrets(data_dir: &Path) -> MemorySecrets {
 
 /// Setup for the bridge: fixtures only, secrets in memory, nothing from the real keychain.
 #[must_use]
-pub fn bridge_setup(data_dir: &Path, servers: Option<Servers>) -> SetupConfig {
-    SetupConfig::new(
-        Arc::new(dev_secrets(data_dir)),
-        Arc::new(BridgeSetupHost::new(data_dir, servers.clone())),
-    )
-    .with_endpoints(Arc::new(FixtureEndpoints::new(data_dir, servers)))
+pub fn bridge_setup(
+    data_dir: &Path,
+    servers: Option<Servers>,
+    program_file: Option<PathBuf>,
+) -> SetupConfig {
+    let mut dialogs = BridgeSetupHost::new(data_dir, servers.clone());
+    if let Some(program) = program_file {
+        dialogs = dialogs.with_program(program);
+    }
+    SetupConfig::new(Arc::new(dev_secrets(data_dir)), Arc::new(dialogs))
+        .with_endpoints(Arc::new(FixtureEndpoints::new(data_dir, servers)))
 }

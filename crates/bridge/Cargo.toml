@@ -23,8 +23,8 @@ path = "src/main.rs"
 mirno-agents.workspace = true
 mirno-contracts.workspace = true
 mirno-core.workspace = true
-mirno-fixtures.workspace = true
-mirno-samples.workspace = true
+mirno-fixtures = { workspace = true, features = ["servers"] }
+mirno-samples = { workspace = true, features = ["servers"] }
 mirno-drivers.workspace = true
 serde.workspace = true
 serde_json.workspace = true

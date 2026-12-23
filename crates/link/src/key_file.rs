@@ -9,7 +9,7 @@ use std::{
 
 /// Where Mirno listens and the key to get in. Has no `Serialize` or `Debug` of its own, so the key
 /// is written in one place only.
-pub struct Ticket {
+pub struct KeyFile {
     pub socket: PathBuf,
     pub key: Key,
 }
@@ -24,7 +24,7 @@ struct Written {
 /// Far more than a path and a key take.
 const FILE_BYTES_MAX: u64 = 16 * 1024;
 
-impl Ticket {
+impl KeyFile {
     /// # Errors
     /// Returns an error when there is no such file or it is not a key file of Mirno.
     pub fn read(path: &Path) -> io::Result<Self> {
@@ -44,18 +44,13 @@ impl Ticket {
     }
 
     /// Writes a new file that only this user can read. One that is there already is not touched.
-    #[cfg(unix)]
     pub(crate) fn write(&self, path: &Path) -> io::Result<()> {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        use std::io::Write;
         let written = Written {
             socket: self.socket.clone(),
             key: self.key.expose().to_owned(),
         };
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)?;
+        let mut file = new_private_file(path)?;
         let stored = serde_json::to_vec(&written)
             .map_err(io::Error::other)
             .and_then(|text| file.write_all(&text))
@@ -65,4 +60,20 @@ impl Ticket {
         }
         stored
     }
+}
+
+/// A new file that only this user can read. Where a file cannot be made private, none is made.
+#[cfg(unix)]
+fn new_private_file(path: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+}
+
+#[cfg(not(unix))]
+fn new_private_file(_path: &Path) -> io::Result<fs::File> {
+    Err(io::ErrorKind::Unsupported.into())
 }

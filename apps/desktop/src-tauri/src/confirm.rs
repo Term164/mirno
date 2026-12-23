@@ -145,13 +145,10 @@ impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
     }
 }
 
-fn environment_label(environment: Environment) -> &'static str {
+fn environment_label(environment: Environment) -> String {
     match environment {
-        Environment::Local => "Local",
-        Environment::Sandbox => "Sandbox",
-        Environment::ProductionDump => "Production dump",
-        Environment::Production => "Production",
-        Environment::Unclassified => "Unclassified, handled like production",
+        Environment::Unclassified => format!("{}, handled like production", environment.label()),
+        other => other.label().to_owned(),
     }
 }
 

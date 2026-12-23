@@ -1,6 +1,6 @@
 use super::{Admission, Holder, Keys, LinkServer};
 use crate::{
-    KeyDigest, ToolHost,
+    KeyDigest, Limited, Place, ToolHost,
     wire::{FromClient, FromServer, LINK_VERSION, read, write},
 };
 use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall, ViewRequest, defaults::Link};
@@ -70,8 +70,8 @@ pub(super) async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Li
     let limits = defaults.link.clone();
     let folder = data_dir.join(&limits.folder);
     private_folder(&folder)?;
-    let tickets = folder.join(&defaults.pairing.folder);
-    private_folder(&tickets)?;
+    let key_files = folder.join(&defaults.pairing.folder);
+    private_folder(&key_files)?;
     let socket = folder.join(&limits.socket);
     clear_stale(&socket).await?;
     let listener = UnixListener::bind(&socket)?;
@@ -81,7 +81,7 @@ pub(super) async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Li
     Ok(LinkServer {
         keys,
         socket,
-        tickets,
+        key_files,
         sessions_per_client: defaults.pairing.sessions_per_client_max,
         sessions: Arc::new(Semaphore::new(defaults.pairing.sessions_max)),
         listening,
@@ -305,14 +305,14 @@ enum Asked {
 }
 
 impl Asked {
-    async fn answer(self, host: &dyn ToolHost, id: u64) -> FromServer {
+    async fn answer(self, place: &Place, id: u64) -> FromServer {
         let answer = match self {
-            Self::Call(call) => host.call(call).await.map(|output| FromServer::Answer {
+            Self::Call(call) => place.call(call).await.map(|output| FromServer::Answer {
                 id,
                 text: output.text,
                 ticket: output.ticket,
             }),
-            Self::View(request) => host.view(request).await.map(|page| FromServer::Page {
+            Self::View(request) => place.view(request).await.map(|page| FromServer::Page {
                 id,
                 page: Box::new(page),
             }),
@@ -323,26 +323,22 @@ impl Asked {
 
 /// The calls of one connection.
 struct Calls {
-    host: Arc<dyn ToolHost>,
+    limited: Arc<Limited>,
     writer: Arc<Mutex<OwnedWriteHalf>>,
-    places: Arc<Semaphore>,
     running: JoinSet<()>,
     /// Drops the call when it is sent. An answer that is being written is still finished, because
     /// half a line would end the link.
     cancel: HashMap<u64, oneshot::Sender<()>>,
-    waiting_max: usize,
     most: usize,
 }
 
 impl Calls {
     fn new(host: Arc<dyn ToolHost>, writer: OwnedWriteHalf, limits: &Link) -> Self {
         Self {
-            host,
+            limited: Limited::new(host, limits),
             writer: Arc::new(Mutex::new(writer)),
-            places: Arc::new(Semaphore::new(limits.calls_per_connection_max)),
             running: JoinSet::new(),
             cancel: HashMap::new(),
-            waiting_max: limits.calls_waiting_max,
             most: limits.message_max_bytes,
         }
     }
@@ -372,30 +368,23 @@ impl Calls {
     async fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
         while self.running.try_join_next().is_some() {}
         self.cancel.retain(|_, cancel| !cancel.is_closed());
-        if self.running.len() >= self.waiting_max {
-            let error = ServiceError::new(
-                ErrorCode::Busy,
-                "Too many calls are open at once. Wait for one to finish.",
-            );
-            return write(
-                &mut *self.writer.lock().await,
-                &FromServer::Failed { id, error },
-                self.most,
-            )
-            .await;
-        }
-        let (host, writer) = (Arc::clone(&self.host), Arc::clone(&self.writer));
-        let (places, most) = (Arc::clone(&self.places), self.most);
+        // A call beyond the limit is refused here, and the refusal is written before the next
+        // message is read. A program that does not read its answers is held back by that.
+        let place = match self.limited.reserve() {
+            Ok(place) => place,
+            Err(error) => {
+                let refusal = FromServer::Failed { id, error };
+                return write(&mut *self.writer.lock().await, &refusal, self.most).await;
+            }
+        };
+        let writer = Arc::clone(&self.writer);
+        let most = self.most;
         let (cancel, cancelled) = oneshot::channel();
         self.cancel.insert(id, cancel);
         self.running.spawn(async move {
-            let answered = async {
-                let _place = places.acquire_owned().await;
-                asked.answer(host.as_ref(), id).await
-            };
             let answer = tokio::select! {
                 Ok(()) = cancelled => return,
-                answer = answered => answer,
+                answer = asked.answer(&place, id) => answer,
             };
             if let Err(error) = deliver(&mut *writer.lock().await, id, &answer, most).await {
                 tracing::debug!(%error, "an answer could not be delivered");

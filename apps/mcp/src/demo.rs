@@ -1,39 +1,139 @@
 //! Synthetic Lumen data built into the binary. Used only with `--demo`, and always labelled
 //! "Sample data". Every name, number and date here is fictional.
 
-use crate::backend::{Backend, Target};
+use crate::{
+    payload::{summary, target_label},
+    source::Source,
+    view::{self, READ_VIEW, SHOW_RESULT},
+};
+use async_trait::async_trait;
 use mirno_contracts::{
     Cell, ChartSpec, ChartType, ColumnType, Dialect, Environment, ErrorCode, Permission,
-    QueryParam, ResultColumn, ResultEnvelope, ResultSchema, ServiceError, ViewChoice, ViewPage,
-    ViewTarget,
+    QueryParam, ResultColumn, ResultEnvelope, ResultSchema, ServiceError, ToolDefinition,
+    ViewChoice, ViewPage, ViewTarget, ViewTicket, tool_definitions,
 };
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 
-/// The sample data as a source of results.
+/// The sample data as a source of results. It offers the two tools that can show it.
 #[derive(Debug, Clone, Copy)]
 pub struct Demo;
 
-impl Backend for Demo {
-    fn instructions(&self) -> &'static str {
-        "Demo mode. Every result is sample data from the fictional Lumen project. Nothing here reads a real database."
-    }
+const LIST_TARGETS: &str = "list_targets";
 
-    fn known_results(&self) -> &[&str] {
-        &HANDLES
-    }
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ShowArgs {
+    result_id: String,
+    view: Option<ViewChoice>,
+}
 
-    fn targets(&self) -> Result<Vec<Target>, ServiceError> {
-        Ok(TARGETS
+fn invalid(message: impl Into<String>) -> ServiceError {
+    ServiceError::new(ErrorCode::InvalidRequest, message)
+}
+
+impl Demo {
+    /// The real tools that the sample data can answer. A name and a read-only flag come from the
+    /// real definition. Only what a handle and a view mean here is told differently.
+    fn tools() -> Vec<ToolDefinition> {
+        tool_definitions()
             .iter()
-            .map(|t| Target {
-                sample: true,
-                connection_id: t.connection_id.to_owned(),
-                dialect: t.dialect,
-                view: t.view_target(),
+            .filter(|tool| [LIST_TARGETS, SHOW_RESULT].contains(&tool.name.as_str()))
+            .cloned()
+            .map(|mut tool| {
+                if tool.name == SHOW_RESULT {
+                    tool.description = format!(
+                        "Show a sample result in Mirno as a table or chart. The values appear in the Mirno view and are not returned to you. Results you can show: {}.",
+                        HANDLES.join(", ")
+                    );
+                    tool.input_schema = json!({
+                        "type": "object",
+                        "properties": {
+                            "resultId": {
+                                "type": "string",
+                                "description": "Handle of the result to show.",
+                                "enum": HANDLES
+                            },
+                            "view": {
+                                "type": "string",
+                                "enum": ["table", "chart"],
+                                "description": "Which view to open first. Defaults to the chart when the result has one."
+                            }
+                        },
+                        "required": ["resultId"],
+                        "additionalProperties": false
+                    });
+                }
+                tool
             })
-            .collect())
+            .collect()
     }
 
-    fn result(&self, handle: &str) -> Result<ViewPage, ServiceError> {
+    fn list_targets(arguments: Option<&Map<String, Value>>) -> Result<Value, ServiceError> {
+        if arguments.is_some_and(|a| !a.is_empty()) {
+            return Err(invalid("list_targets takes no arguments."));
+        }
+        let lines: Vec<String> = TARGETS
+            .iter()
+            .map(|t| format!("{} ({})", t.name, target_label(&t.view_target())))
+            .collect();
+        let targets: Vec<Value> = TARGETS
+            .iter()
+            .map(|t| {
+                json!({
+                    "connectionId": t.connection_id,
+                    "name": t.name,
+                    "project": PROJECT,
+                    "environment": t.environment,
+                    "permission": t.permission,
+                    "dialect": t.dialect,
+                    "label": target_label(&t.view_target()),
+                })
+            })
+            .collect();
+        Ok(json!({
+            "content": [{
+                "type": "text",
+                "text": format!("Sample data. {} targets: {}.", lines.len(), lines.join("; "))
+            }],
+            "structuredContent": { "sample": true, "targets": targets }
+        }))
+    }
+
+    fn show_result(arguments: Option<&Map<String, Value>>) -> Result<Value, ServiceError> {
+        let arguments = Value::Object(arguments.cloned().unwrap_or_default());
+        let args: ShowArgs = serde_json::from_value(arguments).map_err(|e| {
+            invalid(format!(
+                "show_result needs a resultId and may take a view. {e}"
+            ))
+        })?;
+        let page = Self::result(&args.result_id)?;
+        if args.view == Some(ViewChoice::Chart) && page.result.chart.is_none() {
+            return Err(invalid("This result has no chart. Ask for the table."));
+        }
+        let ticket = ticket_for(&args.result_id, args.view.unwrap_or(page.result.view));
+        Ok(view::answer(&summary(&page), Some(&ticket)))
+    }
+
+    fn read_view(arguments: Option<&Map<String, Value>>) -> Result<Value, ServiceError> {
+        let request = view::request(arguments)?;
+        let handle = request
+            .ticket
+            .as_str()
+            .split(':')
+            .next()
+            .unwrap_or_default();
+        let mut page = Self::result(handle)?;
+        if request.page >= page.pages {
+            return Err(invalid("That page does not exist."));
+        }
+        if request.ticket == ticket_for(handle, ViewChoice::Table) {
+            page.result.view = ViewChoice::Table;
+        }
+        Ok(view::page(&page))
+    }
+
+    fn result(handle: &str) -> Result<ViewPage, ServiceError> {
         result(handle).ok_or_else(|| {
             ServiceError::new(
                 ErrorCode::NotFound,
@@ -43,6 +143,40 @@ impl Backend for Demo {
                 ),
             )
         })
+    }
+}
+
+/// Sample data needs no protection, so its ticket is what was asked for.
+fn ticket_for(handle: &str, choice: ViewChoice) -> ViewTicket {
+    let choice = match choice {
+        ViewChoice::Table => "table",
+        ViewChoice::Chart => "chart",
+    };
+    ViewTicket(format!("{handle}:{choice}"))
+}
+
+#[async_trait]
+impl Source for Demo {
+    fn instructions(&self) -> &'static str {
+        "Demo mode. Every result is sample data from the fictional Lumen project. Nothing here reads a real database."
+    }
+
+    fn has_view(&self) -> bool {
+        true
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        view::tool_list(&Self::tools(), true)
+    }
+
+    async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value> {
+        let outcome = match name {
+            LIST_TARGETS => Self::list_targets(arguments),
+            SHOW_RESULT => Self::show_result(arguments),
+            READ_VIEW => Self::read_view(arguments),
+            _ => return None,
+        };
+        Some(outcome.unwrap_or_else(|error| view::error_result(&error)))
     }
 }
 
@@ -352,4 +486,83 @@ fn accounts() -> ViewPage {
         view: ViewChoice::Table,
     };
     page(result, rows)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn args(value: Value) -> Map<String, Value> {
+        value.as_object().cloned().unwrap_or_default()
+    }
+
+    async fn call(name: &str, arguments: Value) -> Value {
+        Demo.call(name, Some(&args(arguments)))
+            .await
+            .expect("known")
+    }
+
+    #[test]
+    fn the_demo_tells_a_host_what_the_real_surface_tells_it() {
+        let listed = Demo.definitions();
+        let hint = |name: &str| {
+            let tool = listed.iter().find(|tool| tool["name"] == name);
+            tool.expect("listed")["annotations"]["readOnlyHint"].clone()
+        };
+        assert_eq!(hint(SHOW_RESULT), false);
+        assert_eq!(hint(LIST_TARGETS), true);
+        for tool in tool_definitions() {
+            if let Some(shown) = listed.iter().find(|shown| shown["name"] == tool.name) {
+                assert_eq!(shown["annotations"]["readOnlyHint"], tool.read_only);
+            }
+        }
+        let names: Vec<&str> = listed.iter().filter_map(|t| t["name"].as_str()).collect();
+        assert_eq!(names, [LIST_TARGETS, SHOW_RESULT, READ_VIEW]);
+    }
+
+    #[tokio::test]
+    async fn a_tool_the_demo_does_not_offer_is_unknown() {
+        assert!(Demo.call("approve_change", None).await.is_none());
+        assert!(Demo.call("run_read_query", None).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_answer_carries_a_ticket_and_the_page_no_visible_row() {
+        let shown = call(SHOW_RESULT, json!({ "resultId": "sample_accounts" })).await;
+        assert!(!shown.to_string().contains("SENTINEL"));
+        assert!(shown.get("structuredContent").is_none());
+
+        let ticket = &shown["_meta"][view::TICKET_META_KEY];
+        let mut read = call(READ_VIEW, json!({ "ticket": ticket })).await;
+        let page = read["_meta"][view::PAGE_META_KEY].take();
+        assert!(page["rows"].to_string().contains("SENTINEL"));
+        assert!(!read.to_string().contains("SENTINEL"));
+        assert!(read.get("structuredContent").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_ticket_keeps_what_was_asked_for() {
+        for (view, expected) in [(None, "chart"), (Some("table"), "table")] {
+            let shown = json!({ "resultId": "sample_signup_change", "view": view });
+            let shown = call(SHOW_RESULT, shown).await;
+            let ticket = &shown["_meta"][view::TICKET_META_KEY];
+            let read = call(READ_VIEW, json!({ "ticket": ticket })).await;
+            let page = &read["_meta"][view::PAGE_META_KEY];
+            assert_eq!(page["result"]["view"], expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn bad_input_is_a_tool_error() {
+        for a in [
+            json!({}),
+            json!({ "resultId": 3 }),
+            json!({ "resultId": "sample_accounts", "x": 1 }),
+            json!({ "resultId": "nope" }),
+        ] {
+            let out = call(SHOW_RESULT, a).await;
+            assert_eq!(out["isError"], true);
+        }
+    }
 }

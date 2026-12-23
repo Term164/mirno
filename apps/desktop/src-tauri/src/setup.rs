@@ -10,12 +10,12 @@ use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
 use mirno_core::{SetupHost, SetupTarget};
 use rfd::AsyncFileDialog;
-use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
 use crate::open_panel::keep_links;
-use crate::{MAIN_WINDOW, SETUP_WINDOW, is_app_url};
+use crate::windows::{bring_forward, guarded};
+use crate::{MAIN_WINDOW, SETUP_WINDOW};
 
 /// The page address the setup window opens: the app's own page plus its surface and target.
 fn setup_query(target: &SetupTarget) -> String {
@@ -172,9 +172,7 @@ fn open_or_focus<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result
         let same = window
             .url()
             .is_ok_and(|url| url.query() == Some(query.as_str()));
-        let _ = window.unminimize();
-        let _ = window.show();
-        window.set_focus().map_err(|e| failed(&e))?;
+        bring_forward(&window);
         return if same {
             Ok(())
         } else {
@@ -184,28 +182,16 @@ fn open_or_focus<R: Runtime>(app: &AppHandle<R>, target: &SetupTarget) -> Result
             ))
         };
     }
-    let dev_url = if tauri::is_dev() {
-        app.config().build.dev_url.clone()
-    } else {
-        None
-    };
     let size = mirno_contracts::defaults().setup.window;
-    let mut builder = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         app,
         SETUP_WINDOW,
         WebviewUrl::App(format!("index.html?{query}").into()),
     )
     .title("Connection")
     .inner_size(f64::from(size.width_px), f64::from(size.height_px))
-    .min_inner_size(f64::from(size.min_width_px), f64::from(size.min_height_px))
-    .on_navigation(move |url| {
-        let allowed = is_app_url(url, dev_url.as_ref());
-        if !allowed {
-            tracing::warn!(scheme = url.scheme(), "navigation blocked");
-        }
-        allowed
-    })
-    .on_new_window(|_url, _features| NewWindowResponse::Deny);
+    .min_inner_size(f64::from(size.min_width_px), f64::from(size.min_height_px));
+    let mut builder = guarded(builder, app);
     if let Some(main) = app.get_webview_window(MAIN_WINDOW) {
         builder = builder.parent(&main).map_err(|e| failed(&e))?;
     }

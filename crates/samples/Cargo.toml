@@ -19,6 +19,10 @@ mirno-drivers.workspace = true
 mirno-fixtures.workspace = true
 thiserror.workspace = true
 
+[features]
+# The same samples on disposable PostgreSQL and MySQL servers. For development and tests.
+servers = ["mirno-fixtures/servers"]
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio.workspace = true

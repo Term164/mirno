@@ -16,6 +16,21 @@ pub struct Defaults {
     pub setup: Setup,
     pub windows: Windows,
     pub layout: Layout,
+    pub bridge: Bridge,
+}
+
+/// The development bridge, which serves the app in a browser against synthetic data.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bridge {
+    pub message_max_bytes: usize,
+    pub connections_max: usize,
+    pub in_flight_per_connection_max: usize,
+    pub hello_timeout_ms: u64,
+    /// Answers that wait for a slow browser, per connection.
+    pub outbound_queue: usize,
+    /// A shorter token is refused, so a weak one cannot be configured.
+    pub token_min_chars: usize,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -53,6 +68,9 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
+    /// Variables of the person's environment that only this program gets, on top of the common
+    /// list. Each program is told where its own settings are and where the other's are not.
+    pub environment: Vec<String>,
     /// The first one is used until a person chooses another. Empty for a program that lists its
     /// models itself.
     pub models: Vec<String>,

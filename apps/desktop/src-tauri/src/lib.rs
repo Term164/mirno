@@ -11,16 +11,17 @@ mod open_panel;
 mod sanitize;
 mod setup;
 mod startup;
+mod windows;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tauri::webview::NewWindowResponse;
-use tauri::{App, AppHandle, Manager, RunEvent, Url, WebviewWindowBuilder, Window, WindowEvent};
+use tauri::{App, AppHandle, Manager, RunEvent, WebviewWindowBuilder};
 
-use crate::closing::{CloseDesk, Step};
+use crate::closing::CloseDesk;
 use crate::host::{Host, HostControl};
+use crate::windows::{focus_main, guarded, on_window_event, request_close};
 
 /// Label of the window defined in `tauri.conf.json`. Commands check it on every call.
 pub const MAIN_WINDOW: &str = "main";
@@ -105,91 +106,6 @@ pub fn run() {
     });
 }
 
-fn is_ours(label: &str) -> bool {
-    label == MAIN_WINDOW || label == SETUP_WINDOW
-}
-
-/// The host holds every close, asks the page, and closes the window only when the page says so,
-/// has not answered in time, or cannot be asked.
-fn on_window_event(window: &Window, event: &WindowEvent) {
-    let label = window.label();
-    if !is_ours(label) {
-        return;
-    }
-    match event {
-        WindowEvent::CloseRequested { api, .. } => {
-            api.prevent_close();
-            request_close(window.app_handle(), label);
-        }
-        WindowEvent::Destroyed => {
-            // Closing the main window waited for the setup window. Now it can go on.
-            if let Some(next) = window.state::<CloseDesk>().gone(label) {
-                request_close(window.app_handle(), &next);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Starts the close of one window. The setup window belongs to the main window, so closing the
-/// main window asks the setup window first, which may hold input nobody saved.
-pub(crate) fn request_close(app: &AppHandle, label: &str) {
-    let Some(window) = app.get_webview_window(label) else {
-        return;
-    };
-    let desk = app.state::<CloseDesk>();
-    if label == MAIN_WINDOW && app.get_webview_window(SETUP_WINDOW).is_some() {
-        desk.close_after(SETUP_WINDOW, MAIN_WINDOW);
-        request_close(app, SETUP_WINDOW);
-        return;
-    }
-    match desk.requested(label) {
-        Step::CloseNow => {
-            let _ = window.destroy();
-        }
-        Step::Asking => bring_forward(&window),
-        Step::Wait(id) => {
-            // The person is asked something, so they have to see the window.
-            bring_forward(&window);
-            let limit = Duration::from_millis(mirno_contracts::defaults().windows.close_answer_ms);
-            let (app, label) = (app.clone(), label.to_owned());
-            tauri::async_runtime::spawn(async move {
-                tokio::time::sleep(limit).await;
-                if app.state::<CloseDesk>().expired(&label, id) {
-                    tracing::warn!(label, "the page did not answer in time; closing the window");
-                    if let Some(window) = app.get_webview_window(&label) {
-                        let _ = window.destroy();
-                    }
-                }
-            });
-        }
-    }
-}
-
-fn bring_forward(window: &tauri::WebviewWindow) {
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-}
-
-pub(crate) fn focus_main(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        bring_forward(&window);
-    }
-}
-
-/// Origins the webview may show. In development that is the dev server; otherwise only the
-/// bundled app.
-pub(crate) fn is_app_url(url: &Url, dev_url: Option<&Url>) -> bool {
-    if let Some(dev) = dev_url {
-        return url.origin() == dev.origin();
-    }
-    matches!(
-        (url.scheme(), url.host_str()),
-        ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))
-    )
-}
-
 fn create_main_window(app: &mut App) -> tauri::Result<()> {
     let config = app
         .config()
@@ -199,21 +115,11 @@ fn create_main_window(app: &mut App) -> tauri::Result<()> {
         .find(|window| window.label == MAIN_WINDOW)
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
-    let dev_url = if tauri::is_dev() {
-        app.config().build.dev_url.clone()
-    } else {
-        None
-    };
-    WebviewWindowBuilder::from_config(app.handle(), &config)?
-        .on_navigation(move |url| {
-            let allowed = is_app_url(url, dev_url.as_ref());
-            if !allowed {
-                tracing::warn!(scheme = url.scheme(), "navigation blocked");
-            }
-            allowed
-        })
-        .on_new_window(|_url, _features| NewWindowResponse::Deny)
-        .build()?;
+    guarded(
+        WebviewWindowBuilder::from_config(app.handle(), &config)?,
+        app.handle(),
+    )
+    .build()?;
     Ok(())
 }
 
@@ -250,30 +156,6 @@ async fn stop_service(handle: &AppHandle, control: &HostControl) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    fn url(text: &str) -> Url {
-        Url::parse(text).expect("valid test url")
-    }
-
-    #[test]
-    fn production_origins_are_the_bundle_only() {
-        assert!(is_app_url(&url("tauri://localhost/index.html"), None));
-        assert!(is_app_url(&url("http://tauri.localhost/"), None));
-        assert!(!is_app_url(&url("https://example.com/"), None));
-        assert!(!is_app_url(&url("http://127.0.0.1:5177/"), None));
-        assert!(!is_app_url(&url("file:///etc/passwd"), None));
-        assert!(!is_app_url(&url("http://tauri.localhost.evil.test/"), None));
-    }
-
-    #[test]
-    fn development_allows_only_the_dev_server() {
-        let dev = url("http://127.0.0.1:5177");
-        assert!(is_app_url(&url("http://127.0.0.1:5177/app"), Some(&dev)));
-        assert!(!is_app_url(&url("http://127.0.0.1:5178/"), Some(&dev)));
-        assert!(!is_app_url(&url("https://example.com/"), Some(&dev)));
-    }
-
     #[test]
     fn the_identifier_matches_config_defaults() {
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))

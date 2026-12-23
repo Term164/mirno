@@ -22,21 +22,19 @@ impl Db<'_> {
 
     /// Oldest first.
     pub fn list_clients(&self) -> Result<Vec<ClientRecord>, StoreError> {
-        let mut statement = self.conn.prepare(
+        self.query(
             "SELECT id, project_id, name, key_digest, created_at FROM clients ORDER BY id",
-        )?;
-        let clients = statement
-            .query_map([], |row| {
+            [],
+            |row| {
                 Ok(ClientRecord {
-                    id: row.get::<_, String>(0)?.into(),
-                    project_id: row.get::<_, String>(1)?.into(),
-                    name: row.get(2)?,
-                    key_digest: row.get(3)?,
-                    created_at: row.get(4)?,
+                    id: row.get::<_, String>("id")?.into(),
+                    project_id: row.get::<_, String>("project_id")?.into(),
+                    name: row.get("name")?,
+                    key_digest: row.get("key_digest")?,
+                    created_at: row.get("created_at")?,
                 })
-            })?
-            .collect::<Result<_, _>>()?;
-        Ok(clients)
+            },
+        )
     }
 
     /// False when there was none.

@@ -5,7 +5,7 @@
 //! host gives what comes back to the view alone, and the page still goes in `_meta`, where no
 //! model reads it even if a host lets one make the call.
 
-use mirno_contracts::{ErrorCode, ServiceError, ViewPage, ViewRequest, ViewTicket};
+use mirno_contracts::{ErrorCode, ServiceError, ToolDefinition, ViewPage, ViewRequest, ViewTicket};
 use serde_json::{Map, Value, json};
 
 /// Built from `packages/mcp-view` and committed, so `cargo build` needs no Node.
@@ -43,10 +43,34 @@ pub fn resource_meta() -> Value {
     })
 }
 
-/// Says which tools show the view and which ones it may call, and adds its own tool.
+/// A tool as `tools/list` tells it. Every source builds its list here, so the hints that tell a
+/// host what it may run unasked come from the definition and from nowhere else.
+fn tool_json(tool: &ToolDefinition) -> Value {
+    json!({
+        "name": tool.name,
+        "description": tool.description,
+        "inputSchema": tool.input_schema,
+        "annotations": {
+            "readOnlyHint": tool.read_only,
+            "destructiveHint": false,
+            "openWorldHint": false
+        }
+    })
+}
+
+/// The tools for `tools/list`. With a view, it says which tools show the view and which ones the
+/// view may call, and adds its own tool.
 #[must_use]
-pub fn with_view(mut tools: Vec<Value>) -> Vec<Value> {
-    for tool in &mut tools {
+pub fn tool_list(tools: &[ToolDefinition], with_view: bool) -> Vec<Value> {
+    let mut tools: Vec<Value> = tools.iter().map(tool_json).collect();
+    if with_view {
+        add_view(&mut tools);
+    }
+    tools
+}
+
+fn add_view(tools: &mut Vec<Value>) {
+    for tool in tools.iter_mut() {
         tool["_meta"] = match tool["name"].as_str() {
             Some(SHOW_RESULT) => json!({
                 "ui": { "resourceUri": URI, "visibility": ["model"] },
@@ -65,7 +89,17 @@ pub fn with_view(mut tools: Vec<Value>) -> Vec<Value> {
         "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
         "_meta": { "ui": { "visibility": ["app"] } }
     }));
-    tools
+}
+
+/// Only the code and the sentence. A service error may also name a next step inside the app, which
+/// means nothing to an agent host.
+#[must_use]
+pub fn error_result(error: &ServiceError) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": error.message }],
+        "structuredContent": { "error": { "code": error.code, "message": error.message } },
+        "isError": true
+    })
 }
 
 /// What the view sent.
@@ -106,6 +140,7 @@ pub fn page(page: &ViewPage) -> Value {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use mirno_contracts::tool_definitions;
 
     #[test]
     fn csp_declares_no_domains() {
@@ -129,12 +164,7 @@ mod tests {
 
     #[test]
     fn a_view_can_call_only_its_own_tool_and_open_mirno() {
-        let named = |name: &str| json!({ "name": name });
-        let tools = with_view(vec![
-            named("run_read_query"),
-            named(SHOW_RESULT),
-            named(OPEN_WORKSPACE),
-        ]);
+        let tools = tool_list(tool_definitions(), true);
         let with = |who: &str| -> Vec<&str> {
             tools
                 .iter()
@@ -146,10 +176,8 @@ mod tests {
                 .collect()
         };
         assert_eq!(with("app"), [OPEN_WORKSPACE, READ_VIEW]);
-        assert_eq!(
-            with("model"),
-            ["run_read_query", SHOW_RESULT, OPEN_WORKSPACE]
-        );
+        let model: Vec<&str> = tool_definitions().iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(with("model"), model);
         let shows: Vec<&Value> = tools
             .iter()
             .filter(|tool| tool["_meta"]["ui"]["resourceUri"] == URI)
