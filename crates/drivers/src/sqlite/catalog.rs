@@ -70,13 +70,7 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             .as_deref()
             .map(|sql| ddl::extract(sql, object.kind == RelationKind::View))
             .unwrap_or_default();
-        // Connecting a virtual table can make its module try to write (an R-tree repairs its
-        // root node); that is refused, so such a table is listed without columns.
-        let columns = match columns(db, &object.name, &comments.columns) {
-            Ok(columns) => columns,
-            Err(_) if object.kind == RelationKind::Virtual => Vec::new(),
-            Err(error) => return Err(error),
-        };
+        let columns = columns_of(db, &object, &comments.columns)?;
         let (indexes, foreign_keys) = if object.kind == RelationKind::Table {
             (indexes(db, &object.name)?, foreign_keys(db, &object.name)?)
         } else {
@@ -95,6 +89,37 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
         });
     }
     Ok(tables)
+}
+
+/// The columns of a table or view. A virtual table whose module cannot say is listed without
+/// columns; any other failure, a stop or an interrupt included, is passed on.
+fn columns_of(
+    db: &Connection,
+    object: &Object,
+    comments: &HashMap<String, String>,
+) -> rusqlite::Result<Vec<CatalogColumn>> {
+    match columns(db, &object.name, comments) {
+        Err(error) if object.kind == RelationKind::Virtual && module_cannot_say(&error) => {
+            Ok(Vec::new())
+        }
+        found => found,
+    }
+}
+
+/// Connecting a virtual table can make its module try to write (an R-tree repairs its root node),
+/// which the authorizer refuses. A table made by a module this build lacks fails to connect. Those
+/// are the two ways a module is unable to report columns.
+fn module_cannot_say(error: &rusqlite::Error) -> bool {
+    match error {
+        rusqlite::Error::SqliteFailure(failure, message) => match failure.code {
+            rusqlite::ErrorCode::AuthorizationForStatementDenied => true,
+            rusqlite::ErrorCode::Unknown => message
+                .as_deref()
+                .is_some_and(|text| text.starts_with("no such module")),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 fn approximate_rows(db: &Connection) -> rusqlite::Result<HashMap<String, u64>> {
@@ -227,4 +252,70 @@ fn foreign_keys(db: &Connection, table: &str) -> rusqlite::Result<Vec<CatalogFor
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    fn failure(code: i32, message: Option<&str>) -> rusqlite::Error {
+        rusqlite::Error::SqliteFailure(ffi::Error::new(code), message.map(str::to_owned))
+    }
+
+    #[test]
+    fn only_the_two_module_failures_mean_no_columns() {
+        assert!(module_cannot_say(&failure(
+            ffi::SQLITE_AUTH,
+            Some("not authorized")
+        )));
+        assert!(module_cannot_say(&failure(
+            ffi::SQLITE_ERROR,
+            Some("no such module: spellfix1")
+        )));
+        assert!(!module_cannot_say(&failure(
+            ffi::SQLITE_ERROR,
+            Some("no such table: x")
+        )));
+        assert!(!module_cannot_say(&failure(
+            ffi::SQLITE_INTERRUPT,
+            Some("interrupted")
+        )));
+        assert!(!module_cannot_say(&failure(ffi::SQLITE_BUSY, None)));
+        assert!(!module_cannot_say(&rusqlite::Error::QueryReturnedNoRows));
+    }
+
+    /// An interrupt that lands while a virtual table's columns are read reaches the caller. It was
+    /// once taken for a table without columns, and the catalog came back with a gap and no error.
+    #[test]
+    fn an_interrupt_while_reading_a_virtual_table_is_passed_on() {
+        let mut db = Connection::open_in_memory().expect("memory");
+        db.execute_batch("CREATE VIRTUAL TABLE r USING rtree(id, x0, x1)")
+            .expect("rtree");
+        let object = Object {
+            name: "r".to_owned(),
+            kind: RelationKind::Virtual,
+            sql: None,
+        };
+        let comments = HashMap::new();
+        let columns = columns_of(&db, &object, &comments).expect("columns");
+        assert_eq!(columns.len(), 3);
+
+        let armed = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&armed);
+        db.progress_handler(1, Some(move || flag.load(Ordering::SeqCst)))
+            .expect("handler");
+        armed.store(true, Ordering::SeqCst);
+        let error = columns_of(&db, &object, &comments).expect_err("interrupted");
+        assert!(matches!(
+            error,
+            rusqlite::Error::SqliteFailure(ref failure, _)
+                if failure.code == rusqlite::ErrorCode::OperationInterrupted
+        ));
+    }
 }

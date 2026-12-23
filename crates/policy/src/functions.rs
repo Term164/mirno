@@ -624,31 +624,50 @@ const POSTGRES_TABLE: &[&str] = &[
 
 const SQLITE_TABLE: &[&str] = &["json_each", "json_tree", "jsonb_each", "jsonb_tree"];
 
-static SCALAR: LazyLock<[HashSet<&'static str>; 3]> = LazyLock::new(|| {
-    [
-        SQLITE_SCALAR.iter().copied().collect(),
-        POSTGRES_SCALAR.iter().copied().collect(),
-        MYSQL_SCALAR.iter().copied().collect(),
-    ]
-});
+/// The approved names of one dialect.
+struct FunctionSets {
+    scalar: HashSet<&'static str>,
+    table: HashSet<&'static str>,
+}
 
-static TABLE: LazyLock<[HashSet<&'static str>; 3]> = LazyLock::new(|| {
-    [
-        SQLITE_TABLE.iter().copied().collect(),
-        POSTGRES_TABLE.iter().copied().collect(),
-        HashSet::new(),
-    ]
-});
+fn collect(scalar: &[&'static str], table: &[&'static str]) -> FunctionSets {
+    FunctionSets {
+        scalar: scalar.iter().copied().collect(),
+        table: table.iter().copied().collect(),
+    }
+}
+
+static SQLITE: LazyLock<FunctionSets> = LazyLock::new(|| collect(SQLITE_SCALAR, SQLITE_TABLE));
+static POSTGRES: LazyLock<FunctionSets> =
+    LazyLock::new(|| collect(POSTGRES_SCALAR, POSTGRES_TABLE));
+static MYSQL: LazyLock<FunctionSets> = LazyLock::new(|| collect(MYSQL_SCALAR, &[]));
+
+fn sets(dialect: Dialect) -> &'static FunctionSets {
+    match dialect {
+        Dialect::Sqlite => &SQLITE,
+        Dialect::Postgres => &POSTGRES,
+        Dialect::Mysql => &MYSQL,
+    }
+}
 
 /// Every name approved for the dialect, as a scalar or as a table, in sorted order.
 pub(crate) fn approved_names(dialect: Dialect) -> Vec<&'static str> {
-    let mut all: Vec<&'static str> = SCALAR[index(dialect)]
+    let sets = sets(dialect);
+    let mut all: Vec<&'static str> = sets
+        .scalar
         .iter()
-        .chain(TABLE[index(dialect)].iter())
+        .chain(sets.table.iter())
         .copied()
         .collect();
     all.sort_unstable();
     all.dedup();
+    all
+}
+
+/// Names approved as a table function in `FROM`, in sorted order.
+pub(crate) fn table_names(dialect: Dialect) -> Vec<&'static str> {
+    let mut all: Vec<&'static str> = sets(dialect).table.iter().copied().collect();
+    all.sort_unstable();
     all
 }
 
@@ -657,14 +676,6 @@ pub(crate) fn grammar_names(dialect: Dialect) -> &'static [&'static str] {
     match dialect {
         Dialect::Postgres => POSTGRES_GRAMMAR,
         Dialect::Sqlite | Dialect::Mysql => &[],
-    }
-}
-
-fn index(dialect: Dialect) -> usize {
-    match dialect {
-        Dialect::Sqlite => 0,
-        Dialect::Postgres => 1,
-        Dialect::Mysql => 2,
     }
 }
 
@@ -694,7 +705,7 @@ fn is_pg_catalog(schema: &Ident) -> bool {
 
 /// Whether `name` is an approved scalar function for the dialect.
 pub(crate) fn is_approved(dialect: Dialect, name: &str) -> bool {
-    SCALAR[index(dialect)].contains(name)
+    sets(dialect).scalar.contains(name)
 }
 
 /// Approved PostgreSQL functions that accept a whole row. `t.f` stands for `f(t)`, so these show
@@ -800,12 +811,12 @@ pub(crate) fn check(
     }
     let normal = last.value.to_ascii_lowercase();
     let approved = match position {
-        Position::Scalar => &SCALAR[index(dialect)],
-        Position::Table => &TABLE[index(dialect)],
+        Position::Scalar => &sets(dialect).scalar,
+        Position::Table => &sets(dialect).table,
     };
     if approved.contains(normal.as_str()) {
         Ok(normal)
-    } else if position == Position::Table && SCALAR[index(dialect)].contains(normal.as_str()) {
+    } else if position == Position::Table && sets(dialect).scalar.contains(normal.as_str()) {
         Err(refused(&shown, "it cannot be used as a table"))
     } else {
         Err(refused(&shown, "it is not on the approved list"))

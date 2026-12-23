@@ -1,4 +1,5 @@
-//! Read-only enforcement inside the driver, independent of the policy crate.
+//! Read-only enforcement inside the driver. It enforces by its own means; only the function names
+//! come from the policy crate, so the two cannot disagree about them.
 //!
 //! Layers: the file is opened `SQLITE_OPEN_READ_ONLY` with `mode=ro`; `query_only` is on; the schema
 //! is untrusted; SQLite's own limits are tightened; an authorizer allows only reads and an allowlist
@@ -15,8 +16,9 @@ use rusqlite::{
     limits::Limit,
 };
 use std::{
+    collections::HashSet,
     sync::{
-        Arc, Mutex,
+        Arc, LazyLock, Mutex,
         atomic::{AtomicU8, Ordering},
     },
     time::Duration,
@@ -72,6 +74,18 @@ pub(crate) enum Denial {
     Column(String, String),
 }
 
+/// Holds a mode of the authorizer for as long as it lives.
+pub(crate) struct ModeScope {
+    guard: Arc<Guard>,
+    previous: Mode,
+}
+
+impl Drop for ModeScope {
+    fn drop(&mut self) {
+        self.guard.set_mode(self.previous);
+    }
+}
+
 /// Shared between the authorizer callback and the worker.
 pub(crate) struct Guard {
     mode: AtomicU8,
@@ -86,6 +100,17 @@ impl Guard {
             last_denial: Mutex::new(None),
             scope: Mutex::new(None),
         })
+    }
+
+    /// Puts the authorizer in `mode` until the returned value is dropped, then back in the mode it
+    /// was in, whichever way the caller leaves.
+    pub fn enter(self: &Arc<Self>, mode: Mode) -> ModeScope {
+        let previous = self.mode();
+        self.set_mode(mode);
+        ModeScope {
+            guard: Arc::clone(self),
+            previous,
+        }
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -129,159 +154,17 @@ impl Guard {
     }
 }
 
-/// Functions a read may call. Anything else, including `load_extension`, `readfile`, `writefile`,
-/// `fts3_tokenizer` and `edit`, is refused.
-const ALLOWED_FUNCTIONS: &[&str] = &[
-    // core
-    "abs",
-    "char",
-    "coalesce",
-    "concat",
-    "concat_ws",
-    "format",
-    "glob",
-    "hex",
-    "ifnull",
-    "iif",
-    "if",
-    "instr",
-    "length",
-    "like",
-    "likelihood",
-    "likely",
-    "lower",
-    "ltrim",
-    "max",
-    "min",
-    "nullif",
-    "octet_length",
-    "printf",
-    "quote",
-    "random",
-    "replace",
-    "round",
-    "rtrim",
-    "sign",
-    "soundex",
-    "sqlite_version",
-    "substr",
-    "substring",
-    "trim",
-    "typeof",
-    "subtype",
-    "unhex",
-    "unicode",
-    "unistr",
-    "unistr_quote",
-    "unlikely",
-    "upper",
-    // aggregates
-    "avg",
-    "count",
-    "group_concat",
-    "string_agg",
-    "sum",
-    "total",
-    "median",
-    "percentile",
-    "percentile_cont",
-    "percentile_disc",
-    "mode",
-    // windows
-    "row_number",
-    "rank",
-    "dense_rank",
-    "percent_rank",
-    "cume_dist",
-    "ntile",
-    "lag",
-    "lead",
-    "first_value",
-    "last_value",
-    "nth_value",
-    // date and time
-    "date",
-    "time",
-    "datetime",
-    "julianday",
-    "unixepoch",
-    "strftime",
-    "timediff",
-    // math
-    "acos",
-    "acosh",
-    "asin",
-    "asinh",
-    "atan",
-    "atan2",
-    "atanh",
-    "ceil",
-    "ceiling",
-    "cos",
-    "cosh",
-    "degrees",
-    "exp",
-    "floor",
-    "ln",
-    "log",
-    "log10",
-    "log2",
-    "mod",
-    "pi",
-    "pow",
-    "power",
-    "radians",
-    "sin",
-    "sinh",
-    "sqrt",
-    "tan",
-    "tanh",
-    "trunc",
-    // json, including the -> and ->> operators, which the engine reports as functions
-    "->",
-    "->>",
-    "json",
-    "json_array",
-    "json_array_length",
-    "json_error_position",
-    "json_extract",
-    "json_insert",
-    "json_object",
-    "json_pretty",
-    "json_quote",
-    "json_remove",
-    "json_replace",
-    "json_set",
-    "json_type",
-    "json_valid",
-    "json_group_array",
-    "json_group_object",
-    "json_each",
-    "json_tree",
-    "jsonb",
-    "jsonb_array",
-    "jsonb_extract",
-    "jsonb_insert",
-    "jsonb_object",
-    "jsonb_remove",
-    "jsonb_replace",
-    "jsonb_set",
-    "jsonb_group_array",
-    "jsonb_group_object",
-    "jsonb_each",
-    "jsonb_tree",
-    // `x MATCH y` on a full-text table is a call to match; elsewhere it only raises an error
-    "match",
-    // full-text helpers
-    "bm25",
-    "highlight",
-    "snippet",
-];
+/// Functions a read may call, by lower-case name. The names are the policy's, set out in
+/// `mirno_policy::sqlite_engine_functions`. Anything else, including `load_extension`, `readfile`,
+/// `writefile`, `fts3_tokenizer` and `edit`, is refused.
+static ALLOWED_FUNCTIONS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    mirno_policy::sqlite_engine_functions()
+        .into_iter()
+        .collect()
+});
 
 fn function_allowed(name: &str) -> bool {
-    ALLOWED_FUNCTIONS
-        .iter()
-        .any(|allowed| allowed.eq_ignore_ascii_case(name))
+    ALLOWED_FUNCTIONS.contains(name.to_ascii_lowercase().as_str())
 }
 
 const SETUP_PRAGMAS: &[&str] = &[
@@ -506,10 +389,7 @@ pub(crate) fn require_read_keyword(sql: &str) -> Result<(), DriverError> {
     {
         Ok(())
     } else {
-        Err(DriverError::new(
-            ErrorCode::SqlNotReadOnly,
-            "Only reads are allowed on this connection.",
-        ))
+        Err(crate::messages::only_reads())
     }
 }
 
@@ -572,6 +452,56 @@ mod tests {
         for sql in ["", "   ", ";", "-- only a comment", "/* x */ ;"] {
             assert_eq!(code(sql), Some(ErrorCode::InvalidRequest), "{sql}");
         }
+    }
+
+    #[test]
+    fn the_authorizer_is_the_policy_names_less_the_policy_only_ones_plus_the_engine_only_ones() {
+        use mirno_contracts::Dialect;
+        use mirno_policy::{
+            approved_functions, sqlite_engine_only_functions, sqlite_policy_only_functions,
+        };
+        let approved = approved_functions(Dialect::Sqlite);
+        for name in &approved {
+            assert_eq!(
+                function_allowed(name),
+                !sqlite_policy_only_functions().contains(name),
+                "{name}"
+            );
+        }
+        for name in sqlite_engine_only_functions() {
+            assert!(
+                !approved.contains(name),
+                "{name} is approved and engine-only"
+            );
+            assert!(function_allowed(name), "{name}");
+        }
+        for name in sqlite_policy_only_functions() {
+            assert!(approved.contains(name), "{name} is not approved");
+        }
+        assert_eq!(
+            ALLOWED_FUNCTIONS.len(),
+            approved.len() - sqlite_policy_only_functions().len()
+                + sqlite_engine_only_functions().len()
+        );
+    }
+
+    #[test]
+    fn a_mode_scope_puts_the_mode_back_however_it_is_left() {
+        let guard = Guard::new();
+        guard.set_mode(Mode::User);
+        let early_return = |guard: &Arc<Guard>| -> Result<(), ()> {
+            let _internal = guard.enter(Mode::Internal);
+            assert_eq!(guard.mode(), Mode::Internal);
+            Err(())
+        };
+        assert!(early_return(&guard).is_err());
+        assert_eq!(guard.mode(), Mode::User);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _setup = guard.enter(Mode::Setup);
+            panic!("work failed");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(guard.mode(), Mode::User);
     }
 
     #[test]

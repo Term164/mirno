@@ -10,6 +10,7 @@
 //! handed to the server rather than guessed at.
 
 use super::limits;
+use crate::cells::{self, NotUtf8};
 use mirno_contracts::{Cell, ColumnType};
 use std::fmt::Write as _;
 use tokio_postgres::types::{Kind, Type};
@@ -29,30 +30,11 @@ mod temporal;
 
 use containers::{Meter, Out, render, render_record};
 use network::{inet, macaddr};
-use numbers::{Rendered, float_text, integer, numeric, uuid_text};
+use numbers::{Rendered, integer, numeric};
 use temporal::{date, interval, time, timestamp, timetz};
 
-/// Keeps at most `max` bytes without splitting a character. Invalid UTF-8 becomes U+FFFD.
-fn preview(bytes: &[u8], max: usize) -> (String, bool) {
-    let truncated = bytes.len() > max;
-    let slice = &bytes[..bytes.len().min(max)];
-    match std::str::from_utf8(slice) {
-        Ok(text) => (text.to_owned(), truncated),
-        Err(error) if truncated && error.error_len().is_none() => (
-            String::from_utf8_lossy(&slice[..error.valid_up_to()]).into_owned(),
-            true,
-        ),
-        Err(_) => (String::from_utf8_lossy(slice).into_owned(), truncated),
-    }
-}
-
 fn text_cell(bytes: &[u8], max: usize) -> Cell {
-    let (v, truncated) = preview(bytes, max);
-    Cell::Text {
-        v,
-        truncated,
-        bytes: bytes.len() as u64,
-    }
+    cells::text_cell(bytes, max, NotUtf8::Replace)
 }
 
 /// The type a value is stored as: a domain is its base type.
@@ -233,22 +215,19 @@ fn scalar(ty: &Type, raw: &[u8], preview_bytes: usize) -> Decoded {
             Some((1, body)) => json_cell(body, preview_bytes),
             _ => return Decoded::ServerText,
         },
-        Type::UUID => match uuid_text(raw) {
+        Type::UUID => match cells::uuid_text(raw) {
             Some(v) => Cell::Uuid { v },
             None => return Decoded::ServerText,
         },
         Type::FLOAT4 => match <[u8; 4]>::try_from(raw) {
             Ok(b) => Cell::Float {
-                v: float_text(
-                    f64::from(f32::from_be_bytes(b)),
-                    Some(f32::from_be_bytes(b)),
-                ),
+                v: cells::single_text(f32::from_be_bytes(b)),
             },
             Err(_) => return Decoded::ServerText,
         },
         Type::FLOAT8 => match <[u8; 8]>::try_from(raw) {
             Ok(b) => Cell::Float {
-                v: float_text(f64::from_be_bytes(b), None),
+                v: cells::float_text(f64::from_be_bytes(b)),
             },
             Err(_) => return Decoded::ServerText,
         },
@@ -385,12 +364,9 @@ fn leaf_text(ty: &Type, raw: &[u8]) -> Option<String> {
                 Some((1, body)) => Some(String::from_utf8_lossy(body).into_owned()),
                 _ => None,
             },
-            Type::UUID => uuid_text(raw),
-            Type::FLOAT4 => {
-                let single = f32::from_be_bytes(raw.try_into().ok()?);
-                Some(float_text(f64::from(single), Some(single)))
-            }
-            Type::FLOAT8 => Some(float_text(f64::from_be_bytes(raw.try_into().ok()?), None)),
+            Type::UUID => cells::uuid_text(raw),
+            Type::FLOAT4 => Some(cells::single_text(f32::from_be_bytes(raw.try_into().ok()?))),
+            Type::FLOAT8 => Some(cells::float_text(f64::from_be_bytes(raw.try_into().ok()?))),
             Type::DATE => date(raw),
             Type::TIME => time(raw),
             Type::TIMETZ => timetz(raw),

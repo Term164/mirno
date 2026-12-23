@@ -43,6 +43,13 @@ pub(crate) fn maybe_same(a: &str, b: &str) -> bool {
     fold(a) == fold(b)
 }
 
+/// Whether `schema` belongs to the server. Used where a match refuses, so case is ignored.
+pub(crate) fn is_system_schema(schema: &str) -> bool {
+    super::engine::SYSTEM_SCHEMAS
+        .iter()
+        .any(|system| maybe_same(system, schema))
+}
+
 /// Column names ignore case on every server.
 pub(crate) fn same_column(a: &str, b: &str) -> bool {
     fold(a) == fold(b)

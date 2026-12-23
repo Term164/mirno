@@ -1,10 +1,10 @@
-use super::{Ctx, Worker};
+use super::{Ctx, Worker, control::ControlError};
 use crate::mysql::{
     account,
     catalog::Listed,
+    engine,
     errors::{Phase, is_not_explainable, number},
     grants::Rights,
-    guard::engine,
     locks::{self, ColumnRef, Facts, GeneratedColumn, Outcome, probe_sql},
     plan, rows, value,
 };
@@ -19,13 +19,26 @@ pub(super) enum Verdict {
     Refused(DriverError),
     /// The locks could not be read or judged.
     Unjudged,
+    /// The control connection could not answer, for the reason given.
+    Unanswered(ControlError),
 }
 
 impl Verdict {
     pub(super) fn into_error(self) -> DriverError {
         match self {
             Self::Refused(error) => error,
-            Self::Unjudged => locks::Refusal::ListUnavailable.into_error(),
+            Self::Unjudged
+            | Self::Unanswered(
+                ControlError::Unreachable | ControlError::Failed | ControlError::RolesDiffer,
+            ) => locks::Refusal::ListUnavailable.into_error(),
+            Self::Unanswered(ControlError::WrongServer) => DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                "The server behind this session is not the one it was opened for, so the statement cannot be checked.",
+            ),
+            Self::Unanswered(ControlError::TimedOut) => DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                "The server did not answer a check in time, so the statement cannot be checked.",
+            ),
         }
     }
 }
@@ -142,7 +155,7 @@ impl Worker {
                 .shared
                 .read_lock_loss()
                 .await
-                .ok_or_else(|| locks::Refusal::ListUnavailable.into_error())?;
+                .map_err(|cause| Verdict::Unanswered(cause).into_error())?;
             Some(Baseline {
                 counters: self.counters(conn, ctx).await?,
                 lost,
@@ -172,20 +185,20 @@ impl Worker {
             .shared
             .read_locks(id, &base.roles)
             .await
-            .ok_or(Verdict::Unjudged)?;
+            .map_err(Verdict::Unanswered)?;
         // Read after the lock list: a lock that was lost before this point is not in the list.
         let lost = self
             .shared
             .read_lock_loss()
             .await
-            .ok_or(Verdict::Unjudged)?;
+            .map_err(Verdict::Unanswered)?;
         locks::judge_lock_loss(base.lost, lost)
             .map_err(|refusal| Verdict::Refused(refusal.into_error()))?;
         let (rights, violation) = self
             .shared
             .read_rights(&base.roles)
             .await
-            .ok_or(Verdict::Unjudged)?;
+            .map_err(Verdict::Unanswered)?;
         if let Some(violation) = violation {
             return Err(Verdict::Refused(
                 locks::Refusal::Account(violation).into_error(),
@@ -210,27 +223,27 @@ impl Worker {
                 Outcome::Refused(refusal) => return Err(Verdict::Refused(refusal.into_error())),
                 Outcome::NeedViews => {
                     views = match self.shared.read_views(&self.database, &base.roles).await {
-                        Some(Listed::Complete(found)) => Some(found),
-                        Some(Listed::TooMany) => return Err(too_many()),
-                        None => return Err(Verdict::Unjudged),
+                        Ok(Listed::Complete(found)) => Some(found),
+                        Ok(Listed::TooMany) => return Err(too_many()),
+                        Err(cause) => return Err(Verdict::Unanswered(cause)),
                     };
                 }
-                Outcome::NeedGenerated(_) => {
+                Outcome::NeedGenerated => {
                     generated = match self
                         .shared
                         .read_generated(&self.database, &base.roles)
                         .await
                     {
-                        Some(Listed::Complete(found)) => Some(found),
-                        Some(Listed::TooMany) => return Err(too_many()),
-                        None => return Err(Verdict::Unjudged),
+                        Ok(Listed::Complete(found)) => Some(found),
+                        Ok(Listed::TooMany) => return Err(too_many()),
+                        Err(cause) => return Err(Verdict::Unanswered(cause)),
                     };
                 }
                 Outcome::NeedColumns => {
                     columns = match self.shared.read_columns(&self.database, &base.roles).await {
-                        Some(Listed::Complete(found)) => Some(found),
-                        Some(Listed::TooMany) => return Err(too_many()),
-                        None => return Err(Verdict::Unjudged),
+                        Ok(Listed::Complete(found)) => Some(found),
+                        Ok(Listed::TooMany) => return Err(too_many()),
+                        Err(cause) => return Err(Verdict::Unanswered(cause)),
                     };
                 }
             }
@@ -321,7 +334,9 @@ impl Worker {
                 return Err(match self.judge_locks(conn.id(), check).await {
                     Err(Verdict::Refused(refusal)) => refusal,
                     Ok(_) if !error.is_fatal() => locks::Refusal::PlanNotProven.into_error(),
-                    Ok(_) | Err(Verdict::Unjudged) => fixed(error.is_fatal()),
+                    Ok(_) | Err(Verdict::Unjudged | Verdict::Unanswered(_)) => {
+                        fixed(error.is_fatal())
+                    }
                 });
             }
         };
@@ -377,7 +392,7 @@ impl Worker {
         match self.judge_locks(conn.id(), check).await {
             Ok(_) => error,
             Err(Verdict::Refused(refusal)) => refusal,
-            Err(Verdict::Unjudged) => DriverError::new(
+            Err(Verdict::Unjudged | Verdict::Unanswered(_)) => DriverError::new(
                 ErrorCode::DatabaseError,
                 "The statement could not be completed.",
             ),
@@ -410,18 +425,7 @@ impl Worker {
         params: &[QueryParam],
     ) -> Result<Params, DriverError> {
         let wanted = usize::from(statement.num_params());
-        if params.len() < wanted || params.iter().take(wanted).any(|p| p.value.is_none()) {
-            return Err(DriverError::new(
-                ErrorCode::MissingBinding,
-                "Every placeholder needs a value before the query can run.",
-            ));
-        }
-        if params.len() > wanted {
-            return Err(DriverError::new(
-                ErrorCode::InvalidRequest,
-                "More values were given than the statement has placeholders.",
-            ));
-        }
+        crate::binding::check_arity(wanted, params)?;
         if wanted == 0 {
             return Ok(Params::Empty);
         }

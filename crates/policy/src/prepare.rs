@@ -3,26 +3,20 @@
 
 use mirno_contracts::{Dialect, ErrorCode, ServiceError};
 use sqlparser::ast::Statement;
-use sqlparser::dialect::{Dialect as SqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::{Parser, ParserError};
 use sqlparser::tokenizer::{Token, Tokenizer, Whitespace};
 use std::collections::HashSet;
 
 use crate::SpelledNames;
+use crate::ast_identity::error_place;
+use crate::dialect::DialectRules;
+use crate::dialect::is_catalog_type;
 use crate::functions;
 use crate::limits::{
     MAX_NESTING, MAX_PARAMETERS, MAX_STATEMENT_BYTES, MAX_TOKENS, WORKER_STACK_BYTES,
 };
 use crate::scan::scan;
-use crate::walk::{catalog_cast, is_catalog_type};
-
-pub(crate) fn sql_dialect(dialect: Dialect) -> Box<dyn SqlDialect> {
-    match dialect {
-        Dialect::Sqlite => Box::new(SQLiteDialect {}),
-        Dialect::Postgres => Box::new(PostgreSqlDialect {}),
-        Dialect::Mysql => Box::new(MySqlDialect {}),
-    }
-}
+use crate::walk::catalog_cast;
 
 /// What the lexical review found.
 pub(crate) struct Review {
@@ -50,6 +44,18 @@ pub(crate) fn not_read_only(message: impl Into<String>) -> ServiceError {
     ServiceError::new(ErrorCode::SqlNotReadOnly, message)
 }
 
+pub(crate) fn explain_refused() -> ServiceError {
+    not_read_only("EXPLAIN is not accepted here because it has its own command.")
+}
+
+pub(crate) fn locking_refused() -> ServiceError {
+    not_read_only("Reads that lock rows (FOR UPDATE, FOR SHARE) are not allowed.")
+}
+
+pub(crate) fn assignment_refused() -> ServiceError {
+    not_read_only("Assigning to a variable with := is not a read.")
+}
+
 fn parse_failure(error: &ParserError) -> ServiceError {
     match error {
         ParserError::RecursionLimitExceeded => {
@@ -57,10 +63,7 @@ fn parse_failure(error: &ParserError) -> ServiceError {
         }
         other => {
             let text = other.to_string();
-            let place = text
-                .rfind(" at Line: ")
-                .map(|at| text[at + 4..].trim().to_owned());
-            match place {
+            match error_place(&text) {
                 Some(place) => {
                     not_understood(format!("The SQL could not be understood ({place})."))
                 }
@@ -131,7 +134,7 @@ fn server_runs_comment() -> ServiceError {
 }
 
 fn tokenize(dialect: Dialect, sql: &str) -> Result<Vec<Token>, ServiceError> {
-    let tokens = Tokenizer::new(sql_dialect(dialect).as_ref(), sql)
+    let tokens = Tokenizer::new(DialectRules::of(dialect).parser().as_ref(), sql)
         .tokenize()
         .map_err(|_| not_understood("The SQL has an unfinished string, comment or quoted name."))?;
     let significant = tokens
@@ -345,7 +348,7 @@ fn postgres_names(tokens: &[Token]) -> Result<SpelledNames, ServiceError> {
 
 /// Parses exactly one statement. More than one is refused as such.
 pub(crate) fn parse_single(dialect: Dialect, sql: &str) -> Result<Statement, ServiceError> {
-    let parser_dialect = sql_dialect(dialect);
+    let parser_dialect = DialectRules::of(dialect).parser();
     let mut statements = Parser::new(parser_dialect.as_ref())
         .with_recursion_limit(MAX_NESTING)
         .try_with_sql(sql)

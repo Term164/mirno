@@ -14,9 +14,9 @@
 
 mod account;
 mod catalog;
+mod engine;
 mod errors;
 mod grants;
-mod guard;
 #[cfg(test)]
 mod live_tests;
 mod locks;
@@ -36,7 +36,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
-use guard::engine;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
@@ -50,10 +49,7 @@ use worker::{Job, JobFlags, Shared, Worker};
 /// A system schema is never a connection's database, and a connection needs one.
 fn check_database(database: &str) -> Result<(), DriverError> {
     let named = !database.trim().is_empty();
-    let system = engine::SYSTEM_SCHEMAS
-        .iter()
-        .any(|schema| names::maybe_same(schema, database));
-    if named && !system {
+    if named && !names::is_system_schema(database) {
         return Ok(());
     }
     Err(DriverError::new(
@@ -91,14 +87,14 @@ async fn open(
                 Ok(Err(error)) => Err(map(&error, Phase::Connect)),
                 Err(_) => Err(DriverError::new(
                     ErrorCode::ConnectionFailed,
-                    "The server did not answer in time.",
+                    crate::messages::SERVER_SILENT,
                 )),
             }
         }
         Ok(Err(error)) => Err(map(&error, Phase::Connect)),
         Err(_) => Err(DriverError::new(
             ErrorCode::ConnectionFailed,
-            "The server did not answer in time.",
+            crate::messages::SERVER_SILENT,
         )),
     }
 }

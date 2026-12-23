@@ -13,10 +13,12 @@ use sqlparser::ast::{
     TableWithJoins, Value, ValueWithSpan, Visit, Visitor,
 };
 
+use crate::ast_identity::node_key;
 use crate::builders;
+use crate::dialect::{DialectRules, is_catalog_type};
 use crate::functions::{self, Position};
 use crate::names::{echo, ident_name, plain_parts};
-use crate::prepare::{not_read_only, not_understood};
+use crate::prepare::{assignment_refused, locking_refused, not_read_only, not_understood};
 
 /// Keeps first-seen order and drops repeats.
 struct Ordered<T> {
@@ -89,23 +91,6 @@ fn lookup(view: Option<&Rc<View>>, key: &str, folded: Option<&str>) -> Lookup {
     found
 }
 
-/// Bare words the server reads as a call that names the session.
-fn reveals_session(dialect: Dialect, name: &str) -> bool {
-    match dialect {
-        Dialect::Postgres => matches!(
-            name,
-            "user"
-                | "current_user"
-                | "session_user"
-                | "current_role"
-                | "current_schema"
-                | "current_catalog"
-        ),
-        Dialect::Mysql => matches!(name, "current_user" | "session_user" | "system_user"),
-        Dialect::Sqlite => false,
-    }
-}
-
 pub(crate) struct Walker {
     dialect: Dialect,
     /// Common table expressions visible at the current query.
@@ -132,52 +117,6 @@ fn stop(error: ServiceError) -> Flow {
 
 pub(crate) fn catalog_cast() -> ServiceError {
     not_understood("Casting to a catalog object type such as regclass is not allowed.")
-}
-
-/// Types that turn a string into a catalog object, which would hide a table name from the check.
-const CATALOG_TYPES: &[&str] = &[
-    "regclass",
-    "regproc",
-    "regprocedure",
-    "regoper",
-    "regoperator",
-    "regtype",
-    "regconfig",
-    "regdictionary",
-    "regnamespace",
-    "regrole",
-    "regcollation",
-    "aclitem",
-];
-
-/// Whether a type, by its last name in lower case, looks something up in the catalog. PostgreSQL
-/// names the array of a type with underscores in front.
-pub(crate) fn is_catalog_type(name: &str) -> bool {
-    CATALOG_TYPES.contains(&name.trim_start_matches('_'))
-}
-
-/// Catalog, statistics and settings relations. They hold sampled values and statement text of
-/// restricted columns, and the metadata tools already provide schema information.
-fn is_system_relation(dialect: Dialect, schema: &str, name: &str) -> bool {
-    let schema = schema.to_lowercase();
-    let name = name.to_lowercase();
-    match dialect {
-        Dialect::Postgres => {
-            matches!(schema.as_str(), "information_schema" | "pg_catalog")
-                || schema.starts_with("pg_")
-                // Extensions put pg_stat_statements and similar views in any schema.
-                || name.starts_with("pg_")
-        }
-        Dialect::Mysql => matches!(
-            schema.as_str(),
-            "information_schema" | "mysql" | "performance_schema" | "sys"
-        ),
-        Dialect::Sqlite => {
-            name.starts_with("sqlite_")
-                || name.starts_with("pragma_")
-                || matches!(name.as_str(), "dbstat")
-        }
-    }
 }
 
 fn alias_of(factor: &TableFactor) -> Option<&TableAlias> {
@@ -249,7 +188,10 @@ impl Walker {
         }
         let name = last.value.to_lowercase();
         // These bare words are calls that reveal the session, not columns. SQLite has none.
-        if parts.len() == 1 && last.quote_style.is_none() && reveals_session(self.dialect, &name) {
+        if parts.len() == 1
+            && last.quote_style.is_none()
+            && DialectRules::of(self.dialect).reveals_session(&name)
+        {
             return stop(ServiceError::new(
                 ErrorCode::SqlFunctionNotApproved,
                 format!(
@@ -390,7 +332,7 @@ impl Walker {
                 )));
             }
         };
-        if is_system_relation(self.dialect, &reference.schema, &reference.name) {
+        if DialectRules::of(self.dialect).is_system_relation(&reference.schema, &reference.name) {
             return stop(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 format!(
@@ -414,12 +356,12 @@ impl Walker {
         }
     }
 
-    fn using_columns(&mut self, constraint: &JoinConstraint) {
+    fn using_columns(&mut self, constraint: &JoinConstraint) -> Flow {
         match constraint {
             JoinConstraint::Using(names) | JoinConstraint::UsingAlias(names, _) => {
                 for name in names {
                     if let Some(ident) = plain_parts(name).and_then(|p| p.last().copied()) {
-                        let _ = self.column(std::slice::from_ref(ident));
+                        self.column(std::slice::from_ref(ident))?;
                     }
                 }
             }
@@ -427,6 +369,7 @@ impl Walker {
             JoinConstraint::Natural => self.star(),
             JoinConstraint::On(_) | JoinConstraint::None => {}
         }
+        ControlFlow::Continue(())
     }
 
     fn joins(&mut self, from: &TableWithJoins) -> Flow {
@@ -449,7 +392,7 @@ impl Walker {
                 | JoinOperator::LeftAnti(c)
                 | JoinOperator::RightAnti(c)
                 | JoinOperator::StraightJoin(c)
-                | JoinOperator::AsOf { constraint: c, .. } => self.using_columns(c),
+                | JoinOperator::AsOf { constraint: c, .. } => self.using_columns(c)?,
                 JoinOperator::CrossApply
                 | JoinOperator::OuterApply
                 | JoinOperator::ArrayJoin
@@ -511,7 +454,7 @@ impl Walker {
                     if ident_name(self.dialect, alias) == wanted)
             };
             if select.projection.iter().any(names_it) {
-                self.outputs.insert(std::ptr::from_ref(&term.expr) as usize);
+                self.outputs.insert(node_key(&term.expr));
             }
         }
     }
@@ -533,9 +476,7 @@ impl Walker {
 
     fn operator(&mut self, op: &BinaryOperator) -> Flow {
         match op {
-            BinaryOperator::Assignment => stop(not_read_only(
-                "Assigning to a variable with := is not a read.",
-            )),
+            BinaryOperator::Assignment => stop(assignment_refused()),
             BinaryOperator::Custom(_) | BinaryOperator::PGCustomBinaryOperator(_) => {
                 stop(not_understood("Custom operators are not allowed."))
             }
@@ -554,16 +495,14 @@ impl Visitor for Walker {
     type Break = ServiceError;
 
     fn pre_visit_query(&mut self, query: &Query) -> Flow {
-        let address = std::ptr::from_ref(query) as usize;
+        let address = node_key(query);
         let base = self
             .pending
             .remove(&address)
             .or_else(|| self.scopes.last().cloned().flatten());
 
         if !query.locks.is_empty() {
-            return stop(not_read_only(
-                "Reads that lock rows (FOR UPDATE, FOR SHARE) are not allowed.",
-            ));
+            return stop(locking_refused());
         }
         if query.for_clause.is_some()
             || query.settings.is_some()
@@ -596,10 +535,8 @@ impl Visitor for Walker {
                         limit,
                         parent: base.clone(),
                     };
-                    self.pending.insert(
-                        std::ptr::from_ref(cte.query.as_ref()) as usize,
-                        Rc::new(view),
-                    );
+                    self.pending
+                        .insert(node_key(cte.query.as_ref()), Rc::new(view));
                 }
                 Some(Rc::new(View {
                     limit: with.cte_tables.len(),
@@ -668,8 +605,7 @@ impl Visitor for Walker {
                 args: Some(_),
                 ..
             } => {
-                self.function_names
-                    .insert(std::ptr::from_ref(name) as usize);
+                self.function_names.insert(node_key(name));
                 self.table_function(name)
             }
             TableFactor::Function { name, .. } => self.table_function(name),
@@ -695,10 +631,7 @@ impl Visitor for Walker {
     }
 
     fn pre_visit_relation(&mut self, relation: &ObjectName) -> Flow {
-        if self
-            .function_names
-            .remove(&(std::ptr::from_ref(relation) as usize))
-        {
+        if self.function_names.remove(&node_key(relation)) {
             return ControlFlow::Continue(());
         }
         self.base_table(relation)
@@ -716,9 +649,10 @@ impl Visitor for Walker {
     fn pre_visit_expr(&mut self, expr: &Expr) -> Flow {
         match expr {
             Expr::Identifier(ident) => {
-                let is_output = self.outputs.contains(&(std::ptr::from_ref(expr) as usize));
+                let is_output = self.outputs.contains(&node_key(expr));
                 let name = ident.value.to_lowercase();
-                let is_word = ident.quote_style.is_none() && reveals_session(self.dialect, &name);
+                let is_word = ident.quote_style.is_none()
+                    && DialectRules::of(self.dialect).reveals_session(&name);
                 if is_output && !is_word {
                     return ControlFlow::Continue(());
                 }
@@ -732,8 +666,7 @@ impl Visitor for Walker {
                 // SQLite reads `x IN table` as a subquery over every column of the table.
                 self.star();
                 if args.is_some() {
-                    self.function_names
-                        .insert(std::ptr::from_ref(name) as usize);
+                    self.function_names.insert(node_key(name));
                     return self.table_function(name);
                 }
             }
@@ -817,16 +750,7 @@ impl Visitor for Walker {
         let Value::Placeholder(text) = &value.value else {
             return ControlFlow::Continue(());
         };
-        let positional = match self.dialect {
-            Dialect::Postgres => text
-                .strip_prefix('$')
-                .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())),
-            Dialect::Sqlite => text
-                .strip_prefix('?')
-                .is_some_and(|d| d.bytes().all(|b| b.is_ascii_digit())),
-            Dialect::Mysql => text == "?",
-        };
-        if positional {
+        if DialectRules::of(self.dialect).is_positional_placeholder(text) {
             ControlFlow::Continue(())
         } else {
             stop(not_understood(

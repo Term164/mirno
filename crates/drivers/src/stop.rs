@@ -6,6 +6,7 @@
 
 use crate::DriverError;
 use mirno_contracts::ErrorCode;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Why a job ends before its result is complete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,40 @@ pub(crate) enum Stop {
     ReceiverGone = 4,
     /// The session is being closed.
     Shutdown = 5,
+}
+
+/// The reason a job is being stopped, shared between threads. A reason is recorded once and the
+/// first one wins, so a cancel that races a deadline is reported as whichever came first.
+pub(crate) struct StopCell(AtomicU8);
+
+/// The value of a cell that holds no reason.
+const NO_REASON: u8 = 0;
+
+impl StopCell {
+    pub(crate) fn new() -> Self {
+        Self(AtomicU8::new(NO_REASON))
+    }
+
+    pub(crate) fn get(&self) -> Option<Stop> {
+        Stop::from_raw(self.0.load(Ordering::SeqCst))
+    }
+
+    /// Records `stop` unless a reason is already held.
+    pub(crate) fn record(&self, stop: Stop) {
+        let _ = self
+            .0
+            .compare_exchange(NO_REASON, stop as u8, Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// Records `stop` over whatever is held. Only for the end of a session, which outranks any
+    /// reason a job had.
+    pub(crate) fn overwrite(&self, stop: Stop) {
+        self.0.store(stop as u8, Ordering::SeqCst);
+    }
+
+    pub(crate) fn clear(&self) {
+        self.0.store(NO_REASON, Ordering::SeqCst);
+    }
 }
 
 /// What did not stop in time, as the sentence names it.
@@ -40,8 +75,7 @@ impl Peer {
 }
 
 impl Stop {
-    /// The reason stored by [`Stop::raw`], or `None` for no reason.
-    pub(crate) fn from_raw(raw: u8) -> Option<Self> {
+    fn from_raw(raw: u8) -> Option<Self> {
         match raw {
             1 => Some(Self::Cancel),
             2 => Some(Self::Timeout),
@@ -50,11 +84,6 @@ impl Stop {
             5 => Some(Self::Shutdown),
             _ => None,
         }
-    }
-
-    /// The value an engine keeps in an atomic. Zero means no reason.
-    pub(crate) fn raw(self) -> u8 {
-        self as u8
     }
 
     /// The error of a job that was stopped for this reason.
@@ -151,7 +180,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn raw_values_round_trip() {
+    fn every_reason_is_held_and_read_back() {
+        let cell = StopCell::new();
+        assert_eq!(cell.get(), None);
         for stop in [
             Stop::Cancel,
             Stop::Timeout,
@@ -159,9 +190,22 @@ mod tests {
             Stop::ReceiverGone,
             Stop::Shutdown,
         ] {
-            assert_eq!(Stop::from_raw(stop.raw()), Some(stop));
+            cell.clear();
+            cell.record(stop);
+            assert_eq!(cell.get(), Some(stop));
         }
-        assert_eq!(Stop::from_raw(0), None);
+        cell.clear();
+        assert_eq!(cell.get(), None);
+    }
+
+    #[test]
+    fn the_first_reason_wins_unless_the_session_ends() {
+        let cell = StopCell::new();
+        cell.record(Stop::Timeout);
+        cell.record(Stop::Cancel);
+        assert_eq!(cell.get(), Some(Stop::Timeout));
+        cell.overwrite(Stop::Shutdown);
+        assert_eq!(cell.get(), Some(Stop::Shutdown));
     }
 
     #[test]

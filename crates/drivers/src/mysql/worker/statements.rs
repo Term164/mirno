@@ -2,7 +2,6 @@ use super::{Admitted, Check, Collected, Ctx, Delivery, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
-    guard::engine,
     locks::{self},
     plan, rows,
 };
@@ -56,10 +55,7 @@ impl Worker {
         let returns_rows = !own.columns().is_empty();
         let _ = conn.close(own).await;
         if !returns_rows {
-            return Err(DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only statements that read and return rows are allowed on this connection.",
-            ));
+            return Err(crate::messages::only_row_reads());
         }
         let statement = self
             .prepare(conn, ctx, &format!("EXPLAIN FORMAT=TREE {sql}"), scope)
@@ -163,19 +159,13 @@ impl Worker {
         let Delivery { query, sink } = delivery;
         let check = admitted.map(|admitted| admitted.check);
         if statement.columns().is_empty() {
-            return Err(DriverError::new(
-                ErrorCode::SqlNotReadOnly,
-                "Only statements that read and return rows are allowed on this connection.",
-            ));
+            return Err(crate::messages::only_row_reads());
         }
         // The server names the table behind each output column. A column of a system table is
         // refused before anything runs. This also covers system tables that take no lock.
         for column in statement.columns().iter() {
             let schema = column.schema_str();
-            if engine::SYSTEM_SCHEMAS
-                .iter()
-                .any(|system| crate::mysql::names::maybe_same(system, &schema))
-            {
+            if crate::mysql::names::is_system_schema(&schema) {
                 return Err(
                     locks::Refusal::Table(format!("{schema}.{}", column.org_table_str()))
                         .into_error(),

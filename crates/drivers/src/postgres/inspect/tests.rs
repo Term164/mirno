@@ -5,7 +5,7 @@ fn info(schema: &str, name: &str, kind: char, direct: bool) -> Info {
     Info {
         schema: schema.to_owned(),
         name: name.to_owned(),
-        kind,
+        kind: RelKind::from_char(kind),
         direct,
     }
 }
@@ -290,7 +290,7 @@ fn a_generated_column_with_no_recorded_source_counts_as_computed_from_the_denied
     other.depends = vec![1];
     let attributes = [attribute(1, "ssn", 2, false), unknown, other];
     let present = match_denied(&[pair(1, "ssn")], &attributes);
-    assert_eq!(present[0].generated.as_deref(), Some("shout"));
+    assert_eq!(present[0].generated, ["shout"]);
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn a_readable_column_computed_from_a_denied_one_is_found() {
     computed.depends = vec![2];
     let attributes = [attribute(1, "ssn", 2, false), computed];
     let present = match_denied(&[pair(1, "SSN")], &attributes);
-    assert_eq!(present[0].generated.as_deref(), Some("shout"));
+    assert_eq!(present[0].generated, ["shout"]);
 }
 
 #[test]
@@ -324,12 +324,12 @@ fn denied_names_match_without_regard_to_case_and_grants_do_not() {
     assert!(refused(&locks, &scope(Some(&["Accounts"]))).is_none());
 }
 
-fn present(relation: i64, column: &str, readable: bool, generated: Option<&str>) -> Present {
+fn present(relation: i64, column: &str, readable: bool, generated: &[&str]) -> Present {
     Present {
         relation,
         column: column.to_owned(),
         readable,
-        generated: generated.map(str::to_owned),
+        generated: generated.iter().map(|name| (*name).to_owned()).collect(),
     }
 }
 
@@ -343,7 +343,7 @@ fn a_denied_column_that_does_not_exist_on_what_was_touched_refuses_nothing() {
 
 #[test]
 fn a_column_that_exists_and_cannot_be_read_still_counts_for_views() {
-    let hidden = [present(1, "recovery_code", false, None)];
+    let hidden = [present(1, "recovery_code", false, &[])];
     assert!(judge(&world(&[1]), &hidden).is_ok());
     let error = judge(&world(&[1, 6]), &hidden).expect_err("view");
     let Failure::Refused { error, .. } = error else {
@@ -354,11 +354,25 @@ fn a_column_that_exists_and_cannot_be_read_still_counts_for_views() {
 
 #[test]
 fn a_readable_or_derived_denied_column_is_refused() {
-    let readable = [present(1, "recovery_code", true, None)];
+    let readable = [present(1, "recovery_code", true, &[])];
     assert!(judge(&world(&[1]), &readable).is_err());
-    let derived = [present(1, "recovery_code", false, Some("upper_code"))];
+    let derived = [present(1, "recovery_code", false, &["upper_code"])];
     assert!(judge(&world(&[1]), &derived).is_err());
-    assert!(judge(&world(&[1]), &[present(1, "recovery_code", false, None)]).is_ok());
+    assert!(judge(&world(&[1]), &[present(1, "recovery_code", false, &[])]).is_ok());
+}
+
+/// The first generated column is named whole, even when its name holds a comma.
+#[test]
+fn a_generated_column_with_a_comma_in_its_name_is_named_whole() {
+    let derived = [present(1, "code", false, &["a,b", "c"])];
+    let Err(Failure::Refused { error, .. }) = judge(&world(&[1]), &derived) else {
+        panic!("a derived column is refused");
+    };
+    assert!(
+        error.message.contains(".a,b that is computed"),
+        "{}",
+        error.message
+    );
 }
 
 #[test]

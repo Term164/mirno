@@ -3,8 +3,8 @@
 //! The plan comes from the server's planner and is never executed. Only fixed keys are copied out,
 //! so a plan cannot smuggle text into the result beyond the expressions the statement itself holds.
 
-use super::limits;
 use crate::Plan;
+use crate::limits::MAX_PLAN_DEPTH;
 use mirno_contracts::ExplainNode;
 use serde_json::Value;
 
@@ -59,12 +59,18 @@ fn node(plan: &Value, depth: usize) -> Option<ExplainNode> {
         (Some(start), Some(total)) => Some(format!("{start:.2}..{total:.2}")),
         _ => None,
     };
-    let children = if depth < limits::MAX_PLAN_DEPTH {
+    let children = if depth < MAX_PLAN_DEPTH {
         object
             .get("Plans")
             .and_then(Value::as_array)
             .map(|plans| plans.iter().filter_map(|p| node(p, depth + 1)).collect())
             .unwrap_or_default()
+    } else if object
+        .get("Plans")
+        .and_then(Value::as_array)
+        .is_some_and(|plans| !plans.is_empty())
+    {
+        vec![Plan::cut_off()]
     } else {
         Vec::new()
     };
@@ -123,6 +129,25 @@ mod tests {
             "Index Scan using accounts_pkey on accounts"
         );
         assert!(raw.contains("\n  "), "indented");
+    }
+
+    /// The JSON reader stops at 128 levels, which is fewer than the limit here allows, so the tree
+    /// is built by hand.
+    #[test]
+    fn a_plan_deeper_than_the_limit_says_it_was_cut_off() {
+        let mut deep = serde_json::json!({"Node Type": "Result"});
+        for _ in 0..MAX_PLAN_DEPTH + 5 {
+            deep = serde_json::json!({"Node Type": "Result", "Plans": [deep]});
+        }
+        let top = node(&deep, 0).expect("plan");
+        let mut current = &top;
+        let mut levels = 1;
+        while let Some(child) = current.children.first() {
+            current = child;
+            levels += 1;
+        }
+        assert_eq!(levels, MAX_PLAN_DEPTH + 2);
+        assert_eq!(current, &Plan::cut_off());
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use mirno_contracts::{Classification, Dialect, ErrorCode, ServiceError};
 use sqlparser::ast::{SetExpr, Statement};
 
-use crate::prepare::{not_read_only, on_worker, parse_single, review};
+use crate::prepare::{explain_refused, on_worker, parse_single, review};
 use crate::read::{not_a_read, precheck, read_statement, refuse_by_lead};
 
 /// Names the change a statement makes, or `None` for anything that is not a plain data or schema change.
@@ -66,9 +66,7 @@ pub(crate) fn classify_now(dialect: Dialect, sql: &str) -> Classification {
         };
     }
     if review.lead == "EXPLAIN" {
-        return rejected(not_read_only(
-            "EXPLAIN is not accepted here because it has its own command.",
-        ));
+        return rejected(explain_refused());
     }
     match write_action(&statement, &review.lead) {
         Some(action) => Classification::Write { action },

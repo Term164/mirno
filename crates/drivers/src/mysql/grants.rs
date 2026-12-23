@@ -4,7 +4,7 @@
 //! a verified reader has are `USAGE` on everything, `SELECT` and `SHOW VIEW` on named schemas that
 //! are not system schemas, and `SELECT` on the lock list.
 
-use super::guard::engine;
+use super::engine;
 use super::names::{Names, maybe_same, same_column};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

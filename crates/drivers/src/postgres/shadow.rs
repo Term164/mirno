@@ -90,8 +90,7 @@ async fn ask(
     match asked {
         Ok(Ok(row)) => Ok(row),
         Err(_) => Err(
-            DriverError::new(ErrorCode::TimedOut, "The server did not answer in time.")
-                .session_lost(),
+            DriverError::new(ErrorCode::TimedOut, crate::messages::SERVER_SILENT).session_lost(),
         ),
         Ok(Err(_)) => Err(unreadable()),
     }

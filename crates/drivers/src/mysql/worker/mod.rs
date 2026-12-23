@@ -21,6 +21,7 @@
 //! - The statement is refused by its locks only after `EXPLAIN` has run, so a refusal for a
 //!   table outside the scope takes as long as planning that statement takes.
 //! - The control connection is closed whenever a call on it did not finish, and the next call
+//!   opens a new one. A connection left in the middle of an exchange is never used again.
 
 mod checked;
 mod control;

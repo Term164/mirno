@@ -607,3 +607,25 @@ fn lookalike_letters_never_match_real_names() {
         refusal(dialect, "SELECT 1; \u{420}RAGMA x");
     }
 }
+
+/// A word that reads the session is refused as a column in `USING` as it is everywhere else, and
+/// quoting it names the column and records it for the grant check.
+#[test]
+fn join_using_a_session_word_is_refused_unless_quoted() {
+    run(&[
+        Case(
+            PG,
+            "SELECT 1 FROM a JOIN b USING (current_user)",
+            SqlFunctionNotApproved,
+        ),
+        Case(
+            MY,
+            "SELECT 1 FROM a JOIN b USING (session_user)",
+            SqlFunctionNotApproved,
+        ),
+    ]);
+    let found = read(Postgres, r#"SELECT 1 FROM a JOIN b USING ("user")"#);
+    assert!(found.columns.contains(&"user".to_owned()));
+    let found = read(Mysql, "SELECT 1 FROM a JOIN b USING (`session_user`)");
+    assert!(found.columns.contains(&"session_user".to_owned()));
+}

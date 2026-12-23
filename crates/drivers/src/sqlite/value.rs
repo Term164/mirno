@@ -4,6 +4,7 @@
 //! dates, JSON, booleans, UUIDs and decimals are recognised only when the column says so, and only
 //! when the stored value really has that shape. Otherwise the plain storage class wins.
 
+use crate::cells::{self, NotUtf8};
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime};
 use mirno_contracts::{Cell, ColumnType};
 use rusqlite::types::ValueRef;
@@ -45,30 +46,6 @@ pub(crate) fn column_type(declared: Option<&str>) -> ColumnType {
     } else {
         ColumnType::Unknown
     }
-}
-
-/// Shortest text that parses back to the same `f64`.
-fn float_text(value: f64) -> String {
-    if value.is_nan() {
-        "NaN".to_owned()
-    } else if value.is_infinite() {
-        if value > 0.0 { "Infinity" } else { "-Infinity" }.to_owned()
-    } else {
-        format!("{value:?}")
-    }
-}
-
-/// Keeps at most `max` bytes without splitting a character.
-/// Returns the text and whether anything was cut.
-fn preview(text: &str, max: usize) -> (String, bool) {
-    if text.len() <= max {
-        return (text.to_owned(), false);
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (text[..end].to_owned(), true)
 }
 
 fn is_decimal_text(text: &str) -> bool {
@@ -135,21 +112,6 @@ fn timestamp_zoned(text: &str) -> Option<bool> {
     None
 }
 
-fn blob_uuid(bytes: &[u8]) -> Option<String> {
-    if bytes.len() != 16 {
-        return None;
-    }
-    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-    Some(format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    ))
-}
-
 /// Converts one stored value. `preview_bytes` caps text length.
 #[must_use]
 pub(crate) fn to_cell(value: ValueRef<'_>, declared: ColumnType, preview_bytes: usize) -> Cell {
@@ -163,10 +125,12 @@ pub(crate) fn to_cell(value: ValueRef<'_>, declared: ColumnType, preview_bytes: 
         },
         ValueRef::Real(v) => match declared {
             ColumnType::Decimal if v.is_finite() => Cell::Decimal { v: format!("{v}") },
-            _ => Cell::Float { v: float_text(v) },
+            _ => Cell::Float {
+                v: cells::float_text(v),
+            },
         },
         ValueRef::Blob(bytes) => match declared {
-            ColumnType::Uuid => blob_uuid(bytes).map_or(
+            ColumnType::Uuid => cells::uuid_text(bytes).map_or(
                 Cell::Bytes {
                     size: bytes.len() as u64,
                 },
@@ -181,21 +145,10 @@ pub(crate) fn to_cell(value: ValueRef<'_>, declared: ColumnType, preview_bytes: 
 }
 
 fn text_cell(bytes: &[u8], declared: ColumnType, preview_bytes: usize) -> Cell {
-    // The contract has no way to mark damaged text, so text that is not UTF-8 is shown as the bytes
-    // it is, with its size, never with replacement characters.
     let Ok(text) = std::str::from_utf8(bytes) else {
-        return Cell::Bytes {
-            size: bytes.len() as u64,
-        };
+        return cells::text_cell(bytes, preview_bytes, NotUtf8::Bytes);
     };
-    let plain = || {
-        let (v, truncated) = preview(text, preview_bytes);
-        Cell::Text {
-            v,
-            truncated,
-            bytes: bytes.len() as u64,
-        }
-    };
+    let plain = || cells::text_cell(bytes, preview_bytes, NotUtf8::Bytes);
     if bytes.len() > preview_bytes {
         return plain();
     }
@@ -249,30 +202,6 @@ mod tests {
         assert_eq!(t("BLOB"), ColumnType::Bytes);
         assert_eq!(column_type(None), ColumnType::Unknown);
         assert_eq!(t(""), ColumnType::Unknown);
-    }
-
-    #[test]
-    fn floats_round_trip_and_name_specials() {
-        assert_eq!(float_text(0.1), "0.1");
-        assert_eq!(float_text(1.0), "1.0");
-        assert_eq!(float_text(f64::INFINITY), "Infinity");
-        assert_eq!(float_text(f64::NEG_INFINITY), "-Infinity");
-        assert_eq!(float_text(f64::NAN), "NaN");
-        let tricky = 0.1_f64 + 0.2_f64;
-        assert_eq!(float_text(tricky).parse::<f64>().ok(), Some(tricky));
-        assert_eq!(float_text(f64::MAX).parse::<f64>().ok(), Some(f64::MAX));
-        assert_eq!(float_text(5e-324).parse::<f64>().ok(), Some(5e-324));
-    }
-
-    #[test]
-    fn preview_cuts_on_a_character_boundary() {
-        let text = "aé名🚀";
-        for max in 0..=text.len() {
-            let (cut, truncated) = preview(text, max);
-            assert!(text.starts_with(&cut), "{max}: {cut}");
-            assert_eq!(truncated, max < text.len());
-            assert!(cut.len() <= max);
-        }
     }
 
     #[test]
@@ -338,13 +267,5 @@ mod tests {
         assert!(is_uuid_text("123e4567-e89b-12d3-a456-426614174000"));
         assert!(is_uuid_text("123e4567e89b12d3a456426614174000"));
         assert!(!is_uuid_text("123e4567-e89b-12d3-a456-42661417400"));
-        assert_eq!(
-            blob_uuid(&[
-                0x12, 0x3e, 0x45, 0x67, 0xe8, 0x9b, 0x12, 0xd3, 0xa4, 0x56, 0x42, 0x66, 0x14, 0x17,
-                0x40, 0x00
-            ])
-            .as_deref(),
-            Some("123e4567-e89b-12d3-a456-426614174000")
-        );
     }
 }

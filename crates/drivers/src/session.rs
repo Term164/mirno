@@ -92,6 +92,19 @@ pub struct Plan {
     pub raw: String,
 }
 
+impl Plan {
+    /// The node that stands where a plan went deeper than [`crate::limits::MAX_PLAN_DEPTH`].
+    pub(crate) fn cut_off() -> ExplainNode {
+        ExplainNode {
+            label: "More levels".to_owned(),
+            detail: Some("The plan goes deeper than this view shows.".to_owned()),
+            estimated_cost: None,
+            estimated_rows: None,
+            children: Vec::new(),
+        }
+    }
+}
+
 /// The names a statement spells, as the SQL check read them.
 ///
 /// Only PostgreSQL uses them: an agent session asks the server whether any of them is a function
