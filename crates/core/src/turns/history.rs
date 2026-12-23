@@ -37,9 +37,8 @@ pub(super) struct Exchange<'a> {
 }
 
 impl Exchange<'_> {
-    /// Messages hold the name of a provider, so no two providers may share one.
-    pub fn is_by(&self, provider: &str) -> bool {
-        self.answered.author.as_deref() == Some(provider)
+    pub fn is_by(&self, provider_id: &str) -> bool {
+        self.answered.provider_id.as_deref() == Some(provider_id)
     }
 
     /// Whether the agent got as far as saying or running something.
@@ -99,12 +98,14 @@ impl Service {
     pub(super) async fn history(
         &self,
         thread: &ThreadId,
-        provider: &str,
+        provider_id: &str,
         new_summary: Option<&str>,
     ) -> Result<Vec<Said>, ServiceError> {
         let id = thread.clone();
         let messages = self.db(move |db| db.list_messages(&id)).await?;
-        let own: Vec<Exchange> = exchanges(&messages).filter(|e| e.is_by(provider)).collect();
+        let own: Vec<Exchange> = exchanges(&messages)
+            .filter(|e| e.is_by(provider_id))
+            .collect();
         let latest = own.iter().rposition(|e| e.summary().is_some());
         let kept = latest.and_then(|at| own[at].summary());
         let mut room = self
@@ -220,9 +221,10 @@ impl Service {
 mod tests {
     use super::*;
 
-    fn message(role: MessageRole, author: Option<&str>, text: &str) -> Message {
+    fn message(role: MessageRole, provider_id: Option<&str>, text: &str) -> Message {
         serde_json::from_value(serde_json::json!({
-            "id": text, "threadId": "thr_test", "role": role, "author": author,
+            "id": text, "threadId": "thr_test", "role": role,
+            "providerId": provider_id, "author": "The same name",
             "target": { "projectId": "prj", "connectionId": "con", "revision": 1, "database": "db" },
             "createdAt": "2026-12-22T10:00:00Z", "parts": [{ "kind": "text", "text": text }],
         }))
@@ -235,15 +237,15 @@ mod tests {
         let answered = |by, text| message(MessageRole::Agent, Some(by), text);
         let messages = [
             asked("q1"),
-            answered("One", "a1"),
+            answered("one", "a1"),
             asked("q2"),
-            answered("Two", "a2"),
+            answered("two", "a2"),
             asked("never answered"),
             asked("q3"),
-            answered("One", "a3"),
+            answered("one", "a3"),
         ];
         let found: Vec<(String, String)> = exchanges(&messages)
-            .filter(|e| e.is_by("One"))
+            .filter(|e| e.is_by("one"))
             .map(|e| (e.question(), words(e.answered)))
             .collect();
         let pair = |q: &str, a: &str| (q.to_owned(), a.to_owned());

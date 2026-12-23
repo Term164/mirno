@@ -115,7 +115,7 @@ impl Service {
             // The turn can be stopped from here on. Closing may have begun before that.
             self.ensure_open()?;
             let history = self
-                .history(thread_id, &info.name, asked.summary.as_deref())
+                .history(thread_id, provider_id, asked.summary.as_deref())
                 .await?;
             let (message, context) = self
                 .prepare_turn(&thread, &rt, &info.name, &asked, &turn)

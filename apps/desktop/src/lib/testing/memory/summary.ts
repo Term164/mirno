@@ -30,18 +30,18 @@ function fit(entries: readonly string[], most: number): string {
   return shorten(`${LEFT_OUT}${BETWEEN}${entries.at(-1)!}`, most);
 }
 
-/** What `provider` has not seen of a thread, in the words the service uses. */
+/** What the provider has not seen of a thread, in the words the service uses. */
 export function draftSummary(
   state: MemoryState,
   threadId: string,
-  provider: string,
+  providerId: string,
 ): SummaryDraft | null {
   const messages = state.messages.get(threadId) ?? [];
   let missed: { author: string; text: string }[] = [];
   messages.forEach((answered, at) => {
     const asked = messages[at - 1];
     if (asked?.role !== "user" || answered.role !== "agent") return;
-    if (answered.author === provider) {
+    if (answered.providerId === providerId) {
       if (hasAnswer(answered) || asked.parts.some((p) => p.kind === "summary")) missed = [];
       return;
     }

@@ -75,7 +75,9 @@ contract! {
         pub id: MessageId,
         pub thread_id: ThreadId,
         pub role: MessageRole,
-        /// Provider display name for agent messages.
+        /// The provider that answered. Whose answer this is follows from it, never from the name.
+        pub provider_id: Option<String>,
+        /// What that provider was called then.
         pub author: Option<String>,
         pub target: Target,
         pub parts: Vec<MessagePart>,

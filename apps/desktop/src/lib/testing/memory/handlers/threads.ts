@@ -93,6 +93,7 @@ export const threadHandlers = {
       id: service.id("msg"),
       threadId: thread.id,
       role: "user",
+      providerId: null,
       author: null,
       target: service.targetOf(connection),
       parts: [
@@ -131,7 +132,7 @@ export const threadHandlers = {
     if (!service.threads.some((t) => t.id === request.threadId)) throw missing();
     return {
       kind: "draftSummary",
-      draft: draftSummary(service, request.threadId, provider.name),
+      draft: draftSummary(service, request.threadId, provider.id),
     };
   },
   stopTurn: (service, request) => {

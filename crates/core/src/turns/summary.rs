@@ -14,11 +14,11 @@ const LEFT_OUT: &str = "Earlier questions are left out.";
 const BETWEEN: &str = "\n\n";
 
 /// What others answered since this provider last did, or was last sent a summary.
-fn missed<'a>(messages: &'a [Message], provider: &str) -> Vec<Exchange<'a>> {
+fn missed<'a>(messages: &'a [Message], provider_id: &str) -> Vec<Exchange<'a>> {
     let mut missed: Vec<Exchange> = exchanges(messages)
         .rev()
-        .take_while(|e| !(e.is_by(provider) && (e.has_answer() || e.summary().is_some())))
-        .filter(|e| !e.is_by(provider) && e.has_answer())
+        .take_while(|e| !(e.is_by(provider_id) && (e.has_answer() || e.summary().is_some())))
+        .filter(|e| !e.is_by(provider_id) && e.has_answer())
         .collect();
     missed.reverse();
     missed
@@ -59,10 +59,9 @@ impl Service {
         thread: &ThreadId,
         provider_id: &str,
     ) -> Result<Option<SummaryDraft>, ServiceError> {
-        let (_, provider) = self
-            .providers
-            .get(provider_id)
-            .ok_or_else(|| not_found("provider"))?;
+        if self.providers.get(provider_id).is_none() {
+            return Err(not_found("provider"));
+        }
         let id = thread.clone();
         let messages = self
             .db(move |db| {
@@ -71,7 +70,7 @@ impl Service {
             })
             .await?
             .ok_or_else(|| not_found("thread"))?;
-        let missed = missed(&messages, &provider.name);
+        let missed = missed(&messages, provider_id);
         if missed.is_empty() {
             return Ok(None);
         }

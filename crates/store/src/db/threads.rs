@@ -108,7 +108,7 @@ impl Db<'_> {
 
     pub fn insert_message(&self, message: &Message) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, mirno_seal('messages.parts_json', ?1, ?6), ?7)",
+            "INSERT INTO messages (id, thread_id, role, author, target_json, parts_json, created_at, provider_id) VALUES (?1, ?2, ?3, ?4, ?5, mirno_seal('messages.parts_json', ?1, ?6), ?7, ?8)",
             params![
                 message.id.as_str(),
                 message.thread_id.as_str(),
@@ -116,7 +116,8 @@ impl Db<'_> {
                 message.author,
                 json(&message.target)?,
                 json(&message.parts)?,
-                message.created_at
+                message.created_at,
+                message.provider_id
             ],
         )?;
         Ok(())
@@ -172,7 +173,7 @@ fn thread_row(r: &Row<'_>) -> rusqlite::Result<ThreadSummary> {
     })
 }
 
-const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json), created_at FROM messages";
+const MESSAGE_SELECT: &str = "SELECT id, thread_id, role, author, target_json, mirno_open('messages.parts_json', id, parts_json), created_at, provider_id FROM messages";
 
 type MessageRaw = (
     String,
@@ -182,6 +183,7 @@ type MessageRaw = (
     String,
     String,
     String,
+    Option<String>,
 );
 
 fn message_raw(r: &Row<'_>) -> rusqlite::Result<MessageRaw> {
@@ -193,6 +195,7 @@ fn message_raw(r: &Row<'_>) -> rusqlite::Result<MessageRaw> {
         r.get(4)?,
         r.get(5)?,
         r.get(6)?,
+        r.get(7)?,
     ))
 }
 
@@ -203,6 +206,7 @@ fn message_from_raw(raw: MessageRaw) -> Result<Message, StoreError> {
         id: MessageId::from(raw.0),
         thread_id: ThreadId::from(raw.1),
         role,
+        provider_id: raw.7,
         author: raw.3,
         target,
         parts: unjson(&raw.5)?,

@@ -75,6 +75,7 @@ export class SimulatedAgent {
         id: messageId,
         threadId,
         role: "agent",
+        providerId,
         author: provider?.name ?? providerId,
         target: state.targetOf(connection),
         parts: structuredClone(parts),

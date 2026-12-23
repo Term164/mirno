@@ -1981,8 +1981,15 @@
         "role": {
           "$ref": "#/$defs/MessageRole"
         },
+        "providerId": {
+          "description": "The provider that answered. Whose answer this is follows from it, never from the name.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "author": {
-          "description": "Provider display name for agent messages.",
+          "description": "What that provider was called then.",
           "type": [
             "string",
             "null"
