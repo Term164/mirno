@@ -17,6 +17,54 @@ pub(crate) enum Phase {
     Run,
 }
 
+/// Server error numbers, grouped by what they tell a person. Each group is one sentence below.
+mod codes {
+    /// The server refused the login itself.
+    pub const LOGIN_REFUSED: &[u16] = &[1045, 1698, 1251];
+    /// The account may not use the database it asked for.
+    pub const DATABASE_DENIED: &[u16] = &[1044, 1227];
+    pub const DATABASE_MISSING: u16 = 1049;
+    pub const HOST_NOT_ALLOWED: u16 = 1130;
+    pub const HOST_BLOCKED: u16 = 1129;
+    pub const TLS_REQUIRED: u16 = 3159;
+    /// No free connection for the server or for the account.
+    pub const NO_FREE_CONNECTION: &[u16] = &[1040, 1203, 1226];
+    pub const PASSWORD_MUST_CHANGE: &[u16] = &[1862, 1820];
+    /// The server would not create or change the account that a connection is made for.
+    pub const ACCOUNT_REFUSED: u16 = 1396;
+    /// The account may not read a table, a column or a routine.
+    pub const ACCESS_DENIED: &[u16] = &[1142, 1143, 1044, 1227, 1370, 1410, 1141];
+    /// The connection or the statement is read-only.
+    pub const READ_ONLY: &[u16] = &[1792, 1290, 1795];
+    pub const TIMED_OUT: &[u16] = &[3024, 1969];
+    pub const INTERRUPTED: u16 = 1317;
+    pub const LOCK_WAIT: &[u16] = &[1205, 3572];
+    pub const DEADLOCK: u16 = 1213;
+    pub const NOT_CONVERTIBLE: &[u16] = &[
+        1292, 1366, 1367, 1411, 1525, 1264, 1265, 1406, 1441, 1451, 1452,
+    ];
+    pub const OUT_OF_RANGE: &[u16] = &[1690, 1291];
+    pub const DIVIDED_BY_ZERO: u16 = 1365;
+    /// The JSON functions' own errors, which fall in two runs of numbers.
+    pub const JSON_FIRST: std::ops::RangeInclusive<u16> = 3140..=3158;
+    pub const JSON_SECOND: std::ops::RangeInclusive<u16> = 3179..=3199;
+    pub const OUT_OF_MEMORY: &[u16] = &[1038, 1041, 1114, 1021, 3169];
+    pub const TOO_MANY_ROWS: &[u16] = &[1104, 3170];
+    /// A view or routine runs as an account that is gone or may not be used.
+    pub const DEFINER_UNAVAILABLE: &[u16] = &[1449, 1405, 1733];
+    pub const NOT_PREPARABLE: &[u16] = &[1235, 1295];
+    /// Server errors that come with the end of the connection that got them.
+    pub const ENDS_CONNECTION: &[u16] = &[1053, 1077, 1152, 1927];
+
+    /// Whether the server's answer to a connect was about the login or the account.
+    pub fn is_login_problem(code: u16) -> bool {
+        LOGIN_REFUSED.contains(&code)
+            || DATABASE_DENIED.contains(&code)
+            || PASSWORD_MUST_CHANGE.contains(&code)
+            || code == ACCOUNT_REFUSED
+    }
+}
+
 /// Codes whose text can only repeat what the caller wrote or the names in the schema.
 const FORWARDED_AT_PREPARE: &[u16] = &[
     1046, 1049, 1051, 1052, 1054, 1055, 1060, 1064, 1066, 1109, 1111, 1140, 1146, 1222, 1241, 1247,
@@ -50,75 +98,82 @@ pub(crate) fn is_not_explainable(code: u16) -> bool {
 /// Server errors that come with the end of the connection that got them. The connection is not
 /// usable after one of these, whatever the statement was.
 pub(crate) fn ends_connection(code: u16) -> bool {
-    matches!(code, 1053 | 1077 | 1152 | 1927)
+    codes::ENDS_CONNECTION.contains(&code)
 }
 
 fn database(message: &str) -> DriverError {
     DriverError::new(ErrorCode::DatabaseError, message)
 }
 
+fn connect_refusal(code: u16) -> DriverError {
+    let sentence = if codes::DATABASE_DENIED.contains(&code) {
+        "This account may not use that database."
+    } else if code == codes::DATABASE_MISSING {
+        "That database does not exist."
+    } else if code == codes::HOST_NOT_ALLOWED {
+        "The server does not accept connections from this machine."
+    } else if code == codes::HOST_BLOCKED {
+        "The server blocked this machine after repeated errors."
+    } else if code == codes::TLS_REQUIRED {
+        "The server requires an encrypted connection."
+    } else if codes::NO_FREE_CONNECTION.contains(&code) {
+        "The server has no free connection for this account."
+    } else if codes::PASSWORD_MUST_CHANGE.contains(&code) {
+        "The password of this account must be changed first."
+    } else {
+        "The server refused the connection."
+    };
+    DriverError::new(ErrorCode::ConnectionFailed, sentence)
+}
+
 fn server(code: u16, message: &str, phase: Phase) -> DriverError {
-    let connecting = phase == Phase::Connect;
-    match code {
-        1045 | 1698 | 1251 => DriverError::new(
+    if codes::LOGIN_REFUSED.contains(&code) {
+        return DriverError::new(
             ErrorCode::ConnectionFailed,
             "The server refused the login. Check the user name and password.",
-        ),
-        1044 | 1227 if connecting => DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "This account may not use that database.",
-        ),
-        1049 if connecting => {
-            DriverError::new(ErrorCode::ConnectionFailed, "That database does not exist.")
-        }
-        1130 | 1129 | 3159 | 1040 | 1203 | 1226 | 1862 | 1396 | 1820 if connecting => {
-            DriverError::new(
-                ErrorCode::ConnectionFailed,
-                match code {
-                    1130 => "The server does not accept connections from this machine.",
-                    1129 => "The server blocked this machine after repeated errors.",
-                    3159 => "The server requires an encrypted connection.",
-                    1040 | 1203 | 1226 => "The server has no free connection for this account.",
-                    1862 | 1820 => "The password of this account must be changed first.",
-                    _ => "The server refused the connection.",
-                },
-            )
-        }
-        _ if connecting => DriverError::new(
-            ErrorCode::ConnectionFailed,
-            "The server refused the connection.",
-        ),
-        1142 | 1143 | 1044 | 1227 | 1370 | 1410 | 1141 => DriverError::new(
+        );
+    }
+    if phase == Phase::Connect {
+        return connect_refusal(code);
+    }
+    let json = codes::JSON_FIRST.contains(&code) || codes::JSON_SECOND.contains(&code);
+    match code {
+        _ if codes::ACCESS_DENIED.contains(&code) => DriverError::new(
             ErrorCode::PermissionDenied,
             "This account is not allowed to read that table or column.",
         ),
-        1792 | 1290 | 1795 => messages::only_reads(),
-        3024 | 1969 => stop::timed_out(),
-        1317 => stop::interrupted(),
-        1205 | 3572 => database("Another session holds a lock on a table this needs. Try again."),
-        1213 => database("The server stopped the query to resolve a deadlock. Try again."),
+        _ if codes::READ_ONLY.contains(&code) => messages::only_reads(),
+        _ if codes::TIMED_OUT.contains(&code) => stop::timed_out(),
+        codes::INTERRUPTED => stop::interrupted(),
+        _ if codes::LOCK_WAIT.contains(&code) => {
+            database("Another session holds a lock on a table this needs. Try again.")
+        }
+        codes::DEADLOCK => {
+            database("The server stopped the query to resolve a deadlock. Try again.")
+        }
         code if ends_connection(code) => DriverError::new(
             ErrorCode::Disconnected,
             "The database connection was closed by the server.",
         )
         .session_lost(),
-        1292 | 1366 | 1367 | 1411 | 1525 | 1264 | 1265 | 1406 | 1441 | 1451 | 1452 => {
-            database("A value could not be converted.")
-        }
-        1690 | 1291 => database("A number was out of range."),
-        1365 => database("A calculation divided by zero."),
-        3140 | 3141 | 3142 | 3143 | 3144 | 3145 | 3146 | 3147 | 3148 | 3149 | 3150 | 3151
-        | 3152 | 3153 | 3154 | 3155 | 3156 | 3157 | 3158 | 3179 | 3180 | 3181 | 3182 | 3183
-        | 3184 | 3185 | 3186 | 3187 | 3188 | 3189 | 3190 | 3191 | 3192 | 3193 | 3194 | 3195
-        | 3196 | 3197 | 3198 | 3199 => {
+        _ if codes::NOT_CONVERTIBLE.contains(&code) => database("A value could not be converted."),
+        _ if codes::OUT_OF_RANGE.contains(&code) => database("A number was out of range."),
+        codes::DIVIDED_BY_ZERO => database("A calculation divided by zero."),
+        _ if json => {
             database("A JSON function received text that is not valid JSON or not a valid path.")
         }
-        1038 | 1041 | 1114 | 1021 | 3169 => {
+        _ if codes::OUT_OF_MEMORY.contains(&code) => {
             database("The query needed more memory or room than the server allows.")
         }
-        1104 | 3170 => database("The query would look at too many rows."),
-        1449 | 1405 | 1733 => database("A view or routine uses an account that is not available."),
-        1235 | 1295 => database("The server cannot prepare that kind of statement."),
+        _ if codes::TOO_MANY_ROWS.contains(&code) => {
+            database("The query would look at too many rows.")
+        }
+        _ if codes::DEFINER_UNAVAILABLE.contains(&code) => {
+            database("A view or routine uses an account that is not available.")
+        }
+        _ if codes::NOT_PREPARABLE.contains(&code) => {
+            database("The server cannot prepare that kind of statement.")
+        }
         _ if phase == Phase::Prepare && FORWARDED_AT_PREPARE.contains(&code) => {
             database(&messages::first_line(message))
         }
@@ -181,11 +236,11 @@ fn connect_category(error: &Error, mapped: &DriverError) -> FailureCategory {
         return mapped.category;
     }
     match error {
-        Error::Server(failure) => match failure.code {
-            1045 | 1698 | 1251 | 1044 | 1227 | 1862 | 1820 | 1396 => FailureCategory::Login,
-            1049 => FailureCategory::Database,
-            _ => FailureCategory::Transport,
-        },
+        Error::Server(failure) if codes::is_login_problem(failure.code) => FailureCategory::Login,
+        Error::Server(failure) if failure.code == codes::DATABASE_MISSING => {
+            FailureCategory::Database
+        }
+        Error::Server(_) => FailureCategory::Transport,
         Error::Io(IoError::Tls(_)) => FailureCategory::Tls,
         _ => FailureCategory::Transport,
     }
@@ -331,5 +386,32 @@ mod tests {
         let closed = map(&Error::Driver(Driver::ConnectionClosed), Phase::Run);
         assert_eq!(closed.code, ErrorCode::Disconnected);
         assert!(closed.session_lost);
+    }
+
+    #[test]
+    fn the_login_codes_are_told_apart_from_the_rest_when_connecting() {
+        for code in [1045, 1698, 1251, 1044, 1227, 1862, 1820, 1396] {
+            assert!(codes::is_login_problem(code), "{code}");
+        }
+        for code in [1049, 1130, 1129, 3159, 1040, 1203, 1226, 1064, 2002] {
+            assert!(!codes::is_login_problem(code), "{code}");
+        }
+        assert_eq!(
+            connect_refusal(1130).message,
+            "The server does not accept connections from this machine."
+        );
+        assert_eq!(
+            connect_refusal(1396).message,
+            "The server refused the connection."
+        );
+        assert_eq!(
+            server(1049, "", Phase::Connect).message,
+            "That database does not exist."
+        );
+        // Outside a connect, the same number is a statement error.
+        assert_eq!(
+            server(1049, "Unknown database 'x'", Phase::Prepare).message,
+            "Unknown database 'x'."
+        );
     }
 }
