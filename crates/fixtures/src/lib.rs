@@ -7,11 +7,15 @@ pub mod clock;
 mod connections;
 pub mod dataset;
 mod rng;
+#[cfg(feature = "servers")]
 pub mod servers;
 pub mod sqlite;
 
 pub use clock::{PRODUCTION_WEEKLY_SIGNUPS, WeeklySignup, clock_now, dump_snapshot_at};
-pub use connections::{FixtureConnection, PROJECT_HARBOR, PROJECT_LUMEN, connections, projects};
+pub use connections::{
+    ACTIVITY_CONNECTION, FixtureConnection, PROJECT_HARBOR, PROJECT_LUMEN, connections, projects,
+};
+#[cfg(feature = "servers")]
 pub use servers::{FixtureServer, Login, Servers, write_server_files};
 pub use sqlite::{
     ACTIVITY_SAMPLE_ROWS, FIXTURE_APPLICATION_ID, FIXTURE_VERSION, add_activity_samples,

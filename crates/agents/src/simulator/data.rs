@@ -196,10 +196,7 @@ static DATA: LazyLock<ScenarioData> = LazyLock::new(|| {
         clippy::expect_used,
         reason = "the file is compiled in and covered by a test"
     )]
-    ScenarioData::parse(include_str!(
-        "../../../../tests/fixtures/agent/scenarios.json"
-    ))
-    .expect("tests/fixtures/agent/scenarios.json is valid")
+    ScenarioData::parse(include_str!("scenarios.json")).expect("scenarios.json is valid")
 });
 
 #[must_use]

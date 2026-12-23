@@ -23,7 +23,7 @@ pub fn bridge_config(
     let samples = match engine {
         Dialect::Sqlite => Samples::in_files(data_dir)?,
         Dialect::Postgres | Dialect::Mysql => {
-            let servers = servers.as_ref().ok_or(SampleError::NotOnServer)?;
+            let servers = servers.as_ref().ok_or(SampleError::NoServerFor(engine))?;
             Samples::on_server(engine, servers)?
         }
     };

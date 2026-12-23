@@ -5,6 +5,8 @@ use crate::dataset::{Dataset, harbor, harbor::HarborKind, lumen, lumen::LumenKin
 use mirno_contracts::{ConnectionId, Dialect, Environment, Project, ProjectId};
 
 pub const PROJECT_LUMEN: &str = "prj_lumen";
+/// The one connection that gets the million-row table, for the slow-query scenario.
+pub const ACTIVITY_CONNECTION: &str = "con_lumen_production";
 pub const PROJECT_HARBOR: &str = "prj_harbor";
 
 /// One synthetic database. The same description renders to every dialect.
