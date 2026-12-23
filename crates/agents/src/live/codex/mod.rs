@@ -233,7 +233,9 @@ impl Session {
             };
             let text = match heard {
                 Heard::Call(call) => {
-                    calls.start(call);
+                    if let Some(refusal) = calls.start(call) {
+                        self.running.say(&refusal).await.map_err(broken)?;
+                    }
                     continue;
                 }
                 Heard::Finished(outcome) => {

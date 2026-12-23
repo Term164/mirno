@@ -1,7 +1,7 @@
 use super::wire::{self, Call};
 use crate::ToolHost;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, defaults};
-use mirno_link::Limited;
+use mirno_link::{Limited, Place};
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -9,11 +9,12 @@ use tokio::task::JoinSet;
 /// The tool calls of one answer. They run beside each other, with the limits that calls over the
 /// private link have, and dropping this drops them all.
 pub(super) struct Calls {
-    tools: Arc<dyn ToolHost>,
-    open: JoinSet<String>,
+    limited: Arc<Limited>,
+    /// Each answer keeps its place until it is taken, so what waits to be written is bounded.
+    open: JoinSet<(String, Place)>,
 }
 
-async fn run(tools: Arc<dyn ToolHost>, call: &Call) -> Result<ToolOutput, ServiceError> {
+async fn run(place: &Place, call: &Call) -> Result<ToolOutput, ServiceError> {
     let arguments = match &call.arguments {
         Value::Null => None,
         Value::Object(arguments) => Some(arguments),
@@ -25,23 +26,29 @@ async fn run(tools: Arc<dyn ToolHost>, call: &Call) -> Result<ToolOutput, Servic
         }
     };
     let wanted = ToolCall::from_parts(&call.tool, arguments)?;
-    tools.call(wanted).await
+    place.call(wanted).await
 }
 
 impl Calls {
     pub(super) fn new(tools: Arc<dyn ToolHost>) -> Self {
         Self {
-            tools: Arc::new(Limited::new(tools, &defaults().link)),
+            limited: Limited::new(tools, &defaults().link),
             open: JoinSet::new(),
         }
     }
 
-    pub(super) fn start(&mut self, call: Call) {
-        let tools = Arc::clone(&self.tools);
+    /// Starts the call. One too many is not started, and its answer is returned to be written at
+    /// once, before anything more is read from Codex.
+    pub(super) fn start(&mut self, call: Call) -> Option<String> {
+        let place = match self.limited.reserve() {
+            Ok(place) => place,
+            Err(error) => return Some(wire::answer(&call.id, Err(error))),
+        };
         self.open.spawn(async move {
-            let result = run(tools, &call).await;
-            wire::answer(&call.id, result)
+            let result = run(&place, &call).await;
+            (wire::answer(&call.id, result), place)
         });
+        None
     }
 
     /// The line that answers the next call to finish. Waits for ever when none is open. `None` when
@@ -50,7 +57,8 @@ impl Calls {
         match self.open.join_next().await {
             Some(answer) => answer
                 .inspect_err(|error| tracing::error!(%error, "a tool call broke down"))
-                .ok(),
+                .ok()
+                .map(|(line, _place)| line),
             None => std::future::pending().await,
         }
     }

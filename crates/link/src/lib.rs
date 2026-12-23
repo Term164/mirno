@@ -24,7 +24,7 @@ mod wire;
 pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
-pub use limited::Limited;
+pub use limited::{Limited, Place};
 pub use server::{LinkServer, Pass, Standing};
 pub use ticket::Ticket;
 

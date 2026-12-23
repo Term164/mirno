@@ -532,6 +532,69 @@ async fn too_many_open_calls_are_refused_and_the_link_stays() {
         .expect("has places again");
 }
 
+/// Counts the calls that reach it and holds each of them.
+#[derive(Default)]
+struct Holding {
+    asked: AtomicUsize,
+}
+
+#[async_trait]
+impl ToolHost for Holding {
+    async fn call(&self, _call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        std::future::pending().await
+    }
+}
+
+/// A program that sends call after call and never reads an answer is held back: its calls beyond
+/// the limit are refused, the refusals cannot be written, and nothing more is read from it.
+#[tokio::test]
+async fn a_program_that_reads_no_answers_cannot_pile_calls_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = start(dir.path()).await;
+    let host = Arc::new(Holding::default());
+    let pass = server.admit(host.clone());
+    pass.hand_to(own_group());
+    let mut stream = UnixStream::connect(pass.socket()).await.unwrap();
+    let hello = format!(
+        "{{\"kind\":\"hello\",\"version\":3,\"key\":\"{}\"}}\n",
+        pass.key()
+    );
+    stream.write_all(hello.as_bytes()).await.unwrap();
+    let mut welcome = [0_u8; 64];
+    let read = stream.read(&mut welcome).await.unwrap();
+    assert!(String::from_utf8_lossy(&welcome[..read]).contains("welcome"));
+
+    let limits = &defaults().link;
+    // Far more than the sockets can hold between them.
+    let sent = Arc::new(AtomicUsize::new(0));
+    let total = 200_000;
+    let sending = tokio::spawn({
+        let sent = Arc::clone(&sent);
+        async move {
+            for id in 0..total {
+                let line = format!(
+                    "{{\"kind\":\"call\",\"id\":{id},\"call\":{{\"tool\":\"list_targets\",\"arguments\":{{}}}}}}\n"
+                );
+                if stream.write_all(line.as_bytes()).await.is_err() {
+                    return stream;
+                }
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+            stream
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!sending.is_finished(), "the server went on reading");
+    let reached = host.asked.load(Ordering::SeqCst);
+    assert_eq!(reached, limits.calls_per_connection_max);
+    let after = sent.load(Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(sent.load(Ordering::SeqCst), after, "reading has stopped");
+    sending.abort();
+    pass.end().await;
+}
+
 #[tokio::test]
 async fn a_key_file_is_private_and_goes_with_its_program() {
     let dir = tempfile::tempdir().unwrap();

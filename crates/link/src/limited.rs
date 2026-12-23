@@ -1,7 +1,6 @@
 //! How many calls one connection may have open, for every way a program reaches the tools.
 
 use crate::ToolHost;
-use async_trait::async_trait;
 use mirno_contracts::{ServiceError, ToolCall, ToolOutput, ViewPage, ViewRequest, defaults::Link};
 use std::sync::{
     Arc,
@@ -9,64 +8,74 @@ use std::sync::{
 };
 use tokio::sync::Semaphore;
 
-/// Lets a few calls run at once and a few more wait. Any call beyond that is refused at once, so
-/// one program cannot fill the service with calls that will never be answered.
+/// Lets a few calls run at once and a few more wait. A call beyond that gets no [`Place`], so the
+/// one who reads the calls can refuse it at once and has to write that answer before it reads on.
+/// A program that never reads its answers is therefore held back and cannot fill the service.
 pub struct Limited {
     host: Arc<dyn ToolHost>,
-    places: Semaphore,
+    running: Semaphore,
     open: AtomicUsize,
     open_max: usize,
 }
 
-/// Counts one call as open until it ends or is dropped.
-struct Open<'a>(&'a AtomicUsize);
+/// One of the calls a connection may have open. It is kept until the answer has been written, and
+/// counts until it is dropped.
+pub struct Place {
+    limited: Arc<Limited>,
+}
 
-impl Drop for Open<'_> {
+impl Drop for Place {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.limited.open.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
 impl Limited {
     #[must_use]
-    pub fn new(host: Arc<dyn ToolHost>, limits: &Link) -> Self {
-        Self {
+    pub fn new(host: Arc<dyn ToolHost>, limits: &Link) -> Arc<Self> {
+        Arc::new(Self {
             host,
-            places: Semaphore::new(limits.calls_per_connection_max),
+            running: Semaphore::new(limits.calls_per_connection_max),
             open: AtomicUsize::new(0),
             open_max: limits.calls_waiting_max,
-        }
+        })
     }
 
-    /// Waits for a place, unless too many calls are open already.
-    async fn admit(&self) -> Result<(Open<'_>, tokio::sync::SemaphorePermit<'_>), ServiceError> {
+    /// # Errors
+    /// Returns the answer for a call that is one too many.
+    pub fn reserve(self: &Arc<Self>) -> Result<Place, ServiceError> {
         if self.open.fetch_add(1, Ordering::SeqCst) >= self.open_max {
             self.open.fetch_sub(1, Ordering::SeqCst);
             return Err(ServiceError::calls_busy());
         }
-        let open = Open(&self.open);
-        let place = self
-            .places
-            .acquire()
-            .await
-            .map_err(|_| ServiceError::calls_busy())?;
-        Ok((open, place))
+        Ok(Place {
+            limited: Arc::clone(self),
+        })
     }
 }
 
-#[async_trait]
-impl ToolHost for Limited {
-    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
-        let _held = self.admit().await?;
-        self.host.call(call).await
+impl Place {
+    /// Waits until the call may run.
+    ///
+    /// # Errors
+    /// Returns the error of the call.
+    pub async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        let _running = self.running().await?;
+        self.limited.host.call(call).await
     }
 
-    async fn view(&self, request: ViewRequest) -> Result<ViewPage, ServiceError> {
-        let _held = self.admit().await?;
-        self.host.view(request).await
+    /// # Errors
+    /// Returns the error of the request.
+    pub async fn view(&self, request: ViewRequest) -> Result<ViewPage, ServiceError> {
+        let _running = self.running().await?;
+        self.limited.host.view(request).await
     }
 
-    async fn left(&self) {
-        self.host.left().await;
+    async fn running(&self) -> Result<tokio::sync::SemaphorePermit<'_>, ServiceError> {
+        self.limited
+            .running
+            .acquire()
+            .await
+            .map_err(|_| ServiceError::calls_busy())
     }
 }

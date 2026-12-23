@@ -1,6 +1,6 @@
 use super::{Admission, Holder, Keys, LinkServer};
 use crate::{
-    KeyDigest, Limited, ToolHost,
+    KeyDigest, Limited, Place, ToolHost,
     wire::{FromClient, FromServer, LINK_VERSION, read, write},
 };
 use mirno_contracts::{Defaults, ErrorCode, ServiceError, ToolCall, ViewRequest, defaults::Link};
@@ -305,14 +305,14 @@ enum Asked {
 }
 
 impl Asked {
-    async fn answer(self, host: &dyn ToolHost, id: u64) -> FromServer {
+    async fn answer(self, place: &Place, id: u64) -> FromServer {
         let answer = match self {
-            Self::Call(call) => host.call(call).await.map(|output| FromServer::Answer {
+            Self::Call(call) => place.call(call).await.map(|output| FromServer::Answer {
                 id,
                 text: output.text,
                 ticket: output.ticket,
             }),
-            Self::View(request) => host.view(request).await.map(|page| FromServer::Page {
+            Self::View(request) => place.view(request).await.map(|page| FromServer::Page {
                 id,
                 page: Box::new(page),
             }),
@@ -323,7 +323,7 @@ impl Asked {
 
 /// The calls of one connection.
 struct Calls {
-    host: Arc<dyn ToolHost>,
+    limited: Arc<Limited>,
     writer: Arc<Mutex<OwnedWriteHalf>>,
     running: JoinSet<()>,
     /// Drops the call when it is sent. An answer that is being written is still finished, because
@@ -335,7 +335,7 @@ struct Calls {
 impl Calls {
     fn new(host: Arc<dyn ToolHost>, writer: OwnedWriteHalf, limits: &Link) -> Self {
         Self {
-            host: Arc::new(Limited::new(host, limits)),
+            limited: Limited::new(host, limits),
             writer: Arc::new(Mutex::new(writer)),
             running: JoinSet::new(),
             cancel: HashMap::new(),
@@ -347,8 +347,8 @@ impl Calls {
     async fn take(&mut self, reader: &mut BufReader<OwnedReadHalf>) -> io::Result<()> {
         while let Some(message) = read::<FromClient>(reader, self.most).await? {
             match message {
-                FromClient::Call { id, call } => self.start(id, Asked::Call(call))?,
-                FromClient::View { id, request } => self.start(id, Asked::View(request))?,
+                FromClient::Call { id, call } => self.start(id, Asked::Call(call)).await?,
+                FromClient::View { id, request } => self.start(id, Asked::View(request)).await?,
                 FromClient::Cancel { id } => {
                     if let Some(cancel) = self.cancel.remove(&id) {
                         let _ = cancel.send(());
@@ -365,17 +365,26 @@ impl Calls {
         Ok(())
     }
 
-    fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
+    async fn start(&mut self, id: u64, asked: Asked) -> io::Result<()> {
         while self.running.try_join_next().is_some() {}
         self.cancel.retain(|_, cancel| !cancel.is_closed());
-        let (host, writer) = (Arc::clone(&self.host), Arc::clone(&self.writer));
+        // A call beyond the limit is refused here, and the refusal is written before the next
+        // message is read. A program that does not read its answers is held back by that.
+        let place = match self.limited.reserve() {
+            Ok(place) => place,
+            Err(error) => {
+                let refusal = FromServer::Failed { id, error };
+                return write(&mut *self.writer.lock().await, &refusal, self.most).await;
+            }
+        };
+        let writer = Arc::clone(&self.writer);
         let most = self.most;
         let (cancel, cancelled) = oneshot::channel();
         self.cancel.insert(id, cancel);
         self.running.spawn(async move {
             let answer = tokio::select! {
                 Ok(()) = cancelled => return,
-                answer = asked.answer(host.as_ref(), id) => answer,
+                answer = asked.answer(&place, id) => answer,
             };
             if let Err(error) = deliver(&mut *writer.lock().await, id, &answer, most).await {
                 tracing::debug!(%error, "an answer could not be delivered");
