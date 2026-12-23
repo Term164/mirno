@@ -3,7 +3,7 @@
 //
 //   pnpm verify [web] [rust] [tools] [servers] [installed]
 //
-// web        Format, types, component tests, and the bundled view.
+// web        Format, types, component tests, the window's build, and the bundled view.
 // rust       Generated contracts, Clippy and the Rust tests.
 // tools      The programs as others start them: MCP, agents, and the two services compared.
 // servers    The tests on PostgreSQL and MySQL. Needs Docker.
@@ -17,7 +17,7 @@ import { failAs, root } from "./lib/project.mjs";
 import { buildTools } from "./lib/tools.mjs";
 
 const GROUPS = {
-  web: { beside: ["pnpm format:check", "pnpm check", "pnpm test"] },
+  web: { beside: ["pnpm format:check", "pnpm check", "pnpm test", "pnpm build:web"] },
   rust: {
     inTurn: ["pnpm contracts:check", "pnpm lint:rust", "pnpm test:rust"],
   },

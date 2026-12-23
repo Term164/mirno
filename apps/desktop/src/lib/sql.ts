@@ -1,5 +1,5 @@
 import { defaults, type Dialect } from "@mirno/contracts";
-import { quoteIdentifier } from "@mirno/views";
+import { quoteIdentifier } from "@mirno/views/plain";
 
 /** "schema.name", the key a table goes by in lists, selections and grants. */
 export const tableKey = (table: { schema: string; name: string }): string =>

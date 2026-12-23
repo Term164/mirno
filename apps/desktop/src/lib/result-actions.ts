@@ -1,5 +1,5 @@
 import type { Connection, NextAction } from "@mirno/contracts";
-import type { NoticeAction } from "@mirno/views";
+import type { NoticeAction } from "@mirno/views/plain";
 import type { AppState } from "./state/app.svelte";
 import type { QueryTab } from "./state/tabs.svelte";
 import type { UiState } from "./state/ui.svelte";

@@ -15,6 +15,11 @@ export function observesConnection<T extends object>(
   return "onState" in transport && typeof transport.onState === "function";
 }
 
+/** The error for a page that is neither inside the desktop app nor in development. */
+export function desktopRequired(): Error {
+  return new Error("Mirno must run inside its desktop app.");
+}
+
 /** An error outcome, in the shape every surface's outcome type shares. */
 export function errorOutcome(
   code: ErrorCode,

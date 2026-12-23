@@ -35,6 +35,7 @@ It runs the first three groups of this table and prints the output of what faile
 | `web`       | `pnpm format:check`                    | Formatting                                                                           |
 |             | `pnpm check`                           | Types, and that the bundled view matches its source                                  |
 |             | `pnpm test`                            | The views, the view for other programs, and the window, in a browser                 |
+|             | `pnpm build:web`                       | The window as it ships, without the development bridge                               |
 | `rust`      | `pnpm contracts:check`                 | That the generated contracts match `crates/contracts`                                |
 |             | `pnpm lint:rust`                       | Clippy, without warnings                                                             |
 |             | `pnpm test:rust`                       | The Rust tests                                                                       |

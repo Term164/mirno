@@ -16,7 +16,7 @@ Mirno looks for each agent in the search path and in the folders under `agents.s
 
 ## One answer
 
-A program runs for one answer, in an empty folder, with the listed environment variables only. Mirno sends the question only to a session that has said it has Mirno's tools and nothing else, or lets no tool call pass until it has. Otherwise it stops the program.
+A program runs for one answer, in an empty folder, with the environment variables that `agents` lists for it only. Mirno sends the question only to a session that has said it has Mirno's tools and nothing else, or lets no tool call pass until it has. Otherwise it stops the program.
 
 Each tool call goes to the same tool host every other caller uses, so grants, limits and the SQL check apply. The agent gets text, never the data of a view.
 

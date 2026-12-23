@@ -92,7 +92,11 @@ describe("handshake and listing", () => {
       assert.equal(FORBIDDEN.test(tool.name), false, tool.name);
       assert.equal(tool.inputSchema.type, "object");
       assert.equal(tool.inputSchema.additionalProperties, false);
-      assert.equal(tool.annotations.readOnlyHint, !CHANGES_SOMETHING.includes(tool.name), tool.name);
+      assert.equal(
+        tool.annotations.readOnlyHint,
+        !CHANGES_SOMETHING.includes(tool.name),
+        tool.name,
+      );
     }
   });
 

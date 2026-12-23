@@ -1,5 +1,5 @@
 import type { ConnectionStatus, NextAction } from "@mirno/contracts";
-import { formatCount, formatUtc, type NoticeTone } from "@mirno/views";
+import { formatCount, formatUtc, type NoticeTone } from "@mirno/views/plain";
 import { staleTitle } from "./stale";
 
 /** What pressing a notice button does. The pane maps each to a call, so the rule stays pure. */

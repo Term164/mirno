@@ -1,5 +1,5 @@
 import type { Catalog, CatalogTable } from "@mirno/contracts";
-import { formatCount, nextIndex } from "@mirno/views";
+import { formatCount, nextIndex } from "@mirno/views/plain";
 
 export type NodeKind = "schema" | "table" | "column" | "index" | "fk";
 

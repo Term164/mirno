@@ -6,18 +6,18 @@
 //!
 //! Some work must run one at a time across awaits. Each of those has a method that returns a
 //! [`Serial`], which says what is being held and lets go when dropped. They are the only async
-//! locks of the service, and this is the order they are taken in, outermost first. A lock that is
-//! not named after another one is never taken while another is held.
+//! locks of the service. Who holds one may wait only for one further down this list, so two of them
+//! can never wait for each other.
 //!
 //! 1. `Clients::begin_pairing`: a person is asked whether to pair a program. Never waits.
 //! 2. `Clients::change_list`: the list of paired programs changes.
 //! 3. `Asking::take_turn`: a person is asked for access. One per turn or connection.
 //! 4. `SetupState::serial`: a connection or project is saved, removed or changed.
-//! 5. `TurnCtx::store_in_order`: a message is written. Alone.
-//! 6. `Providers`: a program is looked at. Alone.
+//! 5. `TurnCtx::store_in_order`: a message is written.
+//! 6. `Providers`: a program is looked at.
 //!
-//! `Service::choosing_program` and the metadata session of a connection are tried or taken alone
-//! too. Nothing here may be held while waiting for another of these.
+//! `Service::choosing_program` is only tried, never waited for. The metadata session of a
+//! connection is taken last.
 
 mod asking;
 mod clients;

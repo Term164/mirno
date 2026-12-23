@@ -67,8 +67,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: The Tauri dialog plugin reports a dismissal with the second button's label, which made Escape look like consent. Linux backends do the same, so there the safe layout costs the safer default. (2026-12-22)
 - Removing a connection, and lowering the environment from production or unclassified to a less protected class, each need a native confirmation from the host. Removal keeps threads and artifacts readable but nothing can run on them.
   Why: Both reduce protection or destroy configuration, so a compromised page must not be able to do them alone. (2026-12-22)
-- One access question at a time in an answer. A no also answers the same question that waited behind it.
+- One access question at a time in an answer. However it ends without a yes, that also answers the same question that waited behind it.
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
+- A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
+  Why: The card had a mode for approving, although a renderer must never approve. M4 gives the confirmation to the host. (2026-12-23)
 
 ## Database drivers
 
@@ -86,6 +88,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: A new environment, password or restricted column is not a new server. Wiping the identity on every revision would silently trust whatever answers next. (2026-12-22)
 - A save that accepts another database carries the `identityToken` of the report that showed it, and the service stores that value as the database the connection expects.
   Why: A flag only forgot the old database, so whichever database answered next was learned. The token binds the acceptance to what the person was shown. (2026-12-22)
+- The names of SQLite functions a read may call come from one list, in `crates/policy`. What only the engine allows, or only the policy, is named beside it with the reason.
+  Why: The driver had a copy, and the two had drifted apart. (2026-12-23)
+- A virtual table whose module fails is listed without columns. Any other error while the catalog is read ends the reading.
+  Why: One broken table must not hide the rest, and a stop must not look like a table without columns. (2026-12-23)
 - The identity of a MySQL connection is the server and the database, as on PostgreSQL.
   Why: Two databases on one server looked the same, so moving a connection from one to the other went unnoticed. (2026-12-22)
 
@@ -137,6 +143,12 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: It is the one way Codex offers a session without its own tools and the person's settings. It needs no socket and no key. (2026-12-23)
 - A session of Codex is stopped when it asks for anything but Mirno's tools, or reports a kind of step that Mirno does not know.
   Why: A new kind of work in a later version must not pass unseen. The cost is that such a version can need an update of Mirno. (2026-12-23)
+- A program gets the common variables of the environment and its own, not those of the other agent.
+  Why: Each needs to know where its own settings are, and nothing about the other. (2026-12-23)
+- A model that an agent does not list any more is refused before anything is sent.
+  Why: The answer came from another model without a word. (2026-12-23)
+- One connection, or one answer of Codex, may have `link.callsWaitingMax` calls open. A call counts until its answer is written, and a refusal is written before the next call is read.
+  Why: A program that never reads its answers would otherwise fill the app's memory. (2026-12-23)
 - A provider can name the questions it is made for. The window suggests those first.
   Why: The simulated agent has fixed answers and could not answer what the window suggested. (2026-12-22)
 - When another agent takes over, Mirno drafts the summary itself. It holds questions and queries, and no answers.
@@ -167,8 +179,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 ## Views in other programs
 
-- The tools of the MCP server ask a `Backend`. What the view receives is a contract like any other message.
-  Why: The running app, the sample data and a closed app answer the same tools. The shape of a result was written by hand in Rust and in TypeScript. (2026-12-22)
+- `mirno-mcp` shows the same tools whether it speaks to the app, to sample data or to a closed app. The list is made from `ToolCall`, and what the view receives is a contract like any other message.
+  Why: A host keeps the list it got first, so it must not depend on whether Mirno was open. (2026-12-23)
+- The view writes numbers, dates and sizes as the window does, not in the language of the host.
+  Why: The same result must read the same in both places. (2026-12-23)
 - The rows of a view in another program are fetched by the view with a ticket. The agent's call holds only a text and the ticket.
   Why: T3 Code keeps the whole answer of an agent's call in its own database. Rows in it would stay there after access was taken back. (2026-12-23)
 - The view is announced to every program, not only to those that say they show views.
@@ -186,9 +200,13 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: The standard item ends the process without asking any window. Quit from the Dock and logging out still do that, because the window library offers no way to hold them. At most the last half second of typing, and an unsaved connection form, can be lost there. (2026-12-22)
 - The window's state has one owner per subject in `apps/desktop/src/lib/state`: connections, threads, access requests, proposals, query tabs and running queries. `app.svelte.ts` only creates them and passes events on. The life of a run and of a closing tab are plain functions without Svelte.
   Why: One file held all of it, and every change touched it. The two lifecycles are where the races were, and as plain functions they can be tested step by step. (2026-12-22)
+- Text from a database or an agent is shown through `inert`, which turns control characters and characters that change the reading direction into visible codes. Copying gives the exact text.
+  Why: Such a character can make a name read as another one, for example in a question about access. (2026-12-23)
+- When only the latest answer counts, `Latest` decides it. Where an error is shown is decided in `AppState.report`. Why a query cannot run is decided in `runBlock`.
+  Why: Each of these was written again wherever it was needed, a little differently every time. (2026-12-23)
 - No Tailwind, although the brief names Tailwind 4. Colours, sizes and spacing are CSS variables in `packages/views/src/theme/tokens.css`, and components have their own styles.
   Why: It was installed and hardly used, so there were two ways to style one thing. (2026-12-22)
-- Buttons and fields are the classes in `apps/desktop/src/controls.css`, in a CSS layer between the reset and the components. Both windows use them. An unavailable button has a dashed edge.
+- Buttons and fields are the classes in `packages/views/src/theme/controls.css`, in a CSS layer between the reset and the components. Both windows and the shared views use them. An unavailable button has a dashed edge.
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
 
 ## Development and tests
@@ -197,14 +215,18 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Browser automation can then test the same Rust path the app uses. (2026-12-22)
 - The development bridge serves setup only for SQLite files in its own data folder and for the exact fixture servers it was started with, never SSH, with secrets held in memory. A page is the setup window when its address says `?surface=setup`, and it then asks for the `setup` surface in the websocket hello.
   Why: The bridge promises synthetic data only. Setup would otherwise let a page point it anywhere. (2026-12-22)
+- The build of the window fails when the transport of the development bridge is in it.
+  Why: A condition moved to another file was enough to ship it, and nothing said so. (2026-12-23)
 - The desktop app does not depend on the development bridge. Sample data is its own crate, `samples`, behind a build feature that is on by default, and each host has its own start-up.
   Why: The app used the bridge crate only for its sample data, and took a web server along with it. (2026-12-22)
 - Only `tauri.bundle.conf.json` asks for the bundled `mirno-mcp`.
   Why: Tauri refuses to compile without the file, and `cargo check` must work in a fresh checkout. (2026-12-23)
 - `cargo test` writes the generated contracts below `target`. Only `pnpm contracts:generate` changes the tracked files.
   Why: Every test run rewrote 124 tracked files without formatting. (2026-12-22)
-- `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers.
+- `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers, with the words of an error. A new kind of request does not compile until it has a step there or a reason to have none.
   Why: Tests against a stand-in prove nothing once the stand-in behaves differently. (2026-12-22)
+- What Tauri's own file repeats from `config/defaults.json` is compared in a test.
+  Why: Tauri cannot read the defaults. (2026-12-23)
 - The installed Codex is tested with a script as its model.
   Why: It shows what the real program sends and saves, without an account and without usage. (2026-12-23)
 - The whole answers in `tests/agents` are the same for every agent.

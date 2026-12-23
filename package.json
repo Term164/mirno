@@ -17,6 +17,7 @@
     "format:check": "prettier --check . --log-level warn && cargo fmt --all --check",
     "lint:rust": "cargo clippy --workspace --all-targets -- -D warnings",
     "test:rust": "cargo test --workspace --no-fail-fast",
+    "build:web": "pnpm --filter @mirno/desktop build",
     "test:parity": "node scripts/test-parity.mjs",
     "test:mcp": "node --test 'tests/mcp/*.test.mjs'",
     "test:agents": "node --test 'tests/agents/*.test.mjs'",

@@ -16,7 +16,22 @@ pub struct Defaults {
     pub setup: Setup,
     pub windows: Windows,
     pub layout: Layout,
+    pub dev_server: DevServer,
     pub bridge: Bridge,
+}
+
+/// Where the page is served from during development.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevServer {
+    pub web_port: u16,
+}
+
+impl DevServer {
+    #[must_use]
+    pub fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.web_port)
+    }
 }
 
 /// The development bridge, which serves the app in a browser against synthetic data.

@@ -156,22 +156,17 @@ async fn stop_service(handle: &AppHandle, control: &HostControl) {
 
 #[cfg(test)]
 mod tests {
+    use mirno_contracts::defaults;
+
+    /// Tauri reads its own file, so what it repeats from the defaults is compared here.
     #[test]
-    fn the_identifier_matches_config_defaults() {
+    fn the_app_settings_match_the_defaults() {
         let config: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
             .expect("tauri.conf.json is JSON");
-        assert_eq!(
-            config["identifier"].as_str(),
-            Some(
-                mirno_contracts::defaults()
-                    .product
-                    .development_identifier
-                    .as_str()
-            )
-        );
-        assert_eq!(
-            config["productName"].as_str(),
-            Some(mirno_contracts::defaults().product.name.as_str())
-        );
+        let product = &defaults().product;
+        assert_eq!(config["identifier"], product.development_identifier);
+        assert_eq!(config["productName"], product.name);
+        assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(config["build"]["devUrl"], defaults().dev_server.origin());
     }
 }

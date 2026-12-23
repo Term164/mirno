@@ -1,7 +1,7 @@
 //! WebSocket and minimal HTTP server for the development bridge.
 //!
 //! The server only ever hands out a [`Service`] that the caller built, and the binary builds it
-//! from [[`crate::bridge_config`]], so there is no path here to a connection that is not a fixture.
+//! from [`crate::bridge_config`], so there is no path here to a connection that is not a fixture.
 //!
 //! Wire protocol, one JSON object per text frame:
 //! - client: `{"type":"hello","token":"...","surface":"main"|"setup"}` must be the first frame
