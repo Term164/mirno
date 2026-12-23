@@ -40,13 +40,6 @@ async fn answer(h: &mut Harness, allow: bool) -> Option<Grant> {
     }
 }
 
-fn client(name: &str) -> Actor {
-    Actor::ExternalClient {
-        client_id: name.into(),
-        name: name.into(),
-    }
-}
-
 #[tokio::test]
 async fn an_unauthorized_actor_learns_nothing_about_tables_or_restricted_columns() {
     let mut h = Harness::new().await;
@@ -84,8 +77,8 @@ async fn once_allowed_a_missing_table_is_reported_after_authorization() {
 #[tokio::test]
 async fn a_tab_opens_only_for_the_actor_that_created_it() {
     let mut h = Harness::new().await;
-    let (a, b) = (client("a"), client("b"));
-    let host_a = h.service.tool_host(a.clone());
+    let (a, b) = (h.thread().await, h.thread().await);
+    let host_a = h.service.tool_host(h.agent_actor(&a));
     let call = spawn_call(&host_a, run_call(PROD, "select id from events"));
     assert!(answer(&mut h, true).await.is_some());
     let out = call.await.unwrap().unwrap();
@@ -99,19 +92,13 @@ async fn a_tab_opens_only_for_the_actor_that_created_it() {
 
     // The creator may open it; nobody else may, whatever the tab is.
     host_a.call(open(&artifact_id)).await.unwrap();
-    let host_b = h.service.tool_host(b);
+    let host_b = h.service.tool_host(h.agent_actor(&b));
     let other = host_b.call(open(&artifact_id)).await.unwrap_err();
     let person_tab = host_b.call(open(&person.id)).await.unwrap_err();
     let missing = host_b.call(open(&"art_missing".into())).await.unwrap_err();
     assert_eq!(other.code, ErrorCode::PermissionDenied);
     assert_eq!(other.message, person_tab.message);
     assert_eq!(other.message, missing.message);
-    let thread = h.thread().await;
-    let agent = h.service.tool_host(h.agent_actor(&thread));
-    assert_eq!(
-        agent.call(open(&person.id)).await.unwrap_err().message,
-        other.message
-    );
 }
 
 #[tokio::test]

@@ -25,6 +25,7 @@ export class MemoryService extends MemoryState {
     super(seed, options);
     this.queries = new QueryEngine(this);
     this.access = new AccessDesk(this);
+    for (const request of seed.accessRequests ?? []) void this.access.open(request);
     this.agent = new SimulatedAgent(this, this.queries, this.access, scenarios);
   }
 

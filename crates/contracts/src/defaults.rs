@@ -11,6 +11,7 @@ pub struct Defaults {
     pub simulator: Simulator,
     pub agents: Agents,
     pub link: Link,
+    pub pairing: Pairing,
     pub grants: Grants,
     pub setup: Setup,
     pub windows: Windows,
@@ -65,7 +66,25 @@ pub struct Link {
     pub hello_timeout_ms: u64,
     pub message_max_bytes: usize,
     pub connections_max: usize,
+    /// Calls that run at once. More of them wait.
     pub calls_per_connection_max: usize,
+    /// Calls that may be open at once, those that wait included.
+    pub calls_waiting_max: usize,
+}
+
+/// Programs a person paired with Mirno.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    /// Holds the key file of each program. Below the folder of the link.
+    pub folder: String,
+    pub name_max_chars: usize,
+    pub clients_max: usize,
+    /// Of all programs together. Below the most connections the link takes, so Mirno's own agents
+    /// always find a place.
+    pub sessions_max: usize,
+    /// A host can start the tool server once for each of its own conversations.
+    pub sessions_per_client_max: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]

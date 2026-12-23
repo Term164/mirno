@@ -3,6 +3,7 @@ import type {
   Artifact,
   ChangePlan,
   Message,
+  PairedClient,
   Proposal,
   Receipt,
   ThreadSummary,
@@ -21,6 +22,7 @@ import type { MemorySeed } from "./memory-transport";
 export const FIXTURE_NAMES = [
   "investigation",
   "access-request",
+  "program-request",
   "preview",
   "conflict",
   "unknown-outcome",
@@ -33,6 +35,7 @@ export type FixtureName = (typeof FIXTURE_NAMES)[number];
 export const FIXTURE_TITLES: Record<FixtureName, string> = {
   investigation: "Investigation: weekly signups with chart and SQL",
   "access-request": "An agent asks for access to Production",
+  "program-request": "A paired program asks for access to Production",
   preview: "A change preview waiting for review",
   conflict: "A concurrent edit blocked a change",
   "unknown-outcome": "A commit whose outcome is unknown",
@@ -55,6 +58,23 @@ export interface Fixture {
 const minutes = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 const hours = (n: number) => minutes(n * 60);
 const days = (n: number) => hours(n * 24);
+
+function pairedProgram(): PairedClient {
+  return {
+    id: "cli_seed",
+    projectId: LUMEN,
+    name: "T3 Code",
+    createdAt: days(2),
+    sessions: 1,
+    start: {
+      program: "/Applications/Mirno.app/Contents/MacOS/mirno-mcp",
+      arguments: [
+        "--pairing",
+        "/Users/sample/Library/Application Support/Mirno/link/clients/cli_seed.json",
+      ],
+    },
+  };
+}
 
 function threads(): ThreadSummary[] {
   return [
@@ -285,6 +305,28 @@ export function fixture(name: FixtureName): Fixture {
       seed.results = { res_seed_1: [signupDataset(production.id).rows] };
       seed.grants = [sampleGrant()];
       return { seed, open: { threadId: "thr_signups", artifactId: "art_signups" } };
+    }
+    case "program-request": {
+      const client = pairedProgram();
+      seed.clients = [client];
+      seed.accessRequests = [
+        {
+          id: "acc_program",
+          actor: {
+            kind: "externalClient",
+            clientId: client.id,
+            sessionId: "cse_seed",
+            name: client.name,
+          },
+          target: productionTarget,
+          actions: ["readMetadata", "runQuery", "shareWithProvider", "showInHost"],
+          tables: [{ schema: "core", name: "signup_comparison" }],
+          reason: "To compare signups by country for the last two complete weeks.",
+          providerName: client.name,
+          leavesDevice: true,
+        },
+      ];
+      return { seed, open: {} };
     }
     case "access-request": {
       const request: AccessRequest = {

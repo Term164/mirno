@@ -348,7 +348,7 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders sendPrompt stopTurn resolveAccess \
-    listGrants revokeGrant listProposals getProposal discardProposal copyProposal \
+    listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal \
     openReview listReceipts openSetup";
 
 #[test]
@@ -394,4 +394,12 @@ fn a_tool_is_called_by_its_name_on_the_wire() {
         let wire = serde_json::to_value(&call).unwrap();
         assert_eq!(wire["tool"], call.name());
     }
+}
+
+#[test]
+fn paired_programs_leave_places_for_agents() {
+    let (link, pairing) = (&defaults().link, &defaults().pairing);
+    assert!(pairing.sessions_per_client_max < pairing.sessions_max);
+    assert!(pairing.sessions_max < link.connections_max);
+    assert!(link.calls_per_connection_max < link.calls_waiting_max);
 }

@@ -1,6 +1,7 @@
 import {
   defaults,
   type AccessRequest,
+  type Actor,
   type Connection,
   type Grant,
   type GrantAction,
@@ -54,10 +55,43 @@ export class AccessDesk {
       providerName: provider?.leavesDevice ? provider.name : null,
       leavesDevice: provider?.leavesDevice ?? false,
     };
-    const decision = new Promise<boolean>((resolve) => {
-      this.#waiting.set(request.id, { settle: resolve, settled: false, request });
+    return { request, decision: this.open(request) };
+  }
+
+  /** Waits for a person to answer. */
+  open(request: AccessRequest): Promise<boolean> {
+    return new Promise<boolean>((settle) => {
+      this.#waiting.set(request.id, { settle, settled: false, request });
     });
-    return { request, decision };
+  }
+
+  /** Open questions of paired programs. Those of agents are part of their conversation. */
+  get ofPrograms(): AccessRequest[] {
+    return [...this.#waiting.values()]
+      .filter((w) => !w.settled && w.request.actor.kind === "externalClient")
+      .map((w) => w.request);
+  }
+
+  /** A program was removed. It keeps no access, and its questions end. */
+  clientRemoved(clientId: string): void {
+    const state = this.#state;
+    const isIts = (actor: Actor) => actor.kind === "externalClient" && actor.clientId === clientId;
+    for (const waiting of this.#waiting.values()) {
+      if (waiting.settled || !isIts(waiting.request.actor)) continue;
+      waiting.settled = true;
+      const requestId = waiting.request.id;
+      state.emit({
+        kind: "agent",
+        event: { kind: "accessResolved", requestId, decision: "expired" },
+      });
+      waiting.settle(false);
+    }
+    state.grants = state.grants.map((grant) => {
+      if (grant.revokedAt || !isIts(grant.actor)) return grant;
+      const ended = { ...grant, revokedAt: new Date().toISOString() };
+      state.emit({ kind: "grant", grant: ended });
+      return ended;
+    });
   }
 
   async resolve(requestId: string, allow: boolean, deniedColumns: string[]): Promise<Grant | null> {

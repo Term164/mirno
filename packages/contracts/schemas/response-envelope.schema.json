@@ -64,6 +64,7 @@
       "description": "Each variant answers the request with the same `kind`.",
       "oneOf": [
         {
+          "description": "`access_requests` are the open questions of paired programs. Those of an agent are in\nits conversation.",
           "type": "object",
           "properties": {
             "kind": {
@@ -93,6 +94,12 @@
               "items": {
                 "$ref": "#/$defs/Provider"
               }
+            },
+            "accessRequests": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AccessRequest"
+              }
             }
           },
           "additionalProperties": false,
@@ -102,7 +109,8 @@
             "contentStorage",
             "projects",
             "connections",
-            "providers"
+            "providers",
+            "accessRequests"
           ]
         },
         {
@@ -637,6 +645,63 @@
             "kind",
             "grant"
           ]
+        },
+        {
+          "description": "`unavailable` says why no program can be paired here, if so.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "listClients"
+            },
+            "clients": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PairedClient"
+              }
+            },
+            "unavailable": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "clients"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pairClient"
+            },
+            "client": {
+              "$ref": "#/$defs/PairedClient"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "client"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "removeClient"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
         },
         {
           "type": "object",
@@ -1374,28 +1439,127 @@
         "isolated"
       ]
     },
-    "Catalog": {
+    "AccessRequest": {
       "type": "object",
       "properties": {
+        "id": {
+          "type": "string"
+        },
+        "actor": {
+          "$ref": "#/$defs/Actor"
+        },
         "target": {
           "$ref": "#/$defs/Target"
         },
-        "indexedAt": {
-          "type": "string"
+        "actions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GrantAction"
+          }
         },
         "tables": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/CatalogTable"
+            "$ref": "#/$defs/TableRef"
           }
+        },
+        "reason": {
+          "type": "string"
+        },
+        "providerName": {
+          "description": "Named when approval would let data leave the device.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "leavesDevice": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
       "required": [
+        "id",
+        "actor",
         "target",
-        "indexedAt",
-        "tables"
+        "actions",
+        "tables",
+        "reason",
+        "leavesDevice"
       ]
+    },
+    "Actor": {
+      "description": "Assigned by the service from the authenticated channel. Never accepted from a client.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "person"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "agent"
+            },
+            "providerId": {
+              "type": "string"
+            },
+            "threadId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "providerId",
+            "threadId"
+          ]
+        },
+        {
+          "description": "One connection of a paired program. What it was granted, ran or opened belongs to that\nconnection and not to the next one.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "externalClient"
+            },
+            "clientId": {
+              "$ref": "#/$defs/ClientId"
+            },
+            "sessionId": {
+              "$ref": "#/$defs/ClientSessionId"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "clientId",
+            "sessionId",
+            "name"
+          ]
+        }
+      ]
+    },
+    "ClientId": {
+      "description": "A program a person paired with Mirno.",
+      "type": "string"
+    },
+    "ClientSessionId": {
+      "description": "One connection of a paired program.",
+      "type": "string"
     },
     "Target": {
       "description": "Immutable reference carried by every tab, job, result, tool call and proposal.",
@@ -1428,6 +1592,55 @@
         "connectionId",
         "revision",
         "database"
+      ]
+    },
+    "GrantAction": {
+      "description": "Permissions are separate. Running a query does not allow its rows to leave the device.",
+      "type": "string",
+      "enum": [
+        "readMetadata",
+        "runQuery",
+        "shareWithProvider",
+        "showInHost"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "Catalog": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/$defs/Target"
+        },
+        "indexedAt": {
+          "type": "string"
+        },
+        "tables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogTable"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "target",
+        "indexedAt",
+        "tables"
       ]
     },
     "CatalogTable": {
@@ -1874,141 +2087,6 @@
         "denied",
         "failed",
         "cancelled"
-      ]
-    },
-    "AccessRequest": {
-      "type": "object",
-      "properties": {
-        "id": {
-          "type": "string"
-        },
-        "actor": {
-          "$ref": "#/$defs/Actor"
-        },
-        "target": {
-          "$ref": "#/$defs/Target"
-        },
-        "actions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/GrantAction"
-          }
-        },
-        "tables": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/TableRef"
-          }
-        },
-        "reason": {
-          "type": "string"
-        },
-        "providerName": {
-          "description": "Named when approval would let data leave the device.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "leavesDevice": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "id",
-        "actor",
-        "target",
-        "actions",
-        "tables",
-        "reason",
-        "leavesDevice"
-      ]
-    },
-    "Actor": {
-      "description": "Assigned by the service from the authenticated channel. Never accepted from a client.",
-      "oneOf": [
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "person"
-            }
-          },
-          "required": [
-            "kind"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "agent"
-            },
-            "providerId": {
-              "type": "string"
-            },
-            "threadId": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "providerId",
-            "threadId"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "externalClient"
-            },
-            "clientId": {
-              "type": "string"
-            },
-            "name": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "kind",
-            "clientId",
-            "name"
-          ]
-        }
-      ]
-    },
-    "GrantAction": {
-      "description": "Permissions are separate. Running a query does not allow its rows to leave the device.",
-      "type": "string",
-      "enum": [
-        "readMetadata",
-        "runQuery",
-        "shareWithProvider",
-        "showInHost"
-      ]
-    },
-    "TableRef": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "name"
       ]
     },
     "AccessDecision": {
@@ -2860,6 +2938,70 @@
         "deniedColumns",
         "createdAt",
         "expiresAt"
+      ]
+    },
+    "PairedClient": {
+      "description": "A program a person paired with Mirno, such as an editor or an agent of its own. Pairing\nlets it connect and ask. It reads nothing until a person allows that.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/ClientId"
+        },
+        "projectId": {
+          "description": "The only project whose connections it can see.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "sessions": {
+          "description": "How many connections it has open now.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "start": {
+          "description": "`None` when Mirno has no link to other programs now.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ClientStart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "name",
+        "createdAt",
+        "sessions"
+      ]
+    },
+    "ClientStart": {
+      "description": "What the program has to start to reach Mirno. It names a file and holds no key.",
+      "type": "object",
+      "properties": {
+        "program": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "program",
+        "arguments"
       ]
     },
     "Proposal": {

@@ -158,6 +158,7 @@ impl Service {
                 revision: ctx.launch.prepared.target.revision,
                 cancel: cancel_tx,
                 thread: ctx.launch.thread.clone(),
+                session: ctx.launch.actor.session_id().cloned(),
                 grants: ctx.launch.prepared.auth.grant_ids.clone(),
                 acks,
             },

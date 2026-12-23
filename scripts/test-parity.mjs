@@ -4,7 +4,7 @@
 //
 //   pnpm test:parity
 //
-// Builds the bridge if it is out of date, starts it on a free port with a throwaway data
+// Builds the bridge and the tool program if they are out of date, starts the bridge on a free port with a throwaway data
 // directory and a token made for this run, runs the comparison, then stops the bridge and
 // removes the directory. Nothing else is started and nothing outside the temp directory is written.
 
@@ -28,7 +28,10 @@ function fail(message) {
   process.exit(1);
 }
 
-const build = spawnSync("cargo", ["build", "-p", "mirno-bridge"], { cwd: root, stdio: "inherit" });
+const build = spawnSync("cargo", ["build", "-p", "mirno-bridge", "-p", "mirno-mcp"], {
+  cwd: root,
+  stdio: "inherit",
+});
 if (build.status !== 0) fail("the bridge did not build");
 const metadata = spawnSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
   cwd: root,

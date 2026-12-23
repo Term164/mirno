@@ -84,11 +84,16 @@ impl ClaudeCode {
         self
     }
 
-    fn launch<'a>(&'a self, program: &'a Path, arguments: Vec<OsString>) -> Launch<'a> {
+    fn launch<'a>(
+        &'a self,
+        program: &'a Path,
+        folder: &'a Path,
+        arguments: Vec<OsString>,
+    ) -> Launch<'a> {
         Launch {
             program,
             arguments,
-            folder: &self.surroundings.folder,
+            folder,
             search: &self.folders,
             variables: Vec::new(),
         }
@@ -119,10 +124,14 @@ impl ClaudeCode {
         let Some(program) = program::find(&self.settings.program, &self.folders) else {
             return ProviderStatus::NotInstalled;
         };
-        if let Some(reason) = self.surroundings.obstacle() {
-            return ProviderStatus::Unavailable { reason };
-        }
-        let asked = self.launch(&program, vec!["--version".into()]).ask().await;
+        let folder = match self.surroundings.ready() {
+            Ok((_, folder)) => folder,
+            Err(reason) => return ProviderStatus::Unavailable { reason },
+        };
+        let asked = self
+            .launch(&program, folder, vec!["--version".into()])
+            .ask()
+            .await;
         let version = asked
             .ok()
             .and_then(|text| program::version_in(&text).map(str::to_owned));
@@ -139,7 +148,7 @@ impl ClaudeCode {
             };
         }
         let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
-        let signed_in = self.launch(&program, arguments).ask().await;
+        let signed_in = self.launch(&program, folder, arguments).ask().await;
         match signed_in.map(|text| serde_json::from_str::<SignIn>(&text)) {
             Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
             Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
@@ -157,7 +166,7 @@ impl ClaudeCode {
     fn arguments(&self, prompt: &Prompt) -> Vec<OsString> {
         let servers = json!({ "mcpServers": { SERVER: {
             "type": "stdio",
-            "command": self.surroundings.tool_server,
+            "command": self.surroundings.gateway.tool_server(),
             "args": [],
             "timeout": tool_timeout_ms(),
         }}});
@@ -196,7 +205,7 @@ impl ClaudeCode {
         arguments
     }
 
-    fn start(&self, prompt: &Prompt, pass: &Pass) -> Result<Running, ServiceError> {
+    fn start(&self, prompt: &Prompt, folder: &Path, pass: &Pass) -> Result<Running, ServiceError> {
         let program = program::find(&self.settings.program, &self.folders).ok_or_else(|| {
             ServiceError::new(
                 ErrorCode::ProviderUnavailable,
@@ -204,7 +213,7 @@ impl ClaudeCode {
             )
             .with_action(NextAction::OpenProviderSetup)
         })?;
-        let mut launch = self.launch(&program, self.arguments(prompt));
+        let mut launch = self.launch(&program, folder, self.arguments(prompt));
         launch.variables = vec![
             (SOCKET_VARIABLE, pass.socket().into()),
             (KEY_VARIABLE, pass.key().into()),
@@ -301,14 +310,14 @@ impl AgentProvider for ClaudeCode {
         events: mpsc::Sender<ProviderEvent>,
         mut stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let link =
-            self.surroundings.link.as_ref().map_err(|reason| {
-                ServiceError::new(ErrorCode::ProviderUnavailable, reason.clone())
-            })?;
+        let (link, folder) = self
+            .surroundings
+            .ready()
+            .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
         let patience = Duration::from_millis(defaults().agents.announce_wait_ms);
         let gate = Arc::new(Gate::new(tools, patience));
         let pass = link.admit(gate.clone());
-        let mut running = self.start(&prompt, &pass)?;
+        let mut running = self.start(&prompt, folder, &pass)?;
         let end = tokio::select! {
             // A service that has gone away counts as a stop.
             _ = stop.wait_for(|stopped| *stopped) => Ok(End::Stopped),

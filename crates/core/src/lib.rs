@@ -3,6 +3,7 @@
 mod access;
 mod artifacts;
 mod audit;
+mod clients;
 mod clock;
 mod config;
 mod events;
@@ -23,9 +24,10 @@ mod writes;
 
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{
-    AccessPrompt, ConnectionSeed, Connector, DriverConnector, LoweringPrompt, RemovalPrompt,
-    ServiceConfig, ServiceOptions, TrustedConfirmation,
+    AccessPrompt, ConnectionSeed, Connector, DriverConnector, LoweringPrompt, PairingPrompt,
+    RemovalPrompt, ServiceConfig, ServiceOptions, TrustedConfirmation,
 };
+pub use mirno_link::Gateway;
 pub use mirno_store::{
     AuditEvent, ContentKey, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal,
     unseal,

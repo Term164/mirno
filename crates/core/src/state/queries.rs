@@ -2,7 +2,7 @@ use crate::{
     query::{AckTracker, CancelReason},
     util::Guard,
 };
-use mirno_contracts::{ConnectionId, GrantId, QueryId, ServiceError, ThreadId};
+use mirno_contracts::{ClientSessionId, ConnectionId, GrantId, QueryId, ServiceError, ThreadId};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -14,6 +14,8 @@ pub(crate) struct ActiveQuery {
     pub revision: u32,
     pub cancel: watch::Sender<Option<CancelReason>>,
     pub thread: Option<ThreadId>,
+    /// The connection of a paired program that started it.
+    pub session: Option<ClientSessionId>,
     pub grants: Vec<GrantId>,
     pub acks: Arc<AckTracker>,
 }
@@ -59,6 +61,12 @@ impl ActiveQueries {
     pub(crate) fn stop_for_thread(&self, thread: &ThreadId) {
         self.stop_where(CancelReason::User, |query| {
             query.thread.as_ref() == Some(thread)
+        });
+    }
+
+    pub(crate) fn stop_for_session(&self, session: &ClientSessionId) {
+        self.stop_where(CancelReason::User, |query| {
+            query.session.as_ref() == Some(session)
         });
     }
 

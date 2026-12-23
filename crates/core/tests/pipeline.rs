@@ -456,32 +456,26 @@ async fn writes_are_refused_for_every_actor() {
     }
     let thread = h.thread().await;
     let agent = h.service.tool_host(h.agent_actor(&thread));
-    let external = h.service.tool_host(Actor::ExternalClient {
-        client_id: "cli_1".into(),
-        name: "Host".into(),
-    });
-    for host in [agent, external] {
-        for sql in statements {
-            let error = host
-                .call(ToolCall::RunReadQuery {
-                    connection_id: LOCAL.into(),
-                    sql: sql.into(),
-                    params: vec![],
-                    title: "x".into(),
-                    note: None,
-                })
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(
-                    error.code,
-                    ErrorCode::SqlNotReadOnly
-                        | ErrorCode::SqlMultipleStatements
-                        | ErrorCode::SqlNotUnderstood
-                ),
-                "{sql}: {error:?}"
-            );
-        }
+    for sql in statements {
+        let error = agent
+            .call(ToolCall::RunReadQuery {
+                connection_id: LOCAL.into(),
+                sql: sql.into(),
+                params: vec![],
+                title: "x".into(),
+                note: None,
+            })
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                error.code,
+                ErrorCode::SqlNotReadOnly
+                    | ErrorCode::SqlMultipleStatements
+                    | ErrorCode::SqlNotUnderstood
+            ),
+            "{sql}: {error:?}"
+        );
     }
     assert!(h.db(LOCAL).executed().is_empty());
     let refused = h
@@ -492,7 +486,7 @@ async fn writes_are_refused_for_every_actor() {
         .into_iter()
         .filter(|e| e.kind == "refused")
         .count();
-    assert_eq!(refused, statements.len() * 3);
+    assert_eq!(refused, statements.len() * 2);
 }
 
 #[tokio::test]

@@ -174,7 +174,11 @@ async fn definitions_survive_a_restart_results_do_not_and_production_values_are_
     // value is kept, the production one is not even kept encrypted.
     let mut bytes = Vec::new();
     for entry in std::fs::read_dir(&path).unwrap() {
-        bytes.extend(std::fs::read(entry.unwrap().path()).unwrap());
+        let entry = entry.unwrap();
+        // The folder of the link holds no more than its socket.
+        if entry.file_type().unwrap().is_file() {
+            bytes.extend(std::fs::read(entry.path()).unwrap());
+        }
     }
     let text = String::from_utf8_lossy(&bytes).to_string();
     assert!(text.contains(PROD), "the check reads the right files");
@@ -306,6 +310,7 @@ async fn a_newer_schema_stops_the_service_with_a_clear_error() {
         providers: vec![],
         confirmation: TestConfirmation::new(false),
         setup: mirno_core::SetupConfig::isolated(),
+        gateway: std::sync::Arc::new(mirno_core::Gateway::closed("No link in this test.")),
     };
     let error = Service::start(config).await.err().unwrap();
     assert!(error.message.contains("newer Mirno"), "{error:?}");

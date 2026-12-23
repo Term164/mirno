@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod audit;
+mod clients;
 mod connections;
 mod grants;
 mod projects;

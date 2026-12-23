@@ -6,9 +6,10 @@ use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
     AccessRequest, ConnectionId, Dialect, Environment, Project, ProjectId,
-    defaults::{Grants, Limits, Setup, defaults},
+    defaults::{Grants, Limits, Pairing, Setup, defaults},
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
+use mirno_link::Gateway;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -47,6 +48,8 @@ pub struct ServiceConfig {
     pub confirmation: Arc<dyn TrustedConfirmation>,
     /// Credential store, windows, file dialogs and the endpoints this host will talk to.
     pub setup: SetupConfig,
+    /// The link other programs reach Mirno through. A host that opens none pairs with nobody.
+    pub gateway: Arc<Gateway>,
 }
 
 impl ServiceConfig {
@@ -69,6 +72,9 @@ impl ServiceConfig {
             providers: Vec::new(),
             confirmation,
             setup,
+            gateway: Arc::new(Gateway::closed(
+                "This build cannot be reached by other programs.",
+            )),
         }
     }
 }
@@ -103,6 +109,13 @@ pub struct LoweringPrompt {
     pub to: Environment,
 }
 
+/// What the person is asked before a program is paired.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairingPrompt {
+    pub project_name: String,
+    pub client_name: String,
+}
+
 /// A surface the renderer cannot reach, such as a native dialog. Only `true` allows the change.
 ///
 /// The questions added after access have a default of "no", so a host that does not implement
@@ -116,6 +129,10 @@ pub trait TrustedConfirmation: Send + Sync {
     }
 
     async fn confirm_lowering(&self, _prompt: LoweringPrompt) -> bool {
+        false
+    }
+
+    async fn confirm_pairing(&self, _prompt: PairingPrompt) -> bool {
         false
     }
 }
@@ -151,6 +168,7 @@ pub struct ServiceOptions {
     pub limits: Limits,
     pub grants: Grants,
     pub setup: Setup,
+    pub pairing: Pairing,
     pub connector: Arc<dyn Connector>,
     /// Reads an SSH host's key for a check. See [`DriverHostKeyProbe`].
     pub host_keys: Arc<dyn HostKeyProbe>,
@@ -160,11 +178,11 @@ impl ServiceOptions {
     #[must_use]
     pub fn standard() -> Self {
         let defaults = defaults().clone();
-        let (limits, grants, setup) = (defaults.limits, defaults.grants, defaults.setup);
         Self {
-            limits,
-            grants,
-            setup,
+            limits: defaults.limits,
+            grants: defaults.grants,
+            setup: defaults.setup,
+            pairing: defaults.pairing,
             connector: Arc::new(DriverConnector),
             host_keys: Arc::new(DriverHostKeyProbe),
         }

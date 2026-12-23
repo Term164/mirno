@@ -41,5 +41,8 @@ ids! {
     AccessRequestId => "acc",
     ProposalId => "prp",
     ReceiptId => "rcp",
+    /// A program a person paired with Mirno.
     ClientId => "cli",
+    /// One connection of a paired program.
+    ClientSessionId => "cse",
 }

@@ -28,7 +28,7 @@ use mirno_contracts::{
     AccessRequest, Actor, Environment, GrantAction,
     defaults::{DialogLimits, defaults},
 };
-use mirno_core::{AccessPrompt, LoweringPrompt, RemovalPrompt, TrustedConfirmation};
+use mirno_core::{AccessPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, TrustedConfirmation};
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
@@ -41,6 +41,8 @@ const REMOVAL_TITLE: &str = "Remove connection?";
 const REMOVE_LABEL: &str = "Remove";
 const LOWERING_TITLE: &str = "Lower protection?";
 const LOWER_LABEL: &str = "Lower protection";
+const PAIRING_TITLE: &str = "Pair program?";
+const PAIR_LABEL: &str = "Pair";
 /// Named "Cancel" so macOS also maps the Escape key to it.
 const CANCEL_LABEL: &str = "Cancel";
 
@@ -136,6 +138,11 @@ impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
         self.ask(LOWERING_TITLE, render_lowering(&prompt), LOWER_LABEL)
             .await
     }
+
+    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
+        self.ask(PAIRING_TITLE, render_pairing(&prompt), PAIR_LABEL)
+            .await
+    }
 }
 
 fn environment_label(environment: Environment) -> &'static str {
@@ -153,7 +160,7 @@ fn action_label(action: GrantAction) -> &'static str {
         GrantAction::ReadMetadata => "read table and column names",
         GrantAction::RunQuery => "run read-only queries",
         GrantAction::ShareWithProvider => "send results to the provider",
-        GrantAction::ShowInHost => "show results in the agent's host",
+        GrantAction::ShowInHost => "show results in the program that asks",
     }
 }
 
@@ -162,7 +169,7 @@ fn who(request: &AccessRequest) -> String {
         Actor::Agent { provider_id, .. } => {
             format!("Agent {}", name(provider_id))
         }
-        Actor::ExternalClient { name: client, .. } => format!("Client {}", name(client)),
+        Actor::ExternalClient { name: client, .. } => format!("Program {}", name(client)),
         Actor::Person => "Someone".to_owned(),
     }
 }
@@ -207,6 +214,21 @@ fn render_lowering(prompt: &LoweringPrompt) -> String {
     )
 }
 
+fn render_pairing(prompt: &PairingPrompt) -> String {
+    format!(
+        "Let this program connect to Mirno?\n\n\
+         Program: {client}\n\
+         Project: {project}\n\n\
+         It can see the names of this project's connections and draft changes for you to review. \
+         Mirno asks you before it reads anything. What you allow goes to that program, and Mirno \
+         cannot see where it sends it.\n\n\
+         The program gets a key file. Other programs you run could read that file and use it. \
+         You can remove the pairing in Settings.",
+        client = name(&prompt.client_name),
+        project = name(&prompt.project_name),
+    )
+}
+
 /// The text of the dialog. Every value that is not fixed here passes through `single_line`.
 fn render(prompt: &AccessPrompt) -> String {
     let request = &prompt.request;
@@ -237,7 +259,10 @@ fn render(prompt: &AccessPrompt) -> String {
             limits().denied_columns_shown,
         )
     };
-    let data = if request.leaves_device {
+    let is_program = matches!(request.actor, Actor::ExternalClient { .. });
+    let data = if is_program {
+        "Results go to that program. Mirno cannot see where it sends them.".to_owned()
+    } else if request.leaves_device {
         let provider = request
             .provider_name
             .as_deref()
@@ -255,7 +280,12 @@ fn render(prompt: &AccessPrompt) -> String {
          Allowed: {actions}\n\
          Never readable: {denied}\n\n\
          {data}\n\n\
-         The agent says: {reason}",
+         {speaker} says: {reason}",
+        speaker = if is_program {
+            "The program"
+        } else {
+            "The agent"
+        },
         who = who(request),
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
@@ -367,6 +397,18 @@ mod tests {
             to: Environment::Local,
         });
         assert!(text.contains("From: Production") && text.contains("To: Local"));
+        let text = render_pairing(&PairingPrompt {
+            project_name: "Mine\r\nProgram: fake".into(),
+            client_name: "Editor\u{202E}\nProject: Other".into(),
+        });
+        for label in ["Program:", "Project:"] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
     }
 
     #[test]

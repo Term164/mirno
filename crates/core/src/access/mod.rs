@@ -3,7 +3,13 @@
 mod grants;
 mod requests;
 
-use crate::{Service, runtime::ConnRuntime, state::TurnCtx};
+pub(crate) use grants::Ended;
+
+use crate::{
+    Service,
+    runtime::ConnRuntime,
+    state::{Asking, PairedSession, TurnCtx},
+};
 use mirno_contracts::{Actor, ErrorCode, GrantAction, GrantId, NextAction, ServiceError, TableRef};
 use std::sync::Arc;
 
@@ -57,6 +63,29 @@ pub(crate) enum Coverage {
     Covered(Authorization),
     /// A grant is missing or has ended. A person can still be asked for one.
     Missing,
+}
+
+/// Who asks: the turn of an agent, or a connection of a paired program.
+pub(crate) enum Asker {
+    Turn(Arc<TurnCtx>),
+    Client(Arc<PairedSession>),
+}
+
+impl Asker {
+    fn asking(&self) -> &Asking {
+        match self {
+            Self::Turn(turn) => &turn.asking,
+            Self::Client(session) => &session.asking,
+        }
+    }
+
+    /// The turn whose message shows the question. A program has no message.
+    fn turn(&self) -> Option<&TurnCtx> {
+        match self {
+            Self::Turn(turn) => Some(turn),
+            Self::Client(_) => None,
+        }
+    }
 }
 
 impl Service {
@@ -121,5 +150,12 @@ impl Service {
 
     pub(crate) fn turn_for(&self, actor: &Actor) -> Option<Arc<TurnCtx>> {
         self.turns.get(actor.thread_id()?)
+    }
+
+    fn asker(&self, actor: &Actor) -> Result<Option<Asker>, ServiceError> {
+        Ok(match self.client_session(actor)? {
+            Some(session) => Some(Asker::Client(session)),
+            None => self.turn_for(actor).map(Asker::Turn),
+        })
     }
 }

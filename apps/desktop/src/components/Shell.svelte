@@ -11,6 +11,7 @@
   import AgentPane from "./AgentPane.svelte";
   import Center from "./Center.svelte";
   import CommandPalette from "./CommandPalette.svelte";
+  import ProgramRequests from "./ProgramRequests.svelte";
   import Rail from "./Rail.svelte";
   import SettingsDialog from "./SettingsDialog.svelte";
   import Splitter from "./Splitter.svelte";
@@ -188,6 +189,7 @@
           <AgentPane docked={false} onToggle={() => (ui.overlay = null)} />
         </aside>
       {/if}
+      <ProgramRequests />
     </div>
     <div class="status"><StatusBar /></div>
   </div>

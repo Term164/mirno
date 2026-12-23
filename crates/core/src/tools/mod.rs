@@ -24,6 +24,12 @@ impl ToolHost for Host {
     async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
         self.service.run_tool(&self.actor, call).await
     }
+
+    async fn left(&self) {
+        if let Some(session) = self.actor.session_id() {
+            self.service.close_client_session(session).await;
+        }
+    }
 }
 
 /// A finished call: what the agent gets, and the line people see in the conversation.
@@ -82,6 +88,8 @@ impl Service {
                 "Tools are for agents and external clients.",
             ));
         }
+        // A connection that has ended calls nothing any more.
+        self.client_session(actor)?;
         let (tool, verb) = (call.name(), verb(&call));
         let call_id = format!("call_{}", uuid::Uuid::now_v7().simple());
         let turn = self.turn_for(actor);
@@ -93,7 +101,7 @@ impl Service {
             state,
         };
         if let Some(turn) = &turn {
-            if turn.stopped() {
+            if turn.asking.stopped() {
                 return Err(ServiceError::new(
                     ErrorCode::Cancelled,
                     "The turn was stopped.",
@@ -186,8 +194,15 @@ impl Service {
         }
     }
 
-    /// The project an agent's conversation belongs to. Other callers are not tied to one.
-    async fn actor_project(&self, actor: &Actor) -> Result<Option<ProjectId>, ServiceError> {
+    /// The project an agent's conversation or a paired program belongs to. A person is not tied
+    /// to one.
+    pub(crate) async fn actor_project(
+        &self,
+        actor: &Actor,
+    ) -> Result<Option<ProjectId>, ServiceError> {
+        if let Some(session) = self.client_session(actor)? {
+            return Ok(Some(session.client.project_id.clone()));
+        }
         let Some(id) = actor.thread_id().cloned() else {
             return Ok(None);
         };
@@ -230,7 +245,7 @@ impl Service {
         let mut text = String::from("Targets you can ask about:\n");
         for t in &targets {
             text.push_str(&format!(
-                "- {} (connection_id {}, environment {:?}, dialect {:?}, permission {:?})\n",
+                "- {} (connectionId {}, environment {:?}, dialect {:?}, permission {:?})\n",
                 t.name, t.connection_id, t.environment, t.dialect, t.permission
             ));
         }

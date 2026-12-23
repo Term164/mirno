@@ -2,7 +2,7 @@
 
 use super::{Db, json, unjson};
 use crate::StoreError;
-use mirno_contracts::{ConnectionId, Grant, GrantId, ProjectId};
+use mirno_contracts::{Actor, ConnectionId, Grant, GrantId, ProjectId};
 use rusqlite::{OptionalExtension, params};
 
 impl Db<'_> {
@@ -44,6 +44,24 @@ impl Db<'_> {
             "connection_id = ?1 AND revoked_at IS NULL",
             connection.as_str(),
         )
+    }
+
+    /// Grants of one actor that have not been revoked.
+    pub fn unrevoked_grants_of(&self, actor: &Actor) -> Result<Vec<Grant>, StoreError> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT json FROM grants WHERE revoked_at IS NULL ORDER BY id")?;
+        let rows = statement
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut grants = Vec::new();
+        for row in rows {
+            let grant: Grant = unjson(&row)?;
+            if grant.actor == *actor {
+                grants.push(grant);
+            }
+        }
+        Ok(grants)
     }
 
     fn grants_where(&self, clause: &str, arg: &str) -> Result<Vec<Grant>, StoreError> {

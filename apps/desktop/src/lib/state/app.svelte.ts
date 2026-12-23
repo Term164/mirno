@@ -19,6 +19,7 @@ import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { StateHost } from "./host";
+import { ProgramsState } from "./programs.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
@@ -31,7 +32,7 @@ export type Phase = "starting" | "ready" | "failed";
 /**
  * What the window shows. It starts up, follows the link to the service, sends each event to the
  * part that owns it and keeps the projects. The parts own the rest: connections, threads and the
- * composer, query tabs and runs, access and grants, and proposals. All service traffic goes
+ * composer, query tabs and runs, access and grants, paired programs, and proposals. All service traffic goes
  * through `client`.
  */
 export class AppState implements StateHost {
@@ -59,6 +60,7 @@ export class AppState implements StateHost {
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
   readonly access: AccessState;
+  readonly programs: ProgramsState;
   readonly proposals: ProposalsState;
   /** What a tab asks of the window to describe itself. */
   readonly tabLookup: TabLookup = {
@@ -75,6 +77,7 @@ export class AppState implements StateHost {
     this.client = client;
     this.connections = new ConnectionsState(this);
     this.access = new AccessState(this);
+    this.programs = new ProgramsState(this);
     this.proposals = new ProposalsState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
@@ -252,6 +255,7 @@ export class AppState implements StateHost {
       const known = this.projects.some((p) => p.id === this.projectId);
       const projectId = known ? this.projectId : (this.projects[0]?.id ?? null);
       if (projectId) this.workspace = this.workspaceFor(projectId);
+      this.access.programsAsk(boot.accessRequests);
       this.phase = "ready";
       this.#startClock();
       if (projectId) await this.#load(this.workspace, { connect: true });
@@ -308,6 +312,8 @@ export class AppState implements StateHost {
       this.projects = boot.projects;
       this.connections.list = boot.connections;
       this.providers = boot.providers;
+      this.access.programsAsk(boot.accessRequests);
+      void this.programs.reload();
       // Text that could not be stored while the link was down is stored now.
       const saved = Promise.allSettled(this.queries.all().map((tab) => tab.editor.save()));
       const settled = this.runner.settleAfterLostLink(this.queries.all());
@@ -379,6 +385,12 @@ export class AppState implements StateHost {
         break;
       case "grant":
         this.access.grantChanged(event.grant);
+        break;
+      case "client":
+        this.programs.changed(event.client);
+        break;
+      case "clientRemoved":
+        this.programs.removed(event.clientId);
         break;
       case "proposal":
         this.proposals.changed(event.proposal);

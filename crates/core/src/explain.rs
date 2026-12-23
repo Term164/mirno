@@ -3,7 +3,8 @@
 use crate::{
     Service,
     audit::{Audit, AuditKind, Outcome},
-    query::{AckTracker, Prepared, at, wait_cancel},
+    query::{AckTracker, CancelReason, Prepared, StopWhenDropped, at, wait_cancel},
+    service::WorkGuard,
     state::ActiveQuery,
     util::internal,
 };
@@ -50,15 +51,17 @@ impl Service {
 
     /// Planning for an agent or external client follows the same rules as running: it can be
     /// stopped, it ends with its grants, and it is recorded.
+    ///
+    /// It runs in a task of its own, so that one the caller gives up on is still stopped and
+    /// recorded.
     pub(crate) async fn explain_for_agent(
-        &self,
-        prepared: &Prepared,
-        actor: &Actor,
-        sql: &str,
+        self: &Arc<Self>,
+        prepared: Prepared,
+        actor: Actor,
+        sql: String,
         params: Vec<QueryParam>,
     ) -> Result<ExplainPlan, ServiceError> {
-        let started = Instant::now();
-        let (cancel, mut stop) = watch::channel(None);
+        let (cancel, stop) = watch::channel(None);
         let key = QueryId::generate();
         self.queries.add(
             key.clone(),
@@ -67,13 +70,51 @@ impl Service {
                 revision: prepared.target.revision,
                 cancel,
                 thread: actor.thread_id().cloned(),
+                session: actor.session_id().cloned(),
                 grants: prepared.auth.grant_ids.clone(),
                 acks: Arc::new(AckTracker::new()),
             },
         );
-        let budget = self.limits.agent;
-        let result = tokio::select! {
-            planned = self.plan_with_grants(prepared, budget, sql, params) => planned,
+        let _given_up = StopWhenDropped::new(self, key.clone());
+        let guard = WorkGuard::new(self);
+        let service = Arc::clone(self);
+        let planned = tokio::spawn(async move {
+            let _guard = guard;
+            let started = Instant::now();
+            let result = service.plan_until(stop, &prepared, &sql, params).await;
+            service.queries.remove(&key);
+            service
+                .record(Audit {
+                    kind: AuditKind::Explain,
+                    actor: &actor,
+                    rt: Some(&prepared.rt),
+                    request_id: key.as_str(),
+                    authorization: &prepared.auth.label,
+                    elapsed: started.elapsed(),
+                    rows: None,
+                    outcome: match &result {
+                        Ok(_) => Outcome::Planned,
+                        Err(error) => Outcome::Failed(error.code),
+                    },
+                })
+                .await;
+            result
+        });
+        planned
+            .await
+            .map_err(|error| internal("explain task", &error))?
+    }
+
+    /// Plans until it is stopped or the access behind it ends.
+    async fn plan_until(
+        &self,
+        mut stop: watch::Receiver<Option<CancelReason>>,
+        prepared: &Prepared,
+        sql: &str,
+        params: Vec<QueryParam>,
+    ) -> Result<ExplainPlan, ServiceError> {
+        tokio::select! {
+            planned = self.plan_with_grants(prepared, self.limits.agent, sql, params) => planned,
             _ = wait_cancel(&mut stop) => Err(ServiceError::new(
                 ErrorCode::Cancelled,
                 "Planning was stopped because the access behind it ended or was withdrawn.",
@@ -82,23 +123,7 @@ impl Service {
                 ErrorCode::PermissionDenied,
                 "Access ended while the query was being planned.",
             )),
-        };
-        self.queries.remove(&key);
-        self.record(Audit {
-            kind: AuditKind::Explain,
-            actor,
-            rt: Some(&prepared.rt),
-            request_id: key.as_str(),
-            authorization: &prepared.auth.label,
-            elapsed: started.elapsed(),
-            rows: None,
-            outcome: match &result {
-                Ok(_) => Outcome::Planned,
-                Err(error) => Outcome::Failed(error.code),
-            },
-        })
-        .await;
-        result
+        }
     }
 
     /// The grants must hold before the engine is asked, and at the same revision before the plan

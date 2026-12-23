@@ -5,7 +5,7 @@ use crate::{
     Service,
     audit::{Audit, AuditKind, Outcome},
     runtime::ConnRuntime,
-    util::stamp,
+    util::{not_found, stamp, store_error},
 };
 use chrono::{DateTime, Utc};
 use mirno_contracts::{
@@ -19,6 +19,16 @@ fn label(ids: &[GrantId]) -> String {
     }
     let ids: Vec<&str> = ids.iter().map(GrantId::as_str).collect();
     format!("grant:{}", ids.join("+"))
+}
+
+/// Why a grant ends before its time.
+#[derive(Clone, Copy)]
+pub(crate) enum Ended<'a> {
+    ByPerson {
+        request_id: &'a str,
+    },
+    /// The connection it was given to is gone.
+    WithItsHolder,
 }
 
 impl Service {
@@ -213,6 +223,52 @@ impl Service {
             }
         }
         Ok(())
+    }
+
+    pub(crate) async fn end_grant(
+        &self,
+        id: GrantId,
+        why: Ended<'_>,
+    ) -> Result<Grant, ServiceError> {
+        // It ends here and now, whatever happens to the record of it.
+        self.grant_deadlines.end(&id);
+        self.queries.stop_under(&id);
+        let at = stamp(self.clock.now());
+        let grant = self
+            .store
+            .call_patiently(self.record_patience(), move |db| db.revoke_grant(&id, &at))
+            .await
+            .map_err(store_error)?
+            .ok_or_else(|| not_found("grant"))?;
+        let rt = self.runtime(&grant.connection_id).ok();
+        let (actor, request_id, authorization) = match why {
+            Ended::ByPerson { request_id } => (&Actor::Person, request_id, "person"),
+            Ended::WithItsHolder => (&grant.actor, "-", "left"),
+        };
+        self.record(Audit {
+            kind: AuditKind::Grant,
+            actor,
+            rt: rt.as_deref(),
+            request_id,
+            authorization,
+            elapsed: Duration::ZERO,
+            rows: None,
+            outcome: Outcome::Revoked,
+        })
+        .await;
+        self.publish_grant(&grant).await;
+        Ok(grant)
+    }
+
+    /// Ends what a connection was given, once it is gone. Its grants name that connection, so
+    /// they allow nothing any more even when this fails.
+    pub(crate) async fn end_grants_of(&self, actor: Actor) {
+        let grants = self.db(move |db| db.unrevoked_grants_of(&actor)).await;
+        for grant in grants.unwrap_or_default() {
+            if let Err(error) = self.end_grant(grant.id, Ended::WithItsHolder).await {
+                tracing::warn!(code = ?error.code, "the end of a grant could not be stored");
+            }
+        }
     }
 
     pub(super) async fn create_grant(

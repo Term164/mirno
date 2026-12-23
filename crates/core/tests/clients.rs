@@ -1,0 +1,581 @@
+//! Programs a person paired, through the real link.
+
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+
+mod common;
+use common::*;
+use mirno_agents::ToolHost;
+use mirno_contracts::*;
+use mirno_link::{Client, ConnectError, Ticket};
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{sync::mpsc, task::JoinHandle};
+
+const PATIENCE: Duration = Duration::from_secs(10);
+
+fn run_call(connection: &str, sql: &str) -> ToolCall {
+    ToolCall::RunReadQuery {
+        connection_id: connection.into(),
+        sql: sql.into(),
+        params: vec![],
+        title: "Check".into(),
+        note: None,
+    }
+}
+
+async fn try_pair(h: &Harness, project: &str, name: &str) -> Result<PairedClient, ServiceError> {
+    let request = Request::PairClient {
+        project_id: project.into(),
+        name: name.into(),
+    };
+    match h.req(request).await? {
+        Response::PairClient { client } => Ok(client),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn pair(h: &Harness, name: &str) -> PairedClient {
+    try_pair(h, PROJECT, name).await.unwrap()
+}
+
+async fn remove(h: &Harness, client: &PairedClient) -> Result<Response, ServiceError> {
+    let client_id = client.id.clone();
+    h.req(Request::RemoveClient { client_id }).await
+}
+
+async fn clients(h: &Harness) -> Vec<PairedClient> {
+    match h.req(Request::ListClients).await.unwrap() {
+        Response::ListClients {
+            clients,
+            unavailable: None,
+        } => clients,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn ticket_of(client: &PairedClient) -> PathBuf {
+    let start = client.start.as_ref().unwrap();
+    assert_eq!(start.arguments[0], "--pairing");
+    PathBuf::from(&start.arguments[1])
+}
+
+async fn connect(ticket: &Path) -> Result<Arc<Client>, ConnectError> {
+    let ticket = Ticket::read(ticket).unwrap();
+    Client::connect(&ticket.socket, ticket.key.expose(), defaults())
+        .await
+        .map(Arc::new)
+}
+
+type Answer = Result<String, ServiceError>;
+
+fn spawn_call(client: &Arc<Client>, call: ToolCall) -> JoinHandle<Answer> {
+    let client = Arc::clone(client);
+    tokio::spawn(async move { client.call(call).await })
+}
+
+async fn resolve(
+    h: &Harness,
+    request: &AccessRequest,
+    allow: bool,
+) -> Result<Option<Grant>, ServiceError> {
+    let request = Request::ResolveAccess {
+        access_request_id: request.id.clone(),
+        allow,
+        denied_columns: vec![],
+    };
+    match h.req(request).await? {
+        Response::ResolveAccess { grant } => Ok(grant),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Runs a call that needs a person, and allows it.
+async fn allowed(h: &mut Harness, client: &Arc<Client>, call: ToolCall) -> (String, Grant) {
+    let call = spawn_call(client, call);
+    let request = next_access_request(&mut h.rx).await;
+    let grant = resolve(h, &request, true).await.unwrap().unwrap();
+    (call.await.unwrap().unwrap(), grant)
+}
+
+async fn next<T>(
+    rx: &mut mpsc::Receiver<ServiceEvent>,
+    wanted: impl Fn(ServiceEvent) -> Option<T>,
+) -> T {
+    let found = async {
+        loop {
+            if let Some(found) = wanted(rx.recv().await.expect("closed")) {
+                return found;
+            }
+        }
+    };
+    tokio::time::timeout(PATIENCE, found)
+        .await
+        .expect("no such event came")
+}
+
+async fn wait_until(what: &str, mut done: impl AsyncFnMut() -> bool) {
+    let waited = async {
+        while !done().await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, waited).await.expect(what);
+}
+
+/// The word after `label` in an answer.
+fn word_after<'a>(text: &'a str, label: &str) -> &'a str {
+    let rest = text.split(label).nth(1).expect(label);
+    rest.split(['.', ' ']).next().unwrap()
+}
+
+async fn outcomes(h: &Harness, kind: &str) -> Vec<String> {
+    let events = h.service.audit_events().await.unwrap();
+    events
+        .into_iter()
+        .filter(|event| event.kind == kind)
+        .map(|event| event.outcome)
+        .collect()
+}
+
+#[tokio::test]
+async fn pairing_waits_for_a_person_and_keeps_the_key_in_one_private_file() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "  T3 Code ").await;
+    {
+        let asked = h.confirm.pairings.lock().unwrap();
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].client_name, "T3 Code");
+        assert_eq!(asked[0].project_name, "Test");
+    }
+    let ticket = ticket_of(&client);
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(&ticket), 0o600);
+    assert_eq!(mode(ticket.parent().unwrap()), 0o700);
+    let key = Ticket::read(&ticket).unwrap().key;
+    assert!(!format!("{key:?}").contains(key.expose()));
+
+    // Neither the window nor any other file gets it.
+    let told = next(&mut h.rx, |event| match event {
+        ServiceEvent::Client { client } => Some(client),
+        _ => None,
+    })
+    .await;
+    assert_eq!(told, client);
+    let shown = serde_json::to_string(&(&told, clients(&h).await)).unwrap();
+    assert!(!shown.contains(key.expose()));
+    let session = connect(&ticket).await.unwrap();
+    allowed(&mut h, &session, run_call(SANDBOX, "select id from events")).await;
+    let audit = h.service.audit_events().await.unwrap();
+    assert!(!format!("{audit:?}").contains(key.expose()));
+    for file in files_below(&h.dir) {
+        let bytes = std::fs::read(&file).unwrap_or_default();
+        let found = bytes
+            .windows(key.expose().len())
+            .any(|part| part == key.expose().as_bytes());
+        assert_eq!(found, file == ticket, "{}", file.display());
+    }
+}
+
+fn files_below(folder: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(folder).unwrap().flatten() {
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            files.extend(files_below(&entry.path()));
+        } else if kind.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files
+}
+
+#[tokio::test]
+async fn nothing_is_paired_without_a_yes() {
+    let h = Harness::new().await;
+    h.confirm
+        .allow_changes
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let error = try_pair(&h, PROJECT, "Editor").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(clients(&h).await.is_empty());
+    let folder = h.dir.join("link").join(&defaults().pairing.folder);
+    assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
+}
+
+#[tokio::test]
+async fn names_are_checked_before_a_person_is_asked() {
+    let h = Harness::new().await;
+    pair(&h, "Editor").await;
+    let long = "x".repeat(defaults().pairing.name_max_chars + 1);
+    for (project, name, code) in [
+        (PROJECT, "editor", ErrorCode::NameTaken),
+        (PROJECT, "", ErrorCode::InvalidRequest),
+        (PROJECT, "Safe\u{202E}", ErrorCode::InvalidRequest),
+        (PROJECT, &long, ErrorCode::InvalidRequest),
+        ("prj_missing", "Other", ErrorCode::NotFound),
+    ] {
+        let error = try_pair(&h, project, name).await.unwrap_err();
+        assert_eq!(error.code, code, "{name}");
+    }
+    assert_eq!(h.confirm.pairings.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn only_so_many_programs_can_be_paired() {
+    let h = Harness::build(None, |options| options.pairing.clients_max = 1, false).await;
+    let first = pair(&h, "One").await;
+    let error = try_pair(&h, PROJECT, "Two").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    remove(&h, &first).await.unwrap();
+    pair(&h, "Two").await;
+}
+
+#[tokio::test]
+async fn without_a_link_nothing_is_paired_and_the_reason_is_given() {
+    let h = Harness::new().await;
+    let dir = h.dir.clone();
+    // A second Mirno on the same data finds the link taken.
+    let other = Harness::build(Some(dir), |_| {}, false).await;
+    let Response::ListClients { unavailable, .. } = other.req(Request::ListClients).await.unwrap()
+    else {
+        panic!()
+    };
+    let error = try_pair(&other, PROJECT, "Editor").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::CapabilityDisabled);
+    assert_eq!(Some(error.message), unavailable);
+    assert!(other.confirm.pairings.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_program_sees_one_project_only() {
+    let h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let targets = session.call(ToolCall::ListTargets {}).await.unwrap();
+    assert!(targets.contains(LOCAL) && targets.contains(PROD));
+    assert!(!targets.contains(OTHER));
+    for call in [
+        run_call(OTHER, "select id from events"),
+        ToolCall::SearchSchema {
+            connection_id: OTHER.into(),
+            query: String::new(),
+        },
+        ToolCall::ProposeChange {
+            connection_id: OTHER.into(),
+            title: "x".into(),
+            intent: "x".into(),
+            sql: "delete from events".into(),
+        },
+    ] {
+        let other = session.call(call).await.unwrap_err();
+        assert_eq!(other.code, ErrorCode::NotFound);
+    }
+    let missing = session
+        .call(run_call("con_missing", "select id from events"))
+        .await
+        .unwrap_err();
+    let other = session
+        .call(run_call(OTHER, "select id from events"))
+        .await
+        .unwrap_err();
+    assert_eq!(other, missing);
+    assert!(h.db(OTHER).executed().is_empty());
+}
+
+#[tokio::test]
+async fn a_program_asks_for_sharing_and_display_even_on_a_local_database() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "T3 Code").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let call = spawn_call(&session, run_call(LOCAL, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    for action in [
+        GrantAction::ReadMetadata,
+        GrantAction::RunQuery,
+        GrantAction::ShareWithProvider,
+        GrantAction::ShowInHost,
+    ] {
+        assert!(request.actions.contains(&action), "{action:?}");
+    }
+    assert!(request.leaves_device);
+    assert_eq!(request.provider_name.as_deref(), Some("T3 Code"));
+    // A window that opens now finds the question too.
+    let Response::Bootstrap {
+        access_requests, ..
+    } = h.req(Request::Bootstrap).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(access_requests, vec![request.clone()]);
+    resolve(&h, &request, true).await.unwrap();
+    assert!(call.await.unwrap().unwrap().contains("con_local-0"));
+}
+
+/// What one connection was allowed, read or opened is not the next one's.
+#[tokio::test]
+async fn each_connection_starts_without_access() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let ticket = ticket_of(&client);
+    let first = connect(&ticket).await.unwrap();
+    let read = || run_call(PROD, "select id from events");
+    let (text, grant) = allowed(&mut h, &first, read()).await;
+    first.call(read()).await.unwrap();
+    assert_eq!(h.confirm.prompt_count(), 1);
+
+    let second = connect(&ticket).await.unwrap();
+    assert_eq!(clients(&h).await[0].sessions, 2);
+    let show = ToolCall::ShowResult {
+        result_id: word_after(&text, "Result id: ").into(),
+        chart: None,
+    };
+    let open = ToolCall::OpenWorkspace {
+        artifact_id: word_after(&text, "Tab id: ").into(),
+    };
+    for call in [show, open] {
+        first.call(call.clone()).await.unwrap();
+        let foreign = second.call(call).await.unwrap_err();
+        assert_eq!(foreign.code, ErrorCode::PermissionDenied);
+    }
+    let asked = spawn_call(&second, read());
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, false).await.unwrap();
+    let refused = asked.await.unwrap().unwrap_err();
+    assert_eq!(refused.code, ErrorCode::PermissionDenied);
+
+    drop(first);
+    let ended = next(&mut h.rx, |event| match event {
+        ServiceEvent::Grant { grant } => Some(grant),
+        _ => None,
+    })
+    .await;
+    assert_eq!(ended.id, grant.id);
+    assert!(ended.revoked_at.is_some());
+    wait_until("one connection is left", async || {
+        clients(&h).await[0].sessions == 1
+    })
+    .await;
+    assert_eq!(
+        outcomes(&h, "client").await,
+        ["paired", "connected", "connected", "left"]
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_grant_stops_the_next_fetch() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = || run_call(PROD, "select id from events");
+    let (text, grant) = allowed(&mut h, &session, read()).await;
+    let grant_id = grant.id;
+    h.req(Request::RevokeGrant { grant_id }).await.unwrap();
+    let show = ToolCall::ShowResult {
+        result_id: word_after(&text, "Result id: ").into(),
+        chart: None,
+    };
+    let ended = session.call(show).await.unwrap_err();
+    assert_eq!(ended.code, ErrorCode::PermissionDenied);
+    let asked = spawn_call(&session, read());
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, false).await.unwrap();
+    asked.await.unwrap().unwrap_err();
+    assert_eq!(h.db(PROD).executed().len(), 1);
+}
+
+#[tokio::test]
+async fn removing_a_program_ends_its_queries_questions_and_connections_at_once() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let ticket = ticket_of(&client);
+    let key = Ticket::read(&ticket).unwrap();
+    let (busy, asking) = (
+        connect(&ticket).await.unwrap(),
+        connect(&ticket).await.unwrap(),
+    );
+    let read = || run_call(PROD, "select id from events");
+    allowed(&mut h, &busy, read()).await;
+    h.db(PROD).set_behavior(|_| Behavior::Hang);
+    let running = spawn_call(&busy, read());
+    wait_until("the second query runs", async || {
+        h.db(PROD).executed().len() == 2
+    })
+    .await;
+    let waiting = spawn_call(&asking, read());
+    let request = next_access_request(&mut h.rx).await;
+
+    remove(&h, &client).await.unwrap();
+    for call in [running, waiting] {
+        let ended = call.await.unwrap().unwrap_err();
+        assert_eq!(ended.code, ErrorCode::AppNotRunning);
+    }
+    // Nobody can still say yes for it.
+    let late = resolve(&h, &request, true).await.unwrap_err();
+    assert_eq!(late.code, ErrorCode::NotFound);
+    let Response::ListGrants { grants } = h
+        .req(Request::ListGrants {
+            project_id: PROJECT.into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(grants.iter().all(|grant| grant.revoked_at.is_some()));
+    wait_until("the query was stopped", async || {
+        outcomes(&h, "query").await.len() == 2
+    })
+    .await;
+    assert_ne!(outcomes(&h, "query").await[1], "finished");
+
+    assert!(clients(&h).await.is_empty());
+    assert!(!ticket.exists());
+    let refused = Client::connect(&key.socket, key.key.expose(), defaults()).await;
+    let Err(ConnectError::Refused(error)) = refused else {
+        panic!("{refused:?}")
+    };
+    assert_eq!(error.code, ErrorCode::NotPaired);
+    let again = remove(&h, &client).await.unwrap_err();
+    assert_eq!(again.code, ErrorCode::NotFound);
+}
+
+/// Other hosts wait a minute or so. A person can need longer to read what is asked.
+#[tokio::test]
+async fn an_answer_counts_when_the_host_did_not_wait_for_it() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = || run_call(PROD, "select id from events");
+    let call = spawn_call(&session, read());
+    let request = next_access_request(&mut h.rx).await;
+    call.abort();
+    assert!(call.await.unwrap_err().is_cancelled());
+    // A second try waits for the same question.
+    let again = spawn_call(&session, read());
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    resolve(&h, &request, true).await.unwrap();
+    again.await.unwrap().unwrap();
+    assert_eq!(h.confirm.prompt_count(), 1);
+    assert_eq!(
+        h.db(PROD).executed().len(),
+        1,
+        "the first call was given up"
+    );
+}
+
+#[tokio::test]
+async fn a_call_the_host_gives_up_stops_its_query() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    let read = || run_call(PROD, "select id from events");
+    allowed(&mut h, &session, read()).await;
+    h.db(PROD).set_behavior(|_| Behavior::Hang);
+    let call = spawn_call(&session, read());
+    wait_until("the second query runs", async || {
+        h.db(PROD).executed().len() == 2
+    })
+    .await;
+    call.abort();
+    next(&mut h.rx, |event| match event {
+        ServiceEvent::Query {
+            event: QueryEvent::Cancelled { .. },
+        } => Some(()),
+        _ => None,
+    })
+    .await;
+    // The connection is not harmed.
+    session.call(ToolCall::ListTargets {}).await.unwrap();
+}
+
+#[tokio::test]
+async fn one_program_cannot_take_every_place() {
+    let h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let ticket = ticket_of(&client);
+    let mut open = Vec::new();
+    for _ in 0..defaults().pairing.sessions_per_client_max {
+        open.push(connect(&ticket).await.unwrap());
+    }
+    let Err(ConnectError::Refused(error)) = connect(&ticket).await else {
+        panic!("one too many")
+    };
+    assert_eq!(error.code, ErrorCode::Busy);
+    let other = pair(&h, "Other").await;
+    connect(&ticket_of(&other)).await.unwrap();
+    open.pop();
+    wait_until("a place is free again", async || {
+        connect(&ticket).await.is_ok()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_pairing_outlives_the_app_and_its_access_does_not() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let ticket = ticket_of(&client);
+    let stray = ticket.with_file_name("cli_stray.json");
+    std::fs::write(&stray, "{}").unwrap();
+    let session = connect(&ticket).await.unwrap();
+    allowed(&mut h, &session, run_call(PROD, "select id from events")).await;
+    h.service.shutdown().await;
+    let ended = session.call(ToolCall::ListTargets {}).await.unwrap_err();
+    assert_eq!(ended.code, ErrorCode::AppNotRunning);
+    let Err(ConnectError::Refused(closing)) = connect(&ticket).await else {
+        panic!("closed")
+    };
+    assert_eq!(closing.code, ErrorCode::AppNotRunning);
+
+    let mut h = h.restart().await;
+    assert_eq!(clients(&h).await, vec![client]);
+    assert!(!stray.exists());
+    let session = connect(&ticket).await.unwrap();
+    let asked = spawn_call(&session, run_call(PROD, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, false).await.unwrap();
+    asked.await.unwrap().unwrap_err();
+}
+
+#[tokio::test]
+async fn restricted_columns_and_writes_are_refused() {
+    let mut h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let session = connect(&ticket_of(&client)).await.unwrap();
+    allowed(&mut h, &session, run_call(PROD, "select id from accounts")).await;
+    let before = h.db(PROD).executed().len();
+    for sql in [
+        "select recovery_code from accounts",
+        "select recovery_code as id from accounts",
+        "select * from accounts",
+        "update accounts set country = 'x'",
+        "drop table accounts",
+        "select 1; select 2",
+    ] {
+        session.call(run_call(PROD, sql)).await.unwrap_err();
+    }
+    assert_eq!(h.db(PROD).executed().len(), before);
+}
+
+/// The host that serves a connection does nothing more once the connection has ended.
+#[tokio::test]
+async fn a_host_that_was_left_answers_nothing() {
+    let h = Harness::new().await;
+    let client = pair(&h, "Editor").await;
+    let host: Arc<dyn ToolHost> = h.service.open_client(&client.id).await.unwrap();
+    host.call(ToolCall::ListTargets {}).await.unwrap();
+    host.left().await;
+    let ended = host.call(ToolCall::ListTargets {}).await.unwrap_err();
+    assert_eq!(ended.code, ErrorCode::NotPaired);
+    let made_up = h.service.tool_host(Actor::ExternalClient {
+        client_id: client.id.clone(),
+        session_id: ClientSessionId::generate(),
+        name: client.name.clone(),
+    });
+    assert!(made_up.call(ToolCall::ListTargets {}).await.is_err());
+}

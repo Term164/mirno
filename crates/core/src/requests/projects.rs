@@ -22,6 +22,7 @@ impl Service {
             projects,
             connections: self.connections.all().iter().map(|rt| rt.view()).collect(),
             providers: self.providers.list(),
+            access_requests: self.pending_access.of_clients(),
         })
     }
 

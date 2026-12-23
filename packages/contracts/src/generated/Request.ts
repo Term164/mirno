@@ -2,6 +2,7 @@
 import type { AccessRequestId } from "./AccessRequestId";
 import type { ArtifactId } from "./ArtifactId";
 import type { ChartSpec } from "./ChartSpec";
+import type { ClientId } from "./ClientId";
 import type { ConnectionId } from "./ConnectionId";
 import type { Dialect } from "./Dialect";
 import type { GrantId } from "./GrantId";
@@ -76,6 +77,9 @@ export type Request =
     }
   | { kind: "listGrants"; projectId: ProjectId }
   | { kind: "revokeGrant"; grantId: GrantId }
+  | { kind: "listClients" }
+  | { kind: "pairClient"; projectId: ProjectId; name: string }
+  | { kind: "removeClient"; clientId: ClientId }
   | { kind: "listProposals"; projectId: ProjectId }
   | { kind: "getProposal"; proposalId: ProposalId }
   | { kind: "discardProposal"; proposalId: ProposalId }

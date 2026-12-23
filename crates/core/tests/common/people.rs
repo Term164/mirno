@@ -8,8 +8,8 @@ use mirno_contracts::{
     FilePurpose, Provider, ProviderCapabilities, ProviderStatus, ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, Clock, HostKeyProbe, LoweringPrompt, ObservedHostKey, RemovalPrompt, SetupHost,
-    SetupTarget, TrustedConfirmation,
+    AccessPrompt, Clock, HostKeyProbe, LoweringPrompt, ObservedHostKey, PairingPrompt,
+    RemovalPrompt, SetupHost, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -52,10 +52,11 @@ pub struct TestConfirmation {
     pub release: Notify,
     pub entered: Notify,
     pub prompts: Mutex<Vec<AccessPrompt>>,
-    /// Answer to removals and to lowering an environment.
+    /// Answer to removals, to lowering an environment and to pairing.
     pub allow_changes: AtomicBool,
     pub removals: Mutex<Vec<RemovalPrompt>>,
     pub lowerings: Mutex<Vec<LoweringPrompt>>,
+    pub pairings: Mutex<Vec<PairingPrompt>>,
 }
 
 impl TestConfirmation {
@@ -69,6 +70,7 @@ impl TestConfirmation {
             allow_changes: AtomicBool::new(true),
             removals: Mutex::new(Vec::new()),
             lowerings: Mutex::new(Vec::new()),
+            pairings: Mutex::new(Vec::new()),
         })
     }
     pub fn prompt_count(&self) -> usize {
@@ -94,6 +96,11 @@ impl TrustedConfirmation for TestConfirmation {
 
     async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
         self.lowerings.lock().unwrap().push(prompt);
+        self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
+        self.pairings.lock().unwrap().push(prompt);
         self.allow_changes.load(Ordering::SeqCst)
     }
 }

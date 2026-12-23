@@ -742,6 +742,59 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "listClients"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Only asks: the service pairs nothing until the host's native confirmation is accepted.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "pairClient"
+            },
+            "projectId": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "projectId",
+            "name"
+          ]
+        },
+        {
+          "description": "Takes effect at once. Every connection of the program ends, and so does its access.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "removeClient"
+            },
+            "clientId": {
+              "$ref": "#/$defs/ClientId"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "clientId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "listProposals"
             },
             "projectId": {
@@ -1208,6 +1261,10 @@
         "postgres",
         "mysql"
       ]
+    },
+    "ClientId": {
+      "description": "A program a person paired with Mirno.",
+      "type": "string"
     }
   }
 }

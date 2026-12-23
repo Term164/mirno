@@ -8,6 +8,7 @@ import type {
 } from "@mirno/contracts";
 import type { AccessState } from "./access.svelte";
 import type { ConnectionsState } from "./connections.svelte";
+import type { ProgramsState } from "./programs.svelte";
 import type { ProposalsState } from "./proposals.svelte";
 import type { QueryRunner } from "./query-runner.svelte";
 import type { QueryTabs } from "./query-tabs.svelte";
@@ -53,6 +54,7 @@ export interface StateHost {
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
   readonly access: AccessState;
+  readonly programs: ProgramsState;
   readonly proposals: ProposalsState;
 }
 
