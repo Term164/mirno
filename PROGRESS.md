@@ -69,7 +69,7 @@ Run on macOS on 2026-12-23. All passed.
 | `pnpm check`                                | Types                                                                                      |
 | `pnpm test`                                 | 532 tests of views, MCP view and desktop                                                   |
 | `pnpm lint:rust`                            | Clippy, no warnings                                                                        |
-| `pnpm test:rust`                            | 852 Rust tests                                                                             |
+| `pnpm test:rust`                            | 889 Rust tests                                                                             |
 | `pnpm test:servers`                         | 150 tests on PostgreSQL 18 and MySQL 8.4                                                   |
 | `pnpm test:parity`                          | 77 comparisons of the real service with the in-memory one                                  |
 | `node --test tests/mcp/mcp.test.mjs`        | 31 MCP protocol tests                                                                      |
