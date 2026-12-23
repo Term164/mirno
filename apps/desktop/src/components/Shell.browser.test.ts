@@ -56,3 +56,34 @@ describe("closing a tab from the tab strip", () => {
     await expect.poll(() => document.activeElement).toBe(front());
   });
 });
+
+describe("renaming a tab in the tab strip", () => {
+  async function openTab() {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "New SQL tab" }).first().click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    const tab = strip.getByRole("tab");
+    const before = tab.element().querySelector(".text")!.textContent;
+    await tab.dblClick();
+    const field = screen.getByRole("textbox", { name: "Tab name" });
+    await expect.element(field).toHaveFocus();
+    return { screen, strip, field, before };
+  }
+
+  it("leaves the name as it was after Escape", async () => {
+    const { strip, field, before } = await openTab();
+    await userEvent.fill(field, "Discarded name");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(strip.getByRole("tab")).toBeVisible();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(strip.getByRole("tab").element().querySelector(".text")!.textContent).toBe(before);
+  });
+
+  it("saves the name after Enter", async () => {
+    const { strip, field } = await openTab();
+    await userEvent.fill(field, "Kept name");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(strip.getByRole("tab", { name: /Kept name/ })).toBeVisible();
+  });
+});

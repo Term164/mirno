@@ -6,11 +6,11 @@
   import { nextIndex } from "@mirno/views";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
+  import InlineRename from "./InlineRename.svelte";
 
   const app = useApp();
   const commands = useCommands();
   let renaming = $state<string | null>(null);
-  let draft = $state("");
   let strip: HTMLElement;
 
   const label = (tab: Tab): string => tab.label(app.tabLookup);
@@ -43,7 +43,7 @@
     if (event.key === "Delete") {
       void close(current.id);
     } else if (event.key === "F2" && current.renamable) {
-      startRename(current.id, label(current));
+      (renaming = current.id);
     }
   }
 
@@ -59,15 +59,9 @@
     next?.focus();
   }
 
-  function startRename(id: string, title: string): void {
-    renaming = id;
-    draft = title;
-    queueMicrotask(() => document.getElementById(`rename-tab-${id}`)?.focus());
-  }
-
-  async function commit(id: string): Promise<void> {
+  async function commit(id: string, text: string): Promise<void> {
     const tab = app.tabs.find(id);
-    const title = draft.trim();
+    const title = text.trim();
     renaming = null;
     if (tab?.renamable && title !== "" && title !== label(tab)) await tab.rename(title);
   }
@@ -79,19 +73,12 @@
       {const active = $derived(tab.id === app.tabs.activeId)}
       <div class={["tab", active && "active"]} data-env={connectionOf(tab)?.environment}>
         {#if renaming === tab.id}
-          <input
-            id="rename-tab-{tab.id}"
+          <InlineRename
             class="m-input small rename"
-            aria-label="Tab name"
-            bind:value={draft}
-            onkeydown={(e) => {
-              if (e.key === "Enter") void commit(tab.id);
-              else if (e.key === "Escape") {
-                e.stopPropagation();
-                renaming = null;
-              }
-            }}
-            onblur={() => void commit(tab.id)}
+            label="Tab name"
+            value={label(tab)}
+            onCommit={(text) => void commit(tab.id, text)}
+            onCancel={() => (renaming = null)}
           />
         {:else}
           <button
@@ -103,7 +90,7 @@
             tabindex={active ? 0 : -1}
             title="{label(tab)} · {tab.typeLabel} · {connectionOf(tab)?.name ?? ''}"
             onclick={() => (app.tabs.activeId = tab.id)}
-            ondblclick={() => tab.renamable && startRename(tab.id, label(tab))}
+            ondblclick={() => tab.renamable && (renaming = tab.id)}
             onkeydown={(e) => onKey(e, index)}
           >
             <span class="text">{label(tab)}</span>
@@ -215,7 +202,7 @@
     background: var(--mirno-active);
     color: var(--mirno-ink);
   }
-  .rename {
+  .tab :global(.rename) {
     margin: 3px 4px;
     border-color: var(--mirno-accent);
   }

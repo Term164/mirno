@@ -4,12 +4,12 @@
   import { DropdownMenu } from "bits-ui";
   import { useApp, useUi } from "../context";
   import { groupByDate } from "../lib/dates";
+  import InlineRename from "./InlineRename.svelte";
 
   const app = useApp();
   const ui = useUi();
 
   let renaming = $state<string | null>(null);
-  let draftTitle = $state("");
   let deleting = $state<string | null>(null);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -34,16 +34,9 @@
     void app.threads.open(thread.id);
   }
 
-  function startRename(thread: ThreadSummary): void {
-    renaming = thread.id;
-    draftTitle = thread.title;
-    queueMicrotask(() => document.getElementById(`rename-${thread.id}`)?.focus());
-  }
-
-  async function commitRename(thread: ThreadSummary): Promise<void> {
-    const title = draftTitle;
+  async function commitRename(thread: ThreadSummary, title: string): Promise<void> {
     renaming = null;
-    await app.threads.rename(thread.id, title);
+    if (title.trim() !== thread.title) await app.threads.rename(thread.id, title);
   }
 </script>
 
@@ -62,19 +55,12 @@
   {#snippet row(thread: ThreadSummary)}
     <li class={["item", thread.id === app.threads.activeId && "selected"]}>
       {#if renaming === thread.id}
-        <input
-          id="rename-{thread.id}"
+        <InlineRename
           class="m-input rename"
-          aria-label="Thread title"
-          bind:value={draftTitle}
-          onkeydown={(e) => {
-            if (e.key === "Enter") void commitRename(thread);
-            else if (e.key === "Escape") {
-              e.stopPropagation();
-              renaming = null;
-            }
-          }}
-          onblur={() => void commitRename(thread)}
+          label="Thread title"
+          value={thread.title}
+          onCommit={(text) => void commitRename(thread, text)}
+          onCancel={() => (renaming = null)}
         />
       {:else if deleting === thread.id}
         <div class="confirm" role="group" aria-label="Delete {thread.title}?">
@@ -107,7 +93,7 @@
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content class="mirno-menu" align="end" sideOffset={2}>
-              <DropdownMenu.Item class="mirno-menu-item" onSelect={() => startRename(thread)}>
+              <DropdownMenu.Item class="mirno-menu-item" onSelect={() => (renaming = thread.id)}>
                 <Pencil size={14} aria-hidden="true" /> Rename
               </DropdownMenu.Item>
               <DropdownMenu.Item
@@ -246,7 +232,7 @@
   :global(.more:hover) {
     color: var(--mirno-ink);
   }
-  .rename {
+  .item :global(.rename) {
     flex: 1;
     min-width: 0;
     border-color: var(--mirno-accent);
