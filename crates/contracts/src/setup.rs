@@ -81,7 +81,12 @@ contract! {
 contract! {
     /// The only place a secret enters the service. Never returned.
     #[derive(Eq)]
-    pub struct DraftSecrets { pub password: SecretChange, pub ssh_passphrase: SecretChange }
+    pub struct DraftSecrets {
+        pub password: SecretChange,
+        /// Of the account in `DraftServer::change_user`.
+        pub change_password: SecretChange,
+        pub ssh_passphrase: SecretChange,
+    }
 }
 
 contract! {
@@ -123,6 +128,9 @@ contract! {
         /// PostgreSQL only. Empty means `public`. MySQL uses the database.
         pub schema: Option<String>,
         pub user: String,
+        /// Another account of the same server, used only to make a change the person approved.
+        /// Without one this connection only reads. PostgreSQL only.
+        pub change_user: Option<String>,
         pub tls: DraftTls,
         pub ssh: Option<DraftSsh>,
     }
@@ -185,7 +193,11 @@ contract! {
 
 contract! {
     #[derive(Eq, Copy)]
-    pub struct SecretStates { pub password: SecretState, pub ssh_passphrase: SecretState }
+    pub struct SecretStates {
+        pub password: SecretState,
+        pub change_password: SecretState,
+        pub ssh_passphrase: SecretState,
+    }
 }
 
 contract! {
@@ -234,6 +246,8 @@ contract! {
         Catalog,
         Identity,
         AgentAccess,
+        /// Signing in as the account for changes, and what that account may do.
+        ChangeAccount,
     }
 }
 
@@ -322,8 +336,8 @@ contract! {
     pub enum AccessScript {
         /// SQLite has no accounts.
         NotNeeded,
-        /// SQL that creates a read-only account. The password is a placeholder that is not valid
-        /// SQL until the administrator replaces it.
+        /// SQL that creates an account. The password is a placeholder that is not valid SQL until
+        /// the administrator replaces it.
         Script { sql: String, notes: Vec<String> },
         /// No script, with the reason. A script is never guessed.
         Unavailable { reason: String },
@@ -343,7 +357,10 @@ contract! {
         /// `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
         pub identity_token: Option<String>,
         pub agent_access: AgentAccess,
+        /// Creates an account that can only read.
         pub access_script: AccessScript,
+        /// Creates an account for changes.
+        pub change_script: AccessScript,
     }
 }
 

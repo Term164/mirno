@@ -38,6 +38,8 @@ pub(super) struct Cause {
     /// The statement was checked against a scope, so its errors must not carry anything a
     /// function chose to say.
     pub checked: bool,
+    /// The statement is not the caller's text, so no position in it is given.
+    pub own_text: bool,
     /// The connection ended because the server sent more than a row or message may hold.
     pub oversize: bool,
 }
@@ -47,6 +49,7 @@ impl Cause {
         stop: None,
         overdue: false,
         checked: false,
+        own_text: false,
         oversize: false,
     };
 }
@@ -315,7 +318,7 @@ pub(super) fn query_error(error: &tokio_postgres::Error, cause: Cause) -> Driver
     }
     let (kind, sentence, session_lost) = describe(code);
     let mut message = sentence.to_owned();
-    if let Some(at) = position(db) {
+    if let Some(at) = position(db).filter(|_| !cause.own_text) {
         message.push_str(&format!(" It starts at character {at}."));
     }
     if kind == ErrorCode::DatabaseError && sentence.ends_with("statement.") {

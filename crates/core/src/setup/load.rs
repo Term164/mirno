@@ -1,13 +1,12 @@
 //! What the setup window shows when it opens.
 
-use super::denied;
+use super::{denied, secrets::states_view};
 use crate::Service;
 use mirno_contracts::{
     ConnectionDraft, ConnectionId, DraftEndpoint, DraftServer, DraftTls, Environment, ProjectId,
-    RestrictedColumn, SecretState, SecretStates, ServiceError, SetupLimits, SetupResponse,
-    defaults::Setup,
+    RestrictedColumn, SecretState, ServiceError, SetupLimits, SetupResponse, defaults::Setup,
 };
-use mirno_store::SecretHome;
+use mirno_store::{EachSecret, SecretHome};
 use std::sync::Arc;
 
 fn limits_view(limits: &Setup) -> SetupLimits {
@@ -41,20 +40,13 @@ impl Service {
                     ));
                 };
                 // Read again, so a secret removed or a store locked since start shows as it is now.
-                let (_, mut secrets) = self
-                    .load_secrets(
-                        &id,
-                        (user.password_home, user.ssh_passphrase_home),
-                        &user.endpoint,
-                    )
-                    .await;
+                let held = self.load_secrets(&id, &user.homes, &user.endpoint).await;
                 // A secret kept for this session is not in the store. The runtime knows it.
-                if user.password_home == SecretHome::Session {
-                    secrets.password = user.secrets.password;
-                }
-                if user.ssh_passphrase_home == SecretHome::Session {
-                    secrets.ssh_passphrase = user.secrets.ssh_passphrase;
-                }
+                let secrets =
+                    states_view(&EachSecret::from_fn(|kind| match user.homes.get(kind) {
+                        SecretHome::Session => *user.secrets.get(kind),
+                        _ => held.get(kind).state,
+                    }));
                 let draft = ConnectionDraft {
                     connection_id: Some(id),
                     project_id: Some(rt.seed.project_id.clone()),
@@ -96,16 +88,14 @@ impl Service {
                             database: String::new(),
                             schema: None,
                             user: String::new(),
+                            change_user: None,
                             tls: DraftTls::Verify { ca_file: None },
                             ssh: None,
                         },
                     },
                     restricted_columns: Vec::new(),
                 };
-                let secrets = SecretStates {
-                    password: SecretState::NotSet,
-                    ssh_passphrase: SecretState::NotSet,
-                };
+                let secrets = states_view(&EachSecret::from_fn(|_| SecretState::NotSet));
                 (draft, secrets)
             }
         };

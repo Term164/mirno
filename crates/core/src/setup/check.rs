@@ -1,12 +1,12 @@
 //! "Check" connects for real, as the metadata role, and says what it found step by step.
 
 use crate::{
-    Service,
+    ChangeLogin, Service,
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     runtime::default_schema,
     setup::{
-        script::{ScriptInput, access_script},
+        script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
         validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
     },
@@ -17,7 +17,9 @@ use mirno_contracts::{
     ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls, ErrorCode,
     HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
 };
-use mirno_drivers::{Credentials, DriverError, FailureCategory, Session, SessionRole};
+use mirno_drivers::{
+    Credentials, DriverError, Endpoint, FailureCategory, ServerIdentity, Session, SessionRole,
+};
 use std::{
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -51,6 +53,12 @@ impl Progress {
             outcome: CheckOutcome::Failed,
         }
     }
+}
+
+/// The accounts a check signs in with.
+struct Logins {
+    read: Credentials,
+    change: Option<ChangeLogin>,
 }
 
 struct Findings(Mutex<Progress>);
@@ -169,7 +177,12 @@ impl Service {
             })?;
         let found = Findings::new();
         let deadline = Duration::from_millis(limits.check_deadline_ms);
-        let run = self.run_check(&valid, plan.credentials(), existing.as_deref(), &found);
+        let (credentials, change_login) = plan.logins(&valid.endpoint);
+        let logins = Logins {
+            read: credentials,
+            change: change_login,
+        };
+        let run = self.run_check(&valid, &logins, existing.as_deref(), &found);
         if tokio::time::timeout(deadline, run).await.is_err() {
             let current = found.0.guard().current;
             found.failed(
@@ -191,19 +204,27 @@ impl Service {
             valid.schema().as_deref(),
             &valid.database(),
         );
-        let user = valid
+        let known_users: Vec<&str> = valid
             .server()
-            .map(|server| server.user.clone())
-            .unwrap_or_default();
-        let access_script = access_script(&ScriptInput {
-            dialect: valid.dialect(),
-            database: &valid.database(),
-            schema: &schema,
-            checked_user: &user,
-            restricted: &RestrictedColumns::new(&valid.restricted),
-            catalog: progress.catalog.as_deref(),
-            limits: &self.setup.limits,
-        });
+            .into_iter()
+            .flat_map(|server| [Some(&server.user), server.change_user.as_ref()])
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        let script_for = |purpose| {
+            access_script(&ScriptInput {
+                purpose,
+                dialect: valid.dialect(),
+                database: &valid.database(),
+                schema: &schema,
+                known_users: &known_users,
+                restricted: &RestrictedColumns::new(&valid.restricted),
+                catalog: progress.catalog.as_deref(),
+                limits: &self.setup.limits,
+            })
+        };
+        let (access_script, change_script) =
+            (script_for(Purpose::Read), script_for(Purpose::Change));
         CheckReport {
             outcome: progress.outcome,
             steps: progress.steps,
@@ -213,13 +234,14 @@ impl Service {
             identity_token: progress.identity_token,
             agent_access: progress.agent_access,
             access_script,
+            change_script,
         }
     }
 
     async fn run_check(
         &self,
         valid: &ValidDraft,
-        credentials: Credentials,
+        logins: &Logins,
         existing: Option<&ConnRuntime>,
         found: &Findings,
     ) {
@@ -242,7 +264,7 @@ impl Service {
         let connected = tokio::time::timeout(
             timeout,
             self.connector
-                .connect(&endpoint, &credentials, SessionRole::Metadata),
+                .connect(&endpoint, &logins.read, SessionRole::Metadata),
         )
         .await;
         let mut session = match connected {
@@ -258,6 +280,51 @@ impl Service {
         };
         self.after_connect(valid, existing, session.as_mut(), found)
             .await;
+        if let Some(login) = &logins.change {
+            let credentials = Credentials {
+                password: login.password.clone(),
+                ssh_passphrase: logins.read.ssh_passphrase.clone(),
+            };
+            self.check_change_account(
+                &endpoint.for_user(&login.user),
+                &credentials,
+                session.identity(),
+                found,
+            )
+            .await;
+        }
+    }
+
+    /// Signs in as the account for changes and looks at what it may do. Writes nothing. A problem
+    /// is a warning, because this connection can still read.
+    async fn check_change_account(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        found: &Findings,
+    ) {
+        found.begin(CheckStepKind::ChangeAccount);
+        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let checked = tokio::time::timeout(
+            timeout,
+            self.connector.check_writer(endpoint, credentials, expected),
+        )
+        .await;
+        let problem = match checked {
+            Ok(Ok(())) => {
+                return found.passed(
+                    CheckStepKind::ChangeAccount,
+                    "Mirno can use this account for changes you approve.",
+                );
+            }
+            Ok(Err(error)) => error.message,
+            Err(_) => "The server did not answer in time.".to_owned(),
+        };
+        found.warned(
+            CheckStepKind::ChangeAccount,
+            format!("Changes will not work with this account. {problem}"),
+        );
     }
 
     async fn check_file(&self, path: &str, found: &Findings) -> bool {

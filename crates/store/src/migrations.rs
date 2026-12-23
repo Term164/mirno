@@ -182,6 +182,10 @@ CREATE TABLE recoveries (
 );
 CREATE INDEX recoveries_expiry ON recoveries(expires_at);
 "#,
+    // Where the password of the account for changes is kept.
+    r#"
+ALTER TABLE user_connections ADD COLUMN change_password_home TEXT NOT NULL DEFAULT 'none';
+"#,
 ];
 
 /// The newest schema this build understands.

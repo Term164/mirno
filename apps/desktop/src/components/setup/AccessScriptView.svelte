@@ -6,12 +6,14 @@
   import { CopyFeedback } from "../../lib/clipboard.svelte";
 
   interface Props {
+    /** What the script creates, as it follows "Script for". */
+    creates: string;
     script: AccessScript;
     /** Open the script by default, for example when agents cannot use the account. */
     open: boolean;
   }
 
-  let { script, open }: Props = $props();
+  let { creates, script, open }: Props = $props();
 
   const feedback = new CopyFeedback();
   let block = $state<HTMLTextAreaElement | undefined>();
@@ -29,7 +31,7 @@
 
 {#if script.kind === "script"}
   <details class="script" {open}>
-    <summary>Script for a read-only account</summary>
+    <summary>Script for {creates}</summary>
     <div class="inner">
       <p>
         Give this to your database administrator. Mirno never runs it. Replace the placeholder
@@ -51,7 +53,7 @@
         spellcheck="false"
         wrap="off"
         rows={Math.min(script.sql.split("\n").length, defaults.setupWindow.scriptPreviewRows)}
-        aria-label="SQL script"
+        aria-label="SQL script for {creates}"
         value={script.sql}></textarea>
       {#if script.notes.length > 0}
         <ul class="notes">
@@ -64,7 +66,7 @@
   </details>
 {:else if script.kind === "unavailable"}
   <p class="unavailable">
-    <strong>No script for a read-only account.</strong>
+    <strong>No script for {creates}.</strong>
     {script.reason}
   </p>
 {/if}

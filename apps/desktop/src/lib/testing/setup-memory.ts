@@ -4,6 +4,7 @@ import {
   type CheckReport,
   type Connection,
   type ConnectionDraft,
+  type DraftSecrets,
   type Project,
   type SecretStates,
   type SecureStorage,
@@ -13,6 +14,7 @@ import {
   type SetupResponse,
   type SetupTransport,
 } from "@mirno/contracts";
+import { eachSecret, type EachSecret } from "../setup/form";
 import { sleep } from "./memory/failure";
 
 /**
@@ -21,7 +23,8 @@ import { sleep } from "./memory/failure";
  */
 export interface MemorySetupOptions {
   draft?: ConnectionDraft;
-  secrets?: SecretStates;
+  /** What is held. A secret that is left out is not set. */
+  secrets?: Partial<SecretStates>;
   projects?: Project[];
   secureStorage?: SecureStorage;
   /** Answers for `checkDraft`, one per call. The last one answers every later call. */
@@ -34,7 +37,7 @@ export interface MemorySetupOptions {
    * Secrets the service would refuse to keep for the values in the form, as it does when the host
    * or user changed. A check or save that keeps one is answered with the refusal.
    */
-  refuseKeep?: { password?: boolean; sshPassphrase?: boolean };
+  refuseKeep?: Partial<EachSecret<boolean>>;
   /** Time every request takes, so a waiting state can be seen. */
   delayMs?: number;
   /** Time a removal or a save that lowers protection waits for the native dialog. */
@@ -63,6 +66,7 @@ export function newDraft(projectId: string | null = null): ConnectionDraft {
         database: "",
         schema: null,
         user: "",
+        changeUser: null,
         tls: { kind: "verify", caFile: null },
         ssh: null,
       },
@@ -98,6 +102,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     identityToken: TOKEN,
     agentAccess: { kind: "allowed" },
     accessScript: { kind: "notNeeded" },
+    changeScript: { kind: "notNeeded" },
     ...overrides,
   };
 }
@@ -142,14 +147,22 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
   const linkListeners = new Set<(connected: boolean) => void>();
   let checks = 0;
 
+  const held = (): SecretStates => eachSecret((kind) => options.secrets?.[kind] ?? "notSet");
   const ok = (response: SetupResponse): SetupOutcome => ({ kind: "ok", response });
   const fail = (error: ServiceError): SetupOutcome => ({ kind: "error", error });
 
-  function refusal(secrets: { password: { kind: string }; sshPassphrase: { kind: string } }) {
+  function refusal(secrets: DraftSecrets) {
     if (options.refuseKeep?.password && secrets.password.kind === "keep") {
       return fail({
         code: "PASSWORD_NEEDED",
         message: "Enter the password again. The stored one belongs to another server.",
+      });
+    }
+    if (options.refuseKeep?.changePassword && secrets.changePassword.kind === "keep") {
+      return fail({
+        code: "CHANGE_PASSWORD_NEEDED",
+        message:
+          "Enter the password of the account for changes again. The stored one belongs to another server.",
       });
     }
     if (options.refuseKeep?.sshPassphrase && secrets.sshPassphrase.kind === "keep") {
@@ -169,7 +182,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         return ok({
           kind: "loadDraft",
           draft,
-          secrets: options.secrets ?? { password: "notSet", sshPassphrase: "notSet" },
+          secrets: held(),
           projects,
           limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
@@ -188,22 +201,13 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         const error = saveErrors.shift();
         if (error) return fail(error);
         if (options.confirmMs) await sleep(options.confirmMs);
-        const set = (change: { kind: string }) => change.kind === "set";
         return ok({
           kind: "saveDraft",
           connection: connectionFor(request.draft, request.draft.connectionId ?? "con_new"),
-          secrets: {
-            password: set(request.secrets.password)
-              ? request.keepSecretsForSessionOnly
-                ? "sessionOnly"
-                : "stored"
-              : (options.secrets?.password ?? "notSet"),
-            sshPassphrase: set(request.secrets.sshPassphrase)
-              ? request.keepSecretsForSessionOnly
-                ? "sessionOnly"
-                : "stored"
-              : (options.secrets?.sshPassphrase ?? "notSet"),
-          },
+          secrets: eachSecret((kind) => {
+            if (request.secrets[kind].kind !== "set") return held()[kind];
+            return request.keepSecretsForSessionOnly ? "sessionOnly" : "stored";
+          }),
           revisionChanged: request.draft.connectionId !== null,
           identity:
             request.acceptDatabase !== null || request.draft.connectionId !== null

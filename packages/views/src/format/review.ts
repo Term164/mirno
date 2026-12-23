@@ -86,6 +86,8 @@ export interface ReviewColumn {
 export interface ValueWords {
   before: string;
   after: string;
+  /** What it means when both values of a row are the same, where that needs a word. */
+  same?: string;
 }
 
 /** The columns of a table of changed rows. All rows of one change have the same columns. */
@@ -128,6 +130,18 @@ export function differsOnlyInSpaces(row: RowChange, column: string): boolean {
   if (before?.t !== "text" || after?.t !== "text" || before.v === after.v) return false;
   const words = (text: string) => text.trim().replace(/\s+/g, " ");
   return words(before.v) === words(after.v);
+}
+
+/** Every pair of the row shows one value twice, so what differs is not in the table. */
+export function showsNoDifference(row: RowChange): boolean {
+  return (
+    row.after.length > 0 &&
+    row.after.every(({ column, value }) => {
+      const before = findNamed(row.before, column);
+      const cut = "truncated" in value && value.truncated;
+      return !cut && JSON.stringify(before) === JSON.stringify(value);
+    })
+  );
 }
 
 /** Which colour a review carries. Targets that hold real data, or are not classified, look serious. */

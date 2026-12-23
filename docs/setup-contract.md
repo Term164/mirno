@@ -9,10 +9,11 @@ To refresh them after a change, run `MIRNO_WRITE_DOCS=1 cargo test -p mirno-core
 - Secrets travel only in `checkDraft` and `saveDraft`, as `{ "kind": "set", "value": "..." }`. They come back only as a state: `notSet`, `stored`, `sessionOnly`, `missing` or `unavailable`.
 - `unavailable` means the credential store could not be read, for example because it is locked. The secret may be fine. Tell the person to unlock the store, then save again.
 - `missing` means no secret is held for this server, user and route. Ask for it again.
+- `changeUser` names the account that makes approved changes, on PostgreSQL only. Its password is `changePassword`, a secret of its own with the same rules. `CHANGE_PASSWORD_NEEDED` asks for it again. An account for changes that does not fit is a warning in the step `changeAccount`, because reading still works.
 - A stored password belongs to the engine, host, port, user, SSH route with its pinned host key, and TLS policy it was entered for. Changing any of them needs the password again. An SSH key passphrase belongs to the key file and the SSH host, port and user.
 - `saveDraft` answers `identity`: `same` when the database Mirno already knows stays the expected one, `willBeLearned` when the endpoint changed or the person accepted a different database.
 - A check stops with `needsHostKey` before login when the SSH host key is not pinned. Show `hostKey.fingerprint`, and if the person accepts it, send the draft again with it in `ssh.hostKey`.
-- Failures name the step that failed: `file`, `transport`, `sshHostKey`, `ssh`, `connect`, `tls`, `login`, `database`, `catalog`, `identity` or `agentAccess`.
+- Failures name the step that failed: `file`, `transport`, `sshHostKey`, `ssh`, `connect`, `tls`, `login`, `database`, `catalog`, `identity`, `agentAccess` or `changeAccount`.
 - Removing a connection and approving a change to a protected one need a native confirmation. The window cannot give it.
 
 ## Examples
@@ -127,6 +128,7 @@ Outcome:
           "database": "",
           "schema": null,
           "user": "",
+          "changeUser": null,
           "tls": {
             "kind": "verify",
             "caFile": null
@@ -138,6 +140,7 @@ Outcome:
     },
     "secrets": {
       "password": "notSet",
+      "changePassword": "notSet",
       "sshPassphrase": "notSet"
     },
     "projects": [
@@ -261,6 +264,7 @@ Request:
         "database": "app",
         "schema": null,
         "user": "reader",
+        "changeUser": null,
         "tls": {
           "kind": "verify",
           "caFile": null
@@ -279,6 +283,9 @@ Request:
     "password": {
       "kind": "set",
       "value": "a-password-typed-in-the-window"
+    },
+    "changePassword": {
+      "kind": "keep"
     },
     "sshPassphrase": {
       "kind": "keep"
@@ -351,6 +358,18 @@ Outcome:
           "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC.",
           "Only the tables the checked account could see are listed. A table created later needs its own grant."
         ]
+      },
+      "changeScript": {
+        "kind": "script",
+        "sql": "CREATE ROLE \"mirno_writer\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nGRANT CONNECT ON DATABASE \"app\" TO \"mirno_writer\";\nGRANT USAGE ON SCHEMA \"public\" TO \"mirno_writer\";\nGRANT SELECT (\"id\", \"email\", \"country\"), UPDATE (\"id\", \"email\", \"country\") ON TABLE \"public\".\"accounts\" TO \"mirno_writer\";\nGRANT SELECT, UPDATE ON TABLE \"public\".\"events\" TO \"mirno_writer\";\n",
+        "notes": [
+          "Mirno never runs this script. Give it to your database administrator.",
+          "The script creates the account mirno_writer. Replace <REPLACE_WITH_A_STRONG_PASSWORD> with a strong password, then enter that user and password in Mirno as the account for changes.",
+          "Each table that has a restricted column gets a column list without it. Tables created later need another grant.",
+          "Views are not granted, because a view can show a restricted column with its owner's rights.",
+          "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC.",
+          "Only the tables the checked account could see are listed. A table created later needs its own grant."
+        ]
       }
     }
   }
@@ -382,6 +401,7 @@ Request:
         "database": "app",
         "schema": null,
         "user": "reader",
+        "changeUser": null,
         "tls": {
           "kind": "verify",
           "caFile": null
@@ -400,6 +420,9 @@ Request:
     "password": {
       "kind": "set",
       "value": "a-password-typed-in-the-window"
+    },
+    "changePassword": {
+      "kind": "keep"
     },
     "sshPassphrase": {
       "kind": "keep"
@@ -441,6 +464,10 @@ Outcome:
       "accessScript": {
         "kind": "unavailable",
         "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
+      },
+      "changeScript": {
+        "kind": "unavailable",
+        "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
       }
     }
   }
@@ -472,6 +499,7 @@ Request:
         "database": "app",
         "schema": null,
         "user": "reader",
+        "changeUser": null,
         "tls": {
           "kind": "verify",
           "caFile": null
@@ -491,6 +519,9 @@ Request:
   },
   "secrets": {
     "password": {
+      "kind": "keep"
+    },
+    "changePassword": {
       "kind": "keep"
     },
     "sshPassphrase": {
@@ -537,6 +568,10 @@ Outcome:
       "accessScript": {
         "kind": "unavailable",
         "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
+      },
+      "changeScript": {
+        "kind": "unavailable",
+        "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
       }
     }
   }
@@ -568,6 +603,7 @@ Request:
         "database": "app",
         "schema": null,
         "user": "reader",
+        "changeUser": null,
         "tls": {
           "kind": "verify",
           "caFile": null
@@ -586,6 +622,9 @@ Request:
     "password": {
       "kind": "set",
       "value": "a-password-typed-in-the-window"
+    },
+    "changePassword": {
+      "kind": "keep"
     },
     "sshPassphrase": {
       "kind": "keep"
@@ -648,6 +687,7 @@ Outcome:
     },
     "secrets": {
       "password": "stored",
+      "changePassword": "notSet",
       "sshPassphrase": "notSet"
     },
     "revisionChanged": false,
@@ -695,6 +735,7 @@ Outcome:
           "database": "app",
           "schema": null,
           "user": "reader",
+          "changeUser": null,
           "tls": {
             "kind": "verify",
             "caFile": null
@@ -711,6 +752,7 @@ Outcome:
     },
     "secrets": {
       "password": "stored",
+      "changePassword": "notSet",
       "sshPassphrase": "notSet"
     },
     "projects": [
@@ -776,6 +818,7 @@ Request:
         "database": "app",
         "schema": null,
         "user": "reader",
+        "changeUser": null,
         "tls": {
           "kind": "verify",
           "caFile": null
@@ -792,6 +835,9 @@ Request:
   },
   "secrets": {
     "password": {
+      "kind": "keep"
+    },
+    "changePassword": {
       "kind": "keep"
     },
     "sshPassphrase": {

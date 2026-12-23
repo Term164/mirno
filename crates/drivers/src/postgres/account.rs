@@ -1,4 +1,6 @@
-//! Is this account a verified reader?
+//! What an account may be used for: reading for an agent, or writing approved changes.
+//!
+//! # A verified reader
 //!
 //! An agent may only use an account that can do nothing but read. The server is asked what the
 //! account, every role it is a member of (whether or not the membership is inherited), and PUBLIC
@@ -18,6 +20,13 @@
 //!
 //! Predefined roles: only `pg_read_all_data` is accepted. The others reach settings, other
 //! sessions' statements, server files, programs or writes.
+//!
+//! # A restricted writer
+//!
+//! The account for approved changes is held to the same questions with a few more harmless answers:
+//! it may also update rows outside the system schemas. It may not insert or delete any, own
+//! anything, create anything or hold an administrative right. Functions it could call are not asked about, because it never runs a caller's SQL and
+//! [`super::change`] refuses tables whose changes run a function of the database's own.
 
 use tokio_postgres::Client;
 
@@ -38,9 +47,29 @@ pub(super) enum Verdict {
 
 /// What the roles of the account allow.
 enum Roles {
-    ReadOnly,
+    /// Nothing beyond the purpose.
+    Restricted,
     Refused(&'static str),
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    Read,
+    Change,
+}
+
+impl Purpose {
+    /// Rights on tables, columns and sequences outside the system schemas.
+    const fn harmless_rights(self) -> &'static str {
+        match self {
+            Self::Read => "'SELECT'",
+            Self::Change => "'SELECT', 'UPDATE'",
+        }
+    }
+}
+
+/// The one predefined role that reaches no further than either purpose.
+const HARMLESS_ROLE: &str = "pg_read_all_data";
 
 const UNCHECKED: &str = "Mirno could not check what this account can do.";
 
@@ -57,9 +86,6 @@ SELECT r.oid::int8, r.rolname = current_user, r.rolsuper, r.rolcreaterole, r.rol
 FROM closure c JOIN pg_catalog.pg_roles r ON r.oid = c.oid
 GROUP BY r.oid, r.rolname, r.rolsuper, r.rolcreaterole, r.rolcreatedb, r.rolreplication, r.rolbypassrls
 ";
-
-/// Predefined roles that only read.
-const HARMLESS_PREDEFINED: &[&str] = &["pg_read_all_data"];
 
 struct Role {
     oid: u32,
@@ -78,16 +104,33 @@ struct Findings {
     reaches: bool,
 }
 
-fn scan_sql(version: i32) -> String {
+fn scan_sql(version: i32, purpose: Purpose) -> String {
+    let rights = purpose.harmless_rights();
+    // In the system schemas only reading is harmless, whatever the purpose.
+    let harmless = |relation: &str| {
+        format!(
+            "(a.privilege_type IN ('SELECT') OR a.privilege_type IN ({rights}) AND {relation}.relnamespace \
+             NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace))"
+        )
+    };
     // Each clause is one way to change something. `a.grantee = 0` is PUBLIC. PostgreSQL itself
     // grants PUBLIC `UPDATE` on `pg_settings`, which is `set_config` under another name; a read-only
     // transaction and the session's `SET LOCAL` settings already contain that, so it is not a finding.
     let mut clauses = [
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_class c, LATERAL pg_catalog.aclexplode(c.relacl) a \
-         WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND a.privilege_type <> 'SELECT' \
-         AND NOT (c.oid = 'pg_catalog.pg_settings'::regclass AND a.grantee = 0 AND a.privilege_type = 'UPDATE'))",
-        "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute t, LATERAL pg_catalog.aclexplode(t.attacl) a \
-         WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND a.privilege_type <> 'SELECT')",
+        format!(
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_class c, LATERAL pg_catalog.aclexplode(c.relacl) a \
+             WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND NOT {} \
+             AND NOT (c.oid = 'pg_catalog.pg_settings'::regclass AND a.grantee = 0 AND a.privilege_type = 'UPDATE'))",
+            harmless("c")
+        )
+        .as_str(),
+        format!(
+            "EXISTS (SELECT 1 FROM pg_catalog.pg_attribute t JOIN pg_catalog.pg_class c ON c.oid = t.attrelid, \
+             LATERAL pg_catalog.aclexplode(t.attacl) a \
+             WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND NOT {})",
+            harmless("c")
+        )
+        .as_str(),
         "EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n, LATERAL pg_catalog.aclexplode(n.nspacl) a \
          WHERE (a.grantee = ANY($1::oid[]) OR a.grantee = 0) AND a.privilege_type <> 'USAGE')",
         "EXISTS (SELECT 1 FROM pg_catalog.pg_database d, LATERAL pg_catalog.aclexplode(d.datacl) a \
@@ -139,9 +182,9 @@ async fn ask<T>(
         .ok()
 }
 
-async fn scan(client: &Client, version: i32, roles: &[u32]) -> Option<Findings> {
+async fn scan(client: &Client, version: i32, purpose: Purpose, roles: &[u32]) -> Option<Findings> {
     let roles = roles.to_vec();
-    let row = ask(client.query_one(scan_sql(version).as_str(), &[&roles])).await?;
+    let row = ask(client.query_one(scan_sql(version, purpose).as_str(), &[&roles])).await?;
     Some(Findings {
         writes: row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true),
         owns: row.try_get::<_, Option<bool>>(1).ok()?.unwrap_or(true),
@@ -150,18 +193,26 @@ async fn scan(client: &Client, version: i32, roles: &[u32]) -> Option<Findings> 
     })
 }
 
-fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
+fn reason(findings: &Findings, purpose: Purpose, borrowed: bool) -> Option<&'static str> {
     let pick = |own: &'static str, other: &'static str| Some(if borrowed { other } else { own });
     if findings.writes {
-        pick(
-            "This account can change data.",
-            "A role this account belongs to can change data.",
-        )
+        match purpose {
+            Purpose::Read => pick(
+                "This account can change data.",
+                "A role this account belongs to can change data.",
+            ),
+            Purpose::Change => pick(
+                "This account can do more than read and update rows.",
+                "A role this account belongs to can do more than read and update rows.",
+            ),
+        }
     } else if findings.owns {
         pick(
             "This account owns objects in the database.",
             "A role this account belongs to owns objects in the database.",
         )
+    } else if purpose == Purpose::Change {
+        None
     } else if findings.definer {
         pick(
             "This account can run functions that use another account's rights.",
@@ -180,14 +231,23 @@ fn reason(findings: &Findings, borrowed: bool) -> Option<&'static str> {
 /// Asks the server what the connected account can do. Never fails: a question that cannot be
 /// answered is a verdict with a reason.
 pub(super) async fn verify(client: &Client, version: i32, schema: &str) -> Verdict {
-    match run(client, version).await {
-        Some(Roles::ReadOnly) => match code_paths(client, schema).await {
+    match run(client, version, Purpose::Read).await {
+        Some(Roles::Restricted) => match code_paths(client, schema).await {
             Some(true) => Verdict::DatabaseRefused(code_paths::REASON),
             Some(false) => Verdict::Verified,
             None => Verdict::AccountRefused(UNCHECKED),
         },
         Some(Roles::Refused(reason)) => Verdict::AccountRefused(reason),
         None => Verdict::AccountRefused(UNCHECKED),
+    }
+}
+
+/// Whether the connected account may write approved changes, or why not.
+pub(super) async fn verify_writer(client: &Client, version: i32) -> Result<(), &'static str> {
+    match run(client, version, Purpose::Change).await {
+        Some(Roles::Restricted) => Ok(()),
+        Some(Roles::Refused(reason)) => Err(reason),
+        None => Err(UNCHECKED),
     }
 }
 
@@ -198,7 +258,7 @@ async fn code_paths(client: &Client, schema: &str) -> Option<bool> {
     Some(row.try_get::<_, Option<bool>>(0).ok()?.unwrap_or(true))
 }
 
-async fn run(client: &Client, version: i32) -> Option<Roles> {
+async fn run(client: &Client, version: i32, purpose: Purpose) -> Option<Roles> {
     let rows = ask(client.query(ROLES, &[])).await?;
     let mut roles = Vec::with_capacity(rows.len());
     for row in &rows {
@@ -211,7 +271,7 @@ async fn run(client: &Client, version: i32) -> Option<Roles> {
                 .iter()
                 .any(|i| row.try_get::<_, bool>(*i).unwrap_or(true)),
             predefined,
-            harmless: HARMLESS_PREDEFINED.contains(&name.as_str()),
+            harmless: name == HARMLESS_ROLE,
             admin_option: row.try_get::<_, Option<bool>>(9).ok()?.unwrap_or(true),
         });
     }
@@ -227,9 +287,14 @@ async fn run(client: &Client, version: i32) -> Option<Roles> {
             }));
         }
         if role.predefined && !role.harmless {
-            return Some(Roles::Refused(
-                "This account belongs to a built-in role that reaches beyond reading tables.",
-            ));
+            return Some(Roles::Refused(match purpose {
+                Purpose::Read => {
+                    "This account belongs to a built-in role that reaches beyond reading tables."
+                }
+                Purpose::Change => {
+                    "This account belongs to a built-in role that reaches beyond changing rows."
+                }
+            }));
         }
         if role.admin_option && !role.is_self {
             return Some(Roles::Refused(
@@ -239,15 +304,19 @@ async fn run(client: &Client, version: i32) -> Option<Roles> {
     }
     let own: Vec<u32> = roles.iter().filter(|r| r.is_self).map(|r| r.oid).collect();
     let others: Vec<u32> = roles.iter().filter(|r| !r.is_self).map(|r| r.oid).collect();
-    if let Some(reason) = reason(&scan(client, version, &own).await?, false) {
+    if let Some(reason) = reason(&scan(client, version, purpose, &own).await?, purpose, false) {
         return Some(Roles::Refused(reason));
     }
     if !others.is_empty()
-        && let Some(reason) = reason(&scan(client, version, &others).await?, true)
+        && let Some(reason) = reason(
+            &scan(client, version, purpose, &others).await?,
+            purpose,
+            true,
+        )
     {
         return Some(Roles::Refused(reason));
     }
-    Some(Roles::ReadOnly)
+    Some(Roles::Restricted)
 }
 
 #[cfg(test)]
@@ -256,18 +325,23 @@ mod tests {
 
     #[test]
     fn the_scan_knows_parameters_only_where_the_server_has_them() {
-        assert!(!scan_sql(140_000).contains("pg_parameter_acl"));
-        assert!(!scan_sql(140_009).contains("pg_parameter_acl"));
-        assert!(scan_sql(150_000).contains("pg_parameter_acl"));
-        assert!(scan_sql(180_000).contains("pg_parameter_acl"));
+        for purpose in [Purpose::Read, Purpose::Change] {
+            assert!(!scan_sql(140_000, purpose).contains("pg_parameter_acl"));
+            assert!(!scan_sql(140_009, purpose).contains("pg_parameter_acl"));
+            assert!(scan_sql(150_000, purpose).contains("pg_parameter_acl"));
+            assert!(scan_sql(180_000, purpose).contains("pg_parameter_acl"));
+        }
     }
 
     #[test]
     fn a_right_that_is_not_listed_as_harmless_is_a_finding() {
-        let sql = scan_sql(180_000);
+        let sql = scan_sql(180_000, Purpose::Read);
         // Relations, columns, schemas, the database and large objects are all compared against an
         // allow list, so a privilege added by a later release is refused.
-        assert!(sql.contains("a.privilege_type <> 'SELECT'"));
+        assert!(
+            sql.contains("NOT (a.privilege_type IN ('SELECT') OR a.privilege_type IN ('SELECT') ")
+        );
+        assert!(!sql.contains("'INSERT'"));
         assert!(sql.contains("a.privilege_type <> 'USAGE'"));
         assert!(sql.contains("NOT IN ('CONNECT', 'TEMPORARY')"));
     }

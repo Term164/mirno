@@ -5,13 +5,13 @@
 //! store, and the in-memory [`Credentials`] of a runtime that needs it to connect. It is never
 //! put into a record, a log line, an audit event or an error.
 
-use crate::{Service, runtime::ConnRuntime, util::invalid};
+use crate::{ChangeLogin, Service, runtime::ConnRuntime, util::invalid};
 use mirno_contracts::{
-    DraftEndpoint, DraftSecrets, DraftSshAuth, DraftTls, ErrorCode, NextAction, SecretChange,
-    SecretState, SecretStates, SecretText, SecureStorage, ServiceError,
+    DraftEndpoint, DraftSecrets, DraftServer, DraftSshAuth, DraftTls, ErrorCode, NextAction,
+    SecretChange, SecretState, SecretStates, SecretText, SecureStorage, ServiceError,
 };
 use mirno_drivers::{Credentials, Secret};
-use mirno_store::{SecretError, SecretHome, SecretKey, SecretKind, seal, unseal};
+use mirno_store::{EachSecret, SecretError, SecretHome, SecretKey, SecretKind, seal, unseal};
 use std::sync::Arc;
 
 use super::validate::ValidDraft;
@@ -33,36 +33,68 @@ pub(crate) struct Resolved {
     pub changed: bool,
 }
 
+/// What is held for one secret.
 #[derive(Debug, Clone)]
-pub(crate) struct ResolvedSecrets {
-    pub password: Resolved,
-    pub ssh_passphrase: Resolved,
+pub(crate) struct Held {
+    pub home: SecretHome,
+    pub state: SecretState,
+    pub value: Option<Secret>,
 }
 
-impl ResolvedSecrets {
-    pub(crate) fn credentials(&self) -> Credentials {
+/// The accounts a connection signs in with: the one that reads, and the one for changes.
+pub(crate) fn logins(
+    endpoint: &DraftEndpoint,
+    values: EachSecret<Option<Secret>>,
+) -> (Credentials, Option<ChangeLogin>) {
+    let user = server_of(endpoint).and_then(|(_, server)| server.change_user.clone());
+    (
         Credentials {
-            password: self.password.value.clone(),
-            ssh_passphrase: self.ssh_passphrase.value.clone(),
-        }
+            password: values.password,
+            ssh_passphrase: values.ssh_passphrase,
+        },
+        user.map(|user| ChangeLogin {
+            user,
+            password: values.change_password,
+        }),
+    )
+}
+
+/// As the setup window hears it.
+pub(crate) fn states_view(states: &EachSecret<SecretState>) -> SecretStates {
+    SecretStates {
+        password: states.password,
+        change_password: states.change_password,
+        ssh_passphrase: states.ssh_passphrase,
+    }
+}
+
+/// What happens to every secret of a connection.
+#[derive(Debug, Clone)]
+pub(crate) struct SecretPlan(EachSecret<Resolved>);
+
+impl SecretPlan {
+    pub(crate) fn logins(&self, endpoint: &DraftEndpoint) -> (Credentials, Option<ChangeLogin>) {
+        let value = |kind| self.0.get(kind).value.clone();
+        logins(endpoint, EachSecret::from_fn(value))
     }
 
-    pub(crate) fn states(&self) -> SecretStates {
-        SecretStates {
-            password: self.password.state,
-            ssh_passphrase: self.ssh_passphrase.state,
-        }
+    pub(crate) fn states(&self) -> EachSecret<SecretState> {
+        EachSecret::from_fn(|kind| self.0.get(kind).state)
+    }
+
+    pub(crate) fn homes(&self) -> EachSecret<SecretHome> {
+        EachSecret::from_fn(|kind| self.0.get(kind).home)
     }
 
     pub(crate) fn changed(&self) -> bool {
-        self.password.changed || self.ssh_passphrase.changed
+        self.0.iter().any(|(_, item)| item.changed)
     }
 
     /// True when the credential store has to be written or cleaned.
     pub(crate) fn touches_store(&self) -> bool {
-        [&self.password, &self.ssh_passphrase]
+        self.0
             .iter()
-            .any(|r| r.write.is_some() || r.delete_old)
+            .any(|(_, item)| item.write.is_some() || item.delete_old)
     }
 }
 
@@ -86,23 +118,33 @@ fn ssh_route(ssh: &mirno_contracts::DraftSsh, with_key: bool) -> Vec<String> {
     parts
 }
 
+fn server_of(endpoint: &DraftEndpoint) -> Option<(&'static str, &DraftServer)> {
+    match endpoint {
+        DraftEndpoint::Sqlite { .. } => None,
+        DraftEndpoint::Postgres { server } => Some(("postgres", server)),
+        DraftEndpoint::Mysql { server } => Some(("mysql", server)),
+    }
+}
+
 /// What a stored password was entered for. The password goes to the database server, so it is
 /// bound to everything that decides which server receives it: the engine, host, port and user;
 /// the SSH host, port, user and pinned host key, because behind a tunnel `localhost:5432` is a
 /// different server for each SSH host; and the TLS policy with its CA file, because they decide
 /// whom Mirno accepts as that server. Any change asks for the password again.
-pub(crate) fn password_binding(endpoint: &DraftEndpoint) -> Option<String> {
-    let (dialect, server) = match endpoint {
-        DraftEndpoint::Sqlite { .. } => return None,
-        DraftEndpoint::Postgres { server } => ("postgres", server),
-        DraftEndpoint::Mysql { server } => ("mysql", server),
-    };
+///
+/// `account` keeps the password of one account from being used for the other.
+fn account_binding(
+    account: &str,
+    user: impl FnOnce(&DraftServer) -> Option<&String>,
+    endpoint: &DraftEndpoint,
+) -> Option<String> {
+    let (dialect, server) = server_of(endpoint)?;
     let mut parts = vec![
-        "password".to_owned(),
+        account.to_owned(),
         dialect.to_owned(),
         server.host.to_lowercase(),
         server.port.to_string(),
-        server.user.clone(),
+        user(server)?.clone(),
     ];
     match &server.ssh {
         Some(ssh) => {
@@ -126,11 +168,8 @@ pub(crate) fn password_binding(endpoint: &DraftEndpoint) -> Option<String> {
 /// the key on this computer and is never sent to the SSH host, so a different host key cannot
 /// make it reach another party, and the key check itself already stops an impostor before login.
 /// Asking again after a legitimate re-key would only teach people to retype it without thought.
-pub(crate) fn passphrase_binding(endpoint: &DraftEndpoint) -> Option<String> {
-    let server = match endpoint {
-        DraftEndpoint::Sqlite { .. } => return None,
-        DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => server,
-    };
+fn passphrase_binding(endpoint: &DraftEndpoint) -> Option<String> {
+    let (_, server) = server_of(endpoint)?;
     let ssh = server.ssh.as_ref()?;
     let DraftSshAuth::KeyFile { path } = &ssh.auth else {
         return None;
@@ -141,48 +180,47 @@ pub(crate) fn passphrase_binding(endpoint: &DraftEndpoint) -> Option<String> {
     Some(join(&parts))
 }
 
-/// Both bindings of an endpoint, password first.
-pub(crate) fn bindings(endpoint: &DraftEndpoint) -> (Option<String>, Option<String>) {
-    (password_binding(endpoint), passphrase_binding(endpoint))
-}
-
-/// What is held now for one secret.
-struct Old {
-    home: SecretHome,
-    state: SecretState,
-    value: Option<Secret>,
-}
-
-fn old_of(rt: Option<&ConnRuntime>, kind: SecretKind) -> Old {
-    let none = Old {
-        home: SecretHome::None,
-        state: SecretState::NotSet,
-        value: None,
-    };
-    let Some(user) = rt.and_then(|rt| rt.user.as_ref().map(|u| (rt, u))) else {
-        return none;
-    };
-    let (rt, user) = user;
+/// What a secret of an endpoint is for. `None` when the endpoint takes none.
+fn binding(endpoint: &DraftEndpoint, kind: SecretKind) -> Option<String> {
     match kind {
-        SecretKind::Password => Old {
-            home: user.password_home,
-            state: user.secrets.password,
-            value: rt.seed.credentials.password.clone(),
-        },
-        SecretKind::SshPassphrase => Old {
-            home: user.ssh_passphrase_home,
-            state: user.secrets.ssh_passphrase,
-            value: rt.seed.credentials.ssh_passphrase.clone(),
-        },
+        SecretKind::Password => account_binding("password", |s| Some(&s.user), endpoint),
+        SecretKind::ChangePassword => {
+            account_binding("change-password", |s| s.change_user.as_ref(), endpoint)
+        }
+        SecretKind::SshPassphrase => passphrase_binding(endpoint),
     }
 }
 
-/// One of the two secrets, with everything that decides what happens to it.
+/// What a connection holds now for one secret.
+fn held_by(rt: Option<&ConnRuntime>, kind: SecretKind) -> Held {
+    let Some((rt, user)) = rt.and_then(|rt| rt.user.as_ref().map(|user| (rt, user))) else {
+        return Held {
+            home: SecretHome::None,
+            state: SecretState::NotSet,
+            value: None,
+        };
+    };
+    let value = match kind {
+        SecretKind::Password => &rt.seed.credentials.password,
+        SecretKind::ChangePassword => match &rt.seed.change_login {
+            Some(login) => &login.password,
+            None => &None,
+        },
+        SecretKind::SshPassphrase => &rt.seed.credentials.ssh_passphrase,
+    };
+    Held {
+        home: *user.homes.get(kind),
+        state: *user.secrets.get(kind),
+        value: value.clone(),
+    }
+}
+
+/// One secret, with everything that decides what happens to it.
 struct Decision<'a> {
     /// As it follows "Enter the" in a message.
     what: &'static str,
     change: &'a SecretChange,
-    old: Old,
+    old: Held,
     /// What the secret is for now. `None` when the connection takes none.
     binding: Option<String>,
     /// Whether that is what the held secret was entered for.
@@ -215,7 +253,7 @@ fn resolve_one(decision: Decision<'_>, keeping: Keeping) -> Result<Resolved, Ser
     } = keeping;
     let accepts_one = binding.is_some();
     let keep_binding = binding.clone();
-    let keep_old = |old: Old| Resolved {
+    let keep_old = |old: Held| Resolved {
         home: old.home,
         state: old.state,
         value: old.value,
@@ -292,45 +330,58 @@ fn resolve_one(decision: Decision<'_>, keeping: Keeping) -> Result<Resolved, Ser
     }
 }
 
-/// Plans what happens to both secrets. Pure: nothing is written.
+/// Plans what happens to every secret. Pure: nothing is written.
 pub(crate) fn resolve_secrets(
     existing: Option<&ConnRuntime>,
     draft: &ValidDraft,
     secrets: &DraftSecrets,
     session_only: bool,
     max_chars: usize,
-) -> Result<ResolvedSecrets, ServiceError> {
+) -> Result<SecretPlan, ServiceError> {
     let old_endpoint = existing
         .and_then(|rt| rt.user.as_ref())
         .map(|u| &u.endpoint);
-    let (new_password, new_passphrase) = bindings(&draft.endpoint);
-    let (old_password, old_passphrase) = old_endpoint.map_or((None, None), bindings);
     let keeping = Keeping {
         session_only,
         max_chars,
     };
-    let password = Decision {
-        what: "password",
-        change: &secrets.password,
-        old: old_of(existing, SecretKind::Password),
-        bound_unchanged: old_password == new_password,
-        binding: new_password,
-        needed: ErrorCode::PasswordNeeded,
-        moved: "The stored one belongs to another server, user, route or TLS setting.",
-    };
-    let ssh_passphrase = Decision {
-        what: "SSH key passphrase",
-        change: &secrets.ssh_passphrase,
-        old: old_of(existing, SecretKind::SshPassphrase),
-        bound_unchanged: old_passphrase == new_passphrase,
-        binding: new_passphrase,
-        needed: ErrorCode::PassphraseNeeded,
-        moved: "The stored one belongs to another SSH host, user or key.",
-    };
-    Ok(ResolvedSecrets {
-        password: resolve_one(password, keeping)?,
-        ssh_passphrase: resolve_one(ssh_passphrase, keeping)?,
+    EachSecret::try_from_fn(|kind| {
+        const MOVED: &str = "The stored one belongs to another server, user, route or TLS setting.";
+        let new = binding(&draft.endpoint, kind);
+        let (what, change, needed, moved) = match kind {
+            SecretKind::Password => (
+                "password",
+                &secrets.password,
+                ErrorCode::PasswordNeeded,
+                MOVED,
+            ),
+            SecretKind::ChangePassword => (
+                "password of the account for changes",
+                &secrets.change_password,
+                ErrorCode::ChangePasswordNeeded,
+                MOVED,
+            ),
+            SecretKind::SshPassphrase => (
+                "SSH key passphrase",
+                &secrets.ssh_passphrase,
+                ErrorCode::PassphraseNeeded,
+                "The stored one belongs to another SSH host, user or key.",
+            ),
+        };
+        resolve_one(
+            Decision {
+                what,
+                change,
+                old: held_by(existing, kind),
+                bound_unchanged: old_endpoint.and_then(|old| binding(old, kind)) == new,
+                binding: new,
+                needed,
+                moved,
+            },
+            keeping,
+        )
     })
+    .map(SecretPlan)
 }
 
 fn storage_error(error: &SecretError) -> ServiceError {
@@ -393,13 +444,10 @@ impl Service {
     pub(crate) async fn write_secrets(
         &self,
         id: &mirno_contracts::ConnectionId,
-        plan: &ResolvedSecrets,
+        plan: &SecretPlan,
     ) -> Result<Vec<(SecretKey, Option<SecretText>)>, ServiceError> {
         let mut undo: Vec<(SecretKey, Option<SecretText>)> = Vec::new();
-        for (kind, item) in [
-            (SecretKind::Password, &plan.password),
-            (SecretKind::SshPassphrase, &plan.ssh_passphrase),
-        ] {
+        for (kind, item) in plan.0.iter() {
             let (Some(value), Some(binding)) = (&item.write, &item.binding) else {
                 continue;
             };
@@ -456,13 +504,10 @@ impl Service {
     pub(crate) async fn sweep_secrets(
         &self,
         id: &mirno_contracts::ConnectionId,
-        homes: (SecretHome, SecretHome),
+        homes: &EachSecret<SecretHome>,
     ) {
-        for (home, kind) in [
-            (homes.0, SecretKind::Password),
-            (homes.1, SecretKind::SshPassphrase),
-        ] {
-            if home != SecretHome::Keychain
+        for (kind, home) in homes.iter() {
+            if *home != SecretHome::Keychain
                 && self.secret_delete(SecretKey::new(id, kind)).await.is_err()
             {
                 tracing::warn!("an obsolete stored secret could not be removed");
@@ -487,12 +532,9 @@ impl Service {
     pub(crate) async fn delete_superseded(
         &self,
         id: &mirno_contracts::ConnectionId,
-        plan: &ResolvedSecrets,
+        plan: &SecretPlan,
     ) {
-        for (kind, item) in [
-            (SecretKind::Password, &plan.password),
-            (SecretKind::SshPassphrase, &plan.ssh_passphrase),
-        ] {
+        for (kind, item) in plan.0.iter() {
             if item.delete_old && self.secret_delete(SecretKey::new(id, kind)).await.is_err() {
                 tracing::warn!("an obsolete stored secret could not be removed");
             }
@@ -500,10 +542,7 @@ impl Service {
     }
 
     /// Refuses before anything is written when the plan needs a credential store that is down.
-    pub(crate) async fn require_storage_for(
-        &self,
-        plan: &ResolvedSecrets,
-    ) -> Result<(), ServiceError> {
+    pub(crate) async fn require_storage_for(&self, plan: &SecretPlan) -> Result<(), ServiceError> {
         if !plan.touches_store() {
             return Ok(());
         }
@@ -541,36 +580,27 @@ impl Service {
     pub(crate) async fn load_secrets(
         &self,
         id: &mirno_contracts::ConnectionId,
-        homes: (SecretHome, SecretHome),
+        homes: &EachSecret<SecretHome>,
         endpoint: &DraftEndpoint,
-    ) -> (Credentials, SecretStates) {
-        let expected = bindings(endpoint);
-        let mut credentials = Credentials::default();
-        let mut states = SecretStates {
-            password: SecretState::NotSet,
-            ssh_passphrase: SecretState::NotSet,
-        };
-        for (kind, home, expected) in [
-            (SecretKind::Password, homes.0, expected.0),
-            (SecretKind::SshPassphrase, homes.1, expected.1),
-        ] {
-            let (state, value) = match home {
-                SecretHome::None => (SecretState::NotSet, None),
-                SecretHome::Session => (SecretState::Missing, None),
-                SecretHome::Keychain => self.read_secret(id, kind, expected.as_deref()).await,
-            };
-            match kind {
-                SecretKind::Password => {
-                    states.password = state;
-                    credentials.password = value;
-                }
-                SecretKind::SshPassphrase => {
-                    states.ssh_passphrase = state;
-                    credentials.ssh_passphrase = value;
-                }
+    ) -> EachSecret<Held> {
+        let mut all = EachSecret::from_fn(|kind| {
+            let home = *homes.get(kind);
+            Held {
+                home,
+                state: match home {
+                    SecretHome::None => SecretState::NotSet,
+                    SecretHome::Session | SecretHome::Keychain => SecretState::Missing,
+                },
+                value: None,
+            }
+        });
+        for (kind, held) in all.iter_mut() {
+            if held.home == SecretHome::Keychain {
+                let expected = binding(endpoint, kind);
+                (held.state, held.value) = self.read_secret(id, kind, expected.as_deref()).await;
             }
         }
-        (credentials, states)
+        all
     }
 
     /// After a save that kept a stored secret the runtime could not load earlier, tries again
@@ -578,13 +608,10 @@ impl Service {
     pub(crate) async fn reload_unloaded(
         &self,
         id: &mirno_contracts::ConnectionId,
-        plan: &mut ResolvedSecrets,
+        plan: &mut SecretPlan,
     ) -> bool {
         let mut loaded = false;
-        for (kind, item) in [
-            (SecretKind::Password, &mut plan.password),
-            (SecretKind::SshPassphrase, &mut plan.ssh_passphrase),
-        ] {
+        for (kind, item) in plan.0.iter_mut() {
             if item.home == SecretHome::Keychain && item.value.is_none() && item.write.is_none() {
                 let (state, value) = self.read_secret(id, kind, item.binding.as_deref()).await;
                 loaded |= value.is_some();

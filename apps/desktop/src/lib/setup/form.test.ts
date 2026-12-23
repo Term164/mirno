@@ -2,15 +2,19 @@ import { describe, expect, it } from "vitest";
 import { newDraft } from "../testing/setup-memory";
 import {
   blankValues,
+  eachSecret,
   fromDraft,
   isLoopbackHost,
   isLowering,
   portAfterEngineChange,
+  noSecretInput,
   secretChanges,
   fieldInUse,
   toDraft,
   validateValues,
+  type EachSecret,
   type FormValues,
+  type SecretInput,
 } from "./form";
 import { defaults } from "@mirno/contracts";
 
@@ -53,6 +57,17 @@ describe("drafts", () => {
     expect(toDraft(fromDraft(draft))).toEqual(draft);
   });
 
+  it("sends the account for changes, and none for an empty field or another engine", () => {
+    const sent = (over: Partial<FormValues>) => {
+      const { endpoint } = toDraft(server({ changeUser: " writer ", ...over }));
+      if (endpoint.kind === "sqlite") throw new Error("unexpected");
+      return endpoint.server.changeUser;
+    };
+    expect(sent({})).toBe("writer");
+    expect(sent({ changeUser: " " })).toBeNull();
+    expect(sent({ engine: "mysql" })).toBeNull();
+  });
+
   it("sends the schema only for PostgreSQL and drops blank restricted rows", () => {
     const values = server({ engine: "mysql", schema: "x" });
     values.restricted = [
@@ -88,6 +103,14 @@ describe("validation", () => {
     ).toMatch(/full path/);
   });
 
+  it("wants another account for changes than the one that reads", () => {
+    const problem = (changeUser: string) =>
+      validateValues(server({ changeUser }), limits, rules)["changeUser"];
+    expect(problem("")).toBeUndefined();
+    expect(problem("writer")).toBeUndefined();
+    expect(problem(" reader ")).toMatch(/another account/);
+  });
+
   it("needs a project for a new connection only", () => {
     const values = server({ projectId: null });
     expect(validateValues(values, limits, { projectRequired: true })["project"]).toBeDefined();
@@ -116,47 +139,46 @@ describe("validation", () => {
 });
 
 describe("secrets", () => {
-  const states = { password: "stored", sshPassphrase: "stored" } as const;
+  const stored = eachSecret(() => "stored" as const);
+  const typed = (over: Partial<EachSecret<SecretInput>> = {}) => ({
+    ...eachSecret(noSecretInput),
+    ...over,
+  });
 
   it("turns the three choices into the three changes", () => {
-    const values = server();
-    const out = secretChanges(
-      values,
-      { change: "set", text: "typed" },
-      { change: "keep", text: "" },
-      states,
-    );
-    expect(out.password).toEqual({ kind: "set", value: "typed" });
-    expect(
-      secretChanges(values, { change: "clear", text: "" }, { change: "keep", text: "" }, states)
-        .password,
-    ).toEqual({ kind: "clear" });
-    expect(
-      secretChanges(values, { change: "keep", text: "" }, { change: "keep", text: "" }, states)
-        .password,
-    ).toEqual({ kind: "keep" });
+    const choices = [
+      [
+        { change: "set", text: "typed" },
+        { kind: "set", value: "typed" },
+      ],
+      [{ change: "clear", text: "" }, { kind: "clear" }],
+      [{ change: "keep", text: "" }, { kind: "keep" }],
+    ] as const;
+    for (const [password, change] of choices) {
+      expect(secretChanges(server(), typed({ password }), stored).password).toEqual(change);
+    }
   });
 
   it("clears a secret the connection no longer takes, and keeps nothing for SQLite", () => {
     const sqlite = server({ engine: "sqlite" });
-    const out = secretChanges(
-      sqlite,
-      { change: "set", text: "x" },
-      { change: "keep", text: "" },
-      states,
-    );
-    expect(out.password).toEqual({ kind: "clear" });
-    expect(out.sshPassphrase).toEqual({ kind: "clear" });
+    const inputs = typed({ password: { change: "set", text: "x" } });
+    expect(secretChanges(sqlite, inputs, stored)).toEqual(eachSecret(() => ({ kind: "clear" })));
     const none = secretChanges(
       sqlite,
-      { change: "keep", text: "" },
-      { change: "keep", text: "" },
-      {
-        password: "notSet",
-        sshPassphrase: "notSet",
-      },
+      typed(),
+      eachSecret(() => "notSet"),
     );
-    expect(none.password).toEqual({ kind: "keep" });
+    expect(none).toEqual(eachSecret(() => ({ kind: "keep" })));
+  });
+
+  it("takes a password for changes only with an account that makes them", () => {
+    const inputs = typed({ changePassword: { change: "set", text: "typed" } });
+    const set = { kind: "set", value: "typed" };
+    const change = (over: Partial<FormValues>) =>
+      secretChanges(server(over), inputs, stored).changePassword;
+    expect(change({ changeUser: "writer" })).toEqual(set);
+    expect(change({ changeUser: "  " })).toEqual({ kind: "clear" });
+    expect(change({ changeUser: "writer", engine: "mysql" })).toEqual({ kind: "clear" });
   });
 
   it("counts only the fields the form still shows", () => {

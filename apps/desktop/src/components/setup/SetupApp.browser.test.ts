@@ -47,7 +47,7 @@ async function fillServer() {
   await page.getByLabelText("Name").fill("Billing");
   await page.getByLabelText("Host").fill("db.example.test");
   await page.getByLabelText("Database").fill("billing");
-  await page.getByLabelText("User name").fill("reader");
+  await page.getByLabelText("User name", { exact: true }).fill("reader");
   await page.getByLabelText("Environment").selectOptions("local");
 }
 
@@ -178,6 +178,39 @@ describe("the setup form", () => {
     await expect.element(page.getByLabelText("New password")).toHaveFocus();
   });
 
+  it("asks for the password for changes only when there is an account for them", async () => {
+    const { transport } = await mountSetup();
+    await fillServer();
+    const user = page.getByLabelText("User name for changes (optional)");
+    const secret = page.getByLabelText("Password for changes (optional)");
+    expect(secret.elements()).toHaveLength(0);
+    await user.fill("reader");
+    await userEvent.tab();
+    await expect.element(page.getByText(/Use another account than the one that/)).toBeVisible();
+    await user.fill("writer");
+    await secret.fill(SECRET);
+    await page.getByRole("button", { name: "Add connection" }).click();
+    await expect.element(page.getByText(/Saved Billing/)).toBeVisible();
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    if (save?.kind !== "saveDraft" || save.draft.endpoint.kind !== "postgres") {
+      throw new Error("unexpected");
+    }
+    expect(save.draft.endpoint.server.changeUser).toBe("writer");
+    expect(save.secrets.changePassword).toEqual({ kind: "set", value: SECRET });
+    expect(save.secrets.password).toEqual({ kind: "keep" });
+    expect(document.body.innerHTML).not.toContain(SECRET);
+  });
+
+  it("offers no account for changes on MySQL, chosen with the first click", async () => {
+    await mountSetup();
+    // Leaving the empty name shows a message above the engine, which must not move the click away.
+    await expect.element(page.getByLabelText("Name")).toHaveFocus();
+    const heading = page.getByRole("heading", { name: "Account for changes" });
+    await expect.element(heading).toBeVisible();
+    await page.getByRole("radio", { name: "MySQL" }).click();
+    await expect.element(heading).not.toBeInTheDocument();
+  });
+
   it("shows field problems beside the field and does not send", async () => {
     const { transport } = await mountSetup();
     await page.getByRole("button", { name: "Check connection" }).click();
@@ -187,6 +220,23 @@ describe("the setup form", () => {
 });
 
 describe("the check", () => {
+  it("opens the script for changes when the account for them does not fit", async () => {
+    const report = passedReport({
+      changeScript: { kind: "script", sql: "CREATE ROLE writer;", notes: [] },
+    });
+    report.steps.push({
+      step: "changeAccount",
+      status: "warning",
+      message: "Changes will not work with this account. It owns objects.",
+    });
+    await mountSetup({ draft: saved(), reports: [report] });
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect.element(page.getByText(/It owns objects/)).toBeVisible();
+    await expect
+      .element(page.getByRole("textbox", { name: "SQL script for an account for changes" }))
+      .toHaveValue("CREATE ROLE writer;");
+  });
+
   const needsKey: CheckReport = passedReport({
     outcome: "needsHostKey",
     steps: [{ step: "sshHostKey", status: "needsConfirmation", message: "Compare the key." }],

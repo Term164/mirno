@@ -19,6 +19,8 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SecretKind {
     Password,
+    /// Of the account that makes approved changes.
+    ChangePassword,
     SshPassphrase,
 }
 
@@ -26,8 +28,61 @@ impl SecretKind {
     fn label(self) -> &'static str {
         match self {
             Self::Password => "password",
+            Self::ChangePassword => "change-password",
             Self::SshPassphrase => "ssh-passphrase",
         }
+    }
+}
+
+/// One thing for each secret a connection can have.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EachSecret<T> {
+    pub password: T,
+    pub change_password: T,
+    pub ssh_passphrase: T,
+}
+
+impl<T> EachSecret<T> {
+    pub fn from_fn(mut make: impl FnMut(SecretKind) -> T) -> Self {
+        Self {
+            password: make(SecretKind::Password),
+            change_password: make(SecretKind::ChangePassword),
+            ssh_passphrase: make(SecretKind::SshPassphrase),
+        }
+    }
+
+    pub fn try_from_fn<E>(mut make: impl FnMut(SecretKind) -> Result<T, E>) -> Result<Self, E> {
+        Ok(Self {
+            password: make(SecretKind::Password)?,
+            change_password: make(SecretKind::ChangePassword)?,
+            ssh_passphrase: make(SecretKind::SshPassphrase)?,
+        })
+    }
+
+    pub fn get(&self, kind: SecretKind) -> &T {
+        match kind {
+            SecretKind::Password => &self.password,
+            SecretKind::ChangePassword => &self.change_password,
+            SecretKind::SshPassphrase => &self.ssh_passphrase,
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (SecretKind, &T)> {
+        [
+            (SecretKind::Password, &self.password),
+            (SecretKind::ChangePassword, &self.change_password),
+            (SecretKind::SshPassphrase, &self.ssh_passphrase),
+        ]
+        .into_iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (SecretKind, &mut T)> {
+        [
+            (SecretKind::Password, &mut self.password),
+            (SecretKind::ChangePassword, &mut self.change_password),
+            (SecretKind::SshPassphrase, &mut self.ssh_passphrase),
+        ]
+        .into_iter()
     }
 }
 

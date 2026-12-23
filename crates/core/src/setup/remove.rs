@@ -40,13 +40,11 @@ impl Service {
             ));
         }
         // Stored secrets go first, and come back if anything after them fails.
-        let kinds: Vec<SecretKind> = [
-            (user.password_home, SecretKind::Password),
-            (user.ssh_passphrase_home, SecretKind::SshPassphrase),
-        ]
-        .into_iter()
-        .filter_map(|(home, kind)| (home == SecretHome::Keychain).then_some(kind))
-        .collect();
+        let kinds: Vec<SecretKind> = user
+            .homes
+            .iter()
+            .filter_map(|(kind, home)| (*home == SecretHome::Keychain).then_some(kind))
+            .collect();
         let undo = self.take_secrets(&id, &kinds).await?;
         let at = stamp(self.clock.now());
         let (connection, project_id, was_default) = (

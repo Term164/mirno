@@ -15,6 +15,7 @@ pub fn server(host: &str, port: u16, user: &str) -> DraftServer {
         database: "app".into(),
         schema: None,
         user: user.into(),
+        change_user: None,
         tls: DraftTls::Verify { ca_file: None },
         ssh: None,
     }
@@ -50,6 +51,7 @@ pub fn draft(project: &ProjectId, name: &str) -> ConnectionDraft {
 pub fn keep() -> DraftSecrets {
     DraftSecrets {
         password: SecretChange::Keep,
+        change_password: SecretChange::Keep,
         ssh_passphrase: SecretChange::Keep,
     }
 }
@@ -59,6 +61,7 @@ pub fn password(value: &str) -> DraftSecrets {
         password: SecretChange::Set {
             value: SecretText::new(value),
         },
+        change_password: SecretChange::Keep,
         ssh_passphrase: SecretChange::Keep,
     }
 }

@@ -4,4 +4,11 @@ import type { SecretChange } from "./SecretChange";
 /**
  * The only place a secret enters the service. Never returned.
  */
-export type DraftSecrets = { password: SecretChange; sshPassphrase: SecretChange };
+export type DraftSecrets = {
+  password: SecretChange;
+  /**
+   * Of the account in `DraftServer::change_user`.
+   */
+  changePassword: SecretChange;
+  sshPassphrase: SecretChange;
+};

@@ -5,8 +5,10 @@
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
+  import { takesChangeAccount } from "../../lib/setup/form";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
   import { closeThisWindow, watchWindowClose } from "../../lib/window-close";
+  import ChangeAccountSection from "./ChangeAccountSection.svelte";
   import CheckSection from "./CheckSection.svelte";
   import ConnectionSection from "./ConnectionSection.svelte";
   import DatabaseSection from "./DatabaseSection.svelte";
@@ -89,6 +91,11 @@
     onClose();
   }
 
+  /** The click comes after the release, and is decided by where things are at that moment. */
+  function onReleased(): void {
+    setTimeout(() => setup?.released());
+  }
+
   onMount(() => {
     if (setup) void setup.load();
     // The host asks before it closes this window: the title bar, the keyboard and Quit all come
@@ -102,7 +109,13 @@
   onDestroy(() => setup?.dispose());
 </script>
 
-<svelte:window onkeydown={onKeyDown} onpagehide={() => setup?.dispose()} />
+<svelte:window
+  onkeydown={onKeyDown}
+  onpagehide={() => setup?.dispose()}
+  onpointerdown={() => setup?.pressed()}
+  onpointerup={onReleased}
+  onpointercancel={onReleased}
+/>
 
 <div class="mirno-view setup" style:--form-max="{defaults.setupWindow.formMaxPx}px">
   <header class="top" style:height="{defaults.layout.topBarPx}px">
@@ -210,6 +223,9 @@
           <DatabaseSection />
           {#if setup.values.engine !== "sqlite"}
             <PasswordSection />
+            {#if takesChangeAccount(setup.values)}
+              <ChangeAccountSection />
+            {/if}
             <TlsSection />
             <SshSection />
           {/if}

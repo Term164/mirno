@@ -365,6 +365,13 @@
         "user": {
           "type": "string"
         },
+        "changeUser": {
+          "description": "Another account of the same server, used only to make a change the person approved.\nWithout one this connection only reads. PostgreSQL only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tls": {
           "$ref": "#/$defs/DraftTls"
         },
@@ -516,6 +523,9 @@
         "password": {
           "$ref": "#/$defs/SecretState"
         },
+        "changePassword": {
+          "$ref": "#/$defs/SecretState"
+        },
         "sshPassphrase": {
           "$ref": "#/$defs/SecretState"
         }
@@ -523,6 +533,7 @@
       "additionalProperties": false,
       "required": [
         "password",
+        "changePassword",
         "sshPassphrase"
       ]
     },
@@ -709,6 +720,11 @@
           "$ref": "#/$defs/AgentAccess"
         },
         "accessScript": {
+          "description": "Creates an account that can only read.",
+          "$ref": "#/$defs/AccessScript"
+        },
+        "changeScript": {
+          "description": "Creates an account for changes.",
           "$ref": "#/$defs/AccessScript"
         }
       },
@@ -718,7 +734,8 @@
         "steps",
         "identity",
         "agentAccess",
-        "accessScript"
+        "accessScript",
+        "changeScript"
       ]
     },
     "CheckOutcome": {
@@ -798,6 +815,11 @@
           "description": "The network or the server's port: name, route, refusal, timeout.",
           "type": "string",
           "const": "connect"
+        },
+        {
+          "description": "Signing in as the account for changes, and what that account may do.",
+          "type": "string",
+          "const": "changeAccount"
         }
       ]
     },
@@ -964,7 +986,7 @@
           "additionalProperties": false
         },
         {
-          "description": "SQL that creates a read-only account. The password is a placeholder that is not valid\nSQL until the administrator replaces it.",
+          "description": "SQL that creates an account. The password is a placeholder that is not valid SQL until\nthe administrator replaces it.",
           "type": "object",
           "properties": {
             "kind": {
@@ -1265,6 +1287,11 @@
           "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
           "type": "string",
           "const": "PASSPHRASE_NEEDED"
+        },
+        {
+          "description": "As `passwordNeeded`, for the account that makes approved changes.",
+          "type": "string",
+          "const": "CHANGE_PASSWORD_NEEDED"
         }
       ]
     },

@@ -11,6 +11,11 @@ export type DraftServer = {
    */
   schema: string | null;
   user: string;
+  /**
+   * Another account of the same server, used only to make a change the person approved.
+   * Without one this connection only reads. PostgreSQL only.
+   */
+  changeUser: string | null;
   tls: DraftTls;
   ssh: DraftSsh | null;
 };

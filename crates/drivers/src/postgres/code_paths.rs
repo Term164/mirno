@@ -28,42 +28,46 @@
 pub(super) const REASON: &str =
     "This database has operators, casts, domains or policies that run functions of its own.";
 
+fn is_member(class: &str, alias: &str, kinds: &str) -> String {
+    format!(
+        "EXISTS (SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = '{class}'::pg_catalog.regclass \
+         AND m.objid = {alias}.oid AND m.deptype IN ({kinds}))"
+    )
+}
+
+/// A function of the database's own making.
+fn foreign_function(function: &str, namespace: &str) -> String {
+    format!(
+        "({namespace}.nspname NOT IN ('pg_catalog', 'information_schema') AND NOT {})",
+        is_member("pg_proc", function, "'e', 'i'")
+    )
+}
+
+/// A SQL boolean expression, true when an object calls a function or an operator of the database's
+/// own making. The objects are the `owner` rows of `from` that pass `filter`, and what they call is
+/// found through the dependencies the server records for them.
+pub(super) fn calls_own_code(class: &str, owner: &str, from: &str, filter: &str) -> String {
+    format!(
+        "(EXISTS (SELECT 1 FROM {from} \
+                 JOIN pg_catalog.pg_depend d ON d.classid = '{class}'::pg_catalog.regclass AND d.objid = {owner}.oid \
+                 JOIN pg_catalog.pg_proc p ON d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid = d.refobjid \
+                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
+                 WHERE {filter} AND {}) \
+         OR EXISTS (SELECT 1 FROM {from} \
+                 JOIN pg_catalog.pg_depend d ON d.classid = '{class}'::pg_catalog.regclass AND d.objid = {owner}.oid \
+                 JOIN pg_catalog.pg_operator o ON d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass AND o.oid = d.refobjid \
+                 JOIN pg_catalog.pg_proc p ON p.oid = o.oprcode \
+                 JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
+                 WHERE {filter} AND {} AND NOT {}))",
+        foreign_function("p", "f"),
+        foreign_function("p", "f"),
+        is_member("pg_operator", "o", "'e'"),
+    )
+}
+
 /// A SQL boolean expression, true when such code exists. `schema` is the SQL text of the
 /// connection's schema name, such as `$1::text`.
 pub(super) fn expression(schema: &str) -> String {
-    let member = |class: &str, alias: &str, kinds: &str| {
-        format!(
-            "EXISTS (SELECT 1 FROM pg_catalog.pg_depend m WHERE m.classid = '{class}'::pg_catalog.regclass \
-             AND m.objid = {alias}.oid AND m.deptype IN ({kinds}))"
-        )
-    };
-    // A function of the database's own making.
-    let foreign_function = |function: &str, namespace: &str| {
-        format!(
-            "({namespace}.nspname NOT IN ('pg_catalog', 'information_schema') AND NOT {})",
-            member("pg_proc", function, "'e', 'i'")
-        )
-    };
-    // Objects whose expression calls a function or an operator: `owner` rows, found through the
-    // dependencies the server records for them.
-    let depends = |class: &str, owner: &str, from: &str, filter: &str| {
-        format!(
-            "EXISTS (SELECT 1 FROM {from} \
-                     JOIN pg_catalog.pg_depend d ON d.classid = '{class}'::pg_catalog.regclass AND d.objid = {owner}.oid \
-                     JOIN pg_catalog.pg_proc p ON d.refclassid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND p.oid = d.refobjid \
-                     JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
-                     WHERE {filter} AND {}) \
-             OR EXISTS (SELECT 1 FROM {from} \
-                     JOIN pg_catalog.pg_depend d ON d.classid = '{class}'::pg_catalog.regclass AND d.objid = {owner}.oid \
-                     JOIN pg_catalog.pg_operator o ON d.refclassid = 'pg_catalog.pg_operator'::pg_catalog.regclass AND o.oid = d.refobjid \
-                     JOIN pg_catalog.pg_proc p ON p.oid = o.oprcode \
-                     JOIN pg_catalog.pg_namespace f ON f.oid = p.pronamespace \
-                     WHERE {filter} AND {} AND NOT {})",
-            foreign_function("p", "f"),
-            foreign_function("p", "f"),
-            member("pg_operator", "o", "'e'"),
-        )
-    };
     format!(
         "(EXISTS (SELECT 1 FROM pg_catalog.pg_operator o \
                   JOIN pg_catalog.pg_namespace s ON s.oid = o.oprnamespace \
@@ -80,16 +84,16 @@ pub(super) fn expression(schema: &str) -> String {
                   WHERE {}) \
           OR {} OR {})",
         foreign_function("p", "f"),
-        member("pg_operator", "o", "'e'"),
+        is_member("pg_operator", "o", "'e'"),
         foreign_function("p", "f"),
-        member("pg_cast", "c", "'e'"),
+        is_member("pg_cast", "c", "'e'"),
         foreign_function("p", "f"),
-        depends(
+        calls_own_code(
             "pg_constraint",
             "c",
             "pg_catalog.pg_constraint c",
             "c.contypid <> 0"
         ),
-        depends("pg_policy", "pol", "pg_catalog.pg_policy pol", "true"),
+        calls_own_code("pg_policy", "pol", "pg_catalog.pg_policy pol", "true"),
     )
 }

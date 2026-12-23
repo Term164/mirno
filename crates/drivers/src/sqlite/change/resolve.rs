@@ -182,6 +182,7 @@ impl Ctx {
                 definition: shape.definition.clone(),
                 table: shape.table,
                 rows,
+                compared_columns: Vec::new(),
             },
             unchanged,
         })

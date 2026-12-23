@@ -73,7 +73,7 @@ describe("ReviewApp", () => {
     const text = (v: string) => ({ t: "text" as const, v, truncated: false, bytes: v.length });
     const finds: ProposalState = {
       kind: "conflict",
-      summary: "2 rows of accounts changed since the review. No rows were updated.",
+      summary: "3 rows of accounts changed since the review. No rows were updated.",
       rows: [
         {
           key: [{ column: "id", value: { t: "int", v: "118" } }],
@@ -85,6 +85,11 @@ describe("ReviewApp", () => {
           before: [{ column: "status", value: text("active") }],
           after: [],
         },
+        {
+          key: [{ column: "id", value: { t: "int", v: "300" } }],
+          before: [{ column: "status", value: text("active") }],
+          after: [{ column: "status", value: text("active") }],
+        },
       ],
     };
     await open({ finds });
@@ -92,6 +97,8 @@ describe("ReviewApp", () => {
     await expect.element(page.getByRole("columnheader", { name: "Current status" })).toBeVisible();
     await expect.element(page.getByRole("cell", { name: "locked" })).toBeVisible();
     await expect.element(page.getByRole("cell", { name: "Row deleted" })).toBeVisible();
+    // The same value twice would leave a person wondering what the conflict is.
+    expect(page.getByText("Another column changed").elements()).toHaveLength(1);
     expect(approve().elements()).toHaveLength(0);
   });
 

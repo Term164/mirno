@@ -5,7 +5,7 @@ use crate::{ConnectionSeed, restricted::RestrictedColumns};
 use mirno_store::ConnectionRecord;
 
 pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
-    format!(
+    let mut fingerprint = format!(
         "{:?}|{:?}|{:?}|{:?}|{:?}|{}",
         seed.endpoint,
         seed.environment,
@@ -13,7 +13,12 @@ pub(crate) fn config_fingerprint(seed: &ConnectionSeed) -> String {
         seed.database,
         seed.schema,
         RestrictedColumns::new(&seed.restricted_columns).fingerprint_part(),
-    )
+    );
+    // Only when there is one, so that a connection without it keeps its fingerprint.
+    if let Some(login) = &seed.change_login {
+        fingerprint.push_str(&format!("|changes:{:?}", login.user));
+    }
+    fingerprint
 }
 
 /// The fingerprint of a connection a person added. `epoch` moves when its credentials do.
@@ -56,6 +61,7 @@ mod tests {
                 path: "c.db".into(),
             },
             credentials: mirno_drivers::Credentials::default(),
+            change_login: None,
             endpoint_label: "c.db".into(),
             database: "main".into(),
             schema: None,

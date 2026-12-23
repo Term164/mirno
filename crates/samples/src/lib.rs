@@ -9,6 +9,8 @@ use mirno_agents::{
     simulator::{Simulator, SimulatorConfig},
 };
 use mirno_contracts::{Dialect, Project};
+#[cfg(feature = "servers")]
+use mirno_core::ChangeLogin;
 use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig};
 use mirno_drivers::{Credentials, Endpoint};
 use mirno_fixtures::{
@@ -113,6 +115,7 @@ fn in_file(folder: &Path, fixture: FixtureConnection) -> ConnectionSeed {
             path: folder.join(&fixture.file_name),
         },
         credentials: Credentials::default(),
+        change_login: None,
         endpoint_label: fixture.file_name,
         schema: fixture.schema,
         connection_id: fixture.id,
@@ -159,6 +162,13 @@ fn on_server(
             password: Some(Secret::new(&login.password)),
             ssh_passphrase: None,
         },
+        change_login: server
+            .writers
+            .get(&fixture.database)
+            .map(|login| ChangeLogin {
+                user: login.user.clone(),
+                password: Some(Secret::new(&login.password)),
+            }),
         endpoint_label: format!("{}:{}", server.host, server.port),
         schema,
         connection_id: fixture.id,

@@ -19,7 +19,9 @@ pub use records::{
 };
 #[cfg(feature = "os-keyring")]
 pub use secrets::KeyringStore;
-pub use secrets::{MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal};
+pub use secrets::{
+    EachSecret, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal,
+};
 
 use mirno_contracts::ContentStorage;
 use rusqlite::Connection;

@@ -10,7 +10,7 @@ use mirno_contracts::{
     defaults::{Changes, Grants, Limits, Pairing, Setup, defaults},
 };
 use mirno_drivers::{
-    ChangeSet, ChangeWriter, Credentials, Endpoint, ServerIdentity, Session, SessionRole,
+    ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity, Session, SessionRole,
     WriteLimits,
 };
 use mirno_link::Gateway;
@@ -18,6 +18,13 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+/// The account that makes approved changes. Reading never uses it.
+#[derive(Debug, Clone)]
+pub struct ChangeLogin {
+    pub user: String,
+    pub password: Option<Secret>,
+}
 
 /// Configuration of one connection. Secrets print as a placeholder and are never stored.
 #[derive(Debug, Clone)]
@@ -29,6 +36,8 @@ pub struct ConnectionSeed {
     pub dialect: Dialect,
     pub endpoint: Endpoint,
     pub credentials: Credentials,
+    /// On a server, changes need an account of their own. Without one this connection only reads.
+    pub change_login: Option<ChangeLogin>,
     /// File name or host and port, safe to show.
     pub endpoint_label: String,
     pub database: String,
@@ -218,6 +227,14 @@ pub trait Connector: Send + Sync {
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError>;
 
+    /// See [`mirno_drivers::check_writer`]. Writes nothing.
+    async fn check_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+    ) -> Result<(), mirno_drivers::DriverError>;
+
     /// See [`mirno_drivers::finish_interrupted_write`].
     async fn finish_interrupted_write(
         &self,
@@ -238,16 +255,24 @@ impl Connector for DriverConnector {
         mirno_drivers::connect(endpoint, credentials, role).await
     }
 
-    /// No engine that needs an account can write yet, so the credentials are not used.
     async fn open_writer(
         &self,
         endpoint: &Endpoint,
-        _credentials: &Credentials,
+        credentials: &Credentials,
         expected: &ServerIdentity,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError> {
-        mirno_drivers::open_writer(endpoint, expected, set, limits).await
+        mirno_drivers::open_writer(endpoint, credentials, expected, set, limits).await
+    }
+
+    async fn check_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_drivers::check_writer(endpoint, credentials, expected).await
     }
 
     async fn finish_interrupted_write(

@@ -25,7 +25,11 @@ fn catalog_table(name: &str, kind: RelationKind, columns: &[(&str, bool)]) -> Ca
 }
 
 fn script_of(report: &CheckReport) -> (String, Vec<String>) {
-    match &report.access_script {
+    sql_of(&report.access_script)
+}
+
+fn sql_of(script: &AccessScript) -> (String, Vec<String>) {
+    match script {
         AccessScript::Script { sql, notes } => (sql.clone(), notes.clone()),
         other => panic!("{other:?}"),
     }
@@ -240,4 +244,50 @@ async fn a_sqlite_file_needs_no_script() {
     let report = check(&h, d, keep()).await;
     assert_eq!(report.outcome, CheckOutcome::Connected);
     assert_eq!(report.access_script, AccessScript::NotNeeded);
+    assert_eq!(report.change_script, AccessScript::NotNeeded);
+}
+
+#[tokio::test]
+async fn the_script_for_changes_adds_the_right_to_update_and_nothing_else() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    *db.catalog.lock().unwrap() = vec![
+        catalog_table(
+            "people",
+            RelationKind::Table,
+            &[("id", false), ("email", false), ("name", false)],
+        ),
+        catalog_table("teams", RelationKind::Table, &[("id", false)]),
+    ];
+    let p = project(&h, "Mine").await;
+    let mut d = draft(&p, "A");
+    let (sql, notes) = sql_of(&check(&h, d.clone(), keep()).await.change_script);
+    assert!(sql.contains("CREATE ROLE \"mirno_writer\" LOGIN"), "{sql}");
+    assert!(
+        sql.contains("GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA \"public\""),
+        "{sql}"
+    );
+    assert!(notes.iter().any(|n| n.contains("the account for changes")));
+
+    d.restricted_columns = vec![RestrictedColumn {
+        table: "people".into(),
+        column: "email".into(),
+    }];
+    if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
+        server.user = "mirno_writer_2".into();
+        server.change_user = Some("mirno_writer".into());
+    }
+    let report = check(&h, d, keep()).await;
+    let (sql, _) = sql_of(&report.change_script);
+    assert!(sql.contains("CREATE ROLE \"mirno_writer_3\""), "{sql}");
+    assert!(
+        sql.contains(
+            "GRANT SELECT (\"id\", \"name\"), UPDATE (\"id\", \"name\") ON TABLE \"public\".\"people\""
+        ),
+        "{sql}"
+    );
+    assert!(sql.contains("GRANT SELECT, UPDATE ON TABLE \"public\".\"teams\""));
+    assert!(!sql.contains("email"), "{sql}");
+    // The script for reading gives no more than before.
+    assert!(!script_of(&report).0.contains("UPDATE"));
 }

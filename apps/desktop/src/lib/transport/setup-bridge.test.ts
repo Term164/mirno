@@ -90,6 +90,7 @@ describe("BridgeSetupTransport", () => {
       draft: {} as never,
       secrets: {
         password: { kind: "set", value: SECRET },
+        changePassword: { kind: "set", value: SECRET },
         sshPassphrase: { kind: "keep" },
       },
     });

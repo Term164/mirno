@@ -36,6 +36,10 @@
     return TONE[step.status];
   }
 
+  const changeAccountUnfit = $derived(
+    report?.steps.some((step) => step.step === "changeAccount" && step.status !== "passed") ??
+      false,
+  );
   const identity = $derived(report ? identityText(report.identity) : null);
   const different = $derived(fresh && report?.identity === "different");
 </script>
@@ -184,7 +188,16 @@
         </StateNotice>
       {/if}
 
-      <AccessScriptView script={report.accessScript} open={report.agentAccess.kind === "refused"} />
+      <AccessScriptView
+        creates="a read-only account"
+        script={report.accessScript}
+        open={report.agentAccess.kind === "refused"}
+      />
+      <AccessScriptView
+        creates="an account for changes"
+        script={report.changeScript}
+        open={changeAccountUnfit}
+      />
     </div>
   {/if}
 </section>

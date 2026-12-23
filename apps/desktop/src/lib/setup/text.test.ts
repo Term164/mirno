@@ -1,7 +1,7 @@
 import type { CheckReport } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { passedReport } from "../testing/setup-memory";
-import { checkSummary, checkTitle } from "./text";
+import { checkSummary, checkTitle, secretStateText } from "./text";
 
 function withCatalog(status: "passed" | "warning", message: string): CheckReport {
   return passedReport({
@@ -40,5 +40,14 @@ describe("what a finished check says", () => {
     const failed = passedReport({ outcome: "failed" });
     expect(checkSummary(failed)).toMatch(/failed/);
     expect(checkTitle(failed)).toBe("The check failed");
+  });
+});
+
+describe("a password that is not held", () => {
+  it("says what stops: the login, or only the changes", () => {
+    expect(secretStateText("password", "missing")).toMatch(/connection cannot log in/);
+    const changes = secretStateText("changePassword", "missing");
+    expect(changes).toMatch(/Changes are off/);
+    expect(changes).not.toMatch(/cannot log in/);
   });
 });

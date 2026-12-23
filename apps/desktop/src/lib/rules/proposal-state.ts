@@ -111,6 +111,7 @@ export function isReviewable(state: ProposalState): boolean {
 export const conflictWords = (proposal: Proposal) => ({
   before: proposal.reverts ? "Saved" : "Reviewed",
   after: "Current",
+  same: "Another column changed",
 });
 
 /** Why this connection takes no changes, or null when it does or has not been asked yet. */

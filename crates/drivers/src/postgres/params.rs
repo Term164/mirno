@@ -18,6 +18,12 @@ type Failure = Box<dyn Error + Sync + Send>;
 #[derive(Debug)]
 pub(super) struct TextParam(Option<String>);
 
+impl TextParam {
+    pub(super) fn new(text: Option<String>) -> Self {
+        Self(text)
+    }
+}
+
 impl ToSql for TextParam {
     fn to_sql(&self, _ty: &Type, out: &mut BytesMut) -> Result<IsNull, Failure> {
         match &self.0 {

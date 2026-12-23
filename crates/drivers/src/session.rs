@@ -211,19 +211,45 @@ pub async fn connect(
 }
 
 /// Opens the connection that writes one approved change. `expected` is the database the change was
-/// reviewed on. Any other one is refused.
+/// reviewed on. Any other one is refused. On a server the endpoint and the credentials are those of
+/// the account for changes, never those of the one that reads.
 ///
 /// # Errors
-/// Fails when the engine has no writer, or the database is another one or cannot be written.
+/// Fails when the engine has no writer, the database is another one or cannot be written, or the
+/// account can do more than change rows.
 pub async fn open_writer(
     endpoint: &Endpoint,
+    credentials: &Credentials,
     expected: &ServerIdentity,
     set: ChangeSet,
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
     match endpoint {
         Endpoint::Sqlite { path } => crate::sqlite::open_writer(path, expected, set, limits).await,
-        Endpoint::Postgres(_) | Endpoint::Mysql(_) => Err(not_on_this_engine()),
+        Endpoint::Postgres(server) => {
+            crate::postgres::open_writer(server, credentials, expected, set, limits).await
+        }
+        Endpoint::Mysql(_) => Err(not_on_this_engine()),
+    }
+}
+
+/// Signs in with the account for changes and asks the same as [`open_writer`] does before it
+/// writes. Changes nothing.
+///
+/// # Errors
+/// Says why the account could not be used for changes on the `expected` database.
+pub async fn check_writer(
+    endpoint: &Endpoint,
+    credentials: &Credentials,
+    expected: &ServerIdentity,
+) -> Result<(), DriverError> {
+    match endpoint {
+        // A file has no accounts.
+        Endpoint::Sqlite { .. } => Ok(()),
+        Endpoint::Postgres(server) => {
+            crate::postgres::check_writer(server, credentials, expected).await
+        }
+        Endpoint::Mysql(_) => Err(not_on_this_engine()),
     }
 }
 

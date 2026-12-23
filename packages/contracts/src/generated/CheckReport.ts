@@ -22,5 +22,12 @@ export type CheckReport = {
    */
   identityToken: string | null;
   agentAccess: AgentAccess;
+  /**
+   * Creates an account that can only read.
+   */
   accessScript: AccessScript;
+  /**
+   * Creates an account for changes.
+   */
+  changeScript: AccessScript;
 };

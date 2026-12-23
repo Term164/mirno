@@ -15,8 +15,8 @@ use futures_util::FutureExt;
 use mirno_bridge::server::FixtureConfirmation;
 use mirno_contracts::*;
 use mirno_core::{
-    ClientSession, MemorySecrets, NoSetupHost, Service, ServiceConfig, SetupConfig, SetupSession,
-    SystemClock,
+    ClientSession, MemorySecrets, NoSetupHost, ReviewSession, Service, ServiceConfig, SetupConfig,
+    SetupSession, SystemClock,
 };
 use mirno_fixtures::{Login, Servers};
 use tokio::sync::mpsc;
@@ -29,6 +29,7 @@ const LIMIT: Duration = Duration::from_secs(60);
 
 struct Rig {
     setup: SetupSession,
+    review: ReviewSession,
     session: ClientSession,
     events: mpsc::Receiver<ServiceEvent>,
     servers: Servers,
@@ -54,9 +55,11 @@ impl Rig {
         };
         let service = Service::start(config).await.unwrap();
         let setup = service.open_setup_session();
+        let review = service.open_review_session();
         let (session, events) = service.open_session();
         let mut rig = Self {
             setup,
+            review,
             session,
             events,
             servers: Servers::from_env().unwrap(),
@@ -116,6 +119,7 @@ impl Rig {
             database: database.into(),
             schema: (self.dialect == Dialect::Postgres).then(|| "core".into()),
             user: user.into(),
+            change_user: None,
             tls: DraftTls::Verify {
                 ca_file: Some(ca.to_string_lossy().into_owned()),
             },
@@ -153,12 +157,10 @@ impl Rig {
     }
 
     async fn check(&self, draft: ConnectionDraft, password: &str) -> CheckReport {
-        let secrets = DraftSecrets {
-            password: SecretChange::Set {
-                value: SecretText::new(password),
-            },
-            ssh_passphrase: SecretChange::Keep,
-        };
+        self.check_with(draft, logs_in(password)).await
+    }
+
+    async fn check_with(&self, draft: ConnectionDraft, secrets: DraftSecrets) -> CheckReport {
         match self
             .call(SetupRequest::CheckDraft { draft, secrets })
             .await
@@ -170,12 +172,10 @@ impl Rig {
     }
 
     async fn save(&self, draft: ConnectionDraft, password: &str) -> Connection {
-        let secrets = DraftSecrets {
-            password: SecretChange::Set {
-                value: SecretText::new(password),
-            },
-            ssh_passphrase: SecretChange::Keep,
-        };
+        self.save_with(draft, logs_in(password)).await
+    }
+
+    async fn save_with(&self, draft: ConnectionDraft, secrets: DraftSecrets) -> Connection {
         match self
             .call(SetupRequest::SaveDraft {
                 draft,
@@ -201,6 +201,43 @@ impl Rig {
             Outcome::Ok { response } => Ok(*response),
             Outcome::Error { error } => Err(error),
         }
+    }
+
+    async fn ask_review(&self, request: ReviewRequest) -> ReviewResponse {
+        let envelope = ReviewRequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: "servers".into(),
+            request,
+        };
+        match self.review.handle(envelope).await.outcome {
+            ReviewOutcome::Ok { response } => *response,
+            ReviewOutcome::Error { error } => panic!("{error:?}"),
+        }
+    }
+
+    /// Reviews a proposal, approves it and returns the receipt.
+    async fn apply(&self, proposal: &Proposal) -> Receipt {
+        let request = ReviewRequest::Preview {
+            proposal_id: proposal.id.clone(),
+        };
+        let ReviewResponse::Preview { subject } = self.ask_review(request).await else {
+            panic!()
+        };
+        let ProposalState::Previewed { preview_id, .. } = subject.proposal.state else {
+            panic!("{:?}", subject.proposal.state)
+        };
+        let request = ReviewRequest::AskApproval {
+            proposal_id: proposal.id.clone(),
+            preview_id,
+        };
+        let ReviewResponse::AskApproval { subject, approved } = self.ask_review(request).await
+        else {
+            panic!()
+        };
+        assert!(approved);
+        subject
+            .receipt
+            .unwrap_or_else(|| panic!("{:?}", subject.proposal.state))
     }
 
     /// Runs one query as the person and returns the row count, or the error it failed with.
@@ -264,6 +301,17 @@ impl Rig {
             }
         };
         tokio::time::timeout(LIMIT, finished).await.unwrap()
+    }
+}
+
+/// The secrets of a connection that only reads.
+fn logs_in(password: &str) -> DraftSecrets {
+    DraftSecrets {
+        password: SecretChange::Set {
+            value: SecretText::new(password),
+        },
+        change_password: SecretChange::Keep,
+        ssh_passphrase: SecretChange::Keep,
     }
 }
 
@@ -490,10 +538,31 @@ fn account_name() -> String {
     )
 }
 
-fn script_of(report: &CheckReport) -> String {
-    match &report.access_script {
+fn script_of(script: &AccessScript) -> String {
+    match script {
         AccessScript::Script { sql, .. } => sql.clone(),
-        other => panic!("{other:?} in {:?}", report.steps),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Runs a script the way an administrator would, for an account with another name.
+async fn run_script(
+    admin: &mut Admin,
+    dialect: Dialect,
+    script: &str,
+    (planned, account): (&str, &str),
+    password: &str,
+) {
+    assert!(script.contains(planned), "{script}");
+    for statement in filled(script, dialect, password)
+        .replace(planned, account)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+    {
+        admin
+            .execute(statement)
+            .await
+            .unwrap_or_else(|e| panic!("{statement}: {e}"));
     }
 }
 
@@ -575,23 +644,13 @@ async fn script_flow(dialect: Dialect) {
             "{:?}",
             report.steps
         );
-        let script = script_of(&report);
+        let script = script_of(&report.access_script);
         assert!(!script.contains("recovery_code"), "{script}");
 
         assert!(!script.contains(&name), "{script}");
         let password = generated_password();
         let planned = &mirno_contracts::defaults().setup.script_user;
-        assert!(script.contains(planned.as_str()), "{script}");
-        for statement in filled(&script, dialect, &password)
-            .replace(planned.as_str(), &reader)
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-        {
-            admin
-                .execute(statement)
-                .await
-                .unwrap_or_else(|e| panic!("{statement}: {e}"));
-        }
+        run_script(&mut admin, dialect, &script, (planned, &reader), &password).await;
 
         // Mirno accepts it as a verified reader.
         let mut draft = rig.draft(
@@ -726,4 +785,123 @@ async fn postgres_access_script_makes_a_verified_reader() {
 #[ignore = "needs a server"]
 async fn mysql_access_script_makes_a_verified_reader() {
     script_flow(Dialect::Mysql).await;
+}
+
+// ---------- the account for changes, made by its script and used for real ----------
+
+const CHANGE: &str = "UPDATE accounts SET status = 'inactive' WHERE id = 104";
+
+/// The row this test changes, read by the administrator.
+async fn row(admin: &Admin) -> String {
+    let Admin::Postgres(client) = admin else {
+        panic!()
+    };
+    client
+        .query_one("SELECT a::text FROM core.accounts a WHERE id = 104", &[])
+        .await
+        .unwrap()
+        .get(0)
+}
+
+async fn change_flow(rig: &Rig, admin: &mut Admin, writer: &str) {
+    let reader = rig.reader();
+    let planned = &mirno_contracts::defaults().setup.script_change_user;
+    let mut draft = rig.reader_draft("Changes");
+    draft.restricted_columns = vec![RestrictedColumn {
+        table: "accounts".into(),
+        column: "recovery_code".into(),
+    }];
+    let report = rig.check(draft.clone(), &reader.password).await;
+    let script = script_of(&report.change_script);
+    assert!(!script.contains("recovery_code"), "{script}");
+    let password = generated_password();
+    run_script(
+        admin,
+        Dialect::Postgres,
+        &script,
+        (planned, writer),
+        &password,
+    )
+    .await;
+
+    let DraftEndpoint::Postgres { server } = &mut draft.endpoint else {
+        panic!()
+    };
+    server.change_user = Some(writer.into());
+    let secrets = |password: &str| DraftSecrets {
+        change_password: SecretChange::Set {
+            value: SecretText::new(password),
+        },
+        ..logs_in(&reader.password)
+    };
+    // A wrong password for changes is said, and reading goes on.
+    let report = rig.check_with(draft.clone(), secrets("not-it")).await;
+    assert_eq!(report.outcome, CheckOutcome::Connected);
+    assert_eq!(
+        step(&report, CheckStepKind::ChangeAccount).status,
+        StepStatus::Warning
+    );
+    let report = rig.check_with(draft.clone(), secrets(&password)).await;
+    let change_account = step(&report, CheckStepKind::ChangeAccount);
+    assert_eq!(
+        change_account.status,
+        StepStatus::Passed,
+        "{change_account:?}"
+    );
+    assert_eq!(report.agent_access, AgentAccess::Allowed);
+    let connection = rig.save_with(draft, secrets(&password)).await;
+
+    let before = row(admin).await;
+    let drafted = rig
+        .ask(Request::DraftChange {
+            connection_id: connection.id.clone(),
+            title: "Disable one test account".into(),
+            sql: CHANGE.into(),
+        })
+        .await
+        .unwrap();
+    let Response::DraftChange { proposal } = drafted else {
+        panic!()
+    };
+    let receipt = rig.apply(&proposal).await;
+    assert_eq!((receipt.state, receipt.rows), (ReceiptState::Committed, 1));
+    let changed = row(admin).await;
+    assert_ne!(changed, before);
+
+    let reverted = rig
+        .ask(Request::RevertReceipt {
+            receipt_id: receipt.id,
+        })
+        .await
+        .unwrap();
+    let Response::RevertReceipt { proposal } = reverted else {
+        panic!()
+    };
+    assert_eq!(rig.apply(&proposal).await.state, ReceiptState::Committed);
+    assert_eq!(row(admin).await, before);
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn postgres_change_script_makes_an_account_that_changes_and_reverts() {
+    let rig = Rig::start(Dialect::Postgres).await;
+    let mut admin = Admin::connect(&rig.servers, Dialect::Postgres).await;
+    let writer = account_name();
+    let original = row(&admin).await;
+    let outcome = std::panic::AssertUnwindSafe(change_flow(&rig, &mut admin, &writer))
+        .catch_unwind()
+        .await;
+    let after = row(&admin).await;
+    if admin.has_account(&writer).await {
+        drop_account(&mut admin, Dialect::Postgres, &writer).await;
+    }
+    if let Err(panic) = outcome {
+        // The row other tests read goes back as well.
+        admin
+            .execute("UPDATE core.accounts SET status = 'active' WHERE id = 104")
+            .await
+            .unwrap();
+        std::panic::resume_unwind(panic);
+    }
+    assert_eq!(after, original);
 }

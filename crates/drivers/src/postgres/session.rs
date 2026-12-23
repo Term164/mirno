@@ -1,16 +1,16 @@
 //! The session: connecting, the checks that gate it, and the work it hands to [`super::run`].
 
 use super::{
-    error, limits,
+    account, change, error, limits,
     link::{Abandon, Link, Shared, Sup},
-    reader, run, shadow,
+    run, shadow,
     transport::Dial,
 };
 use crate::stop::{self, closed};
 use crate::{
-    CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
-    ReadQuery, ReadScope, ServerEndpoint, ServerIdentity, Session, SessionRole, StatementNames,
-    change::NOT_ON_THIS_ENGINE, session_capabilities,
+    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
+    ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope, Resolved, ServerEndpoint,
+    ServerIdentity, Session, SessionRole, StatementNames, session_capabilities,
 };
 use async_trait::async_trait;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
@@ -98,10 +98,10 @@ async fn ask<T>(
     }
 }
 
-struct Identity {
-    fingerprint: String,
-    pid: i32,
-    database: String,
+pub(super) struct Identity {
+    pub(super) fingerprint: String,
+    pub(super) pid: i32,
+    pub(super) database: String,
 }
 
 async fn read_identity(client: &Client) -> Result<Identity, DriverError> {
@@ -122,7 +122,7 @@ async fn read_identity(client: &Client) -> Result<Identity, DriverError> {
     read().map_err(|_| error::unexpected())
 }
 
-fn mismatch() -> DriverError {
+pub(super) fn mismatch() -> DriverError {
     DriverError::new(
         ErrorCode::IdentityMismatch,
         "The server behind this connection is not the one that was configured.",
@@ -130,12 +130,37 @@ fn mismatch() -> DriverError {
     .session_lost()
 }
 
-/// Opens a read-only session. Fails when read-only enforcement cannot be established.
-pub(crate) async fn connect(
+/// A connection whose server and account are the configured ones. It is set to read only.
+pub(super) struct SignedIn {
+    pub(super) link: Link,
+    pub(super) dial: Arc<Dial>,
+    /// As `server_version_num`.
+    pub(super) version: i32,
+    version_text: String,
+    pub(super) schema: String,
+    pub(super) identity: Identity,
+    is_utf8: bool,
+}
+
+impl SignedIn {
+    /// Why no change can be applied on this database, whatever the account.
+    pub(super) fn cannot_change(&self) -> Option<&'static str> {
+        if !self.is_utf8 {
+            Some("This database does not store text as UTF8, so Mirno does not change its data.")
+        } else if self.identity.fingerprint.ends_with(run::STANDBY) {
+            Some("This server is a standby copy, which cannot be written.")
+        } else {
+            None
+        }
+    }
+}
+
+/// Connects, and checks the server, the schema and the account. What the account may do is for
+/// the caller to ask.
+pub(super) async fn sign_in(
     server: &ServerEndpoint,
     credentials: &Credentials,
-    role: SessionRole,
-) -> Result<Box<dyn Session>, DriverError> {
+) -> Result<SignedIn, DriverError> {
     let schema = effective_schema(server)?;
     validate_database(server)?;
     let dial = Arc::new(Dial::new(server, credentials)?);
@@ -167,14 +192,6 @@ pub(crate) async fn connect(
             limits::MIN_SERVER_VERSION / 10_000
         )));
     }
-    // The name check folds and cuts names as a UTF-8 server does. Other encodings fold and cut
-    // differently, and a person's statements do not depend on it.
-    if role == SessionRole::AgentReader && encoding != "UTF8" {
-        return Err(DriverError::new(
-            ErrorCode::CapabilityDisabled,
-            "This database does not store text as UTF8. Agents cannot use this database.",
-        ));
-    }
     let row = ask(main.client.query_one(
         "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1), \
          session_user::text, current_user::text",
@@ -193,18 +210,56 @@ pub(crate) async fn connect(
         ));
     }
     let identity = read_identity(&main.client).await?;
+    Ok(SignedIn {
+        link: main,
+        dial,
+        version,
+        version_text,
+        schema,
+        identity,
+        is_utf8: encoding == "UTF8",
+    })
+}
 
-    let verdict = reader::verify(&main.client, version, &schema).await;
+/// Opens a read-only session. Fails when read-only enforcement cannot be established.
+pub(crate) async fn connect(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    role: SessionRole,
+) -> Result<Box<dyn Session>, DriverError> {
+    let signed_in = sign_in(server, credentials).await?;
+    // The name check folds and cuts names as a UTF-8 server does. Other encodings fold and cut
+    // differently, and a person's statements do not depend on it.
+    if role == SessionRole::AgentReader && !signed_in.is_utf8 {
+        return Err(DriverError::new(
+            ErrorCode::CapabilityDisabled,
+            "This database does not store text as UTF8. Agents cannot use this database.",
+        ));
+    }
+    let changes = signed_in
+        .cannot_change()
+        .map_or(Capability::Available, Capability::disabled);
+    let SignedIn {
+        link: main,
+        dial,
+        version,
+        version_text,
+        schema,
+        identity,
+        ..
+    } = signed_in;
+
+    let verdict = account::verify(&main.client, version, &schema).await;
     let safe_reads = match verdict {
-        reader::Verdict::Verified => Capability::Available,
-        reader::Verdict::AccountRefused(reason) | reader::Verdict::DatabaseRefused(reason)
+        account::Verdict::Verified => Capability::Available,
+        account::Verdict::AccountRefused(reason) | account::Verdict::DatabaseRefused(reason)
             if role == SessionRole::AgentReader =>
         {
             return Err(DriverError::new(
                 ErrorCode::CapabilityDisabled,
                 format!(
                     "{reason} {}",
-                    if matches!(verdict, reader::Verdict::AccountRefused(_)) {
+                    if matches!(verdict, account::Verdict::AccountRefused(_)) {
                         "Agents need an account that can only read."
                     } else {
                         "Agents cannot use this database."
@@ -212,7 +267,7 @@ pub(crate) async fn connect(
                 ),
             ));
         }
-        reader::Verdict::AccountRefused(reason) | reader::Verdict::DatabaseRefused(reason) => {
+        account::Verdict::AccountRefused(reason) | account::Verdict::DatabaseRefused(reason) => {
             Capability::disabled(reason)
         }
     };
@@ -227,7 +282,7 @@ pub(crate) async fn connect(
             server_version: format!("PostgreSQL {}", error::label(&version_text)),
             database: identity.database,
         },
-        capabilities: session_capabilities(safe_reads, Capability::disabled(NOT_ON_THIS_ENGINE)),
+        capabilities: session_capabilities(safe_reads, changes),
         role,
         dial,
         shared,
@@ -339,16 +394,13 @@ impl PgSession {
         Ok(())
     }
 
-    /// For an agent, asks the server whether the statement's function names mean the built-in
-    /// functions. A person's console is not held to it. Needs the second connection to be open.
+    /// Asks the server whether the statement's function names mean the built-in functions. Needs the
+    /// second connection to be open.
     async fn check_statement(
         &mut self,
         names: Option<&StatementNames>,
         budget: Duration,
     ) -> Result<(), DriverError> {
-        if self.role != SessionRole::AgentReader {
-            return Ok(());
-        }
         let inspector = self.inspector.as_ref().ok_or_else(|| {
             DriverError::new(
                 ErrorCode::DatabaseError,
@@ -405,16 +457,17 @@ impl PgSession {
         work: impl AsyncFnOnce(&run::Env<'_>, &mut Client) -> Result<T, DriverError>,
     ) -> Result<T, DriverError> {
         self.ready().await?;
-        let statement = match job.kind {
-            Kind::Statement { names } => Some(names),
-            Kind::Catalog => None,
+        // An agent can have written a change that a person reviews, so it counts as an agent's.
+        let (statement, untrusted) = match job.kind {
+            Kind::Statement { names } => (Some(names), self.role == SessionRole::AgentReader),
+            Kind::Change { names } => (Some(Some(names)), true),
+            Kind::Own => (None, false),
         };
-        let enforce =
-            statement.is_some() && (self.role == SessionRole::AgentReader || !job.scope.is_open());
-        if let Some(names) = statement {
-            if enforce {
-                self.ensure_inspector().await?;
-            }
+        let enforce = statement.is_some() && (untrusted || !job.scope.is_open());
+        if enforce {
+            self.ensure_inspector().await?;
+        }
+        if untrusted && let Some(names) = statement {
             self.check_statement(names, job.timeout).await?;
         }
         let abandon = Abandon::new(&self.shared);
@@ -427,6 +480,7 @@ impl PgSession {
                     deadline: Instant::now() + job.timeout,
                     sink: job.sink,
                     checked: enforce,
+                    own_text: !matches!(job.kind, Kind::Statement { .. }),
                 },
                 inspector: statement
                     .and(self.inspector.as_ref())
@@ -457,8 +511,10 @@ struct Job<'a> {
 enum Kind<'a> {
     /// A caller's statement, which is held to the checks of the second connection.
     Statement { names: Option<&'a StatementNames> },
-    /// The catalog read, which runs no statement of a caller's.
-    Catalog,
+    /// The conditions and new values of a change, inside a statement of the driver's.
+    Change { names: &'a StatementNames },
+    /// Only statements of the driver's own.
+    Own,
 }
 
 #[async_trait]
@@ -519,7 +575,7 @@ impl Session for PgSession {
             scope: &scope,
             timeout,
             sink: None,
-            kind: Kind::Catalog,
+            kind: Kind::Own,
         };
         self.operate(job, run::catalog).await
     }
@@ -535,6 +591,39 @@ impl Session for PgSession {
         };
         self.operate(job, async |env, client| {
             run::explain(env, client, &request.sql, &request.params).await
+        })
+        .await
+    }
+
+    async fn resolve_change(&mut self, request: ChangeRequest) -> Result<Resolved, DriverError> {
+        let names = change::names_in(&request.statement)?;
+        let job = Job {
+            scope: &request.scope,
+            timeout: request.timeout,
+            sink: None,
+            kind: Kind::Change { names: &names },
+        };
+        self.operate(job, async |env, client| {
+            change::resolve(env, client, &request).await
+        })
+        .await
+    }
+
+    async fn compare_change(
+        &mut self,
+        set: ChangeSet,
+        value_max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Compared, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, async |env, client| {
+            change::compare(env, client, &set, value_max_bytes).await
         })
         .await
     }

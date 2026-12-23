@@ -20,6 +20,7 @@ pub use host::{
     NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
 };
 
+pub(crate) use secrets::logins;
 pub(crate) use validate::to_endpoint;
 
 use crate::{Service, rules::Rules, state::Serial, util::invalid};

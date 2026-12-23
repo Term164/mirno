@@ -130,6 +130,17 @@ impl Connector for FileConnector {
         })
     }
 
+    async fn check_writer(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+    ) -> Result<(), DriverError> {
+        DriverConnector
+            .check_writer(&self.at(endpoint), credentials, expected)
+            .await
+    }
+
     async fn finish_interrupted_write(&self, endpoint: &Endpoint) -> Result<(), DriverError> {
         DriverConnector
             .finish_interrupted_write(&self.at(endpoint))

@@ -24,6 +24,8 @@ pub struct FixtureServer {
     pub admin: Login,
     /// A restricted reader for each fixture database, by database name.
     pub readers: BTreeMap<String, Login>,
+    /// The account for reviewed changes of each fixture database, on an engine that has them.
+    pub writers: BTreeMap<String, Login>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -70,6 +72,20 @@ fn random_password() -> String {
     )
 }
 
+/// One login for each fixture database.
+fn accounts(role: &str) -> BTreeMap<String, Login> {
+    connections()
+        .into_iter()
+        .map(|c| {
+            let login = Login {
+                user: format!("{}_{role}", c.database),
+                password: random_password(),
+            };
+            (c.database, login)
+        })
+        .collect()
+}
+
 pub(super) fn logins() -> FixtureServer {
     FixtureServer {
         host: SERVER_HOST.to_owned(),
@@ -78,15 +94,7 @@ pub(super) fn logins() -> FixtureServer {
             user: String::new(),
             password: random_password(),
         },
-        readers: connections()
-            .into_iter()
-            .map(|c| {
-                let login = Login {
-                    user: format!("{}_reader", c.database),
-                    password: random_password(),
-                };
-                (c.database, login)
-            })
-            .collect(),
+        readers: accounts("reader"),
+        writers: accounts("writer"),
     }
 }

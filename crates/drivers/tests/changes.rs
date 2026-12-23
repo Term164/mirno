@@ -7,8 +7,8 @@ mod common;
 use common::{open, try_open};
 use mirno_contracts::{Cell, Dialect, ErrorCode, TableRef};
 use mirno_drivers::{
-    ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, DeniedColumn, DriverError,
-    Endpoint, NotApplied, ReadScope, Resolved, RowState, ServerIdentity, WriteLimits,
+    ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, Credentials, DeniedColumn,
+    DriverError, Endpoint, NotApplied, ReadScope, Resolved, RowState, ServerIdentity, WriteLimits,
     finish_interrupted_write, open_writer,
 };
 use rusqlite::Connection;
@@ -143,9 +143,15 @@ fn endpoint(path: &Path) -> Endpoint {
 }
 
 async fn writer(path: &Path, set: &ChangeSet) -> Box<dyn ChangeWriter> {
-    open_writer(&endpoint(path), &identity(path).await, set.clone(), LIMITS)
-        .await
-        .unwrap()
+    open_writer(
+        &endpoint(path),
+        &Credentials::default(),
+        &identity(path).await,
+        set.clone(),
+        LIMITS,
+    )
+    .await
+    .unwrap()
 }
 
 async fn write(path: &Path, set: &ChangeSet) -> Result<CommitOutcome, NotApplied> {
@@ -597,10 +603,16 @@ async fn another_file_in_the_place_of_the_reviewed_one_is_not_written() {
     let set = ready(&one.path, DISABLE).await;
     let reviewed = identity(&one.path).await;
     std::fs::rename(&two.path, &one.path).unwrap();
-    let error = open_writer(&endpoint(&one.path), &reviewed, set, LIMITS)
-        .await
-        .err()
-        .unwrap();
+    let error = open_writer(
+        &endpoint(&one.path),
+        &Credentials::default(),
+        &reviewed,
+        set,
+        LIMITS,
+    )
+    .await
+    .err()
+    .unwrap();
     assert_eq!(error.code, ErrorCode::IdentityMismatch);
 }
 
@@ -642,9 +654,15 @@ async fn a_commit_that_takes_too_long_still_gives_its_answer_later() {
         ..LIMITS
     };
     let reviewed = identity(&db.path).await;
-    let mut writer = open_writer(&endpoint(&db.path), &reviewed, set.clone(), limits)
-        .await
-        .unwrap();
+    let mut writer = open_writer(
+        &endpoint(&db.path),
+        &Credentials::default(),
+        &reviewed,
+        set.clone(),
+        limits,
+    )
+    .await
+    .unwrap();
     writer.apply().await.unwrap();
     let reader = Connection::open(&db.path).unwrap();
     reader
@@ -665,10 +683,16 @@ async fn a_file_that_cannot_be_written_says_so_before_and_after_the_review() {
     let reviewed = identity(&db.path).await;
     std::fs::set_permissions(&db.path, std::fs::Permissions::from_mode(0o444)).unwrap();
     assert!(!open(&db.path).await.capabilities().recovery.is_available());
-    let error = open_writer(&endpoint(&db.path), &reviewed, set, LIMITS)
-        .await
-        .err()
-        .unwrap();
+    let error = open_writer(
+        &endpoint(&db.path),
+        &Credentials::default(),
+        &reviewed,
+        set,
+        LIMITS,
+    )
+    .await
+    .err()
+    .unwrap();
     assert!(error.message.contains("cannot be written"), "{error}");
 }
 

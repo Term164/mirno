@@ -22,6 +22,19 @@ pub struct ServerEndpoint {
     pub ssh: Option<SshTunnel>,
 }
 
+impl Endpoint {
+    /// The same place for another account. A file has no accounts and stays as it is.
+    #[must_use]
+    pub fn for_user(&self, user: &str) -> Self {
+        let mut endpoint = self.clone();
+        match &mut endpoint {
+            Self::Sqlite { .. } => {}
+            Self::Postgres(server) | Self::Mysql(server) => user.clone_into(&mut server.user),
+        }
+        endpoint
+    }
+}
+
 /// There is no "encrypt but do not verify" choice, because it looks safe and is not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TlsPolicy {

@@ -39,6 +39,8 @@ contract! {
         PasswordNeeded,
         /// A stored SSH key passphrase belongs to another key or SSH login. Enter it again.
         PassphraseNeeded,
+        /// As `passwordNeeded`, for the account that makes approved changes.
+        ChangePasswordNeeded,
         OutcomeUnknown,
         ProviderUnavailable,
         SecureStorageUnavailable,

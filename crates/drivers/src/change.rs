@@ -5,9 +5,13 @@
 
 use crate::{DriverError, ReadScope};
 use async_trait::async_trait;
-use mirno_contracts::{Cell, ErrorCode, TableRef};
+use mirno_contracts::{Cell, ColumnType, ErrorCode, TableRef};
 use serde::{Deserialize, Serialize};
-use std::{fmt, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    fmt::{self, Write as _},
+    time::Duration,
+};
 
 /// A value exactly as the database holds it. A value that a person could not read in full, such
 /// as a binary one, has no form here, so it cannot be part of a change.
@@ -19,6 +23,12 @@ pub enum StoredValue {
     /// The bits of the number, so that it survives being written down.
     Real(u64),
     Text(String),
+    /// What the engine itself writes for a value of this kind and reads back as the same value.
+    /// For engines whose columns have more types than the others here.
+    Typed {
+        kind: ColumnType,
+        text: String,
+    },
 }
 
 impl StoredValue {
@@ -31,7 +41,40 @@ impl StoredValue {
                 v: crate::cells::float_text(f64::from_bits(*bits)),
             },
             Self::Text(text) => Cell::text(text.clone()),
+            Self::Typed { kind, text } => typed_cell(*kind, text),
         }
+    }
+}
+
+/// The cell a query of the same value gives, made from the text a server writes for it.
+fn typed_cell(kind: ColumnType, text: &str) -> Cell {
+    let v = text.to_owned();
+    match kind {
+        ColumnType::Bool => Cell::Bool { v: text == "t" },
+        ColumnType::Int => Cell::Int { v },
+        ColumnType::Decimal => Cell::Decimal { v },
+        ColumnType::Float => Cell::Float { v },
+        ColumnType::Json => Cell::Json { v },
+        ColumnType::Date => Cell::Date { v },
+        ColumnType::Time => Cell::Time { v },
+        ColumnType::Timestamp => timestamp_cell(text),
+        ColumnType::Uuid => Cell::Uuid { v },
+        ColumnType::Text | ColumnType::Bytes | ColumnType::Unknown => Cell::text(v),
+    }
+}
+
+/// `2026-12-23 09:00:00+00` as `2026-12-23T09:00:00Z`. Years that ISO 8601 has no plain form for
+/// stay as the server writes them.
+fn timestamp_cell(text: &str) -> Cell {
+    let zoned = text.contains("+00");
+    let plain = text.as_bytes().get(10) == Some(&b' ') && !text.ends_with("BC");
+    Cell::Timestamp {
+        v: if plain {
+            text.replacen(' ', "T", 1).replace("+00", "Z")
+        } else {
+            text.to_owned()
+        },
+        zoned,
     }
 }
 
@@ -43,6 +86,7 @@ impl fmt::Debug for StoredValue {
             Self::Integer(_) => "Integer(hidden)",
             Self::Real(_) => "Real(hidden)",
             Self::Text(_) => "Text(hidden)",
+            Self::Typed { .. } => "Typed(hidden)",
         })
     }
 }
@@ -51,6 +95,19 @@ impl fmt::Debug for StoredValue {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct RowDigest(pub(crate) String);
+
+impl RowDigest {
+    pub(crate) fn finish(hash: Sha256) -> Self {
+        Self(hex(&hash.finalize()))
+    }
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().fold(String::new(), |mut text, byte| {
+        let _ = write!(text, "{byte:02x}");
+        text
+    })
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -76,6 +133,10 @@ pub struct ChangeSet {
     pub sql: String,
     /// Stands for the definition of the table. A change does not apply to another one.
     pub(crate) definition: String,
+    /// The columns the digests stand for, on an engine where an account may be kept from reading
+    /// some. Empty when that is every column.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) compared_columns: Vec<String>,
 }
 
 impl ChangeSet {
@@ -196,4 +257,48 @@ pub(crate) const NOT_ON_THIS_ENGINE: &str = "Mirno cannot apply changes on this 
 
 pub(crate) fn not_on_this_engine() -> DriverError {
     DriverError::new(ErrorCode::CapabilityDisabled, NOT_ON_THIS_ENGINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typed(kind: ColumnType, text: &str) -> Cell {
+        StoredValue::Typed {
+            kind,
+            text: text.to_owned(),
+        }
+        .cell()
+    }
+
+    #[test]
+    fn a_typed_value_looks_like_the_same_value_in_a_result() {
+        let at = |v: &str, zoned| Cell::Timestamp {
+            v: v.to_owned(),
+            zoned,
+        };
+        for (text, cell) in [
+            ("2026-12-23 09:00:00+00", at("2026-12-23T09:00:00Z", true)),
+            ("2026-12-23 09:00:00.5", at("2026-12-23T09:00:00.5", false)),
+            (
+                "0044-03-15 00:00:00 BC",
+                at("0044-03-15 00:00:00 BC", false),
+            ),
+            ("infinity", at("infinity", false)),
+        ] {
+            assert_eq!(typed(ColumnType::Timestamp, text), cell);
+        }
+        assert_eq!(typed(ColumnType::Bool, "t"), Cell::Bool { v: true });
+        assert_eq!(typed(ColumnType::Bool, "f"), Cell::Bool { v: false });
+        assert_eq!(typed(ColumnType::Text, "x"), Cell::text("x"));
+    }
+
+    #[test]
+    fn a_kept_change_from_before_typed_values_is_still_read() {
+        let kept = r#"{"table":{"schema":"main","name":"t"},"keyColumns":["id"],"changedColumns":["a"],
+            "rows":[{"key":[{"t":"integer","v":1}],"before":[{"t":"null"}],"after":[{"t":"text","v":"x"}],
+            "digestBefore":"a","digestAfter":"b"}],"sql":"","definition":"d"}"#;
+        let set: Result<ChangeSet, _> = serde_json::from_str(kept);
+        assert!(set.is_ok_and(|set| set.compared_columns.is_empty()));
+    }
 }

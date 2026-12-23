@@ -328,6 +328,13 @@
         "user": {
           "type": "string"
         },
+        "changeUser": {
+          "description": "Another account of the same server, used only to make a change the person approved.\nWithout one this connection only reads. PostgreSQL only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "tls": {
           "$ref": "#/$defs/DraftTls"
         },
@@ -480,6 +487,10 @@
         "password": {
           "$ref": "#/$defs/SecretChange"
         },
+        "changePassword": {
+          "description": "Of the account in `DraftServer::change_user`.",
+          "$ref": "#/$defs/SecretChange"
+        },
         "sshPassphrase": {
           "$ref": "#/$defs/SecretChange"
         }
@@ -487,6 +498,7 @@
       "additionalProperties": false,
       "required": [
         "password",
+        "changePassword",
         "sshPassphrase"
       ]
     },

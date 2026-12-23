@@ -627,6 +627,11 @@
           "description": "A stored SSH key passphrase belongs to another key or SSH login. Enter it again.",
           "type": "string",
           "const": "PASSPHRASE_NEEDED"
+        },
+        {
+          "description": "As `passwordNeeded`, for the account that makes approved changes.",
+          "type": "string",
+          "const": "CHANGE_PASSWORD_NEEDED"
         }
       ]
     },

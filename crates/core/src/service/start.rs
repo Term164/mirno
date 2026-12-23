@@ -7,7 +7,7 @@ use crate::{
     events::Hub,
     results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
-    setup::SetupState,
+    setup::{SetupState, logins},
     state::{
         ActiveQueries, Clients, Connections, GrantDeadlines, PendingAccess, PrivateValues,
         Providers, Turns,
@@ -18,7 +18,8 @@ use mirno_contracts::{
     ConnectionId, ErrorCode, Project, ProjectId, Provider, ProviderStatus, ServiceError,
 };
 use mirno_store::{
-    ConnectionRecord, ConnectionUpsert, SecretStore, Store, StoreError, UserConnectionRecord,
+    ConnectionRecord, ConnectionUpsert, EachSecret, SecretStore, Store, StoreError,
+    UserConnectionRecord,
 };
 use std::{
     collections::HashSet,
@@ -189,9 +190,14 @@ impl Service {
             );
             return Ok(());
         }
-        let homes = (user.password, user.ssh_passphrase);
-        self.sweep_secrets(&record.id, homes).await;
-        let (credentials, secrets) = self.load_secrets(&record.id, homes, &user.endpoint).await;
+        self.sweep_secrets(&record.id, &user.homes).await;
+        let held = self
+            .load_secrets(&record.id, &user.homes, &user.endpoint)
+            .await;
+        let (credentials, change_login) = logins(
+            &user.endpoint,
+            EachSecret::from_fn(|kind| held.get(kind).value.clone()),
+        );
         let seed = ConnectionSeed {
             connection_id: record.id,
             project_id: record.project_id,
@@ -200,6 +206,7 @@ impl Service {
             dialect: record.dialect,
             endpoint,
             credentials,
+            change_login,
             endpoint_label: record.endpoint_label,
             database: record.database,
             schema: record.schema,
@@ -214,9 +221,8 @@ impl Service {
         let meta = UserMeta {
             endpoint: user.endpoint,
             epoch: user.epoch,
-            secrets,
-            password_home: user.password,
-            ssh_passphrase_home: user.ssh_passphrase,
+            secrets: EachSecret::from_fn(|kind| held.get(kind).state),
+            homes: user.homes,
         };
         self.install_stored(seed, upsert, Some(meta), now).await
     }

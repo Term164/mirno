@@ -60,3 +60,9 @@ pub(super) const MAX_BASE_HOPS: usize = 8;
 
 /// How many columns of the tables a statement uses are read to find a denied one. More is refused.
 pub(super) const MAX_ATTRIBUTES: usize = 20_000;
+
+/// How long a commit that did not answer in time is waited for after that. Its outcome counts as
+/// unknown then, and a person can settle it.
+pub(super) const LAST_ANSWER_MS: u64 = 300_000;
+/// How much of a value is shown when a row changed between the review and the approval.
+pub(super) const CONFLICT_VALUE_BYTES: usize = 4_096;

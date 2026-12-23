@@ -159,7 +159,7 @@ impl Service {
         }
         self.check_identity(rt, session.identity().fingerprint.clone())
             .await?;
-        rt.state.guard().capabilities = self.with_changes(session.capabilities());
+        rt.state.guard().capabilities = self.with_changes(rt, session.capabilities());
         Ok(session)
     }
 
