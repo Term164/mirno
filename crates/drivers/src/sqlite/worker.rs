@@ -229,10 +229,10 @@ impl Ctx {
         let Some(expected) = self.guard.scope_schema_version() else {
             return Ok(());
         };
-        self.guard.set_mode(Mode::Internal);
-        let found: Result<i64, rusqlite::Error> =
-            db.query_row("PRAGMA schema_version", [], |row| row.get(0));
-        self.guard.set_mode(Mode::User);
+        let found: Result<i64, rusqlite::Error> = {
+            let _internal = self.guard.enter(Mode::Internal);
+            db.query_row("PRAGMA schema_version", [], |row| row.get(0))
+        };
         if found.is_ok_and(|version| version == expected) {
             Ok(())
         } else {

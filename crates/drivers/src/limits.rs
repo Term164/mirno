@@ -17,3 +17,6 @@ pub(crate) const SERVER_STOP_GRACE_MS: u64 = 2_000;
 
 /// Longest engine message that is forwarded after it was cleaned.
 pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;
+
+/// Levels of a query plan kept from an `EXPLAIN`. Below that the plan says it was cut off.
+pub(crate) const MAX_PLAN_DEPTH: usize = 64;

@@ -1,6 +1,7 @@
 //! The query plan of a statement, as a tree.
 
-use super::{bind::to_value, guard, worker::Ctx};
+use super::{guard, worker::Ctx};
+use crate::limits::MAX_PLAN_DEPTH;
 use crate::{DriverError, ExplainRequest, Plan};
 use mirno_contracts::ExplainNode;
 use rusqlite::Connection;
@@ -29,14 +30,9 @@ impl Ctx {
                 .prepare(&text)
                 .map_err(|error| self.map_prepare(&error))?;
             self.verify_schema(db)?;
-            for (index, param) in params.iter().enumerate().take(statement.parameter_count()) {
-                if let Some(cell) = &param.value {
-                    let bound = to_value(cell)?;
-                    statement
-                        .raw_bind_parameter(index + 1, bound)
-                        .map_err(|error| self.map_error(&error))?;
-                }
-            }
+            // A plan is asked for with whatever values the caller has, so extra ones are ignored.
+            let wanted = params.len().min(statement.parameter_count());
+            self.bind(&mut statement, &params[..wanted])?;
             let mut rows = statement.raw_query();
             let mut flat: Vec<(i64, i64, String)> = Vec::new();
             let mut first = true;
@@ -57,11 +53,17 @@ impl Ctx {
 
 fn plan_tree(flat: &[(i64, i64, String)]) -> Plan {
     fn build(flat: &[(i64, i64, String)], parent: i64, depth: usize) -> Vec<ExplainNode> {
-        if depth > 64 {
-            return Vec::new();
+        let level: Vec<&(i64, i64, String)> =
+            flat.iter().filter(|(_, p, _)| *p == parent).collect();
+        if depth > MAX_PLAN_DEPTH {
+            return if level.is_empty() {
+                Vec::new()
+            } else {
+                vec![Plan::cut_off()]
+            };
         }
-        flat.iter()
-            .filter(|(_, p, _)| *p == parent)
+        level
+            .into_iter()
             .map(|(id, _, detail)| {
                 let (label, rest) = split_label(detail);
                 ExplainNode {
@@ -107,8 +109,29 @@ fn split_label(detail: &str) -> (String, Option<String>) {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_deeper_than_the_limit_says_it_was_cut_off() {
+        let depth = i64::try_from(MAX_PLAN_DEPTH).expect("small") + 3;
+        let flat: Vec<(i64, i64, String)> = (1..=depth)
+            .map(|id| (id, id - 1, format!("SCAN t{id}")))
+            .collect();
+        let Plan { nodes, raw } = plan_tree(&flat);
+        let mut node = &nodes[0];
+        let mut levels = 1;
+        while let Some(child) = node.children.first() {
+            node = child;
+            levels += 1;
+        }
+        assert_eq!(levels, MAX_PLAN_DEPTH + 2);
+        assert_eq!(node, &Plan::cut_off());
+        assert!(raw.contains(&Plan::cut_off().label));
+        let shallow = plan_tree(&flat[..MAX_PLAN_DEPTH]);
+        assert!(!shallow.raw.contains(&Plan::cut_off().label));
+    }
 
     #[test]
     fn plan_tree_nests_by_parent() {

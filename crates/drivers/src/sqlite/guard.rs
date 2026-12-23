@@ -74,6 +74,18 @@ pub(crate) enum Denial {
     Column(String, String),
 }
 
+/// Holds a mode of the authorizer for as long as it lives.
+pub(crate) struct ModeScope {
+    guard: Arc<Guard>,
+    previous: Mode,
+}
+
+impl Drop for ModeScope {
+    fn drop(&mut self) {
+        self.guard.set_mode(self.previous);
+    }
+}
+
 /// Shared between the authorizer callback and the worker.
 pub(crate) struct Guard {
     mode: AtomicU8,
@@ -88,6 +100,17 @@ impl Guard {
             last_denial: Mutex::new(None),
             scope: Mutex::new(None),
         })
+    }
+
+    /// Puts the authorizer in `mode` until the returned value is dropped, then back in the mode it
+    /// was in, whichever way the caller leaves.
+    pub fn enter(self: &Arc<Self>, mode: Mode) -> ModeScope {
+        let previous = self.mode();
+        self.set_mode(mode);
+        ModeScope {
+            guard: Arc::clone(self),
+            previous,
+        }
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -463,6 +486,25 @@ mod tests {
             approved.len() - sqlite_policy_only_functions().len()
                 + sqlite_engine_only_functions().len()
         );
+    }
+
+    #[test]
+    fn a_mode_scope_puts_the_mode_back_however_it_is_left() {
+        let guard = Guard::new();
+        guard.set_mode(Mode::User);
+        let early_return = |guard: &Arc<Guard>| -> Result<(), ()> {
+            let _internal = guard.enter(Mode::Internal);
+            assert_eq!(guard.mode(), Mode::Internal);
+            Err(())
+        };
+        assert!(early_return(&guard).is_err());
+        assert_eq!(guard.mode(), Mode::User);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _setup = guard.enter(Mode::Setup);
+            panic!("work failed");
+        }));
+        assert!(unwound.is_err());
+        assert_eq!(guard.mode(), Mode::User);
     }
 
     #[test]
