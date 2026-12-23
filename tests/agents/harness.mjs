@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -32,6 +33,17 @@ export function build() {
   return join(JSON.parse(metadata).target_directory, "debug", "mirno-bridge");
 }
 
+/** Puts one of the scripts beside this file in the place of a program. */
+export function script(file, program) {
+  return (bin) => {
+    copyFileSync(join(here, file), join(bin, program));
+    chmodSync(join(bin, program), 0o755);
+  };
+}
+
+/** Lets the program that is installed here be found. */
+export const real = (program) => (bin) => rmSync(join(bin, program));
+
 export class App {
   #bridge;
   #socket;
@@ -47,14 +59,17 @@ export class App {
     this.bin = join(home, "bin");
   }
 
-  /** `scripted` puts the stand-in where the service looks first. */
-  static async start(binary, { scripted }) {
+  /**
+   * `install` gets the folder the service looks in first. It holds a program that does nothing for
+   * every agent, so a test never starts one of the person unless `install` lets it.
+   */
+  static async start(binary, install) {
     const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
-    if (scripted) {
-      copyFileSync(join(here, "fake-claude.mjs"), join(app.bin, "claude"));
-      chmodSync(join(app.bin, "claude"), 0o755);
+    for (const { program } of Object.values(defaults.agents).filter((agent) => agent?.program)) {
+      writeFileSync(join(app.bin, program), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     }
+    await install?.(app.bin);
     // A file without an extension is read as CommonJS unless the folder says otherwise.
     execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);
     await app.#open(binary);
@@ -148,9 +163,8 @@ export class App {
     return this.next(fits, kinds.join(" or ")).then((e) => e.event);
   }
 
-  /** Waits until the service has finished looking for Claude Code. */
-  async claude() {
-    const id = defaults.agents.claudeCode.id;
+  /** Waits until the service has finished looking for an agent. */
+  async provider(id) {
     const { providers } = await this.request({ kind: "listProviders", refresh: true });
     return providers.find((provider) => provider.id === id);
   }

@@ -1,8 +1,8 @@
 //! The tools as an agent host is told about them, made from [`ToolCall`] itself. A provider and the
 //! MCP server therefore describe exactly what the service accepts.
 
-use crate::ToolCall;
-use serde_json::{Map, Value};
+use crate::{ErrorCode, ServiceError, ToolCall};
+use serde_json::{Map, Value, json};
 use std::{collections::BTreeSet, sync::LazyLock};
 
 const DEFINITIONS: &str = "$defs";
@@ -25,6 +25,25 @@ const NOT_READ_ONLY: [&str; 3] = ["show_result", "open_workspace", "propose_chan
 pub fn tool_definitions() -> &'static [ToolDefinition] {
     static TOOLS: LazyLock<Vec<ToolDefinition>> = LazyLock::new(build);
     &TOOLS
+}
+
+impl ToolCall {
+    /// The call as the service takes it, from what an agent sent.
+    ///
+    /// # Errors
+    /// Returns a sentence for the agent that names the argument that is wrong.
+    pub fn from_parts(
+        name: &str,
+        arguments: Option<&Map<String, Value>>,
+    ) -> Result<Self, ServiceError> {
+        let invalid = |message| ServiceError::new(ErrorCode::InvalidRequest, message);
+        if !tool_definitions().iter().any(|tool| tool.name == name) {
+            return Err(invalid(format!("There is no tool with the name {name}.")));
+        }
+        let arguments = arguments.cloned().unwrap_or_default();
+        serde_json::from_value(json!({ "tool": name, "arguments": arguments }))
+            .map_err(|error| invalid(format!("The arguments of {name} are not right: {error}.")))
+    }
 }
 
 fn build() -> Vec<ToolDefinition> {
@@ -115,6 +134,24 @@ mod tests {
                 assert!(!tool.name.contains(word), "{}", tool.name);
             }
             assert!(tool.description.ends_with('.'), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn a_call_is_checked_when_it_is_made() {
+        assert_eq!(
+            ToolCall::from_parts("list_targets", None).unwrap(),
+            ToolCall::ListTargets {}
+        );
+        let extra = json!({ "force": true });
+        for (name, arguments) in [
+            ("list_targets", extra.as_object()),
+            ("run_read_query", None),
+            ("approve_change", None),
+        ] {
+            let error = ToolCall::from_parts(name, arguments).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidRequest);
+            assert!(error.message.contains(name), "{}", error.message);
         }
     }
 

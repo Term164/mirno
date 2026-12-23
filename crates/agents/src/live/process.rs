@@ -90,6 +90,8 @@ pub(super) struct Running {
     child: Child,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
+    /// The part of the next line that has arrived.
+    line: Vec<u8>,
 }
 
 impl Running {
@@ -112,6 +114,7 @@ impl Running {
             child,
             input,
             output,
+            line: Vec::new(),
         })
     }
 
@@ -122,18 +125,24 @@ impl Running {
         input.flush().await
     }
 
-    /// The next line, or `None` at the end.
+    /// The next line, or `None` at the end. Nothing is lost when this is dropped half way: the next
+    /// call goes on from there.
     pub(super) async fn hear(&mut self) -> io::Result<Option<String>> {
-        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
-        let mut line = String::new();
-        let read = (&mut self.output).take(most).read_line(&mut line).await?;
-        if read as u64 == most {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "a line is too long",
-            ));
+        let invalid = |what: &str| io::Error::new(io::ErrorKind::InvalidData, what);
+        let room = defaults()
+            .agents
+            .message_max_bytes
+            .saturating_sub(self.line.len());
+        (&mut self.output)
+            .take(u64::try_from(room).unwrap_or(u64::MAX))
+            .read_until(b'\n', &mut self.line)
+            .await?;
+        if self.line.len() >= defaults().agents.message_max_bytes {
+            return Err(invalid("a line is too long"));
         }
-        Ok((read > 0).then_some(line))
+        let line = String::from_utf8(std::mem::take(&mut self.line))
+            .map_err(|_| invalid("a line is not text"))?;
+        Ok((!line.is_empty()).then_some(line))
     }
 
     /// The number of the program and of its process group.
@@ -217,5 +226,45 @@ impl Running {
 impl Drop for Running {
     fn drop(&mut self) {
         self.signal(true);
+    }
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn shell(script: &str) -> Running {
+        let folder = std::env::temp_dir();
+        Launch {
+            program: Path::new("/bin/sh"),
+            arguments: vec!["-c".into(), script.into()],
+            folder: &folder,
+            search: &["/usr/bin".into(), "/bin".into()],
+            variables: Vec::new(),
+        }
+        .start()
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_line_that_was_given_up_half_way_is_read_to_its_end() {
+        let mut running = shell("printf 'first '; IFS= read -r go; echo 'half'; echo 'next'");
+        while running.line.is_empty() {
+            let short = Duration::from_millis(20);
+            assert!(tokio::time::timeout(short, running.hear()).await.is_err());
+        }
+        running.say("go").await.unwrap();
+        assert_eq!(running.hear().await.unwrap().unwrap(), "first half\n");
+        assert_eq!(running.hear().await.unwrap().unwrap(), "next\n");
+        assert_eq!(running.hear().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn a_line_without_an_end_is_refused() {
+        let most = defaults().agents.message_max_bytes;
+        let mut running = shell(&format!("head -c {} /dev/zero | tr '\\0' a", most + 1));
+        let error = running.hear().await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
     }
 }

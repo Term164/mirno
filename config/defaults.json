@@ -72,7 +72,8 @@
       "NO_PROXY",
       "SSL_CERT_FILE",
       "NODE_EXTRA_CA_CERTS",
-      "CLAUDE_CONFIG_DIR"
+      "CLAUDE_CONFIG_DIR",
+      "CODEX_HOME"
     ],
     "probeTimeoutMs": 10000,
     "startTimeoutMs": 60000,
@@ -85,6 +86,13 @@
       "program": "claude",
       "minimumVersion": "2.1.248",
       "models": ["default", "opus", "sonnet", "haiku"]
+    },
+    "codex": {
+      "id": "codex",
+      "name": "Codex",
+      "program": "codex",
+      "minimumVersion": "0.180.0",
+      "models": []
     }
   },
   "link": {

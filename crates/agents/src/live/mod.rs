@@ -6,11 +6,17 @@
 
 mod briefing;
 mod claude;
+mod codex;
 mod gate;
+mod installation;
 mod process;
 mod program;
+#[cfg(all(test, unix))]
+mod testing;
+mod trouble;
 
 pub use claude::ClaudeCode;
+pub use codex::Codex;
 
 use crate::AgentProvider;
 use mirno_contracts::defaults;
@@ -45,10 +51,19 @@ impl Surroundings {
         }
     }
 
-    /// The link and the folder for one answer, or why no agent can work here.
+    /// The folder programs run in, or why no agent can work here.
+    fn folder(&self) -> Result<&Path, String> {
+        if cfg!(not(unix)) {
+            return Err(
+                "Mirno cannot end everything an agent starts on this system yet.".to_owned(),
+            );
+        }
+        self.folder.as_deref().map_err(Clone::clone)
+    }
+
+    /// The link and the folder, for a program that reaches Mirno's tools over the link.
     fn ready(&self) -> Result<(&LinkServer, &Path), String> {
-        let folder = self.folder.as_deref().map_err(Clone::clone)?;
-        Ok((self.gateway.link()?, folder))
+        Ok((self.gateway.link()?, self.folder()?))
     }
 }
 
@@ -56,5 +71,8 @@ impl Surroundings {
 #[must_use]
 pub fn providers(data_dir: &Path, gateway: Arc<Gateway>) -> Vec<Arc<dyn AgentProvider>> {
     let surroundings = Arc::new(Surroundings::prepare(data_dir, gateway));
-    vec![Arc::new(ClaudeCode::new(surroundings))]
+    vec![
+        Arc::new(ClaudeCode::new(Arc::clone(&surroundings))),
+        Arc::new(Codex::new(surroundings)),
+    ]
 }

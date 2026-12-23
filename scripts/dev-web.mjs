@@ -7,7 +7,7 @@
 // --port     Port for the bridge. Default: any free port.
 // --web-port Port for the Vite page. Default: devServer.webPort in config/defaults.json.
 // --fresh    Delete the bridge's synthetic data first so it is rebuilt from the fixtures.
-// --live-agents  Also offer the agents installed here, such as Claude Code. They send what you
+// --live-agents  Also offer the agents installed here, Claude Code and Codex. They send what you
 //            allow to their own service, so this is off unless you ask for it.
 // --engine   Where the sample databases live. Default: sqlite. The others need `pnpm servers up`.
 //

@@ -3,17 +3,12 @@
 mod stream;
 
 use super::{
-    Surroundings, briefing,
-    gate::Gate,
-    process::{Launch, Running},
-    program,
+    Surroundings, briefing, gate::Gate, installation::Installation, process::Running,
+    trouble::failed,
 };
 use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
-use mirno_contracts::{
-    ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus, ServiceError,
-    TurnOutcome, defaults, defaults::LiveAgent,
-};
+use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{KEY_VARIABLE, Pass, SOCKET_VARIABLE};
 use serde::Deserialize;
 use serde_json::json;
@@ -28,8 +23,7 @@ use tokio::sync::{mpsc, watch};
 
 pub struct ClaudeCode {
     surroundings: Arc<Surroundings>,
-    settings: &'static LiveAgent,
-    folders: Vec<PathBuf>,
+    installation: Installation,
 }
 
 /// Only the one field that is needed. The answer also holds a name and an address.
@@ -43,10 +37,6 @@ struct SignIn {
 enum End {
     Finished(Result<(), ServiceError>),
     Stopped,
-}
-
-fn failed(message: &str) -> ServiceError {
-    ServiceError::new(ErrorCode::ProviderUnavailable, message).with_action(NextAction::Retry)
 }
 
 fn unverified() -> ServiceError {
@@ -72,92 +62,47 @@ impl ClaudeCode {
     pub fn new(surroundings: Arc<Surroundings>) -> Self {
         Self {
             surroundings,
-            settings: &defaults().agents.claude_code,
-            folders: program::folders(&defaults().agents.search_folders),
+            installation: Installation::new(&defaults().agents.claude_code),
         }
     }
 
     /// Looks in these folders only. For tests, which bring their own program.
     #[must_use]
     pub fn in_folders(mut self, folders: Vec<PathBuf>) -> Self {
-        self.folders = folders;
+        self.installation.folders = folders;
         self
     }
 
-    fn launch<'a>(
-        &'a self,
-        program: &'a Path,
-        folder: &'a Path,
-        arguments: Vec<OsString>,
-    ) -> Launch<'a> {
-        Launch {
-            program,
-            arguments,
-            folder,
-            search: &self.folders,
-            variables: Vec::new(),
-        }
-    }
-
     fn described(&self, status: ProviderStatus) -> Provider {
-        Provider {
-            id: self.settings.id.clone(),
-            name: self.settings.name.clone(),
-            status,
-            capabilities: ProviderCapabilities {
-                resume: true,
-                partial_text: true,
-                interrupt: true,
-                isolated: true,
-            },
-            leaves_device: true,
-            models: self.settings.models.clone(),
-            disclosure: Some(
-                "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
-                    .to_owned(),
-            ),
-            examples: Vec::new(),
-        }
+        let models = self.installation.settings.models.clone();
+        self.installation.described(status, models)
     }
 
     async fn status(&self) -> ProviderStatus {
-        let Some(program) = program::find(&self.settings.program, &self.folders) else {
+        if !self.installation.is_installed() {
             return ProviderStatus::NotInstalled;
-        };
+        }
         let folder = match self.surroundings.ready() {
             Ok((_, folder)) => folder,
             Err(reason) => return ProviderStatus::Unavailable { reason },
         };
-        let asked = self
-            .launch(&program, folder, vec!["--version".into()])
-            .ask()
-            .await;
-        let version = asked
-            .ok()
-            .and_then(|text| program::version_in(&text).map(str::to_owned));
-        let Some(version) = version else {
-            return ProviderStatus::Unavailable {
-                reason: format!("{} did not say which version it is.", self.settings.name),
-            };
+        let found = match self.installation.look(folder).await {
+            Ok(found) => found,
+            Err(status) => return status,
         };
-        let least = &self.settings.minimum_version;
-        if !program::at_least(&version, least) {
-            return ProviderStatus::UnsupportedVersion {
-                version,
-                reason: format!("Mirno needs {least} or later. Update it, then check again."),
-            };
-        }
         let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
-        let signed_in = self.launch(&program, folder, arguments).ask().await;
-        match signed_in.map(|text| serde_json::from_str::<SignIn>(&text)) {
+        let asking = self
+            .installation
+            .launch(&found.program, folder, arguments)
+            .ask();
+        let version = found.version.clone();
+        match asking
+            .await
+            .map(|text| serde_json::from_str::<SignIn>(&text))
+        {
             Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
             Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
-            _ => ProviderStatus::Unavailable {
-                reason: format!(
-                    "{} did not say whether you are signed in.",
-                    self.settings.name
-                ),
-            },
+            _ => self.installation.unclear("whether you are signed in"),
         }
     }
 
@@ -199,21 +144,17 @@ impl ClaudeCode {
         ]);
         // Only a name from the list, so a caller cannot pass anything else to the program.
         let chosen = prompt.model.as_ref();
-        if let Some(model) = chosen.filter(|m| self.settings.models.contains(m)) {
+        if let Some(model) = chosen.filter(|m| self.installation.settings.models.contains(m)) {
             arguments.extend(["--model".into(), model.into()]);
         }
         arguments
     }
 
     fn start(&self, prompt: &Prompt, folder: &Path, pass: &Pass) -> Result<Running, ServiceError> {
-        let program = program::find(&self.settings.program, &self.folders).ok_or_else(|| {
-            ServiceError::new(
-                ErrorCode::ProviderUnavailable,
-                format!("{} is not installed any more.", self.settings.name),
-            )
-            .with_action(NextAction::OpenProviderSetup)
-        })?;
-        let mut launch = self.launch(&program, folder, self.arguments(prompt));
+        let program = self.installation.program()?;
+        let mut launch = self
+            .installation
+            .launch(&program, folder, self.arguments(prompt));
         launch.variables = vec![
             (SOCKET_VARIABLE, pass.socket().into()),
             (KEY_VARIABLE, pass.key().into()),
@@ -269,7 +210,11 @@ async fn converse(
                 continue;
             }
             Heard::NotIsolated(error) => return Err(error),
-            Heard::Finished(outcome) => return Ok(outcome),
+            Heard::Finished(outcome) => {
+                return Ok(
+                    outcome.map_err(|trouble| trouble.explain(&defaults().agents.claude_code.name))
+                );
+            }
             Heard::ToolAnnounced if gate.is_trusted() => {
                 gate.announce();
                 continue;

@@ -1,6 +1,7 @@
 //! The lines Claude Code writes with `--output-format stream-json`, as far as Mirno needs them.
 //! Kinds and fields that are not named here are skipped, so a newer version can add more.
 
+use super::super::trouble::Trouble;
 use mirno_contracts::{ErrorCode, NextAction, ServiceError};
 use serde::Deserialize;
 
@@ -88,7 +89,7 @@ pub(super) enum Heard {
     /// A new paragraph of speech begins.
     NewText,
     ToolAnnounced,
-    Finished(Result<(), ServiceError>),
+    Finished(Result<(), Trouble>),
     Nothing,
 }
 
@@ -122,19 +123,13 @@ impl System {
 }
 
 impl Finish {
-    /// The program's own text can hold account details or an address, so it is not repeated.
-    fn outcome(&self) -> Result<(), ServiceError> {
+    fn outcome(&self) -> Result<(), Trouble> {
         if self.subtype == "success" && !self.is_error {
             return Ok(());
         }
-        Err(match self.api_error_status {
-            Some(401 | 403) => unavailable("Claude Code is not signed in, or its sign-in has ended. Sign in to it in its own app, then try again.")
-                .with_action(NextAction::OpenProviderSetup),
-            Some(429) => unavailable("Your Claude Code usage limit is reached. Try again later, or choose another model."),
-            Some(500..) => unavailable("Claude Code's service is not answering right now. Try again in a moment.")
-                .with_action(NextAction::Retry),
-            _ => unavailable("Claude Code stopped with an error. Try again.").with_action(NextAction::Retry),
-        })
+        Err(self
+            .api_error_status
+            .map_or(Trouble::Unknown, Trouble::from_status))
     }
 }
 
@@ -215,18 +210,19 @@ mod tests {
             read(
                 &json!({
                     "type": "result", "subtype": "success", "is_error": is_error,
-                    "api_error_status": status, "result": "SENTINEL person@example.com"
+                    "api_error_status": status, "result": "person@example.com"
                 })
                 .to_string(),
             )
         };
         assert_eq!(result(false, Value::Null), Heard::Finished(Ok(())));
-        for status in [Value::Null, json!(401), json!(429), json!(529)] {
-            let Heard::Finished(Err(error)) = result(true, status) else {
-                panic!("not a failure");
-            };
-            assert_eq!(error.code, ErrorCode::ProviderUnavailable);
-            assert!(!error.message.contains("SENTINEL"));
+        for (status, expected) in [
+            (Value::Null, Trouble::Unknown),
+            (json!(401), Trouble::SignedOut),
+            (json!(429), Trouble::LimitReached),
+            (json!(529), Trouble::Overloaded),
+        ] {
+            assert_eq!(result(true, status), Heard::Finished(Err(expected)));
         }
     }
 

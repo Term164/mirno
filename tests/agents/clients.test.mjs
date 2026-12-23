@@ -19,7 +19,7 @@ const hosts = [];
 
 before(async () => {
   binary = build();
-  app = await App.start(binary, { scripted: false });
+  app = await App.start(binary);
 });
 after(async () => {
   await Promise.all(hosts.map((host) => host.close()));

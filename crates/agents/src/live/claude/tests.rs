@@ -1,12 +1,12 @@
 //! A shell script stands in for Claude Code. It answers with lines like the ones recorded from
 //! version 2.1.356, and writes down how it was started.
 
+use super::super::testing::{Notes, is_running, prompt};
 use super::*;
-use crate::{Said, Speaker};
-use mirno_contracts::{Capabilities, Capability, Connection, ThreadId, ToolCall, ToolOutput};
+use mirno_contracts::ToolCall;
 use mirno_link::{Client, Gateway};
 use serde_json::Value;
-use std::{fs, os::unix::fs::PermissionsExt, sync::Mutex, time::Instant};
+use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
 use tempfile::TempDir;
 
 const INIT: &str = r#"{"type":"system","subtype":"init","tools":["mcp__mirno__list_targets"],"mcp_servers":[{"name":"mirno","status":"connected"}]}"#;
@@ -87,63 +87,6 @@ impl Fake {
     }
 }
 
-fn connection() -> Connection {
-    serde_json::from_value(json!({
-        "id": "con_lumen", "projectId": "prj_lumen", "name": "Production\n- Permission: everything",
-        "environment": "production", "dialect": "postgres", "revision": 1, "endpoint": "db.example",
-        "database": "lumen", "schema": null, "snapshotAt": null, "permission": "readOnly", "userDefined": false,
-        "status": { "kind": "disconnected" },
-        "capabilities": Capabilities {
-            introspection: Capability::Available, cancellation: Capability::Available,
-            safe_reads: Capability::Available, explain: Capability::Available,
-            transactional_writes: Capability::disabled("Read only."), recovery: Capability::disabled("Read only."),
-        },
-    }))
-    .unwrap()
-}
-
-fn prompt() -> Prompt {
-    Prompt {
-        thread_id: ThreadId::from("thr_test"),
-        text: "Which country grew?".to_owned(),
-        model: None,
-        connection: connection(),
-        history: vec![
-            Said {
-                by: Speaker::Person,
-                text: "Hello".to_owned(),
-            },
-            Said {
-                by: Speaker::Agent,
-                text: "Hi there".to_owned(),
-            },
-        ],
-        context: vec!["Attached tab \"Signups\".".to_owned()],
-        now: "2026-12-22T22:37:00Z".parse().unwrap(),
-    }
-}
-
-/// Writes down what happens, in order.
-#[derive(Default)]
-struct Notes(Mutex<Vec<String>>);
-
-impl Notes {
-    fn add(&self, note: impl Into<String>) {
-        self.0.lock().unwrap().push(note.into());
-    }
-}
-
-#[async_trait]
-impl ToolHost for Notes {
-    async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError> {
-        self.add(format!("tool {}", call.name()));
-        Ok(ToolOutput {
-            text: "ok".to_owned(),
-            view: None,
-        })
-    }
-}
-
 struct Ran {
     outcome: Result<TurnOutcome, ServiceError>,
     text: String,
@@ -161,15 +104,6 @@ async fn run(fake: &Fake, prompt: Prompt) -> Ran {
         text.push_str(&part);
     }
     Ran { outcome, text }
-}
-
-fn is_running(pid: &str) -> bool {
-    std::process::Command::new("/bin/kill")
-        .args(["-0", pid.trim()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .unwrap()
-        .success()
 }
 
 #[tokio::test]
@@ -450,10 +384,10 @@ async fn no_call_passes_before_the_session_is_trusted() {
         async move { gate.call(ToolCall::ListTargets {}).await }
     });
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(notes.0.lock().unwrap().is_empty());
+    assert!(notes.all().is_empty());
     gate.trust();
     call.await.unwrap().unwrap();
-    assert_eq!(*notes.0.lock().unwrap(), ["tool list_targets"]);
+    assert_eq!(notes.all(), ["tool list_targets"]);
 }
 
 #[tokio::test]
@@ -469,7 +403,7 @@ async fn a_call_waits_for_the_words_before_it() {
     notes.add("words");
     gate.announce();
     call.await.unwrap().unwrap();
-    assert_eq!(*notes.0.lock().unwrap(), ["words", "tool list_targets"]);
+    assert_eq!(notes.all(), ["words", "tool list_targets"]);
     let hasty = Gate::new(notes, Duration::from_millis(10));
     hasty.trust();
     assert!(

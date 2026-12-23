@@ -43,6 +43,7 @@ pub struct Agents {
     pub announce_wait_ms: u64,
     pub message_max_bytes: usize,
     pub claude_code: LiveAgent,
+    pub codex: LiveAgent,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -52,7 +53,8 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
-    /// The first one is used until a person chooses another.
+    /// The first one is used until a person chooses another. Empty for a program that lists its
+    /// models itself.
     pub models: Vec<String>,
 }
 

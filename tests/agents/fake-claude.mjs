@@ -1,11 +1,6 @@
 #!/usr/bin/env node
 // Stands in for Claude Code. It starts the tool server it is given, exactly like the real one,
-// and then does what the question says: the last line is a JSON list of steps.
-//
-//   { "say": "text" }                          speaks
-//   { "call": "tool_name", "arguments": {} }   calls a tool of Mirno
-//
-// Everything the tools answered is written to `heard.ndjson` beside this file.
+// and then does what the question says. The steps are described in `scenarios.mjs`.
 
 import { spawn } from "node:child_process";
 import { appendFileSync, writeFileSync } from "node:fs";
@@ -67,7 +62,11 @@ for (const step of JSON.parse(question.split("\n").at(-1))) {
     const block = { type: "tool_use", name: `mcp__${name}__${step.call}` };
     event({ type: "content_block_start", content_block: block });
     const result = await ask("tools/call", { name: step.call, arguments: step.arguments });
-    appendFileSync(join(here, "heard.ndjson"), `${JSON.stringify(result)}\n`);
+    // The real one hands anything beside `content` to the model as well, so it must not be there.
+    const more = Object.keys(result).filter((key) => key !== "content" && key !== "isError");
+    if (more.length > 0 && !result.isError) throw new Error(`the model would get ${more}`);
+    const heard = { text: result.content?.[0].text ?? "", refused: Boolean(result.isError) };
+    appendFileSync(join(here, "heard.ndjson"), `${JSON.stringify(heard)}\n`);
   }
 }
 emit({ type: "result", subtype: "success", is_error: false, api_error_status: null });

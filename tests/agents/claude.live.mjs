@@ -5,13 +5,13 @@
 
 import assert from "node:assert/strict";
 import { after, before, it } from "node:test";
-import { App, build, defaults } from "./harness.mjs";
+import { App, build, defaults, real } from "./harness.mjs";
 
 const CONNECTION = "con_lumen_production";
 const MODEL = "haiku";
 let app;
 before(async () => {
-  app = await App.start(build(), { scripted: false });
+  app = await App.start(build(), real(defaults.agents.claudeCode.program));
 });
 after(() => app?.stop());
 
@@ -48,7 +48,7 @@ async function ask(threadId, text, allow) {
 }
 
 it("reads what it was allowed to, follows up, and stops reading once that is taken back", async (t) => {
-  const claude = await app.claude();
+  const claude = await app.provider(defaults.agents.claudeCode.id);
   if (claude.status.kind !== "ready") return t.skip(`Claude Code is ${claude.status.kind}`);
   await app.request({ kind: "connect", connectionId: CONNECTION });
   const { thread } = await app.request({
