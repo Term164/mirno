@@ -23,6 +23,7 @@ pub mod protocol;
 pub mod query;
 pub mod setup;
 pub mod thread;
+pub mod tools;
 pub mod value;
 pub mod view;
 
@@ -39,6 +40,7 @@ pub use protocol::*;
 pub use query::*;
 pub use setup::*;
 pub use thread::*;
+pub use tools::{ToolDefinition, tool_definitions};
 pub use value::*;
 pub use view::*;
 

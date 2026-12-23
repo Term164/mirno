@@ -1,5 +1,6 @@
 //! Agent turns: one at a time per thread, with parts persisted as they arrive.
 
+mod history;
 mod parts;
 mod prepare;
 mod run;
@@ -68,12 +69,17 @@ impl Service {
             stop,
             draft: Draft::default(),
             storing: tokio::sync::Mutex::default(),
+            refusal: tokio::sync::Mutex::default(),
         });
         self.turns.begin(Arc::clone(&turn))?;
-        let setup = self
-            .prepare_turn(&thread, &rt, &info.name, text, attachments, &turn)
-            .await;
-        let (user_message, context) = match setup {
+        let setup = async {
+            let history = self.history(thread_id, &info.name).await?;
+            let (message, context) = self
+                .prepare_turn(&thread, &rt, &info.name, text, attachments, &turn)
+                .await?;
+            Ok((message, context, history))
+        };
+        let (user_message, context, history) = match setup.await {
             Ok(done) => done,
             Err(error) => {
                 self.turns.end(thread_id);
@@ -86,6 +92,7 @@ impl Service {
             text: text.to_owned(),
             model,
             connection: rt.view(),
+            history,
             context,
             now: self.agent_clock.now(),
         };

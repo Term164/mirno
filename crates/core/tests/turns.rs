@@ -408,6 +408,62 @@ async fn agent_text_holds_at_most_the_summary_rows_and_is_delimited() {
 }
 
 #[tokio::test]
+async fn long_rows_are_left_out_of_agent_text() {
+    let h = Harness::build(None, |o| o.limits.agent_result_max_bytes = 200, false).await;
+    h.db(LOCAL).set_behavior(|_| Behavior::Rows {
+        rows: 40,
+        delay: Duration::ZERO,
+    });
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = ToolCall::RunReadQuery {
+        connection_id: LOCAL.into(),
+        sql: "select id, name from events".into(),
+        params: vec![],
+        title: "E".into(),
+        note: None,
+    };
+    let text = host.call(call).await.unwrap().text;
+    let shown = text.matches("\nrow: ").count();
+    assert!(shown > 0 && shown < 40, "{text}");
+    assert!(text.contains("too long to show"));
+    assert!(text.contains(&format!("({shown} of 40 rows shown)")));
+}
+
+#[tokio::test]
+async fn a_query_does_not_outlive_the_answer_it_was_for() {
+    let mut h = Harness::new().await;
+    h.db(LOCAL).set_behavior(|_| Behavior::Hang);
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
+        Box::pin(async move {
+            let call = tools.call(ToolCall::RunReadQuery {
+                connection_id: LOCAL.into(),
+                sql: "select id from events".into(),
+                params: vec![],
+                title: "Slow".into(),
+                note: None,
+            });
+            let _ = tokio::time::timeout(Duration::from_millis(200), call).await;
+            Err(ServiceError::new(ErrorCode::ProviderUnavailable, "Gone."))
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "slow one").await.unwrap();
+    assert_eq!(wait_turn_finished(&mut h.rx).await.0, TurnOutcome::Failed);
+    for _ in 0..100 {
+        let audit = h.service.audit_events().await.unwrap();
+        if audit
+            .iter()
+            .any(|e| e.kind == "query" && e.outcome.starts_with("cancelled"))
+        {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("the query still runs");
+}
+
+#[tokio::test]
 async fn a_cloud_agent_without_a_sharing_grant_never_sees_row_values() {
     // Sharing is part of the single request: once allowed, rows may be shared.
     let mut h = Harness::build(None, |_| {}, true).await;
@@ -667,4 +723,88 @@ async fn a_tool_that_was_running_when_its_turn_ended_is_shown_as_cancelled() {
         }
     }
     assert_eq!(shown, [ToolState::Running, ToolState::Cancelled]);
+}
+
+/// Runs one turn that answers with `text` after an optional query, and returns what the provider
+/// was told.
+async fn told(
+    h: &mut Harness,
+    thread: &ThreadId,
+    question: &str,
+    answer: &str,
+    sql: Option<&str>,
+) -> mirno_agents::Prompt {
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (keep, answer, sql) = (seen.clone(), answer.to_owned(), sql.map(str::to_owned));
+    *h.provider.script.lock().unwrap() = script(move |prompt, tools, events, _| {
+        *keep.lock().unwrap() = Some(prompt);
+        let (answer, sql) = (answer.clone(), sql.clone());
+        Box::pin(async move {
+            if let Some(sql) = sql {
+                let call = ToolCall::RunReadQuery {
+                    connection_id: LOCAL.into(),
+                    sql,
+                    params: vec![],
+                    title: "Names".into(),
+                    note: None,
+                };
+                tools.call(call).await.unwrap();
+            }
+            events.send(ProviderEvent::Text(answer)).await.unwrap();
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    prompt(h, thread, LOCAL, question).await.unwrap();
+    assert_eq!(
+        wait_turn_finished(&mut h.rx).await.0,
+        TurnOutcome::Completed
+    );
+    seen.lock().unwrap().take().unwrap()
+}
+
+#[tokio::test]
+async fn a_follow_up_starts_with_what_was_said_and_the_queries_behind_it() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let sql = "select name from accounts";
+    let first = told(&mut h, &thread, "Which names?", "These names.", Some(sql)).await;
+    assert!(first.history.is_empty());
+    let second = told(&mut h, &thread, "And now?", "Same.", None).await;
+    let texts: Vec<&str> = second.history.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts.len(), 2, "the new question is not history");
+    assert_eq!(texts[0], "Which names?");
+    assert!(texts[1].starts_with("These names."), "{}", texts[1]);
+    assert!(texts[1].contains(sql) && texts[1].contains("connection id con_local"));
+
+    let elsewhere = h.thread().await;
+    let other = told(&mut h, &elsewhere, "Hello", "Hi.", None).await;
+    assert!(other.history.is_empty(), "threads do not mix");
+}
+
+#[tokio::test]
+async fn the_oldest_exchanges_are_left_out_when_there_is_no_room() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let room = defaults().limits.agent_history_max_chars;
+    let long = "x".repeat(room / 2);
+    for question in ["one", "two", "three"] {
+        told(&mut h, &thread, question, &long, None).await;
+    }
+    let last = told(&mut h, &thread, "four", "ok", None).await;
+    let texts: Vec<&str> = last.history.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts, ["three", long.as_str()]);
+}
+
+#[tokio::test]
+async fn of_a_very_long_answer_the_start_and_the_queries_are_kept() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let room = defaults().limits.agent_history_max_chars;
+    let sql = "select name from accounts";
+    told(&mut h, &thread, "one", &"é".repeat(room * 2), Some(sql)).await;
+    let last = told(&mut h, &thread, "two", "ok", None).await;
+    let texts: Vec<&str> = last.history.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(texts[0], "one");
+    assert!(texts[1].starts_with("é") && texts[1].contains("left out") && texts[1].contains(sql));
+    assert_eq!(texts.iter().map(|t| t.chars().count()).sum::<usize>(), room);
 }

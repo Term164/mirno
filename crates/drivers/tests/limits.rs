@@ -71,6 +71,10 @@ async fn no_single_function_call_can_outrun_the_timeout() {
                 ),
                 "{sql}: {error:?}"
             );
+            // On a slow machine a statement can outlast the grace, and its connection is given up.
+            if error.session_lost {
+                session = open(&production()).await;
+            }
         }
     }
     eprintln!("worst single statement: {worst:?}");

@@ -4,6 +4,7 @@
   "description": "Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.",
   "oneOf": [
     {
+      "description": "List the databases you can ask about, with their connection ids, environment and permission. Start here.",
       "type": "object",
       "properties": {
         "tool": {
@@ -22,6 +23,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Find tables and columns by name. Returns definitions only, never row values. An empty query lists the first tables.",
       "type": "object",
       "properties": {
         "tool": {
@@ -52,6 +54,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Read one table's columns, keys and indexes. Use it before you write SQL for a table.",
       "type": "object",
       "properties": {
         "tool": {
@@ -88,6 +91,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.",
       "type": "object",
       "properties": {
         "tool": {
@@ -101,9 +105,11 @@
               "type": "string"
             },
             "sql": {
+              "description": "One SELECT in the dialect of the connection. Statements that change anything are refused.",
               "type": "string"
             },
             "params": {
+              "description": "Values for the placeholders in the statement, in order.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/QueryParam"
@@ -111,9 +117,11 @@
               "default": []
             },
             "title": {
+              "description": "A short name for the tab.",
               "type": "string"
             },
             "note": {
+              "description": "What a reader has to know to trust the figures, such as the period and what was left out.",
               "type": [
                 "string",
                 "null"
@@ -135,6 +143,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Read the plan of a statement without running it.",
       "type": "object",
       "properties": {
         "tool": {
@@ -172,6 +181,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Show an earlier result to the person, as a table or as a chart of its columns.",
       "type": "object",
       "properties": {
         "tool": {
@@ -208,6 +218,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Bring a tab that already exists to the front. Nothing runs.",
       "type": "object",
       "properties": {
         "tool": {
@@ -234,6 +245,7 @@
       "additionalProperties": false
     },
     {
+      "description": "Draft a change for a person to review. Nothing is applied, and you cannot apply it.",
       "type": "object",
       "properties": {
         "tool": {
@@ -250,6 +262,7 @@
               "type": "string"
             },
             "intent": {
+              "description": "Why the change is wanted, in one or two sentences.",
               "type": "string"
             },
             "sql": {

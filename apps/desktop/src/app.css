@@ -186,6 +186,13 @@ body,
   margin: 0;
 }
 
+/* The frame never moves. Only the lists in it scroll, so nothing placed below the window, such as
+   text for screen readers, can push the top bar out of it. */
+#app {
+  position: relative;
+  overflow: clip;
+}
+
 /* Scrollbars use the palette, so a track never picks up a system tint in dark mode. */
 * {
   scrollbar-width: thin;

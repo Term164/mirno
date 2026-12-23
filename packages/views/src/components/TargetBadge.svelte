@@ -65,6 +65,8 @@
 
 <style>
   .badge {
+    /* Keeps the hidden commas inside the badge. Placed against the page they made it scroll. */
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;

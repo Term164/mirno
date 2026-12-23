@@ -1250,6 +1250,20 @@
     "ProviderStatus": {
       "oneOf": [
         {
+          "description": "Mirno is still looking. An event follows.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checking"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {

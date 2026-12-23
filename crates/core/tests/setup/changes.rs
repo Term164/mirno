@@ -122,7 +122,7 @@ async fn each_kind_of_change_moves_the_revision() {
             Box::new(|d| {
                 if let DraftEndpoint::Postgres { server } = &mut d.endpoint {
                     server.tls = DraftTls::Verify {
-                        ca_file: Some("/etc/ssl/ca.pem".into()),
+                        ca_file: Some(full_path("etc/ssl/ca.pem")),
                     };
                 }
             }),

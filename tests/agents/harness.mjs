@@ -1,0 +1,165 @@
+// Runs the real service behind the development bridge, and talks to it the way the app does.
+
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = resolve(here, "../..");
+const LISTENING = "MIRNO_BRIDGE_LISTENING ";
+const WAIT_MS = 180_000;
+export const defaults = JSON.parse(readFileSync(join(root, "config", "defaults.json"), "utf8"));
+const ORIGIN = `http://127.0.0.1:${defaults.devServer.webPort}`;
+
+/** Builds the bridge and the tool server, which have to lie side by side. */
+export function build() {
+  const cargo = (args, stdio) =>
+    execFileSync("cargo", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 26, stdio });
+  cargo(["build", "--quiet", "-p", "mirno-bridge", "-p", "mirno-mcp"], "inherit");
+  const metadata = cargo(["metadata", "--format-version", "1", "--no-deps"], "pipe");
+  return join(JSON.parse(metadata).target_directory, "debug", "mirno-bridge");
+}
+
+export class App {
+  #bridge;
+  #socket;
+  #waiting = new Map();
+  #events = [];
+  #watchers = new Set();
+  #requests = 0;
+  #home = mkdtempSync(join(tmpdir(), "mirno-agents-"));
+  bin = join(this.#home, "bin");
+
+  /** `scripted` puts the stand-in where the service looks first. */
+  static async start(binary, { scripted }) {
+    const app = new App();
+    mkdirSync(app.bin);
+    if (scripted) {
+      copyFileSync(join(here, "fake-claude.mjs"), join(app.bin, "claude"));
+      chmodSync(join(app.bin, "claude"), 0o755);
+    }
+    // A file without an extension is read as CommonJS unless the folder says otherwise.
+    execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);
+    const token = randomBytes(32).toString("hex");
+    const data = join(app.#home, "data");
+    app.#bridge = spawn(binary, ["--origin", ORIGIN, "--data-dir", data, "--live-agents"], {
+      env: {
+        ...process.env,
+        PATH: `${app.bin}${delimiter}${process.env.PATH}`,
+        MIRNO_BRIDGE_TOKEN: token,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    const port = await new Promise((done, failed) => {
+      app.#bridge.once("exit", (code) => failed(new Error(`the bridge stopped (${code})`)));
+      createInterface({ input: app.#bridge.stderr }).on("line", (line) => {
+        if (line.startsWith(LISTENING)) done(JSON.parse(line.slice(LISTENING.length)).port);
+        else if (process.env.MIRNO_TEST_LOG) process.stderr.write(`${line}\n`);
+      });
+    });
+    await app.#connect(port, token);
+    return app;
+  }
+
+  #connect(port, token) {
+    this.#socket = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { Origin: ORIGIN } });
+    return new Promise((done, failed) => {
+      this.#socket.onerror = () => failed(new Error("the bridge refused the connection"));
+      this.#socket.onopen = () => this.#send({ type: "hello", token });
+      this.#socket.onmessage = ({ data }) => {
+        const message = JSON.parse(data);
+        if (message.type === "ready") this.#send({ type: "subscribe" });
+        if (message.type === "subscribed") done();
+        if (message.type === "response") {
+          this.#waiting.get(message.envelope.requestId)?.(message.envelope.outcome);
+        }
+        if (message.type === "event") {
+          this.#events.push(message.event);
+          for (const look of this.#watchers) look();
+        }
+      };
+    });
+  }
+
+  #send(message) {
+    this.#socket.send(JSON.stringify(message));
+  }
+
+  async request(request) {
+    this.#requests += 1;
+    const requestId = `test-${this.#requests}`;
+    const outcome = await new Promise((done) => {
+      this.#waiting.set(requestId, done);
+      this.#send({ type: "request", envelope: { protocol: 1, requestId, request } });
+    });
+    if (outcome.kind === "error") throw new Error(`${request.kind}: ${JSON.stringify(outcome)}`);
+    return outcome.response;
+  }
+
+  /** The next event that fits. Each event is given out once. */
+  next(fits, what) {
+    return new Promise((done, failed) => {
+      const look = () => {
+        const index = this.#events.findIndex(fits);
+        if (index < 0) return;
+        clearTimeout(late);
+        this.#watchers.delete(look);
+        done(this.#events.splice(index, 1)[0]);
+      };
+      const late = setTimeout(() => {
+        this.#watchers.delete(look);
+        failed(new Error(`waited too long for ${what}`));
+      }, WAIT_MS);
+      this.#watchers.add(look);
+      look();
+    });
+  }
+
+  nextAgent(...kinds) {
+    const fits = (e) => e.kind === "agent" && kinds.includes(e.event.kind);
+    return this.next(fits, kinds.join(" or ")).then((e) => e.event);
+  }
+
+  /** Waits until the service has finished looking for Claude Code. */
+  async claude() {
+    const id = defaults.agents.claudeCode.id;
+    const { providers } = await this.request({ kind: "listProviders", refresh: true });
+    return providers.find((provider) => provider.id === id);
+  }
+
+  /** What the stand-in wrote down. */
+  notes(name) {
+    const file = join(this.bin, name);
+    if (!existsSync(file)) return [];
+    return readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+  }
+
+  /** Ends the service the way a normal quit does. */
+  async quit() {
+    this.#socket?.close();
+    if (this.#bridge.exitCode === null && this.#bridge.signalCode === null) {
+      this.#bridge.kill();
+      await new Promise((done) => this.#bridge.once("exit", done));
+    }
+  }
+
+  async stop() {
+    await this.quit();
+    rmSync(this.#home, { recursive: true, force: true });
+  }
+}

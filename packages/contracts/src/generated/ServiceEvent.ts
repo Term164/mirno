@@ -6,6 +6,7 @@ import type { ConnectionId } from "./ConnectionId";
 import type { Grant } from "./Grant";
 import type { Project } from "./Project";
 import type { Proposal } from "./Proposal";
+import type { Provider } from "./Provider";
 import type { QueryEvent } from "./QueryEvent";
 import type { Receipt } from "./Receipt";
 import type { ThreadSummary } from "./ThreadSummary";
@@ -23,4 +24,5 @@ export type ServiceEvent =
   | { kind: "proposal"; proposal: Proposal }
   | { kind: "receipt"; receipt: Receipt }
   | { kind: "project"; project: Project }
-  | { kind: "connectionRemoved"; connectionId: ConnectionId };
+  | { kind: "connectionRemoved"; connectionId: ConnectionId }
+  | { kind: "providers"; providers: Array<Provider> };

@@ -174,6 +174,27 @@
         "kind",
         "connectionId"
       ]
+    },
+    {
+      "description": "Every provider, after Mirno looked for them again.",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "providers"
+        },
+        "providers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Provider"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "providers"
+      ]
     }
   ],
   "$defs": {
@@ -2427,6 +2448,184 @@
         "id",
         "name",
         "sampleData"
+      ]
+    },
+    "Provider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProviderStatus"
+        },
+        "capabilities": {
+          "$ref": "#/$defs/ProviderCapabilities"
+        },
+        "leavesDevice": {
+          "description": "True when prompts and shared rows are sent to a remote service.",
+          "type": "boolean"
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "disclosure": {
+          "description": "Explains any isolation the provider cannot offer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "examples": {
+          "description": "The questions a provider with fixed answers is made for. Empty for one that takes any.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "status",
+        "capabilities",
+        "leavesDevice",
+        "models",
+        "examples"
+      ]
+    },
+    "ProviderStatus": {
+      "oneOf": [
+        {
+          "description": "Mirno is still looking. An event follows.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checking"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "ready"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notInstalled"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notAuthenticated"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unsupportedVersion"
+            },
+            "version": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "unavailable"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "ProviderCapabilities": {
+      "type": "object",
+      "properties": {
+        "resume": {
+          "type": "boolean"
+        },
+        "partialText": {
+          "type": "boolean"
+        },
+        "interrupt": {
+          "type": "boolean"
+        },
+        "isolated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "resume",
+        "partialText",
+        "interrupt",
+        "isolated"
       ]
     }
   }

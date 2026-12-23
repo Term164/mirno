@@ -1,12 +1,14 @@
 //! Stdio MCP adapter for agent hosts.
 //!
-//! In this milestone the desktop service cannot be reached, so every tool answers with
-//! `APP_NOT_RUNNING`. `--demo` serves synthetic Lumen data built into the binary, labelled
-//! "Sample data", to prove that the view renders in a host.
+//! Started by Mirno for an agent, it offers the tools of the running app over a private link.
+//! Started by anything else, every tool answers `APP_NOT_RUNNING`. `--demo` serves synthetic Lumen
+//! data built into the binary, labelled "Sample data", to prove that the view renders in a host.
 
 pub mod backend;
 pub mod demo;
+pub mod linked;
 pub mod payload;
 pub mod server;
+pub mod source;
 pub mod tools;
 pub mod view;

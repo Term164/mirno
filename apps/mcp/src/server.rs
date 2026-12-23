@@ -1,8 +1,7 @@
 //! The protocol layer. Holds no state beyond its source of results: what the host offered is read from the
 //! connection on every request.
 
-use crate::backend::Backend;
-use crate::{tools, view};
+use crate::{source::Source, view};
 use rmcp::{
     ErrorData as McpError, RoleServer, ServerHandler,
     model::{
@@ -17,13 +16,13 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct MirnoServer {
-    backend: Arc<dyn Backend>,
+    source: Arc<dyn Source>,
 }
 
 impl MirnoServer {
     #[must_use]
-    pub fn new(backend: Arc<dyn Backend>) -> Self {
-        Self { backend }
+    pub fn new(source: Arc<dyn Source>) -> Self {
+        Self { source }
     }
 
     /// Whether the connected host offered MCP Apps views during `initialize`.
@@ -63,7 +62,7 @@ impl ServerHandler for MirnoServer {
         identity.title = Some("Mirno".to_owned());
         ServerConfig::new(capabilities)
             .with_server_info(identity)
-            .with_instructions(self.backend.instructions())
+            .with_instructions(self.source.instructions())
     }
 
     async fn list_tools(
@@ -71,7 +70,7 @@ impl ServerHandler for MirnoServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let tools = tools::definitions(self.backend.as_ref(), Self::ui_supported(&context));
+        let tools = self.source.definitions(Self::ui_supported(&context));
         serde_json::from_value(json!({ "tools": tools }))
             .map_err(|_| internal("Tool definitions could not be built."))
     }
@@ -82,12 +81,11 @@ impl ServerHandler for MirnoServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let ui = Self::ui_supported(&context);
-        let Some(result) = tools::call(
-            self.backend.as_ref(),
-            &request.name,
-            request.arguments.as_ref(),
-            ui,
-        ) else {
+        let Some(result) = self
+            .source
+            .call(&request.name, request.arguments.as_ref(), ui)
+            .await
+        else {
             return Err(McpError::invalid_params(
                 format!("Unknown tool: {}", request.name),
                 None,

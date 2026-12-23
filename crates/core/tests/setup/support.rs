@@ -20,6 +20,12 @@ pub fn server(host: &str, port: u16, user: &str) -> DraftServer {
     }
 }
 
+/// A full path of this system to a file that need not exist. Windows needs a drive in it.
+pub fn full_path(rest: &str) -> String {
+    let top = if cfg!(windows) { "C:/" } else { "/" };
+    format!("{top}{rest}")
+}
+
 /// One change to a draft, with what to send for the secrets.
 pub type Step = (
     &'static str,

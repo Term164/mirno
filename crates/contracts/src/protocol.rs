@@ -170,6 +170,8 @@ contract! {
         Project { project: Project },
         /// A connection was removed. Its threads and artifacts stay as history.
         ConnectionRemoved { connection_id: ConnectionId },
+        /// Every provider, after Mirno looked for them again.
+        Providers { providers: Vec<Provider> },
     }
 }
 
@@ -212,14 +214,39 @@ contract! {
     /// Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.
     #[serde(tag = "tool", content = "arguments", rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum ToolCall {
+        /// List the databases you can ask about, with their connection ids, environment and permission. Start here.
         ListTargets {},
+        /// Find tables and columns by name. Returns definitions only, never row values. An empty query lists the first tables.
         SearchSchema { connection_id: ConnectionId, query: String },
+        /// Read one table's columns, keys and indexes. Use it before you write SQL for a table.
         DescribeTable { connection_id: ConnectionId, schema: Option<String>, table: String },
-        RunReadQuery { connection_id: ConnectionId, sql: String, #[serde(default)] params: Vec<QueryParam>, title: String, note: Option<String> },
+        /// Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.
+        RunReadQuery {
+            connection_id: ConnectionId,
+            /// One SELECT in the dialect of the connection. Statements that change anything are refused.
+            sql: String,
+            /// Values for the placeholders in the statement, in order.
+            #[serde(default)]
+            params: Vec<QueryParam>,
+            /// A short name for the tab.
+            title: String,
+            /// What a reader has to know to trust the figures, such as the period and what was left out.
+            note: Option<String>,
+        },
+        /// Read the plan of a statement without running it.
         ExplainQuery { connection_id: ConnectionId, sql: String, #[serde(default)] params: Vec<QueryParam> },
+        /// Show an earlier result to the person, as a table or as a chart of its columns.
         ShowResult { result_id: ResultId, chart: Option<ChartSpec> },
+        /// Bring a tab that already exists to the front. Nothing runs.
         OpenWorkspace { artifact_id: ArtifactId },
-        ProposeChange { connection_id: ConnectionId, title: String, intent: String, sql: String },
+        /// Draft a change for a person to review. Nothing is applied, and you cannot apply it.
+        ProposeChange {
+            connection_id: ConnectionId,
+            title: String,
+            /// Why the change is wanted, in one or two sentences.
+            intent: String,
+            sql: String,
+        },
     }
 }
 

@@ -1,9 +1,15 @@
 name: CI
 
+# Started by hand only. A private repository pays for every minute, so the checks run on a
+# developer's machine and this is for the systems that machine does not have.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Where the Rust tests run
+        type: choice
+        options: [ubuntu-24.04, windows-2025, macos-15, all]
+        default: ubuntu-24.04
 
 permissions:
   contents: read
@@ -14,6 +20,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug information fills the disk of the Linux runner. Line numbers are enough for a trace.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   web:
@@ -50,6 +58,8 @@ jobs:
         run: pnpm --filter @mirno/mcp-view check:fresh
       - name: MCP protocol
         run: node --test tests/mcp/mcp.test.mjs
+      - name: Claude Code integration, with a scripted stand-in
+        run: pnpm test:agents
 
   rust:
     name: Rust (${{ matrix.os }})
@@ -58,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-24.04", "windows-2025", "macos-15"]' || format('["{0}"]', inputs.system)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,7 +90,7 @@ jobs:
       - name: Frontend bundle for the native shell
         run: pnpm --filter @mirno/desktop build
       - run: cargo clippy --workspace --all-targets --locked
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   servers:
     # Docker is only available on the Linux runners. The drivers are the same code everywhere.

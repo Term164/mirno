@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod common;
 use common::*;
-use mirno_agents::ToolHost;
+use mirno_agents::{ProviderEvent, ToolHost};
 use mirno_contracts::*;
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -691,4 +691,78 @@ async fn a_refusal_cannot_be_rewritten_by_the_names_in_a_statement() {
     resolve(&h, &request, true).await.unwrap();
     let error = call.await.unwrap().unwrap_err();
     assert!(error.message.contains("reads ab,"), "{}", error.message);
+}
+
+/// Makes two calls at once and says how many worked.
+fn two_calls_at_once() -> Script {
+    script(|_, tools, events, _| {
+        Box::pin(async move {
+            let call = || tools.call(run_call(PROD, "select id from events"));
+            let (one, two) = tokio::join!(call(), call());
+            let worked = [one, two].iter().filter(|r| r.is_ok()).count();
+            let text = format!("{worked} worked");
+            events.send(ProviderEvent::Text(text)).await.unwrap();
+            Ok(TurnOutcome::Completed)
+        })
+    })
+}
+
+/// The questions in the answer and how each ended, and everything the agent said.
+async fn questions(h: &Harness, thread: &ThreadId) -> (Vec<AccessDecision>, String) {
+    let request = Request::GetThread {
+        thread_id: thread.clone(),
+    };
+    let Response::GetThread { thread } = h.req(request).await.unwrap() else {
+        panic!()
+    };
+    let (mut decisions, mut said) = (Vec::new(), String::new());
+    for part in &thread.messages.last().unwrap().parts {
+        match part {
+            MessagePart::Access { decision, .. } => decisions.push(*decision),
+            MessagePart::Text { text } => said.push_str(text),
+            _ => {}
+        }
+    }
+    (decisions, said)
+}
+
+#[tokio::test]
+async fn calls_made_at_once_share_one_question_and_its_answer() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = two_calls_at_once();
+    let thread = h.thread().await;
+    // The no is for the calls that were waiting. A later one may ask again.
+    for (allow, decision, said) in [
+        (false, AccessDecision::Denied, "0 worked"),
+        (true, AccessDecision::Allowed, "2 worked"),
+    ] {
+        prompt(&h, &thread).await;
+        let request = next_access_request(&mut h.rx).await;
+        resolve(&h, &request, allow).await.unwrap();
+        wait_turn_finished(&mut h.rx).await;
+        let (decisions, text) = questions(&h, &thread).await;
+        assert_eq!((decisions, text.as_str()), (vec![decision], said));
+    }
+    assert_eq!(grants(&h).await.len(), 1);
+}
+
+#[tokio::test]
+async fn a_question_nobody_waits_for_any_more_is_closed() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
+        Box::pin(async move {
+            let call = tools.call(run_call(PROD, "select id from events"));
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(200), call).await;
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread).await;
+    let request = next_access_request(&mut h.rx).await;
+    wait_turn_finished(&mut h.rx).await;
+    let (decisions, _) = questions(&h, &thread).await;
+    assert_eq!(decisions, [AccessDecision::Expired]);
+    let late = resolve(&h, &request, true).await.unwrap_err();
+    assert_eq!(late.code, ErrorCode::NotFound);
+    assert!(grants(&h).await.is_empty());
 }

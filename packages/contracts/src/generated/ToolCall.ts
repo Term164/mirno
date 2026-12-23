@@ -19,9 +19,21 @@ export type ToolCall =
       tool: "run_read_query";
       arguments: {
         connectionId: ConnectionId;
+        /**
+         * One SELECT in the dialect of the connection. Statements that change anything are refused.
+         */
         sql: string;
+        /**
+         * Values for the placeholders in the statement, in order.
+         */
         params: Array<QueryParam>;
+        /**
+         * A short name for the tab.
+         */
         title: string;
+        /**
+         * What a reader has to know to trust the figures, such as the period and what was left out.
+         */
         note: string | null;
       };
     }
@@ -33,5 +45,13 @@ export type ToolCall =
   | { tool: "open_workspace"; arguments: { artifactId: ArtifactId } }
   | {
       tool: "propose_change";
-      arguments: { connectionId: ConnectionId; title: string; intent: string; sql: string };
+      arguments: {
+        connectionId: ConnectionId;
+        title: string;
+        /**
+         * Why the change is wanted, in one or two sentences.
+         */
+        intent: string;
+        sql: string;
+      };
     };

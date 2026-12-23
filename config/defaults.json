@@ -25,6 +25,8 @@
     "cellPreviewBytes": 4096,
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
+    "agentResultMaxBytes": 65536,
+    "agentHistoryMaxChars": 24000,
     "searchResultTables": 25,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
@@ -39,6 +41,59 @@
     "slowResultRows": 1000000,
     "answerTimeMs": 24,
     "gallery": { "streamDelayMs": 30, "confirmDelayMs": 1200, "agentDelayMs": 25 }
+  },
+  "agents": {
+    "folder": "agents",
+    "searchFolders": [
+      "~/.local/bin",
+      "~/bin",
+      "/opt/homebrew/bin",
+      "/usr/local/bin",
+      "~/.npm-global/bin",
+      "~/.bun/bin",
+      "~/.volta/bin",
+      "~/.local/share/pnpm",
+      "~/Library/pnpm",
+      "/usr/bin",
+      "/bin"
+    ],
+    "environment": [
+      "HOME",
+      "USER",
+      "LOGNAME",
+      "LANG",
+      "LC_ALL",
+      "TMPDIR",
+      "XDG_CONFIG_HOME",
+      "XDG_RUNTIME_DIR",
+      "DBUS_SESSION_BUS_ADDRESS",
+      "HTTP_PROXY",
+      "HTTPS_PROXY",
+      "NO_PROXY",
+      "SSL_CERT_FILE",
+      "NODE_EXTRA_CA_CERTS",
+      "CLAUDE_CONFIG_DIR"
+    ],
+    "probeTimeoutMs": 10000,
+    "startTimeoutMs": 60000,
+    "stopGraceMs": 1500,
+    "announceWaitMs": 1000,
+    "messageMaxBytes": 16777216,
+    "claudeCode": {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "program": "claude",
+      "minimumVersion": "2.1.248",
+      "models": ["default", "opus", "sonnet", "haiku"]
+    }
+  },
+  "link": {
+    "folder": "link",
+    "socket": "mirno.sock",
+    "helloTimeoutMs": 5000,
+    "messageMaxBytes": 1048576,
+    "connectionsMax": 32,
+    "callsPerConnectionMax": 8
   },
   "grants": {
     "defaultTtlSeconds": 3600,

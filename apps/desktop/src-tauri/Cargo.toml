@@ -28,6 +28,7 @@ samples = ["dep:mirno-samples"]
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+mirno-agents.workspace = true
 mirno-contracts.workspace = true
 mirno-core.workspace = true
 mirno-samples = { workspace = true, optional = true }

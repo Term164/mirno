@@ -2744,8 +2744,11 @@ dependencies = [
  "async-trait",
  "chrono",
  "mirno-contracts",
+ "mirno-link",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -2814,6 +2817,7 @@ name = "mirno-desktop"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "mirno-agents",
  "mirno-contracts",
  "mirno-core",
  "mirno-samples",
@@ -2870,10 +2874,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "mirno-link"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "mirno-contracts",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "mirno-mcp"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "mirno-contracts",
+ "mirno-link",
  "rmcp",
  "serde",
  "serde_json",

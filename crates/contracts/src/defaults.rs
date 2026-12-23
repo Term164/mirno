@@ -9,6 +9,8 @@ pub struct Defaults {
     pub product: Product,
     pub limits: Limits,
     pub simulator: Simulator,
+    pub agents: Agents,
+    pub link: Link,
     pub grants: Grants,
     pub setup: Setup,
     pub windows: Windows,
@@ -21,6 +23,49 @@ pub struct Product {
     pub name: String,
     pub slug: String,
     pub development_identifier: String,
+}
+
+/// Agents a person installed, which Mirno starts for an answer.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Agents {
+    /// Below the data folder. Stays empty.
+    pub folder: String,
+    /// Looked through after the search path. `~/` is the home folder.
+    pub search_folders: Vec<String>,
+    /// The only variables that are passed on, when they are set. No key or token is among them.
+    pub environment: Vec<String>,
+    pub probe_timeout_ms: u64,
+    /// How long a session may take to show which tools it has.
+    pub start_timeout_ms: u64,
+    pub stop_grace_ms: u64,
+    pub announce_wait_ms: u64,
+    pub message_max_bytes: usize,
+    pub claude_code: LiveAgent,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveAgent {
+    pub id: String,
+    pub name: String,
+    pub program: String,
+    pub minimum_version: String,
+    /// The first one is used until a person chooses another.
+    pub models: Vec<String>,
+}
+
+/// The private socket other programs reach Mirno through.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Link {
+    /// Below the data folder.
+    pub folder: String,
+    pub socket: String,
+    pub hello_timeout_ms: u64,
+    pub message_max_bytes: usize,
+    pub connections_max: usize,
+    pub calls_per_connection_max: usize,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -80,6 +125,10 @@ pub struct Limits {
     pub cell_preview_bytes: usize,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
+    /// Rows are left out of what an agent reads once this much is written.
+    pub agent_result_max_bytes: usize,
+    /// How much of a conversation a live agent is reminded of.
+    pub agent_history_max_chars: usize,
     /// Most tables one schema search returns to an agent.
     pub search_result_tables: usize,
     /// Results whose rows are gone but which can still say so.

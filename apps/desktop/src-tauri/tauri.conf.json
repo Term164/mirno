@@ -7,7 +7,7 @@
     "frontendDist": "../dist",
     "devUrl": "http://127.0.0.1:5177",
     "beforeDevCommand": "pnpm --filter @mirno/desktop dev",
-    "beforeBuildCommand": "pnpm --filter @mirno/desktop build"
+    "beforeBuildCommand": "node ../../scripts/prepare-sidecar.mjs && pnpm --filter @mirno/desktop build"
   },
   "app": {
     "withGlobalTauri": false,

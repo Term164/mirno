@@ -8,7 +8,8 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AgentEvent, Message, MessagePart, ServiceError, ToolCall, ToolOutput, ToolState, TurnOutcome,
+    AccessDecision, AgentEvent, Message, MessagePart, ServiceError, ToolCall, ToolOutput,
+    ToolState, TurnOutcome,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -116,6 +117,8 @@ impl Service {
             }
         };
 
+        // A call that was given up leaves its query behind, and nobody waits for that any more.
+        self.queries.stop_for_thread(&turn.thread_id);
         let (outcome, error) = outcome_of(joined, turn.stopped());
         while let Ok(event) = events_rx.try_recv() {
             self.take_event(&turn, event).await;
@@ -155,16 +158,21 @@ impl Service {
         }
     }
 
-    /// Nothing runs any more, so no tool is shown as running, and an error is part of the message.
+    /// Nothing runs any more, so no tool is shown as running and no question as open. An error is part of the message.
     /// Windows get the error with the end of the turn.
     async fn close_parts(&self, turn: &TurnCtx, error: Option<&ServiceError>) {
         let (parts, _) = turn.draft.read();
         for part in parts {
-            if let MessagePart::Tool { mut activity } = part
-                && activity.state == ToolState::Running
-            {
-                activity.state = ToolState::Cancelled;
-                self.upsert_tool(turn, activity).await;
+            match part {
+                MessagePart::Tool { mut activity } if activity.state == ToolState::Running => {
+                    activity.state = ToolState::Cancelled;
+                    self.upsert_tool(turn, activity).await;
+                }
+                MessagePart::Access {
+                    request,
+                    decision: AccessDecision::Pending,
+                } => self.expire_request(turn, &request.id).await,
+                _ => {}
             }
         }
         if let Some(error) = error {

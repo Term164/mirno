@@ -297,6 +297,22 @@ async fn identity_holds_while_the_file_is_untouched() {
     assert_eq!(other.identity().fingerprint, fingerprint);
 }
 
+/// Windows does not let anyone replace, move or delete the file of an open connection. The tests
+/// after this one are for systems that do.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_file_of_an_open_connection_cannot_be_swapped() {
+    let (dir, path) = private_copy();
+    let mut session = open(&path).await;
+    let replacement = dir.path().join("replacement.sqlite");
+    fs::copy(fixture_dir().join("lumen_sandbox.sqlite"), &replacement).expect("copy");
+    fs::rename(&replacement, &path).expect_err("replace");
+    fs::rename(&path, dir.path().join("moved.sqlite")).expect_err("move");
+    fs::remove_file(&path).expect_err("delete");
+    session.verify_identity().await.expect("the same file");
+}
+
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_replaced_file_is_detected_under_an_open_handle() {
     let (dir, path) = private_copy();
@@ -317,6 +333,7 @@ async fn a_replaced_file_is_detected_under_an_open_handle() {
     assert_ne!(fresh.identity().fingerprint, session.identity().fingerprint);
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_deleted_or_moved_file_is_detected() {
     let (dir, path) = private_copy();
@@ -344,6 +361,7 @@ async fn a_deleted_or_moved_file_is_detected() {
     );
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_file_deleted_and_recreated_with_the_same_content_is_a_different_file() {
     let (_dir, path) = private_copy();
@@ -357,6 +375,7 @@ async fn a_file_deleted_and_recreated_with_the_same_content_is_a_different_file(
     );
 }
 
+#[cfg(not(windows))]
 #[tokio::test]
 async fn a_file_that_stops_being_a_database_is_a_mismatch() {
     let (_dir, path) = private_copy();

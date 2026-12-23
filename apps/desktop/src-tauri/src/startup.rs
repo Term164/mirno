@@ -22,14 +22,18 @@ pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceEr
         )),
         Arc::new(NativeSetupHost::new(handle.clone())),
     );
-    let config = ServiceConfig::new(
+    let mut config = ServiceConfig::new(
         &data_dir,
         &handle.package_info().version.to_string(),
         Arc::new(NativeConfirmation::new(handle.clone())),
         setup,
     );
     #[cfg(feature = "samples")]
-    let config = with_samples(config).await?;
+    {
+        config = with_samples(config).await?;
+    }
+    let agents = mirno_agents::live::providers(&data_dir).await;
+    config.providers.extend(agents);
     Service::start(config).await
 }
 

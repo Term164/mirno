@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { providerObstacle, providerStatusText } from "../lib/rules/provider";
   import { X } from "@lucide/svelte";
   import { StateNotice, environmentLabel, formatUtc } from "@mirno/views";
   import { Dialog } from "bits-ui";
@@ -35,11 +36,6 @@
       queueMicrotask(() => document.getElementById(`settings-nav-${target.id}`)?.focus());
     }
   }
-
-  const SETUP: Record<string, string> = {
-    notInstalled: "Install its command line tool, then press Check again.",
-    notAuthenticated: "Sign in using the provider's own app or command, then press Check again.",
-  };
 </script>
 
 <Dialog.Root bind:open={ui.settingsOpen}>
@@ -177,15 +173,9 @@
                   <div class="name">
                     <strong>{provider.name}</strong>
                     <span class="st">
-                      {provider.status.kind === "ready"
-                        ? `Ready · ${provider.status.version}`
-                        : provider.status.kind === "notInstalled"
-                          ? "Not installed"
-                          : provider.status.kind === "notAuthenticated"
-                            ? "Not signed in"
-                            : provider.status.kind === "unsupportedVersion"
-                              ? `Unsupported version ${provider.status.version}`
-                              : "Unavailable"}
+                      {providerStatusText(provider.status)}{"version" in provider.status
+                        ? ` · ${provider.status.version}`
+                        : ""}
                     </span>
                   </div>
                   <p class="detail">
@@ -194,13 +184,8 @@
                       : "Stays on this device."}
                   </p>
                   {#if provider.disclosure}<p class="detail">{provider.disclosure}</p>{/if}
-                  {#if provider.status.kind === "unavailable" || provider.status.kind === "unsupportedVersion"}<p
-                      class="detail"
-                    >
-                      {provider.status.reason}
-                    </p>{/if}
-                  {#if SETUP[provider.status.kind]}<p class="detail">
-                      {SETUP[provider.status.kind]}
+                  {#if providerObstacle(provider.status)}<p class="detail">
+                      {providerObstacle(provider.status)}
                     </p>{/if}
                 </li>
               {/each}

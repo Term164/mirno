@@ -44,6 +44,15 @@ describe("AccessCard", () => {
     await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
   });
 
+  it("keeps its hidden text inside, so a long conversation cannot move the window", async () => {
+    const { app, request } = await setup();
+    render(AccessCardHarness, { app, requestId: request.id });
+    await expect.element(page.getByRole("button", { name: "Deny" })).toBeVisible();
+    const hidden = [...document.querySelectorAll<HTMLElement>(".mirno-sr-only")];
+    expect(hidden.length).toBeGreaterThan(0);
+    for (const text of hidden) expect(text.offsetParent).not.toBe(document.body);
+  });
+
   it("waits for the native dialog after Allow… with Deny still available, and says Allowed only when the service does", async () => {
     const { app, request } = await setup();
     const screen = await render(AccessCardHarness, { app, requestId: request.id });

@@ -40,6 +40,8 @@ To use a normal browser against the same service and sample data:
 pnpm dev:web
 ```
 
+Add `--live-agents` to also ask the Claude Code you have installed. It then sends what you allow to its own service. [How agents work](docs/agents.md).
+
 ## How it stays careful
 
 - Every tab keeps the database it was opened on. Switching environment never moves existing work.
