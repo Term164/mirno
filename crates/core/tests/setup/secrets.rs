@@ -278,7 +278,7 @@ fn ssh_with(p: &ProjectId, host: &str, key: &str, user: &str) -> ConnectionDraft
         ssh.host = host.into();
         ssh.user = user.into();
         ssh.auth = DraftSshAuth::KeyFile {
-            path: "/keys/id_ed25519".into(),
+            path: full_path("keys/id_ed25519"),
         };
     }
     d
@@ -318,7 +318,7 @@ async fn the_password_is_bound_to_everything_that_decides_which_server_gets_it()
             "tls ca",
             Box::new(|s| {
                 s.tls = DraftTls::Verify {
-                    ca_file: Some("/ca.pem".into()),
+                    ca_file: Some(full_path("ca.pem")),
                 }
             }),
         ),
@@ -383,7 +383,7 @@ async fn the_passphrase_follows_its_key_and_ssh_login_but_not_the_pinned_host_ke
             "key path",
             with(&|x| {
                 x.auth = DraftSshAuth::KeyFile {
-                    path: "/keys/other".into(),
+                    path: full_path("keys/other"),
                 }
             }),
         ),

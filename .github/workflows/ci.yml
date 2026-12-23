@@ -14,6 +14,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Full debug information fills the disk of the Linux runner. Line numbers are enough for a trace.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
 jobs:
   web:
@@ -82,7 +84,7 @@ jobs:
       - name: Frontend bundle for the native shell
         run: pnpm --filter @mirno/desktop build
       - run: cargo clippy --workspace --all-targets --locked
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   servers:
     # Docker is only available on the Linux runners. The drivers are the same code everywhere.

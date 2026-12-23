@@ -113,7 +113,7 @@ fn a_file_that_does_not_answer_is_the_step_that_ran_out_of_time() {
         let p = project(&h, "Mine").await;
         let mut d = draft(&p, "A");
         d.endpoint = DraftEndpoint::Sqlite {
-            path: "/nowhere/slow.db".into(),
+            path: full_path("nowhere/slow.db"),
         };
         let (release, held) = std::sync::mpsc::channel::<()>();
         let disk = tokio::task::spawn_blocking(move || held.recv());

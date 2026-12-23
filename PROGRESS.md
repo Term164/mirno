@@ -93,4 +93,4 @@ Run on macOS on 2026-12-23. All passed.
 - Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not.
 - The macOS Keychain has not been used in a test. The tests use a stand-in for the credential store.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
-- CI has not run: the GitHub account has a billing problem that only its owner can solve. Every result here is from one Mac.
+- The checks above are from one Mac. CI repeats most of them on macOS, and runs the Rust tests on Linux and Windows too. The first runs there failed: Linux ran out of disk space while linking, and four tests used paths that are not full paths on Windows.
