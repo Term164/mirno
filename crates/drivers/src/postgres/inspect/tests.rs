@@ -5,7 +5,7 @@ fn info(schema: &str, name: &str, kind: char, direct: bool) -> Info {
     Info {
         schema: schema.to_owned(),
         name: name.to_owned(),
-        kind,
+        kind: RelKind::from_char(kind),
         direct,
     }
 }

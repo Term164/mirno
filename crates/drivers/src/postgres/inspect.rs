@@ -18,12 +18,53 @@ use std::{
 };
 use tokio_postgres::Client;
 
+/// What `pg_class.relkind` says a relation is. A kind this code does not know is `Other`, which
+/// is never allowed through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RelKind {
+    Table,
+    Partitioned,
+    View,
+    MaterializedView,
+    ForeignTable,
+    Sequence,
+    CompositeType,
+    Other,
+}
+
+impl RelKind {
+    fn from_char(code: char) -> Self {
+        match code {
+            'r' => Self::Table,
+            'p' => Self::Partitioned,
+            'v' => Self::View,
+            'm' => Self::MaterializedView,
+            'f' => Self::ForeignTable,
+            'S' => Self::Sequence,
+            'c' => Self::CompositeType,
+            _ => Self::Other,
+        }
+    }
+
+    /// Relations that hold or show rows of columns a grant can restrict.
+    fn is_table_like(self) -> bool {
+        matches!(
+            self,
+            Self::Table
+                | Self::Partitioned
+                | Self::View
+                | Self::MaterializedView
+                | Self::ForeignTable
+        )
+    }
+}
+
 /// One relation the server reports, and how it hangs together with the others.
 #[derive(Debug, Clone)]
 pub(super) struct Info {
     pub schema: String,
     pub name: String,
-    pub kind: char,
+    pub kind: RelKind,
     /// The account can read it directly: a table privilege, or any column privilege.
     pub direct: bool,
 }
@@ -205,7 +246,10 @@ fn read_walk_row(row: &tokio_postgres::Row) -> Result<Option<WalkRow>, Failure> 
         info: Info {
             schema,
             name,
-            kind: kind.chars().next().unwrap_or('?'),
+            kind: kind
+                .chars()
+                .next()
+                .map_or(RelKind::Other, RelKind::from_char),
             direct,
         },
     }))
@@ -244,12 +288,6 @@ pub(super) async fn read_locks(client: &Client, pid: i32) -> Result<Locks, Failu
         }
     }
     Ok(locks)
-}
-
-fn is_system_schema(schema: &str) -> bool {
-    matches!(schema, "pg_catalog" | "information_schema")
-        || schema.starts_with("pg_toast")
-        || schema.starts_with("pg_temp")
 }
 
 fn listed(scope: &ReadScope, info: &Info) -> bool {
@@ -349,7 +387,7 @@ fn compare(locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
     let view_granted = locks.locked.iter().any(|oid| {
         locks
             .info(*oid)
-            .is_some_and(|info| info.kind == 'v' && listed(scope, info))
+            .is_some_and(|info| info.kind == RelKind::View && listed(scope, info))
     });
     let mut catalogs: Option<Failure> = None;
     for oid in &locks.locked {
@@ -360,15 +398,16 @@ fn compare(locks: &Locks, scope: &ReadScope) -> Result<(), Failure> {
         let Some(base) = locks.info(base_oid) else {
             return Err(unavailable());
         };
-        if is_system_schema(&base.schema) {
+        if super::session::is_system_schema(&base.schema) {
             // The lock list is read on the second connection, so no statement needs a system
             // relation, and `pg_locks` shows other sessions' work like any other.
             catalogs.get_or_insert_with(|| catalog(base));
             continue;
         }
         match base.kind {
-            'c' => continue,
-            'r' | 'p' | 'v' | 'm' | 'f' | 'S' => {}
+            RelKind::CompositeType => continue,
+            RelKind::Sequence => {}
+            kind if kind.is_table_like() => {}
             _ => return Err(refuse(table_error(base))),
         }
         if scope.tables.is_none() {
@@ -397,10 +436,6 @@ struct Candidate {
     column: String,
 }
 
-fn table_like(kind: char) -> bool {
-    matches!(kind, 'r' | 'p' | 'v' | 'm' | 'f')
-}
-
 fn same_name(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
@@ -417,7 +452,7 @@ fn candidates(locks: &Locks, scope: &ReadScope) -> Result<Vec<Candidate>, Failur
         let Some(info) = locks.info(*oid) else {
             continue;
         };
-        if !table_like(info.kind) {
+        if !info.kind.is_table_like() {
             continue;
         }
         let family = locks.all_ancestors(*oid).ok_or_else(|| {
@@ -434,7 +469,7 @@ fn candidates(locks: &Locks, scope: &ReadScope) -> Result<Vec<Candidate>, Failur
                 continue;
             }
             for member in &family {
-                if locks.info(*member).is_some_and(|i| table_like(i.kind))
+                if locks.info(*member).is_some_and(|i| i.kind.is_table_like())
                     && !found
                         .iter()
                         .any(|c| c.relation == *member && c.column == denied.column)
@@ -475,7 +510,7 @@ fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
         .locked
         .iter()
         .filter_map(|oid| locks.info(*oid))
-        .find(|info| matches!(info.kind, 'm' | 'f'))
+        .find(|info| matches!(info.kind, RelKind::MaterializedView | RelKind::ForeignTable))
     {
         return Err(refusal(format!(
             "Reading {}.{} is not allowed while columns are restricted, because Mirno cannot trace what it holds.",
@@ -497,7 +532,7 @@ fn judge(locks: &Locks, present: &[Present]) -> Result<(), Failure> {
         .locked
         .iter()
         .filter_map(|oid| locks.info(*oid))
-        .any(|info| info.kind == 'v')
+        .any(|info| info.kind == RelKind::View)
     {
         let (schema, name) = name_of(first.relation);
         return Err(refusal(format!(

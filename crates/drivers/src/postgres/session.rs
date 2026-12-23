@@ -47,7 +47,13 @@ const RESET_SQL: &str = "RESET ALL; UNLISTEN *; CLOSE ALL; DISCARD PLANS; DISCAR
          EXECUTE pg_catalog.format('DEALLOCATE %I', n); \
        END LOOP; END $reset$";
 
-const SYSTEM_SCHEMAS: &[&str] = &["pg_catalog", "pg_toast", "information_schema"];
+/// Schemas that belong to the server, by their exact name: the catalogs, the TOAST schemas and
+/// the temporary ones.
+pub(super) fn is_system_schema(schema: &str) -> bool {
+    matches!(schema, "pg_catalog" | "information_schema")
+        || schema.starts_with("pg_toast")
+        || schema.starts_with("pg_temp")
+}
 
 fn refuse(message: &str) -> DriverError {
     DriverError::new(ErrorCode::ConnectionFailed, message)
@@ -56,17 +62,17 @@ fn refuse(message: &str) -> DriverError {
 /// The schema unqualified names resolve to. System schemas are refused.
 fn effective_schema(server: &ServerEndpoint) -> Result<String, DriverError> {
     let schema = server.schema.as_deref().unwrap_or("public");
-    let lower = schema.to_ascii_lowercase();
-    if schema.is_empty()
-        || schema.contains('\0')
-        || SYSTEM_SCHEMAS.contains(&lower.as_str())
-        || lower.starts_with("pg_toast")
-        || lower.starts_with("pg_temp")
+    if schema.is_empty() || schema.contains('\0') || is_system_schema(&schema.to_ascii_lowercase())
     {
         return Err(refuse(
             "That schema is a system schema and cannot be the default for a connection.",
         ));
     }
+    Ok(schema.to_owned())
+}
+
+/// A template database is never the database of a connection.
+fn validate_database(server: &ServerEndpoint) -> Result<(), DriverError> {
     if matches!(
         server.database.to_ascii_lowercase().as_str(),
         "template0" | "template1"
@@ -76,7 +82,7 @@ fn effective_schema(server: &ServerEndpoint) -> Result<String, DriverError> {
             "That database is a template and cannot be used for a connection.",
         ));
     }
-    Ok(schema.to_owned())
+    Ok(())
 }
 
 async fn ask<T>(
@@ -131,6 +137,7 @@ pub(crate) async fn connect(
     role: SessionRole,
 ) -> Result<Box<dyn Session>, DriverError> {
     let schema = effective_schema(server)?;
+    validate_database(server)?;
     let dial = Arc::new(Dial::new(server, credentials)?);
     let (client, task) = dial.connect(&startup_options()).await?;
     let main = Link::new(client, task);
