@@ -30,13 +30,14 @@
   <body>
     <iframe id="frame" title="MCP App view" sandbox="allow-scripts"></iframe>
     <script>
-      // A test host for MCP Apps (spec 2026-01-26). It does only what a host must do for a
-      // read-only view: serve `ui/initialize`, send tool input and result after `initialized`,
+      // A test host for MCP Apps (spec 2026-01-26). It does only what a host must do for this view:
+      // serve `ui/initialize`, send tool input and result after `initialized`, pass tool calls on,
       // resize on `size-changed`, and run teardown. Everything it sees is recorded in window.hostLog.
       //
       // The page is configured by `window.__HOST__` before it loads:
-      //   { html, result, input, theme, locale, csp }
-      // `html` and `result` come from the real server (resources/read and tools/call).
+      //   { html, result, input, theme, locale, cancel, passesCalls }
+      // `html` and `result` come from the real server (resources/read and tools/call), and
+      // `window.passCall(name, arguments)` reaches it. See host.mjs.
 
       const config = window.__HOST__;
       const frame = document.getElementById("frame");
@@ -60,7 +61,11 @@
           respond(message.id, {
             protocolVersion: "2026-01-26",
             hostInfo: { name: "mirno-test-host", version: "0.0.0" },
-            hostCapabilities: { serverTools: {}, serverResources: {}, logging: {} },
+            hostCapabilities: {
+              ...(config.passesCalls ? { serverTools: {} } : {}),
+              serverResources: {},
+              logging: {},
+            },
             hostContext: {
               theme: config.theme,
               locale: config.locale,
@@ -90,6 +95,16 @@
           }
         } else if (message.method === "ui/notifications/size-changed") {
           frame.style.height = `${message.params.height}px`;
+        } else if (message.method === "tools/call" && config.passesCalls) {
+          window.passCall(message.params.name, message.params.arguments).then(
+            (answer) => respond(message.id, answer),
+            (error) =>
+              post({
+                jsonrpc: "2.0",
+                id: message.id,
+                error: { code: -32000, message: error.message },
+              }),
+          );
         } else if (message.id !== undefined && message.method) {
           // The view must not ask for anything else. Refuse and record it.
           window.hostLog.push({ direction: "host", unexpectedRequest: message.method });

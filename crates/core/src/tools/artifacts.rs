@@ -3,6 +3,7 @@ use crate::{
     Service,
     access::Wanted,
     artifacts::validate_chart,
+    state::Shown,
     util::{invalid, not_found},
 };
 use mirno_contracts::{
@@ -10,6 +11,8 @@ use mirno_contracts::{
     ServiceError, ToolOutput, ToolView,
 };
 use std::sync::Arc;
+
+const IN_WORKSPACE: &str = "The result is now shown in the workspace. The rows stay on the device.";
 
 impl Service {
     /// One version of a tab with its rows, for a host that may show them. Never for a model.
@@ -79,19 +82,37 @@ impl Service {
         let artifact = self
             .store_chart(&artifact_id, version, chart.clone())
             .await?;
-        let view = if auth.may_show_in_host {
-            Some(self.result_view(&artifact, version, summary, chart)?)
-        } else {
-            None
+        let title = artifact.title.clone();
+        let output = match self.client_session(actor)? {
+            Some(session) if auth.may_show_in_host => {
+                let shown = Shown {
+                    result_id: result_id.clone(),
+                    artifact_id,
+                    version,
+                    chart,
+                };
+                ToolOutput {
+                    text: "The result is now shown in Mirno, and here if this program shows views. The rows in a view are not given to you."
+                        .to_owned(),
+                    view: None,
+                    ticket: Some(session.views.open(shown, self.clients.limits.views_per_session_max)),
+                }
+            }
+            Some(_) => ToolOutput {
+                text: IN_WORKSPACE.to_owned(),
+                view: None,
+                ticket: None,
+            },
+            None => ToolOutput {
+                text: IN_WORKSPACE.to_owned(),
+                view: Some(self.result_view(&artifact, version, summary, chart)?),
+                ticket: None,
+            },
         };
         Ok(Done {
             summary: "Showed 1 result".to_owned(),
-            detail: Some(artifact.title),
-            output: ToolOutput {
-                text: "The result is now shown in the workspace. The rows stay on the device."
-                    .to_owned(),
-                view,
-            },
+            detail: Some(title),
+            output,
         })
     }
 
@@ -126,17 +147,22 @@ impl Service {
                 "open a result in the app",
             )
             .await?;
+            self.clients.count_opening(actor, self.clock.now())?;
         }
         let id = artifact_id.clone();
         self.db(move |db| db.set_artifact_closed(&id, false))
             .await?;
         let artifact = self.reload_artifact(artifact_id).await?;
+        if matches!(actor, Actor::ExternalClient { .. }) {
+            self.publish_artifact_request(&artifact).await;
+        }
         Ok(Done {
             summary: "Opened 1 workspace tab".to_owned(),
             detail: Some(artifact.title),
             output: ToolOutput {
                 text: "Asked Mirno to open the tab. Nothing was run.".to_owned(),
                 view: None,
+                ticket: None,
             },
         })
     }

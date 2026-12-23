@@ -21,6 +21,7 @@ export type ServiceEvent =
   | { kind: "agent"; event: AgentEvent }
   | { kind: "connection"; connection: Connection }
   | { kind: "artifact"; artifact: Artifact }
+  | { kind: "artifactRequested"; artifact: Artifact }
   | { kind: "thread"; thread: ThreadSummary }
   | { kind: "grant"; grant: Grant }
   | { kind: "client"; client: PairedClient }

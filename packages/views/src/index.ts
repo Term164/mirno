@@ -12,24 +12,8 @@ export type { ReviewMode } from "./components/review";
 export type { NoticeAction, NoticeTone } from "./components/notice";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
-export { buildChartModel, type ChartBuild, type ChartModel } from "./chart/model";
-export {
-  displayCell,
-  formatBytes,
-  formatCount,
-  signedNumber,
-  isNumericType,
-  alignmentFor,
-  type CellDisplay,
-} from "./format/cell";
+export * from "./plain";
 export { formatDuration, formatUtc, formatCountdown } from "./format/time";
-export {
-  presentTarget,
-  environmentLabel,
-  permissionLabel,
-  shortUtcDate,
-  type TargetPresentation,
-} from "./format/target";
 export {
   approveLabel,
   changeVerb,
@@ -46,7 +30,6 @@ export {
   sqlLanguage,
 } from "./sql/theme";
 export { attachEditorHost, type EditorHost } from "./sql/shadow";
-export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export { keywordsFor, sqlCompletion, tablesInScope } from "./sql/complete";
 export { quoteIdentifier } from "./sql/quote";
 export { isListKey, nextIndex, type ListKey, type ListNavigation } from "./keys";

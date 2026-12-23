@@ -3,15 +3,21 @@
  *
  * JSON-RPC 2.0 over `postMessage` with the parent window. The official `App` class pulls in a
  * schema library and the MCP client, which is about 260 KB before the view itself, so this
- * implements the small subset a read-only view needs:
+ * implements the small subset this view needs:
  *
  * - `ui/initialize` request, then the `ui/notifications/initialized` notification
  * - `ui/notifications/tool-input`, `tool-result`, `tool-cancelled`, `host-context-changed`
  * - `ui/resource-teardown` and `ping` requests from the host, answered with `{}`
  * - `ui/notifications/size-changed` to the host
+ * - `tools/call` to the host, for the two tools in `VIEW_TOOLS`
  *
- * It sends nothing else. There is no tool call, link, message or model-context request.
+ * It sends nothing else. There is no link, message or model-context request, so nothing the view
+ * holds reaches a model through it.
  */
+
+/** One page of the result, and Mirno itself with the tab of the result. */
+export const VIEW_TOOLS = ["read_view", "open_workspace"] as const;
+export type ViewTool = (typeof VIEW_TOOLS)[number];
 
 export const PROTOCOL_VERSION = "2026-01-26";
 
@@ -78,6 +84,7 @@ export class HostBridge {
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
   #context: HostContext = {};
+  #canCallTools = false;
   #listener: ((event: MessageEvent) => void) | null = null;
   readonly #options: BridgeOptions;
 
@@ -87,6 +94,19 @@ export class HostBridge {
 
   get context(): HostContext {
     return this.#context;
+  }
+
+  /** Whether the host passes tool calls of a view on to the server. */
+  get canCallTools(): boolean {
+    return this.#canCallTools;
+  }
+
+  /**
+   * A `CallToolResult`. The host may ask the person first, so this waits for as long as it takes.
+   * Fails when the host refuses, or when the agent it belongs to does not run any more.
+   */
+  callTool(name: ViewTool, args: Record<string, unknown>): Promise<unknown> {
+    return this.#request("tools/call", { name, arguments: args }, null);
   }
 
   /** Starts listening, performs the handshake and reports the host's context. */
@@ -108,6 +128,7 @@ export class HostBridge {
         throw new Error("The host sent an invalid initialize result.");
       }
       this.#context = { ...asRecord(result.hostContext) };
+      this.#canCallTools = "serverTools" in asRecord(result.hostCapabilities);
       this.#notify("ui/notifications/initialized", {});
       this.#options.handlers.onHostContext(this.#context);
       return result;
@@ -138,13 +159,16 @@ export class HostBridge {
     this.#post({ jsonrpc: "2.0", method, params });
   }
 
-  #request(method: string, params: unknown, timeoutMs: number): Promise<unknown> {
+  #request(method: string, params: unknown, timeoutMs: number | null): Promise<unknown> {
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.#pending.delete(id);
-        reject(new Error("The host did not answer."));
-      }, timeoutMs);
+      const timer =
+        timeoutMs === null
+          ? undefined
+          : setTimeout(() => {
+              this.#pending.delete(id);
+              reject(new Error("The host did not answer."));
+            }, timeoutMs);
       this.#pending.set(id, {
         resolve: (value) => {
           clearTimeout(timer);

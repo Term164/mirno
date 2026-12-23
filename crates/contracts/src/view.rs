@@ -1,6 +1,12 @@
-//! What the MCP server sends to the Mirno view inside an agent host.
+//! What the Mirno view inside another program asks for and gets.
+//!
+//! The answer to an agent names no rows for a view. It carries a [`ViewTicket`] where the agent
+//! does not see it. The view shows that ticket and gets the rows itself, one page at a time.
 
-use crate::{ChartSpec, ColumnType, Environment, Permission, contract};
+use crate::{
+    ArtifactId, Cell, ChartSpec, Environment, Permission, QueryParam, ResultColumn, ViewTicket,
+    contract,
+};
 
 contract! {
     /// Lets the view refuse anything it was not built for. A change that an older view would
@@ -14,34 +20,14 @@ contract! {
 
 contract! {
     #[derive(Eq)]
-    pub struct ViewColumn {
-        pub id: String,
-        pub name: String,
-        #[serde(rename = "type")]
-        pub column_type: ColumnType,
-    }
-}
-
-contract! {
-    #[derive(Eq)]
     pub struct ViewTarget {
         /// Connection name.
         pub name: String,
         pub project: Option<String>,
         pub environment: Environment,
         pub permission: Permission,
-        /// Replaces the permission text, for example "18 Dec snapshot".
-        pub detail: Option<String>,
-    }
-}
-
-contract! {
-    /// A value the statement ran with. The model sees it, so a source leaves out every value the
-    /// agent did not give itself.
-    #[derive(Eq)]
-    pub struct ViewParam {
-        pub label: String,
-        pub value: String,
+        /// For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
+        pub snapshot_at: Option<String>,
     }
 }
 
@@ -52,8 +38,7 @@ contract! {
 }
 
 contract! {
-    /// Everything about a result except its rows. Those travel apart from this, where a model does
-    /// not see them.
+    /// Everything about a result except its rows.
     #[derive(Eq)]
     pub struct ResultEnvelope {
         pub schema: ResultSchema,
@@ -62,15 +47,38 @@ contract! {
         pub title: String,
         pub target: ViewTarget,
         pub sql: String,
-        pub params: Vec<ViewParam>,
+        pub params: Vec<QueryParam>,
         pub note: Option<String>,
         pub executed_at: String,
-        pub columns: Vec<ViewColumn>,
-        /// Rows the whole result holds, which may be more than were sent.
+        pub columns: Vec<ResultColumn>,
+        /// Rows the whole result holds.
         pub row_count: u32,
         pub truncated: bool,
         pub chart: Option<ChartSpec>,
         /// What to show first.
         pub view: ViewChoice,
+    }
+}
+
+contract! {
+    /// A view asks for one page of the result it was opened for.
+    #[derive(Eq)]
+    pub struct ViewRequest {
+        pub ticket: ViewTicket,
+        #[serde(default)]
+        pub page: u32,
+    }
+}
+
+contract! {
+    /// One page for a view. A model never gets this.
+    #[derive(Eq)]
+    pub struct ViewPage {
+        pub result: ResultEnvelope,
+        /// The tab in Mirno that holds the result. `None` for sample data.
+        pub artifact_id: Option<ArtifactId>,
+        pub page: u32,
+        pub pages: u32,
+        pub rows: Vec<Vec<Cell>>,
     }
 }

@@ -11,7 +11,7 @@ export type ViewTarget = {
   environment: Environment;
   permission: Permission;
   /**
-   * Replaces the permission text, for example "18 Dec snapshot".
+   * For dumps: when the snapshot was taken, as an RFC 3339 timestamp.
    */
-  detail: string | null;
+  snapshotAt: string | null;
 };

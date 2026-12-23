@@ -1,36 +1,55 @@
 <script lang="ts">
-  import type { BarModel } from "../chart";
-  import { plain, signed } from "../format";
+  import type { ChartModel } from "@mirno/views/plain";
+  import { inert } from "../format";
 
-  let { model, summary }: { model: BarModel; summary: string } = $props();
+  let { model }: { model: ChartModel } = $props();
 
-  const span = $derived(model.max - model.min || 1);
-  const zero = $derived((-model.min / span) * 100);
-  const hasNegative = $derived(model.min < 0);
+  const values = $derived(
+    model.series.flatMap((one) => one.points.map((p) => p.value)).filter(Number.isFinite),
+  );
+  const low = $derived(values.reduce((one, two) => Math.min(one, two), 0));
+  const high = $derived(values.reduce((one, two) => Math.max(one, two), 0));
+  const span = $derived(high - low || 1);
+  const zero = $derived((-low / span) * 100);
+  const single = $derived(model.series.length === 1);
 
+  /** One row for each category and series. Only the first of a category has its name. */
   const bars = $derived(
-    model.data.map((datum) => {
-      const width = (Math.abs(datum.value) / span) * 100;
-      return {
-        label: datum.label,
-        text: hasNegative ? signed(datum.value) : plain(datum.value),
-        negative: datum.value < 0,
-        left: datum.value >= 0 ? zero : zero - width,
-        width,
-      };
-    }),
+    model.categories.flatMap((category, at) =>
+      model.series.map((one, series) => {
+        const point = one.points[at];
+        const value = point && Number.isFinite(point.value) ? point.value : 0;
+        const width = (Math.abs(value) / span) * 100;
+        return {
+          label: series === 0 ? inert(category) : "",
+          text: point?.label ?? "",
+          series,
+          negative: value < 0,
+          left: value >= 0 ? zero : zero - width,
+          width,
+        };
+      }),
+    ),
   );
 </script>
 
-<div class="chart" role="img" aria-label={summary}>
+<div class="chart" role="img" aria-label={inert(model.summary)}>
+  {#if !single}
+    <ul class="legend" aria-hidden="true">
+      {#each model.series as one, series (series)}
+        <li><span class="swatch bar" data-series={series}></span>{inert(one.name)}</li>
+      {/each}
+    </ul>
+  {/if}
   <ol class="rows" aria-hidden="true">
     {#each bars as bar, i (i)}
-      <li class="row">
+      <li class={["row", { grouped: !single, first: bar.series === 0 }]}>
         <span class="label" title={bar.label}>{bar.label}</span>
         <span class="track">
           <span class="axis" style:left="{zero}%"></span>
           <span
-            class={bar.negative ? "bar negative" : "bar"}
+            class={["bar", { negative: single && bar.negative }]}
+            data-series={bar.series}
             style:left="{bar.left}%"
             style:width="{bar.width}%"
           ></span>
@@ -65,6 +84,32 @@
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
   }
+  .row.grouped {
+    min-height: 18px;
+  }
+  .row.grouped.first:not(:first-child) {
+    margin-top: var(--mirno-space-1);
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--mirno-space-1) var(--mirno-space-3);
+    list-style: none;
+    margin: 0 0 var(--mirno-space-2);
+    padding: 0;
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--mirno-space-1);
+  }
+  .swatch.bar {
+    position: static;
+    width: 20px;
+    height: 10px;
+  }
   .label {
     overflow: hidden;
     text-overflow: ellipsis;
@@ -90,6 +135,24 @@
     min-width: 0;
     background: var(--mirno-accent);
     border-radius: 2px;
+  }
+  .bar[data-series="1"] {
+    background: repeating-linear-gradient(
+      45deg,
+      var(--mirno-info) 0 4px,
+      var(--mirno-surface) 4px 6px
+    );
+    outline: 1px solid var(--mirno-info);
+    outline-offset: -1px;
+  }
+  .bar[data-series="2"] {
+    background: repeating-linear-gradient(
+      90deg,
+      var(--mirno-review) 0 3px,
+      var(--mirno-surface) 3px 6px
+    );
+    outline: 1px solid var(--mirno-review);
+    outline-offset: -1px;
   }
   .bar.negative {
     background: repeating-linear-gradient(

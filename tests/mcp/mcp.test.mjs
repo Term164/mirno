@@ -5,7 +5,15 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { after, before, describe, it } from "node:test";
-import { McpProcess, UI_MIME, UI_URI, binaryPath, strings } from "./harness.mjs";
+import {
+  McpProcess,
+  PAGE_META_KEY,
+  TICKET_META_KEY,
+  UI_MIME,
+  UI_URI,
+  binaryPath,
+  strings,
+} from "./harness.mjs";
 
 let binary;
 const running = [];
@@ -32,6 +40,18 @@ function cellStrings(rows) {
   return rows.flat().flatMap((cell) => (cell.t === "text" && cell.v.length >= 4 ? [cell.v] : []));
 }
 
+/** What a host does for a view: it passes the call on and gives the answer to the view alone. */
+async function readView(process, ticket, page = 0) {
+  const { result } = await process.callTool("read_view", { ticket, page });
+  return result;
+}
+
+async function shown(process, args) {
+  const { result } = await process.callTool("show_result", args);
+  const answer = await readView(process, result._meta[TICKET_META_KEY]);
+  return { result, answer, page: answer._meta[PAGE_META_KEY] };
+}
+
 describe("handshake and listing", () => {
   it("answers initialize and offers tools and resources", async () => {
     const { info } = await start();
@@ -46,15 +66,15 @@ describe("handshake and listing", () => {
       const { process, info } = await start({ protocolVersion });
       assert.equal(info.protocolVersion, protocolVersion);
       const tools = await process.request("tools/list");
-      assert.equal(tools.result.tools.length, 2);
+      assert.equal(tools.result.tools.length, 3);
     }
   });
 
-  it("lists exactly the two tools and no forbidden ones", async () => {
+  it("lists exactly the three tools and no forbidden ones", async () => {
     const { process } = await start({ ui: true });
     const { result } = await process.request("tools/list");
     const names = result.tools.map((t) => t.name).sort();
-    assert.deepEqual(names, ["list_targets", "show_result"]);
+    assert.deepEqual(names, ["list_targets", "read_view", "show_result"]);
     for (const tool of result.tools) {
       assert.equal(FORBIDDEN.test(tool.name), false, tool.name);
       assert.equal(tool.inputSchema.type, "object");
@@ -63,33 +83,20 @@ describe("handshake and listing", () => {
     }
   });
 
-  it("registers no UI metadata when the host does not offer MCP Apps", async () => {
-    const { process } = await start({ ui: false });
-    const { result } = await process.request("tools/list");
-    for (const tool of result.tools) assert.equal(tool._meta, undefined, tool.name);
-    const resources = await process.request("resources/list");
-    assert.deepEqual(resources.result.resources, []);
-    const read = await process.request("resources/read", { uri: UI_URI });
-    assert.ok(read.error, "the view is not served to a host that cannot show it");
-  });
-
-  it("registers UI metadata when the host offers MCP Apps", async () => {
-    const { process } = await start({ ui: true });
-    const { result } = await process.request("tools/list");
-    const show = result.tools.find((t) => t.name === "show_result");
-    assert.equal(show._meta.ui.resourceUri, UI_URI);
-    assert.deepEqual(show._meta.ui.visibility, ["model", "app"]);
-    assert.equal(show._meta["ui/resourceUri"], UI_URI);
-    const list = result.tools.find((t) => t.name === "list_targets");
-    assert.equal(list._meta, undefined);
-  });
-
-  it("ignores an extension entry that does not list the HTML mime type", async () => {
-    const { process } = await start({
-      extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/plain"] } },
-    });
-    const { result } = await process.request("tools/list");
-    for (const tool of result.tools) assert.equal(tool._meta, undefined);
+  // Claude Code gives a view to the program that runs it, and does not say that it can.
+  it("describes the view to every host, whatever it says it supports", async () => {
+    for (const ui of [false, true]) {
+      const { process } = await start({ ui });
+      const { result } = await process.request("tools/list");
+      const meta = Object.fromEntries(result.tools.map((t) => [t.name, t._meta]));
+      assert.equal(meta.show_result.ui.resourceUri, UI_URI);
+      assert.equal(meta.show_result["ui/resourceUri"], UI_URI);
+      assert.deepEqual(meta.show_result.ui.visibility, ["model"]);
+      assert.deepEqual(meta.list_targets, { ui: { visibility: ["model"] } });
+      assert.deepEqual(meta.read_view, { ui: { visibility: ["app"] } });
+      const read = await process.request("resources/read", { uri: UI_URI });
+      assert.equal(read.result.contents.length, 1);
+    }
   });
 
   it("serves the view with a strict, empty CSP", async () => {
@@ -135,6 +142,7 @@ describe("without the desktop app", () => {
       for (const [name, args] of [
         ["list_targets", {}],
         ["show_result", { resultId: "anything" }],
+        ["read_view", { ticket: "anything" }],
       ]) {
         const { result } = await process.callTool(name, args);
         assert.equal(result.isError, true, name);
@@ -165,7 +173,7 @@ describe("demo mode", () => {
       [
         "Local \u00b7 Review changes",
         "Sandbox \u00b7 Review changes",
-        "Production dump \u00b7 18 Dec snapshot",
+        "Production dump \u00b7 Snapshot of 2026-12-18",
         "Production \u00b7 Read only",
       ],
     );
@@ -173,75 +181,66 @@ describe("demo mode", () => {
     assert.equal(/postgres:\/\/|mysql:\/\/|password|secret/i.test(text), false);
   });
 
-  it("gives a host without UI support text only, with no rows", async () => {
-    const { process } = await start({ args: ["--demo"], ui: false });
+  it("gives the agent a text and the view a ticket, and rows only for the ticket", async () => {
+    const { process } = await start({ args: ["--demo"] });
     for (const resultId of ["sample_signup_change", "sample_weekly_signups", "sample_accounts"]) {
-      const { result } = await process.callTool("show_result", { resultId });
+      const { result, answer, page } = await shown(process, { resultId });
       assert.equal(result.isError, undefined, resultId);
-      assert.equal(result.structuredContent, undefined, resultId);
-      assert.equal(result._meta, undefined, resultId);
+      assert.deepEqual(Object.keys(result).sort(), ["_meta", "content"]);
+      assert.deepEqual(Object.keys(result._meta), [TICKET_META_KEY]);
       assert.equal(result.content.length, 1);
       assert.match(result.content[0].text, /Sample data\./);
-      assert.match(result.content[0].text, /Open Mirno/);
       assert.match(result.content[0].text, /Production \u00b7 Read only/);
+      assert.match(result.content[0].text, /not given to you/);
+
+      assert.equal(page.result.schema, "mirno.result/1");
+      assert.equal(page.result.sample, true);
+      assert.equal(page.rows.length, page.result.rowCount, resultId);
+      for (const row of page.rows) assert.equal(row.length, page.result.columns.length);
+
+      // A host stores the first answer and may give a model all of the second but `_meta`.
+      const visible = JSON.stringify([result, answer.content, answer.structuredContent]);
+      for (const value of cellStrings(page.rows)) {
+        assert.equal(visible.includes(value), false, `${resultId}: "${value}" leaked`);
+      }
+      assert.equal(/SENTINEL|<script|onerror/.test(visible), false);
     }
   });
 
-  it("puts rows in _meta and keeps every value out of model-visible content", async () => {
-    const { process } = await start({ args: ["--demo"], ui: true });
-    for (const resultId of ["sample_signup_change", "sample_weekly_signups", "sample_accounts"]) {
-      const { result } = await process.callTool("show_result", { resultId });
-      const envelope = result.structuredContent;
-      assert.equal(envelope.schema, "mirno.result/1");
-      assert.equal(envelope.sample, true);
-      assert.equal(envelope.target.environment, "production");
-      assert.equal(envelope.target.permission, "readOnly");
-      const rows = result._meta["mirno/rows"];
-      assert.ok(Array.isArray(rows) && rows.length === envelope.rowCount, resultId);
-      for (const row of rows) assert.equal(row.length, envelope.columns.length);
-
-      const visible = JSON.stringify([result.content, envelope]);
-      for (const value of cellStrings(rows)) {
-        assert.equal(visible.includes(value), false, `${resultId}: "${value}" leaked`);
-      }
-      assert.equal(result.content.length, 1);
-      assert.equal(result.content[0].type, "text");
-      assert.equal(/SENTINEL|<script|onerror/.test(visible), false);
-      assert.equal("rows" in envelope, false);
-      assert.match(result.content[0].text, /not shared with you/);
-    }
+  it("has one page for each ticket it gave, and nothing for another", async () => {
+    const { process } = await start({ args: ["--demo"] });
+    const { result } = await process.callTool("show_result", { resultId: "sample_accounts" });
+    const beyond = await readView(process, result._meta[TICKET_META_KEY], 1);
+    assert.equal(beyond.structuredContent.error.code, "INVALID_REQUEST");
+    const other = await readView(process, "vtk_other");
+    assert.equal(other.structuredContent.error.code, "NOT_FOUND");
+    assert.equal(other._meta, undefined);
   });
 
   it("describes the signup change chart and the zero week", async () => {
-    const { process } = await start({ args: ["--demo"], ui: true });
-    const change = (await process.callTool("show_result", { resultId: "sample_signup_change" }))
-      .result;
-    assert.equal(change.structuredContent.chart.chart, "bar");
-    assert.equal(change.structuredContent.view, "chart");
-    const rows = change._meta["mirno/rows"];
+    const { process } = await start({ args: ["--demo"] });
+    const change = (await shown(process, { resultId: "sample_signup_change" })).page;
+    assert.equal(change.result.chart.chart, "bar");
+    assert.equal(change.result.view, "chart");
     assert.deepEqual(
-      rows.map((r) => [r[0].v, r[1].v, r[2].v, r[3].v]),
+      change.rows.map((r) => [r[0].v, r[1].v, r[2].v, r[3].v]),
       [
         ["Slovenia", "48", "67", "19"],
         ["Italy", "36", "41", "5"],
         ["Austria", "24", "21", "-3"],
       ],
     );
-    const weekly = (await process.callTool("show_result", { resultId: "sample_weekly_signups" }))
-      .result;
-    assert.equal(weekly.structuredContent.chart.chart, "line");
-    const zero = weekly._meta["mirno/rows"].filter((r) => r[0].v === "2026-11-16");
+    const weekly = (await shown(process, { resultId: "sample_weekly_signups" })).page;
+    assert.equal(weekly.result.chart.chart, "line");
+    const zero = weekly.rows.filter((r) => r[0].v === "2026-11-16");
     assert.equal(zero.length, 3);
     assert.deepEqual(new Set(zero.map((r) => r[2].v)), new Set(["0"]));
   });
 
   it("honours the requested view and refuses a chart that does not exist", async () => {
-    const { process } = await start({ args: ["--demo"], ui: true });
-    const table = await process.callTool("show_result", {
-      resultId: "sample_signup_change",
-      view: "table",
-    });
-    assert.equal(table.result.structuredContent.view, "table");
+    const { process } = await start({ args: ["--demo"] });
+    const table = await shown(process, { resultId: "sample_signup_change", view: "table" });
+    assert.equal(table.page.result.view, "table");
     const accounts = await process.callTool("show_result", {
       resultId: "sample_accounts",
       view: "chart",
@@ -250,30 +249,16 @@ describe("demo mode", () => {
     assert.equal(accounts.result.structuredContent.error.code, "INVALID_REQUEST");
   });
 
-  it("keeps hostile database text in rows only", async () => {
-    const { process } = await start({ args: ["--demo"], ui: true });
-    const { result } = await process.callTool("show_result", { resultId: "sample_accounts" });
-    const names = result._meta["mirno/rows"].map((r) => r[1]);
-    assert.ok(
-      names.some((c) => c.t === "null"),
-      "a NULL name",
-    );
-    assert.ok(
-      names.some((c) => c.t === "text" && c.v === ""),
-      "an empty name",
-    );
-    assert.ok(
-      names.some((c) => c.t === "text" && c.v.includes("<script>")),
-      "markup",
-    );
-    assert.ok(
-      names.some((c) => c.t === "text" && c.v.startsWith("SENTINEL-INJECTION")),
-      "an injection",
-    );
-    assert.ok(
-      names.some((c) => c.t === "text" && c.v.startsWith("\u202e")),
-      "a bidi override",
-    );
+  it("holds hostile database text to try the view with", async () => {
+    const { process } = await start({ args: ["--demo"] });
+    const { page } = await shown(process, { resultId: "sample_accounts" });
+    const names = page.rows.map((r) => r[1]);
+    const has = (what, fits) => assert.ok(names.some(fits), what);
+    has("a NULL name", (c) => c.t === "null");
+    has("an empty name", (c) => c.t === "text" && c.v === "");
+    has("markup", (c) => c.t === "text" && c.v.includes("<script>"));
+    has("an injection", (c) => c.t === "text" && c.v.startsWith("SENTINEL-INJECTION"));
+    has("a bidi override", (c) => c.t === "text" && c.v.startsWith("\u202e"));
   });
 
   it("restricts handles to the sample set", async () => {
@@ -305,6 +290,13 @@ describe("malformed input", () => {
       "INVALID_REQUEST",
     ],
     ["arguments that are not an object", "show_result", [], "INVALID_REQUEST"],
+    ["a view without a ticket", "read_view", {}, "INVALID_REQUEST"],
+    [
+      "a view that names a result",
+      "read_view",
+      { ticket: "sample_accounts:table", resultId: "sample_accounts" },
+      "INVALID_REQUEST",
+    ],
     ["an unknown handle", "show_result", { resultId: "res_0123" }, "NOT_FOUND"],
     [
       "arguments on list_targets",
@@ -357,7 +349,7 @@ describe("malformed input", () => {
     const ping = await process.request("ping");
     assert.deepEqual(ping.result, {});
     const tools = await process.request("tools/list");
-    assert.equal(tools.result.tools.length, 2);
+    assert.equal(tools.result.tools.length, 3);
   });
 });
 
@@ -365,7 +357,7 @@ describe("process behaviour", () => {
   it("writes only JSON-RPC to standard output and logs to standard error", async () => {
     const { process } = await start({ args: ["--demo"], ui: true });
     await process.request("tools/list");
-    await process.callTool("show_result", { resultId: "sample_accounts" });
+    await shown(process, { resultId: "sample_accounts" });
     assert.ok(process.stdoutLines.length >= 3);
     for (const line of process.stdoutLines) {
       const message = JSON.parse(line);
@@ -407,9 +399,6 @@ describe("process behaviour", () => {
     const { process } = await start({ args: ["--demo"], ui: true });
     const { result } = await process.request("tools/list");
     const text = strings(result).join("\n");
-    assert.equal(
-      /approve|commit|credential|elevat/i.test(text.replace(/not shared with you/g, "")),
-      false,
-    );
+    assert.equal(/approve|commit|credential|elevat/i.test(text), false);
   });
 });

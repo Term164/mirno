@@ -1,7 +1,6 @@
 //! Where the tools get their targets and results.
 
-use crate::payload::ResultView;
-use mirno_contracts::{Dialect, ErrorCode, ServiceError, ViewTarget};
+use mirno_contracts::{Dialect, ErrorCode, ServiceError, ViewPage, ViewTarget};
 
 /// One database target an agent may be told about.
 #[derive(Debug, Clone)]
@@ -26,12 +25,11 @@ pub trait Backend: std::fmt::Debug + Send + Sync {
     /// The reason no target can be listed.
     fn targets(&self) -> Result<Vec<Target>, ServiceError>;
 
-    /// The model sees everything in the result but its rows. Values a person typed into the
-    /// statement do not belong in it.
+    /// The result with all its rows, for the view.
     ///
     /// # Errors
     /// The reason this result cannot be shown.
-    fn result(&self, handle: &str) -> Result<ResultView, ServiceError>;
+    fn result(&self, handle: &str) -> Result<ViewPage, ServiceError>;
 }
 
 /// The desktop app is the only source of real data, and this build cannot reach it.
@@ -58,7 +56,7 @@ impl Backend for Offline {
         Err(app_not_running())
     }
 
-    fn result(&self, _handle: &str) -> Result<ResultView, ServiceError> {
+    fn result(&self, _handle: &str) -> Result<ViewPage, ServiceError> {
         Err(app_not_running())
     }
 }

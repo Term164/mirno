@@ -30,7 +30,7 @@ use mirno_contracts::{
 use mirno_core::{ClientSession, Service, SetupSession};
 use tauri::async_runtime::JoinHandle;
 use tauri::ipc::Channel;
-use tauri::{State, Window};
+use tauri::{Manager, State, Window};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::closing::{CloseAsk, CloseDesk, Decision};
@@ -280,7 +280,7 @@ pub async fn subscribe(
             events
         }
     };
-    let forwarder = tauri::async_runtime::spawn(forward(events, channel));
+    let forwarder = tauri::async_runtime::spawn(forward(window.clone(), events, channel));
     if let Some(existing) = slot.as_mut() {
         existing.forwarder = Some(forwarder);
     }
@@ -288,10 +288,18 @@ pub async fn subscribe(
 }
 
 /// Ends when the window goes away (a failed send) or the service stops.
-async fn forward(mut events: mpsc::Receiver<ServiceEvent>, channel: Channel<ServiceEvent>) {
+async fn forward(
+    window: Window,
+    mut events: mpsc::Receiver<ServiceEvent>,
+    channel: Channel<ServiceEvent>,
+) {
     while let Some(event) = events.recv().await {
+        let wanted_in_front = matches!(event, ServiceEvent::ArtifactRequested { .. });
         if channel.send(event).is_err() {
             break;
+        }
+        if wanted_in_front {
+            crate::focus_main(window.app_handle());
         }
     }
 }

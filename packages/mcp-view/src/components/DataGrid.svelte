@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Cell } from "@mirno/contracts";
-  import type { ViewResult } from "../model";
+  import { inert } from "../format";
+  import type { ViewResult } from "../load";
   import DataCell from "./DataCell.svelte";
 
   const NULL_CELL: Cell = { t: "null" };
@@ -17,13 +18,13 @@
   <div class="scroll" role="region" aria-label="Result table" tabindex="0">
     <table>
       <caption class="mirno-sr-only">
-        {result.title}. {result.rowCount.toLocaleString("en-US")}
+        {inert(result.title)}. {result.rowCount.toLocaleString("en-US")}
         {result.rowCount === 1 ? "row" : "rows"}.
       </caption>
       <thead>
         <tr>
           {#each result.columns as column (column.id)}
-            <th scope="col" data-type={column.type}>{column.name}</th>
+            <th scope="col" data-type={column.type}>{inert(column.name)}</th>
           {/each}
         </tr>
       </thead>

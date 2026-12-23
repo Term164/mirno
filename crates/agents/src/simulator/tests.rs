@@ -145,6 +145,7 @@ fn tables_output(tables: Vec<CatalogTable>) -> Reply {
             tables,
             indexed_at: "2026-12-22T08:00:00Z".to_owned(),
         }),
+        ticket: None,
     }))
 }
 
@@ -199,6 +200,7 @@ fn result_output(
             }),
             chart: None,
         }),
+        ticket: None,
     }))
 }
 
@@ -228,6 +230,7 @@ fn shown() -> Reply {
     Reply::Out(Box::new(ToolOutput {
         text: "Shown.".to_owned(),
         view: None,
+        ticket: None,
     }))
 }
 
@@ -747,6 +750,7 @@ fn test_account_host(ids: Vec<i64>) -> Arc<FakeHost> {
                 proposal_id: mirno_contracts::ProposalId::from("prp_1"),
                 title: "t".to_owned(),
             }),
+            ticket: None,
         })),
         _ => shown(),
     })
@@ -1082,6 +1086,7 @@ async fn unknown_prompts_list_what_the_simulator_can_do() {
                     target("Production", Environment::Production),
                 ],
             }),
+            ticket: None,
         })),
         ToolCall::SearchSchema { .. } => tables_output(vec![
             accounts_table("TEXT", "INTEGER"),
@@ -1120,6 +1125,7 @@ async fn the_fallback_survives_a_schema_search_that_fails() {
             view: Some(ToolView::Targets {
                 targets: vec![target("Local", Environment::Local)],
             }),
+            ticket: None,
         })),
         _ => Reply::Err(ServiceError::new(ErrorCode::Disconnected, "Not connected.")),
     });

@@ -4,7 +4,7 @@
 //! connection. A program that a person paired starts this server with the path of its key file.
 //! Either key decides who is calling and what it may see. This side only passes calls on.
 
-use crate::{source::Source, tools::error_result};
+use crate::{source::Source, tools::error_result, view};
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, ServiceError, ToolCall, defaults, tool_definitions};
 use mirno_link::{Client, ConnectError, KEY_VARIABLE, SOCKET_VARIABLE, Ticket};
@@ -112,9 +112,15 @@ impl Linked {
         &self,
         name: &str,
         arguments: Option<&Map<String, Value>>,
-    ) -> Result<String, ServiceError> {
+    ) -> Result<Value, ServiceError> {
+        if name == view::READ_VIEW {
+            let request = view::request(arguments)?;
+            let page = self.client().await?.view(request).await?;
+            return Ok(view::page(&page));
+        }
         let call = ToolCall::from_parts(name, arguments)?;
-        self.client().await?.call(call).await
+        let answer = self.client().await?.call(call).await?;
+        Ok(view::answer(&answer.text, answer.ticket.as_ref()))
     }
 }
 
@@ -131,8 +137,13 @@ impl Source for Linked {
         }
     }
 
-    fn definitions(&self, _ui: bool) -> Vec<Value> {
-        tool_definitions()
+    /// Mirno shows the results of the agents that it starts itself.
+    fn has_view(&self) -> bool {
+        matches!(self.way, Way::Paired { .. })
+    }
+
+    fn definitions(&self) -> Vec<Value> {
+        let tools = tool_definitions()
             .iter()
             .map(|tool| {
                 json!({
@@ -146,23 +157,22 @@ impl Source for Linked {
                     }
                 })
             })
-            .collect()
+            .collect();
+        if self.has_view() {
+            view::with_view(tools)
+        } else {
+            tools
+        }
     }
 
-    async fn call(
-        &self,
-        name: &str,
-        arguments: Option<&Map<String, Value>>,
-        _ui: bool,
-    ) -> Option<Value> {
-        if !tool_definitions().iter().any(|tool| tool.name == name) {
+    async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value> {
+        let known = tool_definitions().iter().any(|tool| tool.name == name)
+            || (self.has_view() && name == view::READ_VIEW);
+        if !known {
             return None;
         }
-        Some(match self.answer(name, arguments).await {
-            // Text only. Hosts hand `structuredContent` to the model as well.
-            Ok(text) => json!({ "content": [{ "type": "text", "text": text }] }),
-            Err(error) => error_result(&error),
-        })
+        let answer = self.answer(name, arguments).await;
+        Some(answer.unwrap_or_else(|error| error_result(&error)))
     }
 }
 
@@ -179,9 +189,12 @@ mod tests {
                 "Mirno is not running.",
             ))),
         };
-        let out = linked.call("list_targets", None, true).await.unwrap();
+        let out = linked.call("list_targets", None).await.unwrap();
         assert_eq!(out["isError"], true);
-        assert!(linked.call("approve_change", None, true).await.is_none());
+        for name in ["approve_change", view::READ_VIEW] {
+            assert!(linked.call(name, None).await.is_none(), "{name}");
+        }
+        assert!(linked.definitions().iter().all(|t| t["_meta"].is_null()));
     }
 
     #[tokio::test]
@@ -189,7 +202,7 @@ mod tests {
         let text = std::env::current_exe().unwrap();
         for ticket in [PathBuf::from("no-such-file.json"), text] {
             let linked = Linked::paired(ticket);
-            let out = linked.call("list_targets", None, true).await.unwrap();
+            let out = linked.call("list_targets", None).await.unwrap();
             assert_eq!(out["structuredContent"]["error"]["code"], "NOT_PAIRED");
         }
     }

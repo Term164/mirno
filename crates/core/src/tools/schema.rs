@@ -200,6 +200,7 @@ impl Service {
                     tables: matches,
                     indexed_at: catalog.indexed_at,
                 }),
+                ticket: None,
             },
         })
     }
@@ -281,6 +282,7 @@ impl Service {
                     tables: vec![found],
                     indexed_at: catalog.indexed_at,
                 }),
+                ticket: None,
             },
         })
     }

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { Cell, ViewColumn } from "@mirno/contracts";
+  import type { Cell, ResultColumn } from "@mirno/contracts";
   import { describeCell } from "../format";
 
-  let { cell, column }: { cell: Cell; column: ViewColumn } = $props();
+  let { cell, column }: { cell: Cell; column: ResultColumn } = $props();
 
   const view = $derived(describeCell(cell, column));
 </script>

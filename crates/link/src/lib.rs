@@ -10,7 +10,8 @@
 //! So who is calling is decided when the key is made and never by what the caller says. A key can
 //! be taken back at any moment, which ends its connections and the calls that are running.
 //!
-//! Only text meant for a model travels here. The display-only part of an answer stays in Mirno.
+//! The answer to a call is text meant for a model, and at most a ticket for a view. Rows for a
+//! view travel only when the view itself shows its ticket.
 
 mod client;
 mod gateway;
@@ -19,14 +20,14 @@ mod server;
 mod ticket;
 mod wire;
 
-pub use client::{Client, ConnectError};
+pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
 pub use server::{LinkServer, Pass, Standing};
 pub use ticket::Ticket;
 
 use async_trait::async_trait;
-use mirno_contracts::{ServiceError, ToolCall, ToolOutput};
+use mirno_contracts::{ErrorCode, ServiceError, ToolCall, ToolOutput, ViewPage, ViewRequest};
 use std::sync::Arc;
 
 /// Holds the path of the socket in the environment of a program Mirno starts.
@@ -41,6 +42,14 @@ pub const PAIRING_ARGUMENT: &str = "--pairing";
 #[async_trait]
 pub trait ToolHost: Send + Sync {
     async fn call(&self, call: ToolCall) -> Result<ToolOutput, ServiceError>;
+
+    /// One page for a view that shows its ticket. Only a paired program has views.
+    async fn view(&self, _request: ViewRequest) -> Result<ViewPage, ServiceError> {
+        Err(ServiceError::new(
+            ErrorCode::PermissionDenied,
+            "Only a paired program can show results.",
+        ))
+    }
 
     /// The connection this host was made for has ended, and none of its calls is running.
     async fn left(&self) {}

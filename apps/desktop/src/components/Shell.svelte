@@ -54,6 +54,8 @@
 
   const layout = $derived(computeLayout(width, prefs.layout));
 
+  $effect(() => app.workFocus.consume(() => (ui.overlay = null)));
+
   function toggle(which: "rail" | "agent"): void {
     const docked = which === "rail" ? layout.railDocked : layout.agentDocked;
     const key = which === "rail" ? "railOpen" : "agentOpen";

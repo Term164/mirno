@@ -171,11 +171,9 @@ fn bring_forward(window: &tauri::WebviewWindow) {
     let _ = window.set_focus();
 }
 
-fn focus_main(app: &AppHandle) {
+pub(crate) fn focus_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW) {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+        bring_forward(&window);
     }
 }
 

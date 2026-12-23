@@ -66,6 +66,7 @@ impl ToolHost for Notes {
         Ok(ToolOutput {
             text: "ok".to_owned(),
             view: None,
+            ticket: None,
         })
     }
 }

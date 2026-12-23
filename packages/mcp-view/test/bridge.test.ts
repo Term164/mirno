@@ -125,6 +125,37 @@ describe("HostBridge", () => {
     expect(order).toEqual(["teardown"]);
   });
 
+  it("calls its tools through the host, and waits as long as the host needs", async () => {
+    const t = setup();
+    const connecting = t.bridge.connect();
+    const hostCapabilities = { serverTools: {} };
+    t.deliver({ jsonrpc: "2.0", id: 1, result: { ...initResult, hostCapabilities } });
+    await connecting;
+    expect(t.bridge.canCallTools).toBe(true);
+    const answer = t.bridge.callTool("read_view", { ticket: "vtk_1", page: 0 });
+    expect(t.toHost.at(-1)).toEqual({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "read_view", arguments: { ticket: "vtk_1", page: 0 } },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    t.deliver({ jsonrpc: "2.0", id: 2, result: { content: [] } });
+    expect(await answer).toEqual({ content: [] });
+
+    const refused = t.bridge.callTool("open_workspace", { artifactId: "art_1" });
+    t.deliver({ jsonrpc: "2.0", id: 3, error: { code: -32000, message: "session-stopped" } });
+    await expect(refused).rejects.toThrow("session-stopped");
+  });
+
+  it("knows a host that does not pass tool calls on", async () => {
+    const t = setup();
+    const connecting = t.bridge.connect();
+    t.deliver({ jsonrpc: "2.0", id: 1, result: initResult });
+    await connecting;
+    expect(t.bridge.canCallTools).toBe(false);
+  });
+
   it("refuses requests it does not serve", async () => {
     const t = setup();
     const connecting = t.bridge.connect();

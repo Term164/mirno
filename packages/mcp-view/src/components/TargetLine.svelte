@@ -4,20 +4,18 @@
   import Laptop from "@lucide/svelte/icons/laptop";
   import Lock from "@lucide/svelte/icons/lock";
   import ShieldQuestionMark from "@lucide/svelte/icons/shield-question-mark";
-  import { environmentLabel, environmentTone, inert, targetText } from "../format";
   import type { ViewTarget } from "@mirno/contracts";
+  import { presentTarget } from "@mirno/views/plain";
+  import { inert } from "../format";
 
   let { target, sample }: { target: ViewTarget; sample: boolean } = $props();
 
-  const tone = $derived(environmentTone(target.environment));
-  const text = $derived(targetText(target));
+  const shown = $derived(presentTarget(target));
   // The connection name is shown unless it only repeats the environment.
   const name = $derived(
     [
       target.project,
-      environmentLabel(target.environment).toLowerCase() === target.name.toLowerCase()
-        ? null
-        : target.name,
+      shown.environment.toLowerCase() === target.name.toLowerCase() ? null : target.name,
     ]
       .filter((part): part is string => part !== null && part !== "")
       .map(inert)
@@ -26,7 +24,7 @@
 </script>
 
 <div class="line">
-  <span class="target" data-tone={tone}>
+  <span class="target" data-tone={shown.tone}>
     <span class="icon" aria-hidden="true">
       {#if target.environment === "production"}
         <Lock size={16} />
@@ -40,7 +38,7 @@
         <ShieldQuestionMark size={16} />
       {/if}
     </span>
-    <span class="text">{text}</span>
+    <span class="text">{shown.text}</span>
   </span>
   {#if name !== ""}
     <span class="name">{name}</span>

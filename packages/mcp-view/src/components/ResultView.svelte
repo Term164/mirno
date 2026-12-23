@@ -1,10 +1,10 @@
 <script lang="ts">
   import ChartBar from "@lucide/svelte/icons/chart-bar";
   import ChartLine from "@lucide/svelte/icons/chart-line";
+  import ExternalLink from "@lucide/svelte/icons/external-link";
   import Table from "@lucide/svelte/icons/table";
-  import { buildChart, describeChart } from "../chart";
-  import { executedText, inert } from "../format";
-  import type { ViewResult } from "../model";
+  import { cellText, executedText, inert } from "../format";
+  import type { ViewResult } from "../load";
   import BarChart from "./BarChart.svelte";
   import DataGrid from "./DataGrid.svelte";
   import LineChart from "./LineChart.svelte";
@@ -14,20 +14,33 @@
     result,
     locale,
     rowLimit,
-  }: { result: ViewResult; locale: string | undefined; rowLimit: number } = $props();
+    openInMirno,
+  }: {
+    result: ViewResult;
+    locale: string | undefined;
+    rowLimit: number;
+    /** Brings Mirno forward with the tab. Null when there is no tab. Resolves to what went wrong. */
+    openInMirno: (() => Promise<string | null>) | null;
+  } = $props();
 
-  const model = $derived(buildChart(result));
+  const model = $derived(result.chart?.kind === "ok" ? result.chart.model : null);
+  const refused = $derived(result.chart?.kind === "refused" ? result.chart.reason : null);
   let chosen = $state<"table" | "chart" | null>(null);
-  const mode = $derived(model === null ? "table" : (chosen ?? result.preferred));
+  const mode = $derived(model === null ? "table" : (chosen ?? result.view));
   const executed = $derived(
     result.executedAt === null ? null : executedText(result.executedAt, locale),
   );
-  const summary = $derived(
-    model === null || result.chart === null
-      ? ""
-      : describeChart(model, inert(result.chart.title), inert(result.chart.measure)),
-  );
   const count = $derived(result.rowCount.toLocaleString("en-US"));
+
+  let opening = $state(false);
+  let openFailure = $state<string | null>(null);
+
+  async function open(ask: () => Promise<string | null>): Promise<void> {
+    opening = true;
+    openFailure = null;
+    openFailure = await ask();
+    opening = false;
+  }
 </script>
 
 <article class="view" aria-labelledby="title">
@@ -36,7 +49,7 @@
     <h1 id="title">{inert(result.title)}</h1>
   </header>
 
-  {#if model !== null && result.chart !== null}
+  {#if model !== null}
     <div class="switch" role="tablist" aria-label="Result view">
       <button
         type="button"
@@ -53,7 +66,7 @@
           }
         }}
       >
-        {#if model.kind === "bar"}<ChartBar size={16} aria-hidden="true" />{:else}<ChartLine
+        {#if model.type === "bar"}<ChartBar size={16} aria-hidden="true" />{:else}<ChartLine
             size={16}
             aria-hidden="true"
           />{/if}
@@ -86,17 +99,23 @@
     aria-labelledby={model === null ? undefined : mode === "chart" ? "tab-chart" : "tab-table"}
   >
     {#if mode === "chart" && model !== null}
-      <p class="measure">{inert(result.chart?.measure ?? "")}</p>
-      {#if model.kind === "bar"}
-        <BarChart {model} {summary} />
+      <p class="measure">{inert(model.measure)}</p>
+      {#if model.type === "bar"}
+        <BarChart {model} />
       {:else}
-        <LineChart {model} {summary} {locale} />
+        <LineChart {model} {locale} />
       {/if}
+      {#each model.notes as note (note)}
+        <p class="measure below">{note}</p>
+      {/each}
     {:else}
       <DataGrid {result} limit={rowLimit} />
     {/if}
   </section>
 
+  {#if refused !== null}
+    <p class="note">{inert(refused)}</p>
+  {/if}
   <p class="facts">
     {count}
     {result.rowCount === 1 ? "row" : "rows"}{executed === null ? "" : ` \u00b7 ${executed}`}
@@ -107,22 +126,33 @@
 
   <details>
     <summary>SQL</summary>
-    <pre><code>{result.sql}</code></pre>
+    <pre><code>{inert(result.sql.replaceAll("\r\n", "\n"))}</code></pre>
     {#if result.params.length > 0}
       <dl class="params">
         {#each result.params as param, i (i)}
           <dt>{inert(param.label)}</dt>
-          <dd>{inert(param.value)}</dd>
+          <dd>{param.value === null ? "not set" : cellText(param.value)}</dd>
         {/each}
       </dl>
     {/if}
   </details>
 
-  <p class="handoff">
-    {result.sample
-      ? "Sample data. Open Mirno to work with your own databases."
-      : "Open Mirno to continue with this result. Nothing can be changed from here."}
-  </p>
+  <footer>
+    {#if openInMirno !== null}
+      <button type="button" disabled={opening} onclick={() => void open(openInMirno)}>
+        <ExternalLink size={16} aria-hidden="true" />
+        Open in Mirno
+      </button>
+    {/if}
+    <p class="handoff">
+      {result.sample
+        ? "Sample data. Open Mirno to work with your own databases."
+        : "Nothing can be changed from here."}
+    </p>
+    {#if openFailure !== null}
+      <p class="failure" role="alert">{inert(openFailure)}</p>
+    {/if}
+  </footer>
 </article>
 
 <style>
@@ -185,6 +215,9 @@
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
   }
+  .below {
+    margin: var(--mirno-space-1) 0 0;
+  }
   .facts,
   .note,
   .handoff {
@@ -195,6 +228,39 @@
   }
   .note {
     color: var(--mirno-ink);
+  }
+  footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--mirno-space-2) var(--mirno-space-3);
+  }
+  footer button {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--mirno-space-1);
+    min-height: 28px;
+    padding: 2px var(--mirno-space-3);
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-surface);
+    color: var(--mirno-ink);
+    font: inherit;
+    font-size: var(--mirno-text-ui);
+    cursor: pointer;
+  }
+  footer button:hover:not(:disabled) {
+    background: var(--mirno-hover);
+  }
+  footer button:disabled {
+    color: var(--mirno-muted);
+    cursor: default;
+  }
+  .failure {
+    flex-basis: 100%;
+    margin: 0;
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
   }
   details {
     border: 1px solid var(--mirno-rule);

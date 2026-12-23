@@ -91,6 +91,11 @@ pub struct Pairing {
     pub refusal_seconds: u32,
     /// After so many in that time, the program can ask nothing until the oldest is over.
     pub refusals_max: usize,
+    /// Results one connection can show at a time. The oldest view ends first.
+    pub views_per_session_max: usize,
+    /// How often one program can bring the window forward in `opening_seconds`.
+    pub openings_max: usize,
+    pub opening_seconds: u32,
     /// Drafts of one program that wait for a person.
     pub drafts_max: usize,
     /// What the rows for programs may take of the result memory. The rest stays for the person.

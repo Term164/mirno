@@ -3,6 +3,7 @@ import {
   MirnoError,
   assertNever,
   toServiceError,
+  type Artifact,
   type Connection,
   type ConnectionId,
   type ContentStorage,
@@ -13,6 +14,7 @@ import {
   type ServiceEvent,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
+import { FocusSignal } from "../focus.svelte";
 import { prefs } from "../prefs.svelte";
 import { openSetupPage, type SetupAddressTarget } from "../setup/open";
 import type { ConnectionState } from "../transport";
@@ -49,6 +51,8 @@ export class AppState implements StateHost {
   workspace = $state.raw(new Workspace(null));
   /** Every project shown so far. */
   readonly #workspaces = new Map<ProjectId, Workspace>();
+  /** Asks for the work itself to be seen, without a pane over it. */
+  readonly workFocus = new FocusSignal();
   /** Problem from an action in the project pane, such as renaming a thread, shown inline. */
   railError = $state.raw<ServiceError | null>(null);
   providersRefreshing = $state(false);
@@ -380,6 +384,9 @@ export class AppState implements StateHost {
       case "artifact":
         this.queries.artifactChanged(event.artifact);
         break;
+      case "artifactRequested":
+        this.#artifactRequested(event.artifact);
+        break;
       case "thread":
         this.threads.changed(event.thread);
         break;
@@ -401,6 +408,19 @@ export class AppState implements StateHost {
       default:
         assertNever(event, "service event");
     }
+  }
+
+  /**
+   * A paired program asked to see this tab, and the host brings the window forward. Its project
+   * comes to the front with it, also when the person had closed the tab.
+   */
+  #artifactRequested(artifact: Artifact): void {
+    const projectId = this.connection(artifact.target.connectionId)?.projectId;
+    if (!projectId) return;
+    void this.selectProject(projectId);
+    this.queries.openArtifact(this.workspace, artifact, true);
+    this.workFocus.request();
+    announcer.say(`Another program opened ${artifact.title}.`);
   }
 
   /** A connection was added, edited or reconnected. A new local one connects like the others do. */

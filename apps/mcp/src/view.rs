@@ -1,6 +1,12 @@
-//! The bundled MCP App resource.
+//! The bundled MCP App, and what travels between it and this server.
+//!
+//! A host keeps the whole answer to an agent's call and gives a part of it to the model. So that
+//! answer carries no rows, only a ticket in `_meta`. The view calls [`READ_VIEW`] with it. The
+//! host gives what comes back to the view alone, and the page still goes in `_meta`, where no
+//! model reads it even if a host lets one make the call.
 
-use serde_json::{Value, json};
+use mirno_contracts::{ErrorCode, ServiceError, ViewPage, ViewRequest, ViewTicket};
+use serde_json::{Map, Value, json};
 
 /// Built from `packages/mcp-view` and committed, so `cargo build` needs no Node.
 /// `pnpm --filter @mirno/mcp-view check:fresh` fails when this file is out of date.
@@ -8,10 +14,20 @@ pub const HTML: &str = include_str!("../assets/result.html");
 
 pub const URI: &str = "ui://mirno/result.html";
 pub const MIME_TYPE: &str = "text/html;profile=mcp-app";
-/// Extension identifier hosts use to advertise MCP Apps support.
-pub const EXTENSION_ID: &str = "io.modelcontextprotocol/ui";
 
-/// Resource metadata. The view loads nothing and calls nothing, so it declares no domains at all.
+/// The tool a host shows the view for.
+pub const SHOW_RESULT: &str = "show_result";
+/// Both an agent and a person who uses the view may ask for this.
+const OPEN_WORKSPACE: &str = "open_workspace";
+/// The tool only the view calls.
+pub const READ_VIEW: &str = "read_view";
+
+/// `_meta` key of the ticket in the answer of [`SHOW_RESULT`].
+pub const TICKET_META_KEY: &str = "mirno/ticket";
+/// `_meta` key of the page in the answer of [`READ_VIEW`].
+pub const PAGE_META_KEY: &str = "mirno/page";
+
+/// Resource metadata. The view loads nothing from anywhere, so it declares no domains at all.
 #[must_use]
 pub fn resource_meta() -> Value {
     json!({
@@ -27,45 +43,69 @@ pub fn resource_meta() -> Value {
     })
 }
 
-/// True when the host's `initialize` request offers MCP Apps HTML views.
+/// Says which tools show the view and which ones it may call, and adds its own tool.
 #[must_use]
-pub fn client_supports_ui(extensions: Option<&serde_json::Map<String, Value>>) -> bool {
-    let Some(settings) = extensions.and_then(|e| e.get(EXTENSION_ID)) else {
-        return false;
-    };
-    settings
-        .get("mimeTypes")
-        .and_then(Value::as_array)
-        .is_some_and(|types| types.iter().any(|t| t.as_str() == Some(MIME_TYPE)))
+pub fn with_view(mut tools: Vec<Value>) -> Vec<Value> {
+    for tool in &mut tools {
+        tool["_meta"] = match tool["name"].as_str() {
+            Some(SHOW_RESULT) => json!({
+                "ui": { "resourceUri": URI, "visibility": ["model"] },
+                // The name from before the extension was final. Some hosts still read it.
+                "ui/resourceUri": URI
+            }),
+            Some(OPEN_WORKSPACE) => json!({ "ui": { "visibility": ["model", "app"] } }),
+            _ => json!({ "ui": { "visibility": ["model"] } }),
+        };
+    }
+    tools.push(json!({
+        "name": READ_VIEW,
+        "title": "Read the view",
+        "description": "For the Mirno view only. It needs a ticket that only the view has, and returns nothing to you.",
+        "inputSchema": schemars::schema_for!(ViewRequest).to_value(),
+        "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false },
+        "_meta": { "ui": { "visibility": ["app"] } }
+    }));
+    tools
+}
+
+/// What the view sent.
+///
+/// # Errors
+/// Returns a sentence when it is not a request of a view.
+pub fn request(arguments: Option<&Map<String, Value>>) -> Result<ViewRequest, ServiceError> {
+    let arguments = Value::Object(arguments.cloned().unwrap_or_default());
+    serde_json::from_value(arguments).map_err(|error| {
+        ServiceError::new(
+            ErrorCode::InvalidRequest,
+            format!("{READ_VIEW} needs the ticket of a view. {error}"),
+        )
+    })
+}
+
+/// The answer to an agent's call. Hosts hand `structuredContent` to the model as well, so there
+/// is none.
+#[must_use]
+pub fn answer(text: &str, ticket: Option<&ViewTicket>) -> Value {
+    let mut out = json!({ "content": [{ "type": "text", "text": text }] });
+    if let Some(ticket) = ticket {
+        out["_meta"] = json!({ TICKET_META_KEY: ticket });
+    }
+    out
+}
+
+/// The answer to the view.
+#[must_use]
+pub fn page(page: &ViewPage) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": "The page is in the Mirno view." }],
+        "_meta": { PAGE_META_KEY: page }
+    })
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    fn ext(value: Value) -> serde_json::Map<String, Value> {
-        value.as_object().cloned().unwrap_or_default()
-    }
-
-    #[test]
-    fn detects_ui_support() {
-        let yes = ext(json!({ EXTENSION_ID: { "mimeTypes": [MIME_TYPE] } }));
-        assert!(client_supports_ui(Some(&yes)));
-    }
-
-    #[test]
-    fn refuses_when_absent_or_other_mime() {
-        assert!(!client_supports_ui(None));
-        assert!(!client_supports_ui(Some(&ext(json!({})))));
-        assert!(!client_supports_ui(Some(&ext(json!({ EXTENSION_ID: {} })))));
-        assert!(!client_supports_ui(Some(&ext(
-            json!({ EXTENSION_ID: { "mimeTypes": ["text/plain"] } })
-        ))));
-        assert!(!client_supports_ui(Some(&ext(
-            json!({ EXTENSION_ID: { "mimeTypes": "text/html;profile=mcp-app" } })
-        ))));
-    }
 
     #[test]
     fn csp_declares_no_domains() {
@@ -85,5 +125,51 @@ mod tests {
         assert!(HTML.to_ascii_lowercase().starts_with("<!doctype html>"));
         assert!(!HTML.contains("src=\"http"));
         assert!(!HTML.contains("href=\"http"));
+    }
+
+    #[test]
+    fn a_view_can_call_only_its_own_tool_and_open_mirno() {
+        let named = |name: &str| json!({ "name": name });
+        let tools = with_view(vec![
+            named("run_read_query"),
+            named(SHOW_RESULT),
+            named(OPEN_WORKSPACE),
+        ]);
+        let with = |who: &str| -> Vec<&str> {
+            tools
+                .iter()
+                .filter(|tool| {
+                    let visibility = tool["_meta"]["ui"]["visibility"].as_array().unwrap();
+                    visibility.iter().any(|one| one == who)
+                })
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect()
+        };
+        assert_eq!(with("app"), [OPEN_WORKSPACE, READ_VIEW]);
+        assert_eq!(
+            with("model"),
+            ["run_read_query", SHOW_RESULT, OPEN_WORKSPACE]
+        );
+        let shows: Vec<&Value> = tools
+            .iter()
+            .filter(|tool| tool["_meta"]["ui"]["resourceUri"] == URI)
+            .collect();
+        assert_eq!(shows.len(), 1);
+        assert_eq!(shows[0]["name"], SHOW_RESULT);
+    }
+
+    #[test]
+    fn a_view_shows_a_ticket_and_nothing_else() {
+        let object = |value: Value| value.as_object().cloned().unwrap();
+        let read = request(Some(&object(json!({ "ticket": "vtk_1" })))).unwrap();
+        assert_eq!((read.ticket.as_str(), read.page), ("vtk_1", 0));
+        for wrong in [
+            json!({}),
+            json!({ "ticket": "vtk_1", "page": -1 }),
+            json!({ "ticket": "vtk_1", "resultId": "res_1" }),
+        ] {
+            let error = request(Some(&object(wrong))).unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidRequest);
+        }
     }
 }

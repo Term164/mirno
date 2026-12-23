@@ -1,14 +1,6 @@
 /** Display helpers. Every string that came from a database passes through `inert` first. */
 
-import {
-  unknownKind,
-  type Cell,
-  type Environment,
-  type Permission,
-  type ViewColumn,
-  type ViewTarget,
-} from "@mirno/contracts";
-import { environmentLabel, permissionLabel } from "@mirno/views";
+import { unknownKind, type Cell, type ResultColumn } from "@mirno/contracts";
 
 // Control characters and bidirectional overrides can hide or reorder text. Show them as escapes.
 const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
@@ -16,31 +8,6 @@ const UNSAFE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202
 /** Text from a database, safe to place in the page. Svelte escapes markup; this removes spoofing. */
 export function inert(text: string): string {
   return text.replace(UNSAFE, (ch) => `\\u{${ch.codePointAt(0)?.toString(16) ?? "?"}}`);
-}
-
-export { environmentLabel, permissionLabel };
-
-export type Tone = "accent" | "info" | "review" | "production";
-
-export function environmentTone(environment: Environment): Tone {
-  switch (environment) {
-    case "local":
-      return "accent";
-    case "sandbox":
-      return "info";
-    case "productionDump":
-    case "unclassified":
-      return "review";
-    case "production":
-      return "production";
-    default:
-      return unknownKind(environment, "production", "environment");
-  }
-}
-
-/** "Production · Read only". The environment and the permission are separate fields. */
-export function targetText(target: ViewTarget): string {
-  return `${environmentLabel(target.environment)} \u00b7 ${target.detail ?? permissionLabel(target.permission)}`;
 }
 
 export interface CellView {
@@ -56,12 +23,12 @@ export interface CellView {
 
 const NUMERIC_TAGS = new Set(["int", "decimal", "float"]);
 
-function identifierLike(column: ViewColumn): boolean {
+function identifierLike(column: ResultColumn): boolean {
   const name = column.name.toLowerCase();
   return name === "id" || name.endsWith("_id") || name === "uuid" || column.type === "uuid";
 }
 
-export function describeCell(cell: Cell, column: ViewColumn): CellView {
+export function describeCell(cell: Cell, column: ResultColumn): CellView {
   const numeric = NUMERIC_TAGS.has(cell.t) && !identifierLike(column);
   const kind = cell.t;
   switch (kind) {
@@ -104,7 +71,7 @@ function value(text: string, numeric: boolean): CellView {
   return { text, kind: "value", numeric, truncated: false, label: null };
 }
 
-/** Plain text for a cell, used in table cells' accessible names and chart labels. */
+/** Plain text for a value the statement ran with. */
 export function cellText(cell: Cell): string {
   const kind = cell.t;
   switch (kind) {
@@ -131,26 +98,14 @@ export function cellText(cell: Cell): string {
   }
 }
 
-/** Number from a numeric cell, or null. Used only for drawing. */
-export function cellNumber(cell: Cell): number | null {
-  if (cell.t !== "int" && cell.t !== "decimal" && cell.t !== "float") return null;
-  const n = Number(cell.v);
-  return Number.isFinite(n) ? n : null;
-}
+const COMPACT = new Intl.NumberFormat("en-US", {
+  notation: "compact",
+  maximumSignificantDigits: 3,
+});
 
-const MINUS = "\u2212";
-
-/** "+19", "\u22123", "0". */
-export function signed(value: number): string {
-  if (value > 0) return `+${value.toLocaleString("en-US")}`;
-  if (value < 0) return `${MINUS}${Math.abs(value).toLocaleString("en-US")}`;
-  return "0";
-}
-
-export function plain(value: number): string {
-  return value < 0
-    ? `${MINUS}${Math.abs(value).toLocaleString("en-US")}`
-    : value.toLocaleString("en-US");
+/** "1.5M", "\u22123". Short enough for an axis. */
+export function axisNumber(value: number): string {
+  return COMPACT.format(value).replace("-", "\u2212");
 }
 
 /** "26 Oct" from a date or timestamp text, in UTC. Other text is returned as it is. */

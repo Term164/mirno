@@ -18,6 +18,7 @@
     "test:parity": "node scripts/test-parity.mjs",
     "test:agents": "node --test tests/agents/claude.test.mjs tests/agents/codex.test.mjs tests/agents/clients.test.mjs tests/agents/switch.test.mjs",
     "test:agents:codex": "node --test tests/agents/codex.installed.mjs",
+    "test:agents:views": "node --test tests/agents/views.installed.mjs",
     "test:agents:live": "node --test tests/agents/claude.live.mjs",
     "servers": "node scripts/servers.mjs",
     "test:servers": "node scripts/servers.mjs test",

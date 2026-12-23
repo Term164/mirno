@@ -1,13 +1,13 @@
-use super::{Asking, Refusals};
+use super::{Asking, Refusals, Views};
 use crate::util::Guard;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use mirno_contracts::{
-    AccessRequest, Actor, ClientId, ClientSessionId, ServiceError, defaults::Pairing,
+    AccessRequest, Actor, ClientId, ClientSessionId, ErrorCode, ServiceError, defaults::Pairing,
 };
 use mirno_link::{Gateway, Standing};
 use mirno_store::ClientRecord;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
 };
 
@@ -16,6 +16,7 @@ pub(crate) struct PairedSession {
     pub id: ClientSessionId,
     pub client: ClientRecord,
     pub asking: Asking,
+    pub views: Views,
 }
 
 impl PairedSession {
@@ -45,6 +46,8 @@ pub(crate) struct Clients {
     paired: Mutex<BTreeMap<ClientId, Paired>>,
     sessions: Mutex<HashMap<ClientSessionId, Arc<PairedSession>>>,
     refusals: Mutex<HashMap<ClientId, Refusals>>,
+    /// When each program brought the window forward, the oldest first.
+    openings: Mutex<HashMap<ClientId, VecDeque<DateTime<Utc>>>>,
 }
 
 impl Clients {
@@ -57,6 +60,7 @@ impl Clients {
             paired: Mutex::default(),
             sessions: Mutex::default(),
             refusals: Mutex::default(),
+            openings: Mutex::default(),
         }
     }
 
@@ -90,6 +94,7 @@ impl Clients {
     pub(crate) fn forget(&self, id: &ClientId) {
         self.paired.guard().remove(id);
         self.refusals.guard().remove(id);
+        self.openings.guard().remove(id);
     }
 
     /// Remembers what a person answered to a program. A yes ends what earlier noes stood for.
@@ -119,11 +124,40 @@ impl Clients {
             .answer(request, now, &self.limits)
     }
 
+    /// Counts that a program brings the window forward. It counts for every connection of the
+    /// program, so connecting again does not help.
+    pub(crate) fn count_opening(
+        &self,
+        actor: &Actor,
+        now: DateTime<Utc>,
+    ) -> Result<(), ServiceError> {
+        let Some(client_id) = actor.client_id() else {
+            return Ok(());
+        };
+        let counts = TimeDelta::seconds(i64::from(self.limits.opening_seconds));
+        let mut openings = self.openings.guard();
+        let of_client = openings.entry(client_id.clone()).or_default();
+        of_client.retain(|at| now - *at < counts);
+        if of_client.len() >= self.limits.openings_max {
+            return Err(ServiceError::new(
+                ErrorCode::Busy,
+                format!(
+                    "This program opened Mirno {} times in the last {} seconds. The tab is still in Mirno.",
+                    of_client.len(),
+                    self.limits.opening_seconds
+                ),
+            ));
+        }
+        of_client.push_back(now);
+        Ok(())
+    }
+
     pub(crate) fn begin_session(&self, client: ClientRecord) -> Arc<PairedSession> {
         let session = Arc::new(PairedSession {
             id: ClientSessionId::generate(),
             client,
             asking: Asking::default(),
+            views: Views::default(),
         });
         self.sessions
             .guard()

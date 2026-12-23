@@ -2,10 +2,10 @@
 //! "Sample data". Every name, number and date here is fictional.
 
 use crate::backend::{Backend, Target};
-use crate::payload::ResultView;
 use mirno_contracts::{
     Cell, ChartSpec, ChartType, ColumnType, Dialect, Environment, ErrorCode, Permission,
-    ServiceError, ViewChoice, ViewColumn, ViewParam, ViewTarget,
+    QueryParam, ResultColumn, ResultEnvelope, ResultSchema, ServiceError, ViewChoice, ViewPage,
+    ViewTarget,
 };
 
 /// The sample data as a source of results.
@@ -33,7 +33,7 @@ impl Backend for Demo {
             .collect())
     }
 
-    fn result(&self, handle: &str) -> Result<ResultView, ServiceError> {
+    fn result(&self, handle: &str) -> Result<ViewPage, ServiceError> {
         result(handle).ok_or_else(|| {
             ServiceError::new(
                 ErrorCode::NotFound,
@@ -63,7 +63,7 @@ pub struct DemoTarget {
     pub environment: Environment,
     pub permission: Permission,
     pub dialect: Dialect,
-    pub detail: Option<&'static str>,
+    pub snapshot_at: Option<&'static str>,
 }
 
 pub const TARGETS: [DemoTarget; 4] = [
@@ -73,7 +73,7 @@ pub const TARGETS: [DemoTarget; 4] = [
         environment: Environment::Local,
         permission: Permission::ReviewChanges,
         dialect: Dialect::Sqlite,
-        detail: None,
+        snapshot_at: None,
     },
     DemoTarget {
         connection_id: "con_lumen_sandbox",
@@ -81,7 +81,7 @@ pub const TARGETS: [DemoTarget; 4] = [
         environment: Environment::Sandbox,
         permission: Permission::ReviewChanges,
         dialect: Dialect::Sqlite,
-        detail: None,
+        snapshot_at: None,
     },
     DemoTarget {
         connection_id: "con_lumen_dump",
@@ -89,7 +89,7 @@ pub const TARGETS: [DemoTarget; 4] = [
         environment: Environment::ProductionDump,
         permission: Permission::ReadOnly,
         dialect: Dialect::Sqlite,
-        detail: Some("18 Dec snapshot"),
+        snapshot_at: Some("2026-12-18T00:00:00Z"),
     },
     DemoTarget {
         connection_id: "con_lumen_production",
@@ -97,7 +97,7 @@ pub const TARGETS: [DemoTarget; 4] = [
         environment: Environment::Production,
         permission: Permission::ReadOnly,
         dialect: Dialect::Sqlite,
-        detail: None,
+        snapshot_at: None,
     },
 ];
 
@@ -109,7 +109,7 @@ impl DemoTarget {
             project: Some(PROJECT.to_owned()),
             environment: self.environment,
             permission: self.permission,
-            detail: self.detail.map(str::to_owned),
+            snapshot_at: self.snapshot_at.map(str::to_owned),
         }
     }
 }
@@ -118,11 +118,12 @@ fn production() -> ViewTarget {
     TARGETS[3].view_target()
 }
 
-fn column(id: &str, name: &str, column_type: ColumnType) -> ViewColumn {
-    ViewColumn {
+fn column(id: &str, name: &str, column_type: ColumnType) -> ResultColumn {
+    ResultColumn {
         id: id.to_owned(),
         name: name.to_owned(),
         column_type,
+        database_type: String::new(),
     }
 }
 
@@ -130,16 +131,31 @@ fn int(value: i64) -> Cell {
     Cell::int(value)
 }
 
-fn param(label: &str, value: &str) -> ViewParam {
-    ViewParam {
+fn param(label: &str, value: &str) -> QueryParam {
+    QueryParam {
         label: label.to_owned(),
-        value: value.to_owned(),
+        param_type: ColumnType::Text,
+        value: Some(Cell::text(value)),
+    }
+}
+
+/// A whole result as the one page it fits on.
+fn page(result: ResultEnvelope, rows: Vec<Vec<Cell>>) -> ViewPage {
+    ViewPage {
+        result: ResultEnvelope {
+            row_count: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            ..result
+        },
+        artifact_id: None,
+        page: 0,
+        pages: 1,
+        rows,
     }
 }
 
 /// The sample result for a handle, or `None` for an unknown handle.
 #[must_use]
-pub fn result(handle: &str) -> Option<ResultView> {
+pub fn result(handle: &str) -> Option<ViewPage> {
     match handle {
         SIGNUP_CHANGE => Some(signup_change()),
         WEEKLY_SIGNUPS => Some(weekly_signups()),
@@ -148,7 +164,7 @@ pub fn result(handle: &str) -> Option<ResultView> {
     }
 }
 
-fn signup_change() -> ResultView {
+fn signup_change() -> ViewPage {
     let rows = [("Slovenia", 48, 67), ("Italy", 36, 41), ("Austria", 24, 21)]
         .into_iter()
         .map(|(country, before, after)| {
@@ -160,7 +176,8 @@ fn signup_change() -> ResultView {
             ]
         })
         .collect();
-    ResultView {
+    let result = ResultEnvelope {
+        schema: ResultSchema::V1,
         sample: true,
         title: "Signups by country, week over week".to_owned(),
         target: production(),
@@ -181,7 +198,7 @@ fn signup_change() -> ResultView {
             column("last_week", "last_week", ColumnType::Int),
             column("absolute_change", "absolute_change", ColumnType::Int),
         ],
-        rows,
+        row_count: 0,
         truncated: false,
         chart: Some(ChartSpec {
             chart: ChartType::Bar,
@@ -192,12 +209,13 @@ fn signup_change() -> ResultView {
             measure: "Absolute change in signups, 7\u{2013}13 Dec to 14\u{2013}20 Dec 2026, UTC"
                 .to_owned(),
         }),
-        preferred: ViewChoice::Chart,
-    }
+        view: ViewChoice::Chart,
+    };
+    page(result, rows)
 }
 
 /// Eight complete weeks from Monday 26 October 2026. The week of 16 November has no signups.
-fn weekly_signups() -> ResultView {
+fn weekly_signups() -> ViewPage {
     const WEEKS: [&str; 8] = [
         "2026-10-26",
         "2026-11-02",
@@ -225,7 +243,8 @@ fn weekly_signups() -> ResultView {
             ]);
         }
     }
-    ResultView {
+    let result = ResultEnvelope {
+        schema: ResultSchema::V1,
         sample: true,
         title: "Weekly signups by country".to_owned(),
         target: production(),
@@ -244,7 +263,7 @@ fn weekly_signups() -> ResultView {
             column("country", "country", ColumnType::Text),
             column("signups", "signups", ColumnType::Int),
         ],
-        rows,
+        row_count: 0,
         truncated: false,
         chart: Some(ChartSpec {
             chart: ChartType::Line,
@@ -254,8 +273,9 @@ fn weekly_signups() -> ResultView {
             title: "Weekly signups by country".to_owned(),
             measure: "Signups per week, 26 Oct \u{2013} 20 Dec 2026, UTC".to_owned(),
         }),
-        preferred: ViewChoice::Chart,
-    }
+        view: ViewChoice::Chart,
+    };
+    page(result, rows)
 }
 
 /// Names chosen to test rendering: other scripts, emoji, empty and NULL values, markup, an
@@ -280,7 +300,7 @@ const NAMES: [Option<&str>; 14] = [
     Some("Luka Horvat"),
 ];
 
-fn accounts() -> ResultView {
+fn accounts() -> ViewPage {
     const COUNTRIES: [Option<&str>; 4] = [Some("Slovenia"), Some("Italy"), Some("Austria"), None];
     let rows = (0..30_i64)
         .map(|n| {
@@ -310,7 +330,8 @@ fn accounts() -> ResultView {
             ]
         })
         .collect();
-    ResultView {
+    let result = ResultEnvelope {
+        schema: ResultSchema::V1,
         sample: true,
         title: "Recent accounts".to_owned(),
         target: production(),
@@ -325,9 +346,10 @@ fn accounts() -> ResultView {
             column("status", "status", ColumnType::Text),
             column("created_at", "created_at", ColumnType::Timestamp),
         ],
-        rows,
+        row_count: 0,
         truncated: false,
         chart: None,
-        preferred: ViewChoice::Table,
-    }
+        view: ViewChoice::Table,
+    };
+    page(result, rows)
 }
