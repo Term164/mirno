@@ -49,8 +49,13 @@ const UNKNOWN_DISPLAY: CellDisplay = {
   description: "This window does not know this type of value",
 };
 
-/** Describes a cell for the grid. Numbers keep every digit the database sent. */
-export function displayCell(cell: Cell): CellDisplay {
+/**
+ * Describes a cell for the grid. Numbers keep every digit the database sent. Text is escaped with
+ * `inert` unless `escape` is false.
+ */
+export function displayCell(cell: Cell, options: { escape?: boolean } = {}): CellDisplay {
+  // Ordering and filtering compare the exact value. Only drawn text is escaped.
+  const safe = options.escape === false ? (text: string) => text : inert;
   const kind = cell.t;
   switch (kind) {
     case "null":
@@ -66,7 +71,7 @@ export function displayCell(cell: Cell): CellDisplay {
         return { text: '""', kind: "empty", truncated: false, description: "Empty string" };
       }
       return {
-        text: inert(cell.v.replace(NEWLINES, " ↵ ")),
+        text: safe(cell.v.replace(NEWLINES, " ↵ ")),
         kind: "text",
         truncated: cell.truncated,
         description: cell.truncated
@@ -75,7 +80,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "json":
       return {
-        text: inert(cell.v.replace(NEWLINES, " ")),
+        text: safe(cell.v.replace(NEWLINES, " ")),
         kind: "json",
         truncated: false,
         description: "JSON",
@@ -101,7 +106,7 @@ export function displayCell(cell: Cell): CellDisplay {
       };
     case "unsupported":
       return {
-        text: inert(`unsupported ${cell.type}`),
+        text: safe(`unsupported ${cell.type}`),
         kind: "unsupported",
         truncated: false,
         description: "The driver cannot show this type",

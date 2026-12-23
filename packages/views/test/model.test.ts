@@ -13,10 +13,12 @@ import {
 import {
   boundsOf,
   buildView,
+  compareCells,
   compareDecimalStrings,
   moveFocus,
   nextSort,
   prettyJson,
+  rowMatches,
   selectionToTsv,
 } from "../src/grid/model";
 import { GeneratedRows } from "../src/grid/rows.svelte";
@@ -123,6 +125,12 @@ describe("sorting and filtering", () => {
     expect(compareDecimalStrings("0.0000000000000000011", "0.000000000000000001")).toBe(1);
     expect(compareDecimalStrings("10", "9")).toBe(1);
     expect(compareDecimalStrings("-10", "-9")).toBe(-1);
+  });
+
+  it("orders text by its exact value, not by the escapes drawn for control characters", () => {
+    // The collator skips the bell, so "a<bell>c" sorts after "ab". Its drawn form would sort before.
+    expect(compareCells(text("ab"), text("a\u0007c"))).toBeLessThan(0);
+    expect(rowMatches([text("a\u0007c")], { text: "ac", col: null })).toBe(true);
   });
 
   it("cycles ascending, descending, off", () => {
