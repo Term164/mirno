@@ -27,7 +27,7 @@ describe("running queries", () => {
     const tab = app.tabs.activeQuery!;
     await app.runner.run(tab, "statement");
     expect(tab.runError).toMatchObject({ code: "DISCONNECTED", nextAction: "reconnect" });
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
     app.linkChanged("disconnected");
     await app.runner.run(tab, "statement");
     expect(tab.runError?.message).toBe("The service is not reachable.");
@@ -62,7 +62,7 @@ describe("running queries", () => {
     await until(() => tab.statementParams.length > 0);
     await app.runner.run(tab, "statement");
     expect(tab.missingBindings).toBe(true);
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
   });
 
   it("cancels a slow query and keeps the rows that arrived", async () => {
@@ -73,10 +73,10 @@ describe("running queries", () => {
       sql: "SELECT * FROM activity_samples",
     }))!;
     await app.runner.run(tab, "statement");
-    await until(() => tab.running && (tab.activeResult?.rows.loadedCount ?? 0) > 0);
+    await until(() => tab.busy && (tab.activeResult?.rows.loadedCount ?? 0) > 0);
     await app.runner.cancel(tab);
     await until(() => tab.activeResult?.status === "cancelled");
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
     expect(tab.activeResult!.rows.loadedCount).toBeGreaterThan(0);
   });
 });

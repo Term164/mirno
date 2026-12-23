@@ -107,7 +107,7 @@ export class QueryRunner {
     scope: "statement" | "script" = "statement",
     override?: RunRequest,
   ): Promise<void> {
-    if (tab.running) return;
+    if (tab.busy) return;
     const blocked = this.#block(tab);
     if (blocked) {
       tab.runError = blocked;

@@ -178,12 +178,17 @@ describe("tabs and projects", () => {
   });
 
   it("keeps the rows of a finished query in its tab alone", async () => {
-    const { app } = await open("investigation");
+    const { app, transport } = await open("investigation");
+    const queries: string[] = [];
+    await transport.subscribe((event) => {
+      if (event.kind === "query") queries.push(event.event.queryId);
+    });
     const tab = app.tabs.activeQuery!;
     await app.runner.run(tab, "statement");
     await until(() => tab.activeResult?.status === "ready");
     expect(tab.activeResult?.rows.loadedCount).toBeGreaterThan(0);
-    expect(app.runner.runs.held).toBe(0);
+    // Nothing follows the run any more: asking for it starts an empty one.
+    expect(app.runner.runs.obtain(queries[0]!)).not.toBe(tab.activeResult);
   });
 
   async function slowTab(app: AppState) {
@@ -232,10 +237,10 @@ describe("tabs and projects", () => {
     const runs = gate(transport, "runArtifact");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
     const run = app.runner.run(tab, "statement");
-    expect(tab.running).toBe(true);
+    expect(tab.busy).toBe(true);
     await app.runner.cancel(tab);
     await run;
     expect(runs.seen).toHaveLength(0);
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
   });
 });

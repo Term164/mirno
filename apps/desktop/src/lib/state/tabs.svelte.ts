@@ -13,7 +13,9 @@ import type {
   ResultView,
   ServiceError,
 } from "@mirno/contracts";
+import { toServiceError } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
+import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { parametersAt, type Caret, type LocatedStatement } from "../statements";
@@ -33,9 +35,13 @@ export interface TabLookup {
 /** What happens to an open tab when a connection is removed. */
 export type TabFate = "close" | "keep" | "unaffected";
 
+/** How a request to close a tab ended. `kept` means the tab stays, and says why. */
+export type CloseOutcome = "closed" | "kept" | "ignored";
+
 /**
  * What differs between kinds of tab. A new kind implements this, joins `Tab`, and gets a view in
- * `components/tab-views.ts`. Nothing else in the window asks which kind a tab is.
+ * `components/tab-views.ts`. The window asks `kind` only for work that belongs to one kind, such as
+ * what happens to a query tab's artifact and run after it is closed.
  */
 export interface TabBase {
   readonly kind: TabKind;
@@ -52,6 +58,8 @@ export interface TabBase {
   /** The connection whose target the tab shows. */
   connectionOf(lookup: TabLookup): ConnectionId | null;
   connectionRemoved(gone: Connection): TabFate;
+  /** Asks the tab to close. A tab with something to save first may refuse. */
+  requestClose(): Promise<CloseOutcome>;
 }
 
 export type ExplainState =
@@ -82,7 +90,7 @@ export class QueryTab implements TabBase {
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
   /** Closing saves the text first. When that fails, closing again drops it. */
-  closeState: CloseState = "open";
+  closeState = $state<CloseState>("open");
   /** Caret position in the editor, as a UTF-16 index. */
   cursor = $state(0);
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
@@ -141,12 +149,8 @@ export class QueryTab implements TabBase {
     return this.activeVersion === null ? null : (this.results.get(this.activeVersion) ?? null);
   }
 
-  get running(): boolean {
-    return isBusy(this.runState);
-  }
-
   get busy(): boolean {
-    return this.running;
+    return isBusy(this.runState);
   }
 
   label(): string {
@@ -179,6 +183,32 @@ export class QueryTab implements TabBase {
     const step = nextClose(this.closeState, event);
     this.closeState = step.state;
     return step.action;
+  }
+
+  /** The last edit is saved first. When that fails the tab stays, and closing it again drops the edit. */
+  async requestClose(): Promise<CloseOutcome> {
+    const first = this.advanceClose("request");
+    if (first === "ignore") return "ignored";
+    if (first === "save") {
+      try {
+        await this.editor.flush();
+      } catch (error) {
+        this.refuseClose(error, "Close the tab again to drop the last change.");
+        return "kept";
+      }
+      this.advanceClose("saved");
+    }
+    return "closed";
+  }
+
+  /** Keeps the tab because its last change could not be stored, and says how to drop that change. */
+  refuseClose(reason: unknown, how: string): void {
+    this.advanceClose("failed");
+    this.editor.saveError = {
+      code: "INTERNAL",
+      message: `${toServiceError(reason).message} ${how}`,
+    };
+    announcer.say(this.editor.saveError.message, "assertive");
   }
 
   get caret(): Caret {
@@ -260,6 +290,10 @@ export class SchemaTab implements TabBase {
   connectionRemoved(gone: Connection): TabFate {
     return gone.id === this.connectionId ? "close" : "unaffected";
   }
+
+  async requestClose(): Promise<CloseOutcome> {
+    return "closed";
+  }
 }
 
 export class ProposalTab implements TabBase {
@@ -287,6 +321,10 @@ export class ProposalTab implements TabBase {
   /** The proposal stays readable. Its receipt says what it was aimed at. */
   connectionRemoved(): TabFate {
     return "unaffected";
+  }
+
+  async requestClose(): Promise<CloseOutcome> {
+    return "closed";
   }
 }
 

@@ -266,10 +266,10 @@ describe("query events", () => {
     const run = runs.obtain("q1");
     for (const event of [started, batch(0)]) runs.handle(event);
     await until(() => log.includes("ack:0"));
-    expect(runs.held).toBe(1);
+    expect(runs.obtain("q1")).toBe(run);
     runs.handle(finished(2));
     await settle(run);
-    expect(runs.held).toBe(0);
+    expect(runs.obtain("q1")).not.toBe(run);
   });
 
   it("MirnoError carries the service error", () => {
@@ -377,10 +377,10 @@ describe("query events that are repeated, late or missing", () => {
   it("holds a run that was lost before it started until it has a place", () => {
     const { client } = scripted();
     const runs = follow(client);
-    runs.obtain("q1");
+    const run = runs.obtain("q1");
     runs.lose("q1", { code: "DISCONNECTED", message: "The link was lost." });
-    expect(runs.held).toBe(1);
+    expect(runs.obtain("q1")).toBe(run);
     runs.bind("q1", { artifactId: "a1", version: 1 });
-    expect(runs.held).toBe(0);
+    expect(runs.obtain("q1")).not.toBe(run);
   });
 });

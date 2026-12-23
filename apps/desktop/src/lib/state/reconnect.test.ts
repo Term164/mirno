@@ -55,13 +55,14 @@ describe("after the link to the service came back", () => {
     const queryId = tab.runningQueryId;
     expect(queryId).not.toBeNull();
     await app.refetchAfterReconnect();
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
     expect(tab.activeResult).toMatchObject({
       status: "failed",
       error: { code: "DISCONNECTED", nextAction: "runAgain" },
     });
     expect(stops.seen).toEqual([{ kind: "cancelQuery", queryId }]);
-    expect(app.runner.runs.held).toBe(0);
+    // Nothing follows the run any more: asking for it starts an empty one.
+    expect(app.runner.runs.obtain(queryId!)).not.toBe(tab.activeResult);
   });
 
   it("shows the result of a query that finished while the link was down", async () => {
@@ -75,11 +76,11 @@ describe("after the link to the service came back", () => {
     };
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
     await app.runner.run(tab, "statement");
-    expect(tab.running).toBe(true);
+    expect(tab.busy).toBe(true);
     const stored = () => transport.service.artifacts.get(tab.artifactId)?.versions.at(-1)?.result;
     await until(() => stored() != null);
     await app.refetchAfterReconnect();
-    expect(tab.running).toBe(false);
+    expect(tab.busy).toBe(false);
     await until(() => tab.activeResult?.status === "ready");
     expect(stops.seen).toHaveLength(0);
   });

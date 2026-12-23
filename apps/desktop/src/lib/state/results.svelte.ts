@@ -132,11 +132,6 @@ export class QueryRuns {
     this.#release(queryId);
   }
 
-  /** How many runs are still being followed. */
-  get held(): number {
-    return this.#runs.size;
-  }
-
   /** Lets go of a run that has ended and has a place. From then on its tab alone keeps the rows. */
   #release(queryId: QueryId): void {
     if (this.#feeds.get(queryId)?.phase !== "done") return;
