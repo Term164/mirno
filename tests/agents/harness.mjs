@@ -61,9 +61,10 @@ export class App {
 
   /**
    * `install` gets the folder the service looks in first. It holds a program that does nothing for
-   * every agent, so a test never starts one of the person unless `install` lets it.
+   * every agent, so a test never starts one of the person unless `install` lets it. `picks` is what
+   * the file dialog for a program answers, below that folder.
    */
-  static async start(binary, install) {
+  static async start(binary, install, picks = null) {
     const app = new App(mkdtempSync(join(tmpdir(), "mirno-agents-")));
     mkdirSync(app.bin);
     for (const { program } of Object.values(defaults.agents).filter((agent) => agent?.program)) {
@@ -72,7 +73,7 @@ export class App {
     await install?.(app.bin);
     // A file without an extension is read as CommonJS unless the folder says otherwise.
     execFileSync("/bin/sh", ["-c", `echo '{"type":"module"}' > "$0/package.json"`, app.bin]);
-    await app.#open(binary);
+    await app.#open(binary, picks ? ["--program-file", join(app.bin, picks)] : []);
     return app;
   }
 
@@ -83,10 +84,11 @@ export class App {
     return app;
   }
 
-  async #open(binary) {
+  async #open(binary, more = []) {
     const token = randomBytes(32).toString("hex");
     const data = join(this.#home, "data");
-    this.#bridge = spawn(binary, ["--origin", ORIGIN, "--data-dir", data, "--live-agents"], {
+    const args = ["--origin", ORIGIN, "--data-dir", data, "--live-agents", ...more];
+    this.#bridge = spawn(binary, args, {
       env: {
         ...process.env,
         PATH: `${this.bin}${delimiter}${process.env.PATH}`,

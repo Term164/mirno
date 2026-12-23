@@ -4,7 +4,7 @@
 //! nothing else. It loads the same bundle as the main window with `?surface=setup`, which is how
 //! the page knows which surface it is. The window is created here, never by the webview.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ServiceError};
@@ -52,6 +52,35 @@ impl<R: Runtime> NativeSetupHost<R> {
     }
 }
 
+impl<R: Runtime> NativeSetupHost<R> {
+    /// Shows a file dialog over a window. `None` when the person closes it.
+    async fn pick(
+        &self,
+        window: &'static str,
+        no_window: &'static str,
+        prepared: impl FnOnce(AsyncFileDialog) -> AsyncFileDialog + Send + 'static,
+    ) -> Result<Option<PathBuf>, ServiceError> {
+        let parent = self
+            .app
+            .get_webview_window(window)
+            .ok_or_else(|| disabled(no_window))?;
+        let (answer, answered) = oneshot::channel();
+        // Same pattern as the confirmation dialogs: build on the main thread, wait elsewhere.
+        self.app
+            .run_on_main_thread(move || {
+                let picked = prepared(AsyncFileDialog::new().set_parent(&parent)).pick_file();
+                std::thread::spawn(move || {
+                    let handle = tauri::async_runtime::block_on(picked);
+                    let _ = answer.send(handle.map(|file| file.path().to_path_buf()));
+                });
+            })
+            .map_err(|_| disabled("The file dialog could not be opened."))?;
+        answered
+            .await
+            .map_err(|_| disabled("The file dialog could not be opened."))
+    }
+}
+
 fn dialog_title(purpose: FilePurpose) -> &'static str {
     match purpose {
         FilePurpose::SqliteFile => "Choose a SQLite file",
@@ -87,30 +116,41 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
     }
 
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
-        let parent = self
-            .app
-            .get_webview_window(SETUP_WINDOW)
-            .ok_or_else(|| disabled("Open the setup window to choose a file."))?;
-        let (answer, answered) = oneshot::channel();
-        // Same pattern as the confirmation dialogs: build on the main thread, wait elsewhere.
-        self.app
-            .run_on_main_thread(move || {
-                let mut dialog = AsyncFileDialog::new()
-                    .set_title(dialog_title(purpose))
-                    .set_parent(&parent);
-                if let Some(extensions) = dialog_extensions(purpose) {
-                    dialog = dialog.add_filter("Supported files", extensions);
-                }
-                let picked = dialog.pick_file();
-                std::thread::spawn(move || {
-                    let handle = tauri::async_runtime::block_on(picked);
-                    let _ = answer.send(handle.map(|file| file.path().to_path_buf()));
-                });
-            })
-            .map_err(|_| disabled("The file dialog could not be opened."))?;
-        answered
-            .await
-            .map_err(|_| disabled("The file dialog could not be opened."))
+        let prepared = move |dialog: AsyncFileDialog| {
+            let dialog = dialog.set_title(dialog_title(purpose));
+            match dialog_extensions(purpose) {
+                Some(extensions) => dialog.add_filter("Supported files", extensions),
+                None => dialog,
+            }
+        };
+        self.pick(
+            SETUP_WINDOW,
+            "Open the setup window to choose a file.",
+            prepared,
+        )
+        .await
+    }
+
+    async fn choose_program(
+        &self,
+        name: &str,
+        near: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, ServiceError> {
+        let title = format!("Choose the program of {name}");
+        let folder = near.as_deref().and_then(Path::parent).map(Path::to_owned);
+        let prepared = move |dialog: AsyncFileDialog| {
+            let dialog = dialog.set_title(title);
+            match folder {
+                Some(folder) => dialog.set_directory(folder),
+                None => dialog,
+            }
+        };
+        self.pick(
+            MAIN_WINDOW,
+            "Open the main window to choose a program.",
+            prepared,
+        )
+        .await
     }
 }
 

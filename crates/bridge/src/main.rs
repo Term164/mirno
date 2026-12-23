@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
+use mirno_bridge::BridgeSetupHost;
 use mirno_bridge::bridge_config;
 use mirno_bridge::server::{self, FixtureConfirmation, ServerOptions};
 use mirno_contracts::Dialect;
@@ -18,7 +19,8 @@ use tokio::sync::watch;
 
 const TOKEN_VARIABLE: &str = "MIRNO_BRIDGE_TOKEN";
 const USAGE: &str = "usage: mirno-bridge --origin <http://host:port> --data-dir <path> \
-[--port <n>] [--confirm allow|deny] [--engine sqlite|postgres|mysql] [--live-agents]";
+[--port <n>] [--confirm allow|deny] [--engine sqlite|postgres|mysql] [--live-agents] \
+[--program-file <path>]";
 
 struct Args {
     origin: String,
@@ -29,6 +31,8 @@ struct Args {
     /// Offers the agents installed on this computer. Off unless asked for: they send what a
     /// person allows to a remote service.
     live_agents: bool,
+    /// What a person would pick in the file dialog for the program of an agent.
+    program_file: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -38,6 +42,7 @@ fn parse_args() -> Result<Args, String> {
     let mut confirm_allow = true;
     let mut engine = Dialect::Sqlite;
     let mut live_agents = false;
+    let mut program_file = None;
     let mut args = std::env::args().skip(1);
     while let Some(flag) = args.next() {
         let (name, inline) = match flag.split_once('=') {
@@ -74,6 +79,7 @@ fn parse_args() -> Result<Args, String> {
                 }
             }
             "--live-agents" => live_agents = true,
+            "--program-file" => program_file = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -84,6 +90,7 @@ fn parse_args() -> Result<Args, String> {
         confirm_allow,
         engine,
         live_agents,
+        program_file,
     })
 }
 
@@ -135,6 +142,9 @@ async fn run() -> Result<(), String> {
     let confirmation = FixtureConfirmation::new(args.confirm_allow);
     // Writing the sample databases blocks, so keep it off the async threads.
     let data_dir = args.data_dir.clone();
+    let dialogs = args
+        .program_file
+        .map(|program| BridgeSetupHost::new(&data_dir, servers.clone()).with_program(program));
     let mut config = tokio::task::spawn_blocking(move || {
         bridge_config(&args.data_dir, confirmation, args.engine, servers)
     })
@@ -142,6 +152,9 @@ async fn run() -> Result<(), String> {
     .map_err(|error| error.to_string())?
     .map_err(|error| error.to_string())?;
     config.gateway = Arc::new(Gateway::open(&data_dir).await);
+    if let Some(dialogs) = dialogs {
+        config.setup.host = Arc::new(dialogs);
+    }
     if args.live_agents {
         let agents = mirno_agents::live::providers(&data_dir, Arc::clone(&config.gateway));
         config.providers.extend(agents);

@@ -2,6 +2,7 @@
 //!
 //! [`Service::dispatch`] only routes. What a request does is in the module of its group.
 
+mod agent_programs;
 mod artifacts;
 mod grants;
 mod projects;
@@ -84,6 +85,12 @@ impl Service {
                     providers: self.providers.list(),
                 }
             }
+            Request::ChooseProgram { provider_id } => Response::ChooseProgram {
+                provider: self.choose_program(request_id, &provider_id).await?,
+            },
+            Request::ForgetProgram { provider_id } => Response::ForgetProgram {
+                provider: self.forget_program(request_id, &provider_id).await?,
+            },
             Request::SendPrompt {
                 thread_id,
                 connection_id,

@@ -6,7 +6,7 @@ use super::{
     Surroundings, briefing, gate::Gate, installation::Installation, process::Running,
     trouble::failed,
 };
-use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{KEY_VARIABLE, Pass, SOCKET_VARIABLE};
@@ -79,8 +79,8 @@ impl ClaudeCode {
     }
 
     async fn status(&self) -> ProviderStatus {
-        if !self.installation.is_installed() {
-            return ProviderStatus::NotInstalled;
+        if let Err(status) = self.installation.installed() {
+            return status;
         }
         let folder = match self.surroundings.ready() {
             Ok((_, folder)) => folder,
@@ -242,6 +242,10 @@ async fn converse(
 impl AgentProvider for ClaudeCode {
     fn at_start(&self) -> Option<Provider> {
         Some(self.described(ProviderStatus::Checking))
+    }
+
+    fn program_choice(&self) -> Option<&ProgramChoice> {
+        self.installation.choice()
     }
 
     async fn discover(&self) -> Provider {

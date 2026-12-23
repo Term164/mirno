@@ -23,12 +23,25 @@ contract! {
 }
 
 contract! {
+    /// The program Mirno starts for a provider.
+    #[derive(Eq)]
+    pub struct AgentProgram {
+        /// `None` when Mirno looked for it and found none.
+        pub path: Option<String>,
+        /// The person picked it. Otherwise Mirno looks for it.
+        pub chosen: bool,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Provider {
         pub id: String,
         pub name: String,
         pub status: ProviderStatus,
         pub capabilities: ProviderCapabilities,
+        /// `None` for a provider without a program a person could pick.
+        pub program: Option<AgentProgram>,
         /// True when prompts and shared rows are sent to a remote service.
         pub leaves_device: bool,
         pub models: Vec<String>,

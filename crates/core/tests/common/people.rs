@@ -3,9 +3,10 @@
 use super::PROVIDER;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use mirno_agents::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    FilePurpose, Provider, ProviderCapabilities, ProviderStatus, ServiceError, TurnOutcome,
+    AgentProgram, FilePurpose, Provider, ProviderCapabilities, ProviderStatus, ServiceError,
+    TurnOutcome,
 };
 use mirno_core::{
     AccessPrompt, Clock, HostKeyProbe, LoweringPrompt, ObservedHostKey, PairingPrompt,
@@ -109,6 +110,10 @@ impl TrustedConfirmation for TestConfirmation {
 pub struct TestSetupHost {
     pub opened: Mutex<Vec<SetupTarget>>,
     pub chosen: Mutex<VecDeque<Option<PathBuf>>>,
+    /// The agents a program was asked for, with the program in use then.
+    pub programs: Mutex<Vec<(String, Option<PathBuf>)>>,
+    /// Nobody answers the dialog for a program.
+    pub keeps_open: AtomicBool,
 }
 
 #[async_trait]
@@ -118,6 +123,17 @@ impl SetupHost for TestSetupHost {
         Ok(())
     }
     async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
+        Ok(self.chosen.lock().unwrap().pop_front().flatten())
+    }
+    async fn choose_program(
+        &self,
+        name: &str,
+        near: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, ServiceError> {
+        self.programs.lock().unwrap().push((name.to_owned(), near));
+        if self.keeps_open.load(Ordering::SeqCst) {
+            std::future::pending::<()>().await;
+        }
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
     }
 }
@@ -164,11 +180,12 @@ pub struct ScriptProvider {
     pub name: &'static str,
     pub script: Arc<Mutex<Script>>,
     pub leaves_device: bool,
+    /// `None` for a provider without a program to pick.
+    pub choice: Option<ProgramChoice>,
 }
 
-#[async_trait]
-impl AgentProvider for ScriptProvider {
-    async fn discover(&self) -> Provider {
+impl ScriptProvider {
+    fn described(&self) -> Provider {
         Provider {
             id: self.id.into(),
             name: self.name.into(),
@@ -181,11 +198,29 @@ impl AgentProvider for ScriptProvider {
                 interrupt: true,
                 isolated: true,
             },
+            program: self.choice.as_ref().map(|choice| AgentProgram {
+                path: choice.get().map(|path| path.display().to_string()),
+                chosen: choice.get().is_some(),
+            }),
             leaves_device: self.leaves_device,
             models: vec![],
             disclosure: None,
             examples: vec![],
         }
+    }
+}
+
+#[async_trait]
+impl AgentProvider for ScriptProvider {
+    /// One with a program is known before Mirno looked, like the real ones.
+    fn at_start(&self) -> Option<Provider> {
+        self.choice.as_ref().map(|_| self.described())
+    }
+    fn program_choice(&self) -> Option<&ProgramChoice> {
+        self.choice.as_ref()
+    }
+    async fn discover(&self) -> Provider {
+        self.described()
     }
     async fn prompt(
         &self,

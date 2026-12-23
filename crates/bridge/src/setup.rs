@@ -117,6 +117,8 @@ impl EndpointPolicy for FixtureEndpoints {
 pub struct BridgeSetupHost {
     data_dir: PathBuf,
     servers: Option<Servers>,
+    /// What the dialog for the program of an agent answers. Set where the bridge is started.
+    program: Option<PathBuf>,
 }
 
 impl BridgeSetupHost {
@@ -125,7 +127,14 @@ impl BridgeSetupHost {
         Self {
             data_dir: data_dir.to_path_buf(),
             servers,
+            program: None,
         }
+    }
+
+    #[must_use]
+    pub fn with_program(mut self, program: PathBuf) -> Self {
+        self.program = Some(program);
+        self
     }
 }
 
@@ -162,6 +171,19 @@ impl SetupHost for BridgeSetupHost {
                 "The development bridge does not use SSH.",
             )),
         }
+    }
+
+    async fn choose_program(
+        &self,
+        _name: &str,
+        _near: Option<PathBuf>,
+    ) -> Result<Option<PathBuf>, ServiceError> {
+        self.program.clone().map(Some).ok_or_else(|| {
+            ServiceError::new(
+                ErrorCode::CapabilityDisabled,
+                "The development bridge has no file dialog. Start it with --program-file.",
+            )
+        })
     }
 }
 

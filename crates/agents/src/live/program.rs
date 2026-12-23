@@ -1,6 +1,7 @@
 //! Finding a program a person installed. An app started from the Dock or a menu does not get the
 //! search path of a terminal, so the usual install folders are looked through as well.
 
+use crate::choice::can_run;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
@@ -27,17 +28,6 @@ pub(super) fn folders(usual: &[String]) -> Vec<PathBuf> {
         }
     }
     found
-}
-
-#[cfg(unix)]
-fn can_run(file: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(file).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn can_run(file: &Path) -> bool {
-    file.is_file()
 }
 
 pub(super) fn find(name: &str, folders: &[PathBuf]) -> Option<PathBuf> {

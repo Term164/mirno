@@ -21,6 +21,7 @@ import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { StateHost } from "./host";
+import { AgentProgramsState } from "./agent-programs.svelte";
 import { ProgramsState } from "./programs.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
@@ -65,6 +66,7 @@ export class AppState implements StateHost {
   readonly runner: QueryRunner;
   readonly access: AccessState;
   readonly programs: ProgramsState;
+  readonly agentPrograms: AgentProgramsState;
   readonly proposals: ProposalsState;
   /** What a tab asks of the window to describe itself. */
   readonly tabLookup: TabLookup = {
@@ -82,6 +84,9 @@ export class AppState implements StateHost {
     this.connections = new ConnectionsState(this);
     this.access = new AccessState(this);
     this.programs = new ProgramsState(this);
+    this.agentPrograms = new AgentProgramsState(this, (provider) => {
+      this.providers = this.providers.map((p) => (p.id === provider.id ? provider : p));
+    });
     this.proposals = new ProposalsState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);

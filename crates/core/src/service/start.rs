@@ -131,6 +131,7 @@ impl Service {
             connections: Connections::default(),
             clients: Clients::new(gateway, options.pairing),
             providers: Providers::new(providers),
+            choosing_program: tokio::sync::Mutex::default(),
             queries: ActiveQueries::default(),
             turns: Turns::default(),
             pending_access: PendingAccess::default(),
@@ -145,6 +146,7 @@ impl Service {
         }
         service.load_user_connections(&now).await?;
         service.load_clients().await?;
+        service.load_agent_programs().await?;
         service.providers.refresh_unknown().await;
         service.look_for_providers();
         service.watch_unused_sessions();

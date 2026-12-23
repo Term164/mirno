@@ -1,8 +1,10 @@
 //! Provider adapters. A provider only sees the tool host it is given; it never sees a database.
 
+mod choice;
 pub mod live;
 pub mod simulator;
 
+pub use choice::ProgramChoice;
 pub use mirno_link::ToolHost;
 
 use async_trait::async_trait;
@@ -50,6 +52,11 @@ pub trait AgentProvider: Send + Sync {
     /// What is known without looking, for a provider that takes a moment to look. Mirno then opens
     /// at once and looks in the background.
     fn at_start(&self) -> Option<Provider> {
+        None
+    }
+    /// Where the program a person picks goes. `None` for a provider that has none to pick. One that
+    /// has it is also known from [`Self::at_start`], so that a choice finds it before Mirno looked.
+    fn program_choice(&self) -> Option<&ProgramChoice> {
         None
     }
     /// Checks installation, version and sign-in without starting a session.

@@ -16,7 +16,7 @@ pub use db::*;
 pub use events::*;
 pub use people::*;
 
-use mirno_agents::{Prompt, ProviderEvent, ToolHost};
+use mirno_agents::{ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
     Actor, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project, Request,
     RequestEnvelope, Response, ServiceError, ServiceEvent, ThreadId, TurnOutcome,
@@ -183,12 +183,14 @@ impl Harness {
             name: "Script",
             script: Arc::new(Mutex::new(idle_script())),
             leaves_device: agent_leaves_device,
+            choice: Some(ProgramChoice::default()),
         });
         let other_provider = Arc::new(ScriptProvider {
             id: OTHER_PROVIDER,
             name: "Other script",
             script: Arc::clone(&provider.script),
             leaves_device: agent_leaves_device,
+            choice: None,
         });
         // Pairing names this program. No test starts it.
         let gateway = Gateway::open(&dir)
