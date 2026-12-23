@@ -4,14 +4,13 @@
 use super::{Asked, NEW_THREAD_TITLE};
 use crate::{
     Service,
-    access::{Coverage, Wanted},
-    runtime::{ConnRuntime, Lookup},
+    runtime::ConnRuntime,
     state::TurnCtx,
     util::{quote, stamp, title_from_prompt, untrusted},
 };
 use mirno_contracts::{
-    Actor, ArtifactId, ErrorCode, GrantAction, Message, MessageId, MessageRole, ProjectId,
-    ServiceError, TableRef, ThreadSummary,
+    Actor, ArtifactId, ErrorCode, Message, MessageId, MessageRole, ProjectId, ServiceError,
+    ThreadSummary,
 };
 use std::sync::Arc;
 
@@ -123,49 +122,5 @@ impl Service {
             "Attached tab {}. Last result columns: {columns}. Row values are not included.",
             quote(&artifact.title)
         ))
-    }
-
-    /// Whether a provider that leaves the device may be told the column names `sql` produced. Its
-    /// grants must already cover every table and column the statement reads. Anything Mirno cannot
-    /// trace is withheld, and nobody is asked: attaching a tab never widens a grant.
-    async fn may_share_columns(
-        self: &Arc<Self>,
-        actor: &Actor,
-        rt: &Arc<ConnRuntime>,
-        sql: &str,
-    ) -> Result<bool, ServiceError> {
-        let Ok(statement) = mirno_policy::classify_read(rt.seed.dialect, sql) else {
-            return Ok(false);
-        };
-        let tables: Vec<TableRef> = self
-            .lookup_tables(rt, &statement.tables)
-            .await?
-            .into_iter()
-            .filter_map(|lookup| match lookup {
-                Lookup::Found(table) => Some(table),
-                Lookup::Missing(_) | Lookup::Ambiguous(_) => None,
-            })
-            .collect();
-        if tables.is_empty() || tables.len() != statement.tables.len() {
-            return Ok(false);
-        }
-        let refusal_or = |error: ServiceError| match error.code {
-            ErrorCode::PermissionDenied => Ok(false),
-            _ => Err(error),
-        };
-        if let Err(error) = self.check_restricted(rt, &tables, &statement.columns).await {
-            return refusal_or(error);
-        }
-        let wanted = Wanted {
-            actor,
-            rt,
-            actions: &[GrantAction::ReadMetadata, GrantAction::ShareWithProvider],
-            tables: &tables,
-            columns: &statement.columns,
-        };
-        match self.check_grants(wanted).await {
-            Ok(coverage) => Ok(matches!(coverage, Coverage::Covered(_))),
-            Err(error) => refusal_or(error),
-        }
     }
 }

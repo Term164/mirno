@@ -1,8 +1,9 @@
-//! Restricted columns. Agents and MCP clients never read them, and a doubt means a refusal.
+//! What an agent or external client may do with a statement: the tables it reads, the restricted
+//! columns it mentions, and the grants that cover it. A doubt means a refusal.
 
 use crate::{
     Service,
-    access::{Authorization, Wanted},
+    access::{Authorization, Coverage, Wanted},
     runtime::{ConnRuntime, Lookup},
     util::is_unsafe_char,
 };
@@ -16,44 +17,23 @@ fn refusal(message: String) -> ServiceError {
     ServiceError::new(ErrorCode::PermissionDenied, message).with_action(NextAction::EditSql)
 }
 
-impl Service {
-    /// Authorizes a statement for an agent or external client, in this order: look the names up
-    /// silently, authorize the real tables (or the requested names when they do not exist, so a
-    /// hidden table and a missing one look alike), and only then say anything specific about
-    /// tables or restricted columns.
-    pub(crate) async fn authorize_statement(
-        self: &Arc<Self>,
-        actor: &Actor,
-        rt: &Arc<ConnRuntime>,
-        statement: &ReadStatement,
-        base: &[GrantAction],
-        purpose: &str,
-    ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
-        let looked = self.lookup_tables(rt, &statement.tables).await?;
-        let scope: Vec<TableRef> = looked
-            .iter()
-            .map(|l| match l {
-                Lookup::Found(t) | Lookup::Missing(t) | Lookup::Ambiguous(t) => t.clone(),
-            })
-            .collect();
-        let restricted = if looked.iter().all(|l| matches!(l, Lookup::Found(_))) {
-            self.check_restricted(rt, &scope, &statement.columns).await
-        } else {
-            Ok(())
-        };
-        let auth = self
-            .authorize_actor(
-                Wanted {
-                    actor,
-                    rt,
-                    actions: base,
-                    tables: &scope,
-                    columns: &statement.columns,
-                },
-                purpose,
-            )
-            .await?;
-        for entry in &looked {
+/// What a statement reads, as far as the catalog and the restricted columns show.
+pub(crate) struct Reading {
+    looked: Vec<Lookup>,
+    /// The tables named, or the names that were asked for when a table does not exist.
+    scope: Vec<TableRef>,
+    restricted: Result<(), ServiceError>,
+}
+
+impl Reading {
+    /// Every table exists once, and there is at least one. Anything else cannot be traced.
+    fn is_traced(&self) -> bool {
+        !self.scope.is_empty() && self.looked.iter().all(|l| matches!(l, Lookup::Found(_)))
+    }
+
+    /// The tables the statement reads, or the refusal that says what is wrong with it.
+    fn into_tables(self, rt: &ConnRuntime) -> Result<Vec<TableRef>, ServiceError> {
+        for entry in &self.looked {
             match entry {
                 Lookup::Found(_) => {}
                 Lookup::Missing(table) => {
@@ -72,8 +52,106 @@ impl Service {
                 }
             }
         }
-        restricted?;
-        Ok((auth, scope))
+        self.restricted?;
+        Ok(self.scope)
+    }
+}
+
+impl Service {
+    /// What a statement reads and whether the actor's grants already cover it. This is the one
+    /// answer to "may this actor have this statement". It asks nobody and says nothing specific
+    /// about a table that is missing or hidden.
+    pub(crate) async fn statement_access(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        statement: &ReadStatement,
+        base: &[GrantAction],
+    ) -> Result<(Reading, Coverage), ServiceError> {
+        let looked = self.lookup_tables(rt, &statement.tables).await?;
+        let scope: Vec<TableRef> = looked
+            .iter()
+            .map(|l| match l {
+                Lookup::Found(t) | Lookup::Missing(t) | Lookup::Ambiguous(t) => t.clone(),
+            })
+            .collect();
+        let restricted = if looked.iter().all(|l| matches!(l, Lookup::Found(_))) {
+            self.check_restricted(rt, &scope, &statement.columns).await
+        } else {
+            Ok(())
+        };
+        // The requested names stand in for tables that do not exist, so a hidden table and a
+        // missing one look alike.
+        let coverage = self
+            .coverage(Wanted {
+                actor,
+                rt,
+                actions: base,
+                tables: &scope,
+                columns: &statement.columns,
+            })
+            .await?;
+        Ok((
+            Reading {
+                looked,
+                scope,
+                restricted,
+            },
+            coverage,
+        ))
+    }
+
+    /// Authorizes a statement for an agent or external client. A missing grant is asked of a
+    /// person once, and only after that does the actor hear anything specific about its tables or
+    /// restricted columns.
+    pub(crate) async fn authorize_statement(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        statement: &ReadStatement,
+        base: &[GrantAction],
+        purpose: &str,
+    ) -> Result<(Authorization, Vec<TableRef>), ServiceError> {
+        let (reading, coverage) = self.statement_access(actor, rt, statement, base).await?;
+        let auth = match coverage {
+            Coverage::Covered(auth) => auth,
+            Coverage::Missing => {
+                let wanted = Wanted {
+                    actor,
+                    rt,
+                    actions: base,
+                    tables: &reading.scope,
+                    columns: &statement.columns,
+                };
+                self.ask_until_covered(wanted, purpose).await?
+            }
+        };
+        Ok((auth, reading.into_tables(rt)?))
+    }
+
+    /// Whether a provider that leaves the device may be told the column names `sql` produced. Its
+    /// grants must already cover every table and column the statement reads. Anything Mirno cannot
+    /// trace is withheld, and nobody is asked: attaching a tab never widens a grant.
+    pub(crate) async fn may_share_columns(
+        self: &Arc<Self>,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+        sql: &str,
+    ) -> Result<bool, ServiceError> {
+        let Ok(statement) = mirno_policy::classify_read(rt.seed.dialect, sql) else {
+            return Ok(false);
+        };
+        let (reading, coverage) = match self
+            .statement_access(actor, rt, &statement, &[GrantAction::ReadMetadata])
+            .await
+        {
+            Ok(access) => access,
+            Err(error) if error.code == ErrorCode::PermissionDenied => return Ok(false),
+            Err(error) => return Err(error),
+        };
+        Ok(reading.is_traced()
+            && reading.restricted.is_ok()
+            && matches!(coverage, Coverage::Covered(_)))
     }
 
     /// Refuses before execution when a statement mentions a restricted column, selects every
