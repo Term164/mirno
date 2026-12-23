@@ -1,4 +1,6 @@
 import {
+  DIALECTS,
+  isStrictEnvironment,
   defaults,
   type ConnectionDraft,
   type ConnectionId,
@@ -50,8 +52,6 @@ export interface FormValues {
   restricted: RestrictedRow[];
 }
 
-export const ENGINES: readonly Dialect[] = ["sqlite", "postgres", "mysql"];
-
 export function engineLabel(engine: Dialect): string {
   switch (engine) {
     case "sqlite":
@@ -63,14 +63,6 @@ export function engineLabel(engine: Dialect): string {
   }
 }
 
-export const ENVIRONMENTS: readonly Environment[] = [
-  "local",
-  "sandbox",
-  "productionDump",
-  "production",
-  "unclassified",
-];
-
 /** The port the engine listens on by default, from `config/defaults.json`. Empty for SQLite. */
 export function defaultPort(engine: Dialect): string {
   if (engine === "sqlite") return "";
@@ -81,7 +73,7 @@ function isDefaultPortOrEmpty(port: string): boolean {
   const trimmed = port.trim();
   return (
     trimmed === "" ||
-    ENGINES.some((engine) => engine !== "sqlite" && trimmed === defaultPort(engine))
+    DIALECTS.some((engine) => engine !== "sqlite" && trimmed === defaultPort(engine))
   );
 }
 
@@ -482,7 +474,5 @@ export function validateSecrets(
 }
 
 export function isLowering(from: Environment, to: Environment): boolean {
-  const strict = (environment: Environment) =>
-    environment === "production" || environment === "unclassified";
-  return strict(from) && !strict(to);
+  return isStrictEnvironment(from) && !isStrictEnvironment(to);
 }

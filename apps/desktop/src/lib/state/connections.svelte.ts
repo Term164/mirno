@@ -1,12 +1,5 @@
-import type {
-  Catalog,
-  Connection,
-  ConnectionId,
-  Environment,
-  ProjectId,
-  ServiceError,
-} from "@mirno/contracts";
-import { toServiceError } from "@mirno/contracts";
+import type { Catalog, Connection, ConnectionId, ProjectId, ServiceError } from "@mirno/contracts";
+import { ENVIRONMENT_RANK, toServiceError } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import type { StateHost } from "./host";
 import { LatestByKey } from "./latest";
@@ -16,20 +9,6 @@ export interface CatalogState {
   status: "loading" | "ready" | "error";
   catalog: Catalog | null;
   error: ServiceError | null;
-}
-
-/** From the safest target to the most serious. */
-const ENVIRONMENT_ORDER: readonly Environment[] = [
-  "local",
-  "sandbox",
-  "productionDump",
-  "production",
-  "unclassified",
-];
-
-function environmentRank(environment: Environment): number {
-  const index = ENVIRONMENT_ORDER.indexOf(environment);
-  return index < 0 ? ENVIRONMENT_ORDER.length : index;
 }
 
 /** A project's connections from the safest target to the most serious, then in the service's order. */
@@ -42,7 +21,7 @@ export function connectionsOf(
     .map((connection, order) => ({ connection, order }))
     .sort(
       (a, b) =>
-        environmentRank(a.connection.environment) - environmentRank(b.connection.environment) ||
+        ENVIRONMENT_RANK[a.connection.environment] - ENVIRONMENT_RANK[b.connection.environment] ||
         a.order - b.order,
     )
     .map((entry) => entry.connection);

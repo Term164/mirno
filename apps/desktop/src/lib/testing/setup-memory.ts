@@ -1,5 +1,6 @@
 import {
   defaults,
+  limitsFromDefaults,
   type CheckReport,
   type Connection,
   type ConnectionDraft,
@@ -170,16 +171,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
           draft,
           secrets: options.secrets ?? { password: "notSet", sshPassphrase: "notSet" },
           projects,
-          limits: {
-            nameMaxChars: defaults.setup.nameMaxChars,
-            projectNameMaxChars: defaults.setup.projectNameMaxChars,
-            hostMaxChars: defaults.setup.hostMaxChars,
-            identifierMaxChars: defaults.setup.identifierMaxChars,
-            userMaxChars: defaults.setup.userMaxChars,
-            pathMaxChars: defaults.setup.pathMaxChars,
-            entryMaxChars: defaults.setup.entryMaxChars,
-            restrictedColumnsMax: defaults.setup.restrictedColumnsMax,
-          },
+          limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
         });
       }

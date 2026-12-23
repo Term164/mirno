@@ -2,7 +2,8 @@
   import { tick } from "svelte";
   import { TriangleAlert } from "@lucide/svelte";
   import { environmentLabel } from "@mirno/views";
-  import { ENGINES, ENVIRONMENTS, engineLabel } from "../../lib/setup/form";
+  import { DIALECTS, ENVIRONMENTS } from "@mirno/contracts";
+  import { engineLabel } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
   import Field from "./Field.svelte";
   import ProjectField from "./ProjectField.svelte";
@@ -50,7 +51,7 @@
   <fieldset class="engine">
     <legend>Engine</legend>
     <div class="choices" role="radiogroup" aria-describedby="engine-note">
-      {#each ENGINES as engine (engine)}
+      {#each DIALECTS as engine (engine)}
         <label class={["s-choice", setup.editing && setup.values.engine !== engine && "disabled"]}>
           <input
             type="radio"

@@ -1,5 +1,5 @@
 import {
-  defaults,
+  limitsFromDefaults,
   toServiceError,
   type CheckReport,
   type Connection,
@@ -79,21 +79,6 @@ const FILE_FIELD: Record<FilePurpose, string> = {
   sshKeyFile: "sshKeyPath",
 };
 
-/** What the window assumes until the service answers: the same numbers the service starts from. */
-function configuredLimits(): SetupLimits {
-  const setup = defaults.setup;
-  return {
-    nameMaxChars: setup.nameMaxChars,
-    projectNameMaxChars: setup.projectNameMaxChars,
-    hostMaxChars: setup.hostMaxChars,
-    identifierMaxChars: setup.identifierMaxChars,
-    userMaxChars: setup.userMaxChars,
-    pathMaxChars: setup.pathMaxChars,
-    entryMaxChars: setup.entryMaxChars,
-    restrictedColumnsMax: setup.restrictedColumnsMax,
-  };
-}
-
 /**
  * Everything the setup window shows. All service traffic goes through `client`, which can send
  * setup requests and nothing else.
@@ -112,7 +97,7 @@ export class SetupState {
   /** Set when a request found the service gone, so the window can say so and offer to retry. */
   serviceGone = $state(false);
 
-  limits = $state.raw<SetupLimits>(configuredLimits());
+  limits = $state.raw<SetupLimits>(limitsFromDefaults());
   secureStorage = $state.raw<SecureStorage>({ available: true, reason: null });
   projects = $state.raw<Project[]>([]);
 
