@@ -119,3 +119,24 @@ describe("moving between tabs with the keyboard", () => {
     expect(exposed).toEqual([]);
   });
 });
+
+describe("the settings dialog", () => {
+  it("moves between sections with the arrow keys, traps the focus and returns it on Escape", async () => {
+    const screen = await mountWindow();
+    const opener = screen.getByRole("button", { name: "Settings" });
+    await opener.click();
+    const dialog = screen.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    const nav = dialog.getByRole("navigation", { name: "Settings sections" });
+    const buttons = () => nav.element().querySelectorAll("button");
+    buttons()[0]?.focus();
+    await userEvent.keyboard("{ArrowDown}");
+    await expect.poll(() => document.activeElement).toBe(buttons()[1]);
+    expect(buttons()[1]?.getAttribute("aria-current")).toBe("page");
+    for (let i = 0; i < 40; i += 1) await userEvent.keyboard("{Tab}");
+    expect(dialog.element().contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(dialog).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(opener.element());
+  });
+});

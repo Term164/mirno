@@ -3,6 +3,8 @@
   import type { GrantAction } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
   import { useApp } from "../context";
+  import { hideableColumns, tablesText } from "../lib/rules/grants";
+  import { tableKey } from "../lib/sql";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
 
@@ -24,18 +26,7 @@
     showInHost: `Show results in ${program ?? "this window"}`,
   });
 
-  /** Column names with the tables that have them. A grant hides a name in every table. */
-  const columns = $derived.by(() => {
-    const byName = new Map<string, string[]>();
-    const wanted = request.tables.length > 0 ? request.tables : null;
-    for (const table of catalog?.tables ?? []) {
-      if (wanted && !wanted.some((w) => w.schema === table.schema && w.name === table.name))
-        continue;
-      for (const column of table.columns)
-        byName.set(column.name, [...(byName.get(column.name) ?? []), table.name]);
-    }
-    return [...byName].map(([name, tables]) => ({ name, tables }));
-  });
+  const columns = $derived(hideableColumns(catalog, request.tables));
 
   let denied = $state(new Set<string>());
   const pending = $derived(card.decision === "pending");
@@ -72,11 +63,11 @@
     <dt>Tables</dt>
     <dd>
       {#if request.tables.length === 0}
-        Every table the restricted reader can see
+        {tablesText(request.tables)}
       {:else}
         <ul class="inline">
-          {#each request.tables as t (`${t.schema}.${t.name}`)}<li>
-              <code>{inert(`${t.schema}.${t.name}`)}</code>
+          {#each request.tables as t (tableKey(t))}<li>
+              <code>{inert(tableKey(t))}</code>
             </li>{/each}
         </ul>
       {/if}

@@ -7,6 +7,7 @@
     TargetBadge,
     formatUtc,
   } from "@mirno/views";
+  import { actorLabel } from "../lib/rules/grants";
   import { secondsUntil } from "../lib/rules/preview";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
@@ -45,7 +46,7 @@
       <h2>{proposal.title}</h2>
       <p class="intent">{proposal.intent}</p>
       <p class="meta">
-        Proposed by {proposal.actor.kind === "agent" ? "an agent" : "you"} on {connection.name} · {formatUtc(
+        Proposed by {actorLabel(proposal.actor)} on {connection.name} · {formatUtc(
           proposal.createdAt,
         )}
       </p>
