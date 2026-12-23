@@ -1,0 +1,102 @@
+use crate::Clock;
+use async_trait::async_trait;
+use mirno_agents::AgentProvider;
+use mirno_contracts::{
+    AccessRequest, ConnectionId, Dialect, Environment, Project, ProjectId,
+    defaults::{Grants, Limits, defaults},
+};
+use mirno_drivers::{Endpoint, Session, SessionRole};
+use std::{path::PathBuf, sync::Arc};
+
+/// Configuration of one connection. Secrets never appear here.
+#[derive(Debug, Clone)]
+pub struct ConnectionSeed {
+    pub connection_id: ConnectionId,
+    pub project_id: ProjectId,
+    pub name: String,
+    pub environment: Environment,
+    pub dialect: Dialect,
+    pub endpoint: Endpoint,
+    /// File name or host and port, safe to show.
+    pub endpoint_label: String,
+    pub database: String,
+    pub schema: Option<String>,
+    pub snapshot_at: Option<String>,
+    /// `(table, column)` pairs whose values agents and MCP clients can never read.
+    pub restricted_columns: Vec<(String, String)>,
+}
+
+pub struct ServiceConfig {
+    pub data_dir: PathBuf,
+    pub app_version: String,
+    /// Security and audit time: grant expiry, access requests, queries and audit events.
+    pub clock: Arc<dyn Clock>,
+    /// Time shown to agents in their prompts. Never used for any security decision.
+    pub agent_clock: Arc<dyn Clock>,
+    pub projects: Vec<Project>,
+    pub connections: Vec<ConnectionSeed>,
+    pub providers: Vec<Arc<dyn AgentProvider>>,
+    /// The only path to a grant. See [`TrustedConfirmation`].
+    pub confirmation: Arc<dyn TrustedConfirmation>,
+}
+
+/// Everything the person is shown in the native confirmation. Built by the service, never by
+/// the renderer, apart from the validated column names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessPrompt {
+    pub request: AccessRequest,
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    pub denied_columns: Vec<String>,
+}
+
+/// A surface the renderer cannot reach, such as a native dialog. Only `true` creates a grant.
+#[async_trait]
+pub trait TrustedConfirmation: Send + Sync {
+    async fn confirm_access(&self, prompt: AccessPrompt) -> bool;
+}
+
+/// Opens read-only sessions. The default is `mirno_drivers::connect`; tests substitute their own.
+#[async_trait]
+pub trait Connector: Send + Sync {
+    async fn connect(
+        &self,
+        endpoint: &Endpoint,
+        role: SessionRole,
+    ) -> Result<Box<dyn Session>, mirno_drivers::DriverError>;
+}
+
+pub struct DriverConnector;
+
+#[async_trait]
+impl Connector for DriverConnector {
+    async fn connect(
+        &self,
+        endpoint: &Endpoint,
+        role: SessionRole,
+    ) -> Result<Box<dyn Session>, mirno_drivers::DriverError> {
+        mirno_drivers::connect(endpoint, role).await
+    }
+}
+
+/// Behaviour that normally comes from `config/defaults.json` and the real drivers.
+#[derive(Clone)]
+pub struct ServiceOptions {
+    pub limits: Limits,
+    pub grants: Grants,
+    pub connector: Arc<dyn Connector>,
+}
+
+impl ServiceOptions {
+    #[must_use]
+    pub fn standard() -> Self {
+        let defaults = defaults().clone();
+        let (limits, grants) = (defaults.limits, defaults.grants);
+        Self {
+            limits,
+            grants,
+            connector: Arc::new(DriverConnector),
+        }
+    }
+}

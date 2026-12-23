@@ -1,7 +1,8 @@
 use crate::DriverError;
 use async_trait::async_trait;
 use mirno_contracts::{
-    Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TruncationReason,
+    Capabilities, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
+    TruncationReason,
 };
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -30,6 +31,34 @@ pub enum SessionRole {
     Metadata,
 }
 
+/// Limits enforced by the engine itself, whatever the SQL text looks like.
+///
+/// Table references use the schema name the engine reports, which is `main` for SQLite
+/// (the same name `Session::catalog` returns). Names compare the way SQLite compares them.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReadScope {
+    /// `None` allows every ordinary table and view. When listed, a view must be listed itself;
+    /// a listed view may read its base tables. Denied columns still win.
+    pub tables: Option<Vec<TableRef>>,
+    /// Columns that no statement may read, directly or through views, generated columns or
+    /// aliases. When any exist, virtual and shadow tables are refused entirely.
+    pub denied_columns: Vec<DeniedColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeniedColumn {
+    pub table: TableRef,
+    pub column: String,
+}
+
+impl ReadScope {
+    /// True when the scope restricts nothing.
+    #[must_use]
+    pub fn is_open(&self) -> bool {
+        self.tables.is_none() && self.denied_columns.is_empty()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ReadQuery {
     pub sql: String,
@@ -40,6 +69,7 @@ pub struct ReadQuery {
     pub batch_rows: u32,
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
+    pub scope: ReadScope,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,6 +101,13 @@ pub trait Session: Send {
     /// Re-reads the identity from the server or file. An open handle to a replaced file must fail.
     async fn verify_identity(&mut self) -> Result<(), DriverError>;
     /// Streams into a bounded channel. If the receiver is dropped the engine work is cancelled.
+    ///
+    /// The future resolves only after the engine has stopped working on the statement: rows
+    /// exhausted, a failure, or a cancel or timeout that the engine has acted on. If the future is
+    /// dropped instead, a stop is requested but the engine may still be running for up to one
+    /// function call. The session's next call queues behind it, so a session never runs two jobs
+    /// at once, but a caller that releases a concurrency permit when it drops the future must
+    /// know the engine can briefly outlive it.
     async fn query(
         &mut self,
         query: ReadQuery,
@@ -82,6 +119,7 @@ pub trait Session: Send {
         &mut self,
         sql: String,
         params: Vec<QueryParam>,
+        scope: ReadScope,
         timeout: Duration,
     ) -> Result<(Vec<ExplainNode>, String), DriverError>;
 }
@@ -91,11 +129,9 @@ pub async fn connect(
     endpoint: &Endpoint,
     role: SessionRole,
 ) -> Result<Box<dyn Session>, DriverError> {
+    // Every role is read-only today; roles only matter once writers exist.
     let _ = role;
     match endpoint {
-        Endpoint::Sqlite { .. } => Err(DriverError::new(
-            mirno_contracts::ErrorCode::CapabilityDisabled,
-            "SQLite support is not built yet.",
-        )),
+        Endpoint::Sqlite { path } => crate::sqlite::connect(path).await,
     }
 }

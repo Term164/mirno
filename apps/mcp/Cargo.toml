@@ -8,11 +8,21 @@ repository.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[lib]
+name = "mirno_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mirno-mcp"
+path = "src/main.rs"
+
 [lints]
 workspace = true
 
 [dependencies]
 mirno-contracts.workspace = true
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-io"] }
+serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true

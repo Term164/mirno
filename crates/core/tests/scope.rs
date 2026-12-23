@@ -1,0 +1,414 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod common;
+use common::*;
+use mirno_agents::ToolHost;
+use mirno_contracts::*;
+use std::{sync::Arc, time::Duration};
+use tokio::task::JoinHandle;
+
+fn run_call(connection: &str, sql: &str) -> ToolCall {
+    ToolCall::RunReadQuery {
+        connection_id: connection.into(),
+        sql: sql.into(),
+        params: vec![],
+        title: "Check".into(),
+        note: None,
+    }
+}
+
+fn describe(connection: &str, table: &str) -> ToolCall {
+    ToolCall::DescribeTable {
+        connection_id: connection.into(),
+        schema: None,
+        table: table.into(),
+    }
+}
+
+fn spawn_call(
+    host: &Arc<dyn ToolHost>,
+    call: ToolCall,
+) -> JoinHandle<Result<ToolOutput, ServiceError>> {
+    let host = Arc::clone(host);
+    tokio::spawn(async move { host.call(call).await })
+}
+
+async fn allow(h: &mut Harness, denied: &[&str]) -> Grant {
+    let request = next_access_request(&mut h.rx).await;
+    let Response::ResolveAccess { grant: Some(grant) } = h
+        .req(Request::ResolveAccess {
+            access_request_id: request.id,
+            allow: true,
+            denied_columns: denied.iter().map(|d| (*d).to_owned()).collect(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    grant
+}
+
+async fn deny(h: &mut Harness) {
+    let request = next_access_request(&mut h.rx).await;
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: false,
+        denied_columns: vec![],
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn a_table_limited_grant_reveals_nothing_about_other_tables() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(PROD, "events"));
+    allow(&mut h, &[]).await;
+    call.await.unwrap().unwrap();
+
+    let found = host
+        .call(ToolCall::SearchSchema {
+            connection_id: PROD.into(),
+            query: "".into(),
+        })
+        .await
+        .unwrap();
+    assert!(found.text.contains("events"));
+    for hidden in ["accounts", "recovery_code", "v_accounts", "email"] {
+        assert!(!found.text.contains(hidden), "{hidden}: {}", found.text);
+    }
+    let Some(ToolView::Tables { tables, .. }) = found.view else {
+        panic!()
+    };
+    assert_eq!(tables.len(), 1);
+
+    // A hidden table and a table that does not exist look the same.
+    let real = spawn_call(&host, describe(PROD, "accounts"));
+    deny(&mut h).await;
+    let missing = spawn_call(&host, describe(PROD, "no_such_table"));
+    deny(&mut h).await;
+    let (a, b) = (
+        real.await.unwrap().unwrap_err(),
+        missing.await.unwrap().unwrap_err(),
+    );
+    assert_eq!(a.code, b.code);
+    assert_eq!(a.code, ErrorCode::PermissionDenied);
+    assert!(!a.message.contains("exists"));
+}
+
+#[tokio::test]
+async fn grant_denied_columns_are_hidden_from_definitions_and_denied_in_the_engine_scope() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(SANDBOX, "accounts"));
+    allow(&mut h, &["email"]).await;
+    let out = call.await.unwrap().unwrap();
+    assert!(!out.text.contains("email"), "{}", out.text);
+    assert!(out.text.contains("country"));
+
+    let error = host
+        .call(run_call(SANDBOX, "select email from accounts"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn the_engine_receives_the_grants_tables_and_the_resolved_denied_columns() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &["country"]).await;
+    call.await.unwrap().unwrap();
+    let scope = h.db(PROD).scopes.lock().unwrap().last().cloned().unwrap();
+    let tables = scope.tables.expect("table-limited");
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].name, "events");
+    assert_eq!(tables[0].schema, "main");
+    let denied: Vec<String> = scope
+        .denied_columns
+        .iter()
+        .map(|d| format!("{}.{}", d.table.name, d.column))
+        .collect();
+    assert!(
+        denied.contains(&"accounts.recovery_code".to_owned()),
+        "{denied:?}"
+    );
+    assert!(
+        denied.contains(&"accounts.country".to_owned()),
+        "{denied:?}"
+    );
+
+    let person = h.artifact(PROD).await;
+    h.run(&person.id, "select id from events").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.db(PROD).scopes.lock().unwrap().last().unwrap().is_open());
+}
+
+#[tokio::test]
+async fn grants_are_not_combined_across_tables() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    for table in ["events", "accounts"] {
+        let call = spawn_call(&host, run_call(PROD, &format!("select id from {table}")));
+        allow(&mut h, &[]).await;
+        call.await.unwrap().unwrap();
+    }
+    let before = h.confirm.prompt_count();
+    let joined = spawn_call(
+        &host,
+        run_call(
+            PROD,
+            "select e.id from events e join accounts a on a.id = e.account_id",
+        ),
+    );
+    let request = next_access_request(&mut h.rx).await;
+    assert_eq!(
+        request.tables.len(),
+        2,
+        "a joined read needs one grant that covers both"
+    );
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: false,
+        denied_columns: vec![],
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        joined.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(h.confirm.prompt_count(), before);
+}
+
+#[tokio::test]
+async fn revoking_the_grant_that_allowed_the_query_stops_it_even_with_other_grants_live() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(PROD, "events"));
+    let metadata = allow(&mut h, &[]).await;
+    call.await.unwrap().unwrap();
+    h.db(PROD).set_behavior(|_| Behavior::Hang);
+    let running = spawn_call(&host, run_call(PROD, "select id from accounts"));
+    let query_grant = allow(&mut h, &[]).await;
+    assert_ne!(metadata.id, query_grant.id);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.req(Request::RevokeGrant {
+        grant_id: query_grant.id,
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        running.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+}
+
+#[tokio::test]
+async fn a_grant_that_expires_mid_query_ends_the_query() {
+    let mut h = Harness::build(None, |o| o.grants.default_ttl_seconds = 1, false).await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    h.db(PROD).set_behavior(|_| Behavior::Hang);
+    let running = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &[]).await;
+    let error = tokio::time::timeout(Duration::from_secs(5), running)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn rows_are_not_returned_when_the_grant_ended_before_the_query_finished() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    h.db(PROD).set_behavior(|_| Behavior::Rows {
+        rows: 3,
+        delay: Duration::from_millis(400),
+    });
+    let running = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    allow(&mut h, &[]).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(h.db(PROD).executed().len(), 1);
+    // The service clock passes the expiry while the engine is still working.
+    h.clock.advance(defaults().grants.default_ttl_seconds + 10);
+    let error = running.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(!error.message.contains("con_prod"));
+}
+
+#[tokio::test]
+async fn a_slow_to_stop_engine_keeps_its_permit_until_it_ends() {
+    let mut h = Harness::build(
+        None,
+        |o| {
+            o.limits.concurrent_queries_per_target = 1;
+            o.limits.metadata.timeout_ms = 100;
+        },
+        false,
+    )
+    .await;
+    h.db(LOCAL).set_behavior(|sql| {
+        if sql.contains("slow") {
+            Behavior::Deaf(Duration::from_millis(900))
+        } else {
+            Behavior::Rows {
+                rows: 1,
+                delay: Duration::ZERO,
+            }
+        }
+    });
+    let slow = h.artifact(LOCAL).await;
+    let fast = h.artifact(LOCAL).await;
+    let (q1, _) = h
+        .run(&slow.id, "select id from events where name = 'slow'")
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(80)).await;
+    h.req(Request::CancelQuery {
+        query_id: q1.clone(),
+    })
+    .await
+    .unwrap();
+    let seen = watch_query(&mut h.rx, Some(&h.session), &q1, true).await;
+    assert!(
+        matches!(
+            seen.terminals[0],
+            QueryEvent::Cancelled {
+                confirmed: false,
+                ..
+            }
+        ),
+        "{seen:?}"
+    );
+    let (q2, _) = h.run(&fast.id, "select id from events").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        h.db(LOCAL).executed().len(),
+        1,
+        "the second query waits for the stuck engine"
+    );
+    let seen = watch_query(&mut h.rx, Some(&h.session), &q2, true).await;
+    assert!(matches!(seen.terminals[0], QueryEvent::Finished { .. }));
+    assert_eq!(h.db(LOCAL).executed().len(), 2);
+}
+
+#[tokio::test]
+async fn virtual_tables_are_refused_for_agents_but_not_people() {
+    let h = Harness::new().await;
+    h.db(LOCAL).catalog.lock().unwrap().push(CatalogTable {
+        schema: "main".into(),
+        name: "search_index".into(),
+        kind: RelationKind::Virtual,
+        columns: vec![column("body", "TEXT")],
+        indexes: vec![],
+        foreign_keys: vec![],
+        triggers: vec![],
+        approximate_rows: None,
+        comment: None,
+    });
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let error = host
+        .call(run_call(LOCAL, "select body from search_index"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(error.message.contains("search_index"));
+    let artifact = h.artifact(LOCAL).await;
+    assert!(
+        h.run(&artifact.id, "select body from search_index")
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn a_grant_ends_at_its_ttl_even_when_the_wall_clock_never_moves() {
+    // The harness clock is fixed, like the sample configuration's agent clock would be.
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let first = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &[]).await;
+    first.await.unwrap().unwrap();
+    host.call(run_call(PROD, "select id from events"))
+        .await
+        .unwrap();
+
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(
+        u64::try_from(defaults().grants.default_ttl_seconds).unwrap() + 1,
+    ))
+    .await;
+    tokio::time::resume();
+
+    // The grant has ended, so the call asks again instead of running.
+    let again = spawn_call(&host, run_call(PROD, "select id from events"));
+    deny(&mut h).await;
+    assert_eq!(
+        again.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    assert_eq!(h.db(PROD).executed().len(), 2);
+}
+
+#[tokio::test]
+async fn a_query_that_names_no_table_never_creates_an_all_tables_grant() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let error = host.call(run_call(PROD, "select 1")).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(
+        error.message.contains("names no table"),
+        "{}",
+        error.message
+    );
+    assert_eq!(h.confirm.prompt_count(), 0);
+    assert!(h.db(PROD).executed().is_empty());
+
+    // With a live grant on one table, a table-less query is allowed, still inside that scope.
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    allow(&mut h, &[]).await;
+    call.await.unwrap().unwrap();
+    host.call(run_call(PROD, "select 1")).await.unwrap();
+    let scope = h.db(PROD).scopes.lock().unwrap().last().cloned().unwrap();
+    let tables = scope.tables.expect("still limited to the granted table");
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].name, "events");
+}
+
+#[tokio::test]
+async fn one_question_covers_the_definition_and_the_first_read_of_a_table() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(PROD, "events"));
+    let request = next_access_request(&mut h.rx).await;
+    assert!(request.actions.contains(&GrantAction::ReadMetadata));
+    assert!(request.actions.contains(&GrantAction::RunQuery));
+    assert_eq!(request.tables.len(), 1);
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: true,
+        denied_columns: vec![],
+    })
+    .await
+    .unwrap();
+    call.await.unwrap().unwrap();
+    host.call(run_call(PROD, "select id from events"))
+        .await
+        .unwrap();
+    assert_eq!(h.confirm.prompt_count(), 1);
+}

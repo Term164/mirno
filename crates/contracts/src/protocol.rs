@@ -61,6 +61,8 @@ contract! {
         ListProviders { refresh: bool },
         SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, attachments: Vec<ArtifactId> },
         StopTurn { thread_id: ThreadId },
+        /// Denial takes effect at once. `allow: true` only asks: the service grants nothing until the
+        /// host's native confirmation, which this renderer cannot reach, is accepted.
         ResolveAccess { access_request_id: AccessRequestId, allow: bool, denied_columns: Vec<String> },
         ListGrants { project_id: ProjectId },
         RevokeGrant { grant_id: GrantId },

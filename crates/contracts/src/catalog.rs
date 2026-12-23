@@ -26,9 +26,10 @@ contract! {
 }
 
 contract! {
+    /// `virtual` covers relations backed by a module, whose real sources cannot be traced.
     #[derive(Eq, Copy)]
     #[serde(rename_all = "camelCase")]
-    pub enum RelationKind { Table, View }
+    pub enum RelationKind { Table, View, Virtual }
 }
 
 contract! {

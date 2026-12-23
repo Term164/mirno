@@ -1,0 +1,583 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod common;
+use common::*;
+use mirno_agents::ToolHost;
+use mirno_contracts::*;
+use std::{sync::Arc, time::Duration};
+use tokio::task::JoinHandle;
+
+fn run_call(connection: &str, sql: &str) -> ToolCall {
+    ToolCall::RunReadQuery {
+        connection_id: connection.into(),
+        sql: sql.into(),
+        params: vec![],
+        title: "Check".into(),
+        note: Some("UTC".into()),
+    }
+}
+
+fn spawn_call(
+    host: &Arc<dyn ToolHost>,
+    call: ToolCall,
+) -> JoinHandle<Result<ToolOutput, ServiceError>> {
+    let host = Arc::clone(host);
+    tokio::spawn(async move { host.call(call).await })
+}
+
+async fn resolve(
+    h: &Harness,
+    request: &AccessRequest,
+    allow: bool,
+) -> Result<Option<Grant>, ServiceError> {
+    match h
+        .req(Request::ResolveAccess {
+            access_request_id: request.id.clone(),
+            allow,
+            denied_columns: vec![],
+        })
+        .await?
+    {
+        Response::ResolveAccess { grant } => Ok(grant),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn grants(h: &Harness) -> Vec<Grant> {
+    let Response::ListGrants { grants } = h
+        .req(Request::ListGrants {
+            project_id: PROJECT.into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    grants
+}
+
+fn result_id_of(output: &ToolOutput) -> ResultId {
+    match &output.view {
+        Some(ToolView::Result { summary, .. }) => summary.result_id.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn resolve_in_background(h: &Harness, request: &AccessRequest) -> JoinHandle<ResponseEnvelope> {
+    let session = h.session.clone();
+    let id = request.id.clone();
+    tokio::spawn(async move {
+        let envelope = RequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: "a".into(),
+            request: Request::ResolveAccess {
+                access_request_id: id,
+                allow: true,
+                denied_columns: vec![],
+            },
+        };
+        session.handle(envelope).await
+    })
+}
+
+#[tokio::test]
+async fn production_asks_once_then_grants_then_expires_then_revocation_asks_again() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+
+    let first = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    assert_eq!(
+        request.actions,
+        vec![GrantAction::ReadMetadata, GrantAction::RunQuery]
+    );
+    assert_eq!(
+        request
+            .tables
+            .iter()
+            .map(|t| t.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["events"]
+    );
+    assert_eq!(request.tables[0].schema, "main");
+    assert!(!request.leaves_device);
+    assert_eq!(request.target.connection_id, ConnectionId::from(PROD));
+    let grant = resolve(&h, &request, true).await.unwrap().expect("a grant");
+    assert_eq!(grant.revision, 1);
+    let output = first.await.unwrap().unwrap();
+    assert!(output.text.contains("BEGIN UNTRUSTED DATA"));
+    assert!(output.text.contains("con_prod-0"));
+    assert_eq!(h.confirm.prompt_count(), 1);
+    let prompt = h.confirm.prompts.lock().unwrap()[0].clone();
+    assert_eq!(prompt.environment, Environment::Production);
+    assert_eq!(prompt.project_name, "Test");
+
+    host.call(run_call(PROD, "select id, name from events"))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.confirm.prompt_count(),
+        1,
+        "a live grant needs no new question"
+    );
+
+    h.clock.advance(defaults().grants.default_ttl_seconds + 5);
+    let after_expiry = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, true).await.unwrap();
+    after_expiry.await.unwrap().unwrap();
+    assert_eq!(h.confirm.prompt_count(), 2);
+
+    let now = h.clock.0.lock().unwrap().to_rfc3339();
+    let live = grants(&h)
+        .await
+        .into_iter()
+        .find(|g| g.expires_at > now && g.revoked_at.is_none())
+        .unwrap();
+    let Response::RevokeGrant { grant } = h
+        .req(Request::RevokeGrant { grant_id: live.id })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(grant.revoked_at.is_some());
+    let after_revoke = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, false).await.unwrap();
+    let error = after_revoke.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn denying_needs_no_prompt_and_a_refused_confirmation_creates_no_grant() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+    assert!(resolve(&h, &request, false).await.unwrap().is_none());
+    assert_eq!(h.confirm.prompt_count(), 0);
+    assert_eq!(
+        call.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+
+    h.confirm
+        .answer
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+    assert!(resolve(&h, &request, true).await.unwrap().is_none());
+    assert_eq!(h.confirm.prompt_count(), 1);
+    assert_eq!(
+        call.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    assert!(grants(&h).await.is_empty());
+    assert!(h.db(PROD).executed().is_empty());
+}
+
+#[tokio::test]
+async fn a_second_allow_while_the_prompt_is_open_is_busy_and_denied_columns_are_validated() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    h.confirm
+        .gated
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+
+    let bad = h
+        .req(Request::ResolveAccess {
+            access_request_id: request.id.clone(),
+            allow: true,
+            denied_columns: vec!["x; drop table".into()],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(bad.code, ErrorCode::InvalidRequest);
+    assert_eq!(h.confirm.prompt_count(), 0);
+
+    let session = h.session.clone();
+    let id = request.id.clone();
+    let first = tokio::spawn(async move {
+        let envelope = RequestEnvelope {
+            protocol: PROTOCOL_VERSION,
+            request_id: "a".into(),
+            request: Request::ResolveAccess {
+                access_request_id: id,
+                allow: true,
+                denied_columns: vec!["email".into()],
+            },
+        };
+        session.handle(envelope).await
+    });
+    h.confirm.entered.notified().await;
+    let busy = h
+        .req(Request::ResolveAccess {
+            access_request_id: request.id.clone(),
+            allow: true,
+            denied_columns: vec![],
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(busy.code, ErrorCode::Busy);
+    h.confirm.release.notify_one();
+    let Outcome::Ok { response } = first.await.unwrap().outcome else {
+        panic!()
+    };
+    let Response::ResolveAccess { grant: Some(grant) } = *response else {
+        panic!()
+    };
+    assert_eq!(grant.denied_columns, vec!["email".to_owned()]);
+    assert_eq!(
+        h.confirm.prompts.lock().unwrap()[0].denied_columns,
+        vec!["email".to_owned()]
+    );
+    call.await.unwrap().unwrap();
+}
+
+fn asking_script() -> Script {
+    script(|_, tools, _, _| {
+        Box::pin(async move {
+            let _ = tools.call(run_call(PROD, "select id from events")).await;
+            Ok(TurnOutcome::Completed)
+        })
+    })
+}
+
+async fn prompt(h: &Harness, thread: &ThreadId) {
+    h.req(Request::SendPrompt {
+        thread_id: thread.clone(),
+        connection_id: PROD.into(),
+        provider_id: PROVIDER.into(),
+        model: None,
+        text: "How many signups?".into(),
+        attachments: vec![],
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn stopping_the_turn_while_the_prompt_is_open_grants_nothing_even_if_accepted_later() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = asking_script();
+    let thread = h.thread().await;
+    h.confirm
+        .gated
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    prompt(&h, &thread).await;
+    let request = next_access_request(&mut h.rx).await;
+    let answer = resolve_in_background(&h, &request);
+    h.confirm.entered.notified().await;
+    h.req(Request::StopTurn {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    let (outcome, _) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!(outcome, TurnOutcome::Stopped);
+    h.confirm.release.notify_one();
+    let Outcome::Error { error } = answer.await.unwrap().outcome else {
+        panic!("should not succeed")
+    };
+    assert_eq!(error.code, ErrorCode::Conflict);
+    assert!(grants(&h).await.is_empty());
+    assert!(h.db(PROD).executed().is_empty());
+    let Response::GetThread { thread } = h
+        .req(Request::GetThread { thread_id: thread })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let agent = thread
+        .messages
+        .iter()
+        .find(|m| m.role == MessageRole::Agent)
+        .unwrap();
+    assert!(agent.parts.iter().any(|p| matches!(
+        p,
+        MessagePart::Access {
+            decision: AccessDecision::Denied,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn stopping_before_anyone_answers_closes_the_request() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = asking_script();
+    let thread = h.thread().await;
+    prompt(&h, &thread).await;
+    let request = next_access_request(&mut h.rx).await;
+    h.req(Request::StopTurn { thread_id: thread })
+        .await
+        .unwrap();
+    assert_eq!(wait_turn_finished(&mut h.rx).await.0, TurnOutcome::Stopped);
+    let error = resolve(&h, &request, true).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+    assert!(grants(&h).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_revision_change_during_the_prompt_grants_nothing() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    h.confirm
+        .gated
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let call = spawn_call(&host, run_call(PROD, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+    let answer = resolve_in_background(&h, &request);
+    h.confirm.entered.notified().await;
+    let mut changed = seed(PROD, Environment::Production, true);
+    changed
+        .restricted_columns
+        .push(("accounts".into(), "email".into()));
+    h.service.update_connection(changed).await.unwrap();
+    h.confirm.release.notify_one();
+    let Outcome::Error { error } = answer.await.unwrap().outcome else {
+        panic!()
+    };
+    assert_eq!(error.code, ErrorCode::TargetChanged);
+    assert_eq!(
+        call.await.unwrap().unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+    assert!(grants(&h).await.is_empty());
+}
+
+#[tokio::test]
+async fn changing_a_connection_revokes_its_grants_and_results_stop_loading() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    resolve(&h, &request, true).await.unwrap();
+    let output = call.await.unwrap().unwrap();
+    let result = result_id_of(&output);
+    assert!(
+        h.req(Request::GetPage {
+            result_id: result.clone(),
+            sequence: 0
+        })
+        .await
+        .is_ok()
+    );
+
+    let mut changed = seed(PROD, Environment::Production, true);
+    changed
+        .restricted_columns
+        .push(("accounts".into(), "email".into()));
+    h.service.update_connection(changed).await.unwrap();
+    assert!(grants(&h).await.iter().all(|g| g.revoked_at.is_some()));
+    let error = h
+        .req(Request::GetPage {
+            result_id: result,
+            sequence: 0,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn revoking_a_grant_stops_its_running_query_and_blocks_page_fetches() {
+    let mut h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let first = spawn_call(&host, run_call(PROD, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    let grant = resolve(&h, &request, true).await.unwrap().unwrap();
+    let result = result_id_of(&first.await.unwrap().unwrap());
+
+    h.db(PROD).set_behavior(|_| Behavior::Hang);
+    let running = spawn_call(
+        &host,
+        run_call(PROD, "select id, name from events where id > 0"),
+    );
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.req(Request::RevokeGrant { grant_id: grant.id })
+        .await
+        .unwrap();
+    let error = running.await.unwrap().unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    let fetch = h
+        .req(Request::GetPage {
+            result_id: result,
+            sequence: 0,
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(fetch.code, ErrorCode::PermissionDenied);
+}
+
+#[tokio::test]
+async fn local_reads_are_granted_automatically_and_recorded() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    host.call(run_call(LOCAL, "select id, name from events"))
+        .await
+        .unwrap();
+    assert_eq!(h.confirm.prompt_count(), 0);
+    let all = grants(&h).await;
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].connection_id, ConnectionId::from(LOCAL));
+    let audit = h.service.audit_events().await.unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.kind == "grant" && e.authorization == "auto-local")
+    );
+}
+
+#[tokio::test]
+async fn a_provider_that_leaves_the_device_adds_a_sharing_question_even_locally() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(LOCAL, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    assert!(request.actions.contains(&GrantAction::ShareWithProvider));
+    assert!(request.leaves_device);
+    assert_eq!(request.provider_name.as_deref(), Some("Script"));
+    resolve(&h, &request, true).await.unwrap();
+    call.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn external_clients_need_sharing_and_host_display_grants() {
+    let mut h = Harness::new().await;
+    let host = h.service.tool_host(Actor::ExternalClient {
+        client_id: "cli_1".into(),
+        name: "T3 Code".into(),
+    });
+    let call = spawn_call(&host, run_call(SANDBOX, "select id, name from events"));
+    let request = next_access_request(&mut h.rx).await;
+    for action in [
+        GrantAction::ReadMetadata,
+        GrantAction::RunQuery,
+        GrantAction::ShareWithProvider,
+        GrantAction::ShowInHost,
+    ] {
+        assert!(request.actions.contains(&action), "{action:?}");
+    }
+    assert_eq!(request.provider_name.as_deref(), Some("T3 Code"));
+    resolve(&h, &request, true).await.unwrap();
+    let output = call.await.unwrap().unwrap();
+    assert!(output.view.is_some());
+}
+
+#[tokio::test]
+async fn foreign_result_handles_are_refused_across_actors() {
+    let h = Harness::new().await;
+    let (a, b) = (h.thread().await, h.thread().await);
+    let host_a = h.service.tool_host(h.agent_actor(&a));
+    let host_b = h.service.tool_host(h.agent_actor(&b));
+    let external = h.service.tool_host(Actor::ExternalClient {
+        client_id: "cli_1".into(),
+        name: "Host".into(),
+    });
+    let output = host_a
+        .call(run_call(LOCAL, "select id, name from events"))
+        .await
+        .unwrap();
+    let result = result_id_of(&output);
+    for foreign in [&host_b, &external] {
+        let error = foreign
+            .call(ToolCall::ShowResult {
+                result_id: result.clone(),
+                chart: None,
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+    }
+    assert!(
+        host_a
+            .call(ToolCall::ShowResult {
+                result_id: result.clone(),
+                chart: None
+            })
+            .await
+            .is_ok()
+    );
+    let Response::GetPage { page } = h
+        .req(Request::GetPage {
+            result_id: result,
+            sequence: 0,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(page.rows.len(), 3);
+}
+
+#[tokio::test]
+async fn restricted_columns_are_refused_through_alias_star_view_and_cte() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let refused = [
+        "select recovery_code from accounts",
+        "select recovery_code as harmless from accounts",
+        "select a.recovery_code from accounts a",
+        "select * from accounts",
+        "select a.* from accounts a",
+        "select id from accounts where recovery_code is not null",
+        "with x as (select * from accounts) select id from x",
+        "select code from v_accounts",
+        "select id from (select * from accounts) t",
+        "select a.id from accounts a natural join events e",
+    ];
+    for sql in refused {
+        let error = host.call(run_call(LOCAL, sql)).await.unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}: {error:?}");
+        assert!(
+            error.message.contains("recovery_code"),
+            "{sql}: {}",
+            error.message
+        );
+    }
+    assert!(h.db(LOCAL).executed().is_empty());
+    host.call(run_call(LOCAL, "select id, email from accounts"))
+        .await
+        .unwrap();
+    host.call(run_call(LOCAL, "select count(*) from accounts"))
+        .await
+        .unwrap();
+    assert_eq!(h.db(LOCAL).executed().len(), 2);
+    let described = host
+        .call(ToolCall::DescribeTable {
+            connection_id: LOCAL.into(),
+            schema: None,
+            table: "accounts".into(),
+        })
+        .await
+        .unwrap();
+    assert!(described.text.contains("RESTRICTED"));
+}
+
+#[tokio::test]
+async fn unknown_relations_are_refused_for_agents() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let error = host
+        .call(run_call(LOCAL, "select id from nonexistent_table"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert!(error.message.contains("nonexistent_table"));
+}

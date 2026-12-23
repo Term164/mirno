@@ -10,6 +10,15 @@ fn defaults_file_is_valid() {
 }
 
 #[test]
+fn layout_ranges_hold_their_defaults() {
+    let l = &defaults().layout;
+    assert!((l.rail_min_px..=l.rail_max_px).contains(&l.rail_px));
+    assert!((l.agent_min_px..=l.agent_max_px).contains(&l.agent_px));
+    assert!(l.editor_split_min < l.editor_split && l.editor_split < l.editor_split_max);
+    assert!(l.editor_split_max < 1.0 && l.editor_split_min > 0.0);
+}
+
+#[test]
 fn large_integers_survive_json() {
     let cell = Cell::int(i64::MAX);
     let json = serde_json::to_string(&cell).unwrap();

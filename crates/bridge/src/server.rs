@@ -1,0 +1,338 @@
+//! WebSocket and minimal HTTP server for the development bridge.
+//!
+//! The server only ever hands out a [`Service`] that the caller built, and the binary builds it
+//! from [`crate::sample_config`], so there is no path here to a connection that is not a fixture.
+//!
+//! Wire protocol, one JSON object per text frame:
+//! - client: `{"type":"hello","token":"..."}` must be the first frame, then
+//!   `{"type":"subscribe"}` and `{"type":"request","envelope":<RequestEnvelope>}`.
+//! - server: `{"type":"ready"}`, `{"type":"subscribed"}`,
+//!   `{"type":"response","envelope":<ResponseEnvelope>}`, `{"type":"event","event":<ServiceEvent>}`.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{Request, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::{Json, Router};
+use mirno_contracts::{RequestEnvelope, ResponseEnvelope, ServiceEvent};
+use mirno_core::{AccessPrompt, Service, TrustedConfirmation};
+use serde::{Deserialize, Serialize};
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::task::JoinSet;
+
+/// Close code for policy violations (RFC 6455).
+const CLOSE_POLICY: u16 = 1008;
+const CLOSE_NORMAL: u16 = 1000;
+const OUTBOUND_QUEUE: usize = 256;
+
+/// Minimum token length the server accepts, so a weak token cannot be configured.
+pub const MIN_TOKEN_LEN: usize = 32;
+
+#[derive(Debug, Clone)]
+pub struct ServerOptions {
+    /// Exact origin of the dev server, for example `http://127.0.0.1:5177`.
+    pub origin: String,
+    /// Shared secret the first WebSocket frame must carry.
+    pub token: String,
+    pub max_message_bytes: usize,
+    pub max_connections: usize,
+    pub max_in_flight_per_connection: usize,
+    pub hello_timeout: Duration,
+}
+
+impl ServerOptions {
+    pub const DEFAULT_MAX_MESSAGE_BYTES: usize = 1 << 20;
+    pub const DEFAULT_MAX_CONNECTIONS: usize = 4;
+    pub const DEFAULT_MAX_IN_FLIGHT: usize = 64;
+    pub const DEFAULT_HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+
+    pub fn new(origin: String, token: String) -> Self {
+        Self {
+            origin,
+            token,
+            max_message_bytes: Self::DEFAULT_MAX_MESSAGE_BYTES,
+            max_connections: Self::DEFAULT_MAX_CONNECTIONS,
+            max_in_flight_per_connection: Self::DEFAULT_MAX_IN_FLIGHT,
+            hello_timeout: Self::DEFAULT_HELLO_TIMEOUT,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ServerError {
+    #[error("the bridge token must be at least {MIN_TOKEN_LEN} characters")]
+    WeakToken,
+    #[error("the allowed origin must be an http(s) origin without a path")]
+    InvalidOrigin,
+    #[error("could not listen: {0}")]
+    Bind(#[from] std::io::Error),
+}
+
+/// Confirms agent access without asking anyone.
+///
+/// This is safe only because the bridge serves nothing but synthetic fixtures: there is no real
+/// data behind a grant. It exists in the server feature so the desktop build cannot link it.
+pub struct FixtureConfirmation {
+    allow: bool,
+}
+
+impl FixtureConfirmation {
+    pub fn new(allow: bool) -> Self {
+        Self { allow }
+    }
+}
+
+#[async_trait]
+impl TrustedConfirmation for FixtureConfirmation {
+    async fn confirm_access(&self, _prompt: AccessPrompt) -> bool {
+        self.allow
+    }
+}
+
+/// Binds the loopback interface. Port 0 picks a free port.
+pub async fn bind(port: u16) -> Result<TcpListener, ServerError> {
+    Ok(TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await?)
+}
+
+struct Shared {
+    service: Arc<Service>,
+    options: ServerOptions,
+    allowed_hosts: [String; 2],
+    connections: Arc<Semaphore>,
+}
+
+/// Serves until `shutdown` turns true.
+pub async fn serve(
+    service: Arc<Service>,
+    listener: TcpListener,
+    options: ServerOptions,
+    mut shutdown: watch::Receiver<bool>,
+) -> Result<(), ServerError> {
+    if options.token.len() < MIN_TOKEN_LEN {
+        return Err(ServerError::WeakToken);
+    }
+    if !is_plain_origin(&options.origin) {
+        return Err(ServerError::InvalidOrigin);
+    }
+    let port = listener.local_addr()?.port();
+    let shared = Arc::new(Shared {
+        service,
+        allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")],
+        connections: Arc::new(Semaphore::new(options.max_connections)),
+        options,
+    });
+    let app = router(shared);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            // A closed channel also means stop.
+            let _ = shutdown.wait_for(|stop| *stop).await;
+        })
+        .await?;
+    Ok(())
+}
+
+fn router(shared: Arc<Shared>) -> Router {
+    Router::new()
+        .route("/health", get(health))
+        .route("/ws", get(ws_upgrade))
+        .layer(middleware::from_fn_with_state(shared.clone(), check_host))
+        .with_state(shared)
+}
+
+fn is_plain_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    !rest.is_empty() && !rest.contains(['/', '?', '#', ' '])
+}
+
+/// Rejects any request whose Host is not this server's loopback address. This stops DNS rebinding,
+/// where a hostile page resolves its own name to 127.0.0.1.
+async fn check_host(State(shared): State<Arc<Shared>>, request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok());
+    match host {
+        Some(host) if shared.allowed_hosts.iter().any(|allowed| allowed == host) => {
+            next.run(request).await
+        }
+        _ => (StatusCode::MISDIRECTED_REQUEST, "unexpected host").into_response(),
+    }
+}
+
+async fn health() -> impl IntoResponse {
+    Json(serde_json::json!({ "status": "ok" }))
+}
+
+async fn ws_upgrade(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    // Browsers always send Origin on WebSocket handshakes and page scripts cannot change it.
+    // A missing or different origin is a cross-site page or a non-browser client.
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    if origin != Some(shared.options.origin.as_str()) {
+        return (StatusCode::FORBIDDEN, "origin not allowed").into_response();
+    }
+    let Ok(permit) = shared.connections.clone().try_acquire_owned() else {
+        return (StatusCode::SERVICE_UNAVAILABLE, "too many connections").into_response();
+    };
+    let max = shared.options.max_message_bytes;
+    upgrade
+        .max_message_size(max)
+        .max_frame_size(max)
+        .on_upgrade(move |socket| async move {
+            run_socket(socket, shared).await;
+            drop(permit);
+        })
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+enum Inbound {
+    Hello { token: String },
+    Subscribe,
+    Request { envelope: RequestEnvelope },
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum Outbound<'a> {
+    Ready,
+    Subscribed,
+    Response { envelope: &'a ResponseEnvelope },
+    Event { event: &'a ServiceEvent },
+}
+
+fn encode(message: &Outbound<'_>) -> Option<Message> {
+    serde_json::to_string(message)
+        .ok()
+        .map(|text| Message::Text(text.into()))
+}
+
+async fn close(socket: &mut WebSocket, code: u16, reason: &'static str) {
+    let _ = socket
+        .send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        })))
+        .await;
+}
+
+/// Compares without stopping at the first differing byte.
+fn tokens_match(given: &str, expected: &str) -> bool {
+    let (a, b) = (given.as_bytes(), expected.as_bytes());
+    let mut difference = a.len() ^ b.len();
+    for (index, byte) in b.iter().enumerate() {
+        difference |= usize::from(byte ^ a.get(index).copied().unwrap_or(0));
+    }
+    difference == 0
+}
+
+async fn authenticate(socket: &mut WebSocket, shared: &Shared) -> bool {
+    let first = tokio::time::timeout(shared.options.hello_timeout, socket.recv()).await;
+    let Ok(Some(Ok(Message::Text(text)))) = first else {
+        close(socket, CLOSE_POLICY, "hello required").await;
+        return false;
+    };
+    match serde_json::from_str::<Inbound>(&text) {
+        Ok(Inbound::Hello { token }) if tokens_match(&token, &shared.options.token) => true,
+        _ => {
+            close(socket, CLOSE_POLICY, "not authorised").await;
+            false
+        }
+    }
+}
+
+async fn send(socket: &mut WebSocket, message: &Outbound<'_>) -> bool {
+    match encode(message) {
+        Some(frame) => socket.send(frame).await.is_ok(),
+        None => false,
+    }
+}
+
+async fn run_socket(mut socket: WebSocket, shared: Arc<Shared>) {
+    if !authenticate(&mut socket, &shared).await {
+        return;
+    }
+    let (session, mut events) = shared.service.open_session();
+    let session = Arc::new(session);
+    let in_flight = Arc::new(Semaphore::new(shared.options.max_in_flight_per_connection));
+    let (responses, mut responses_rx) = mpsc::channel::<ResponseEnvelope>(OUTBOUND_QUEUE);
+    let mut tasks: JoinSet<()> = JoinSet::new();
+    let mut subscribed = false;
+
+    if !send(&mut socket, &Outbound::Ready).await {
+        return;
+    }
+    loop {
+        tokio::select! {
+            incoming = socket.recv() => {
+                let Some(Ok(message)) = incoming else { break };
+                match message {
+                    Message::Text(text) => match serde_json::from_str::<Inbound>(&text) {
+                        Ok(Inbound::Subscribe) => {
+                            subscribed = true;
+                            if !send(&mut socket, &Outbound::Subscribed).await { break }
+                        }
+                        Ok(Inbound::Request { envelope }) => {
+                            let Ok(permit) = in_flight.clone().try_acquire_owned() else {
+                                close(&mut socket, CLOSE_POLICY, "too many requests in flight").await;
+                                break;
+                            };
+                            let session = session.clone();
+                            let responses = responses.clone();
+                            tasks.spawn(async move {
+                                let answer = session.handle(envelope).await;
+                                let _ = responses.send(answer).await;
+                                drop(permit);
+                            });
+                        }
+                        Ok(Inbound::Hello { .. }) | Err(_) => {
+                            close(&mut socket, CLOSE_POLICY, "unexpected message").await;
+                            break;
+                        }
+                    },
+                    Message::Close(_) => break,
+                    Message::Ping(_) | Message::Pong(_) => {}
+                    Message::Binary(_) => {
+                        close(&mut socket, CLOSE_POLICY, "text frames only").await;
+                        break;
+                    }
+                }
+            }
+            Some(envelope) = responses_rx.recv() => {
+                if !send(&mut socket, &Outbound::Response { envelope: &envelope }).await { break }
+            }
+            event = events.recv(), if subscribed => {
+                match event {
+                    Some(event) => {
+                        if !send(&mut socket, &Outbound::Event { event: &event }).await { break }
+                    }
+                    None => {
+                        close(&mut socket, CLOSE_NORMAL, "service stopped").await;
+                        break;
+                    }
+                }
+            }
+            Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
+        }
+    }
+    tasks.abort_all();
+    tracing::debug!("bridge connection closed");
+}

@@ -1,0 +1,22 @@
+@import "./theme.css";
+
+html {
+  background: transparent;
+}
+
+body {
+  margin: 0;
+  background: var(--mirno-canvas);
+  color: var(--mirno-ink);
+  font-family: var(--mirno-font-sans);
+  font-size: var(--mirno-text-ui);
+  line-height: var(--mirno-leading-ui);
+  -webkit-text-size-adjust: 100%;
+  min-width: 0;
+}
+
+.mirno-view {
+  display: block;
+  max-width: 880px;
+  min-width: 0;
+}

@@ -5,3 +5,4 @@ docs/spec/
 packages/contracts/schemas/
 apps/desktop/src-tauri/gen/
 **/generated/*.html
+apps/mcp/assets/result.html

@@ -1,0 +1,46 @@
+{
+  "name": "@mirno/views",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "svelte": "./src/index.ts",
+  "exports": {
+    ".": {
+      "svelte": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./theme.css": "./src/theme/tokens.css",
+    "./fonts.css": "./src/theme/fonts.css"
+  },
+  "sideEffects": [
+    "*.css"
+  ],
+  "scripts": {
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/lang-sql": "6.10.0",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@fontsource/dm-sans": "5.3.1",
+    "@fontsource/inter": "5.3.2",
+    "@lezer/highlight": "1.2.5",
+    "@lucide/svelte": "1.94.0",
+    "@mirno/contracts": "workspace:*",
+    "echarts": "6.1.0"
+  },
+  "peerDependencies": {
+    "svelte": "^5.46.4"
+  },
+  "devDependencies": {
+    "@sveltejs/ts-content-mapper": "0.2.1",
+    "svelte": "5.63.0",
+    "svelte-check": "4.8.1",
+    "typescript": "7.1.2",
+    "vitest": "5.1.2"
+  }
+}

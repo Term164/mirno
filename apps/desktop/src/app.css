@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@import "@mirno/views/fonts.css";
+@import "@mirno/views/theme.css";
+
+@theme inline {
+  --color-canvas: var(--mirno-canvas);
+  --color-surface: var(--mirno-surface);
+  --color-rail: var(--mirno-rail);
+  --color-ink: var(--mirno-ink);
+  --color-muted: var(--mirno-muted);
+  --color-rule: var(--mirno-rule);
+  --color-edge: var(--mirno-edge);
+  --color-accent: var(--mirno-accent);
+  --color-selected: var(--mirno-selected);
+  --color-production: var(--mirno-production);
+  --color-review: var(--mirno-review);
+  --color-info: var(--mirno-info);
+  --color-success: var(--mirno-success);
+  --font-sans: var(--mirno-font-sans);
+  --font-mono: var(--mirno-font-mono);
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+/* Scrollbars use the palette, so a track never picks up a system tint in dark mode. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mirno-edge) transparent;
+}
+
+body {
+  background: var(--mirno-canvas);
+  color: var(--mirno-ink);
+  font-family: var(--mirno-font-sans);
+  font-size: var(--mirno-text-ui);
+  line-height: var(--mirno-leading-ui);
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: var(--mirno-ring) solid var(--mirno-focus);
+  outline-offset: 1px;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+::selection {
+  background: var(--mirno-selected);
+}
+
+/* Floating surfaces from bits-ui render into the body. */
+.mirno-menu {
+  z-index: 60;
+  min-width: 200px;
+  padding: 4px;
+  border: 1px solid var(--mirno-rule);
+  border-radius: var(--mirno-radius-panel);
+  background: var(--mirno-surface);
+  box-shadow: var(--mirno-shadow-float);
+  color: var(--mirno-ink);
+  font-size: var(--mirno-text-ui);
+}
+
+.mirno-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--mirno-radius-control);
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+}
+
+.mirno-menu-item[data-highlighted] {
+  background: var(--mirno-selected);
+}
+
+.mirno-menu-item[data-disabled] {
+  color: var(--mirno-muted);
+  cursor: not-allowed;
+}
+
+.mirno-tooltip {
+  z-index: 70;
+  max-width: 280px;
+  padding: 4px 8px;
+  border-radius: var(--mirno-radius-control);
+  background: var(--mirno-ink);
+  color: var(--mirno-canvas);
+  font-size: var(--mirno-text-meta);
+  line-height: var(--mirno-leading-meta);
+}

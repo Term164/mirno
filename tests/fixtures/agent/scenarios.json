@@ -1,0 +1,102 @@
+{
+  "scenarios": [
+    {
+      "id": "signupGain",
+      "prompts": ["Which country gained the most signups last week?"]
+    },
+    {
+      "id": "signupSeries",
+      "prompts": ["Show weekly signups by country for the last eight complete weeks."]
+    },
+    {
+      "id": "disableTestAccounts",
+      "prompts": ["Disable the three test accounts."]
+    },
+    {
+      "id": "slowCount",
+      "prompts": ["Run a slow count over activity samples"]
+    },
+    {
+      "id": "failingQuery",
+      "prompts": ["Run a query that fails"]
+    }
+  ],
+  "weeks": 8,
+  "text": {
+    "identity": "I am the simulated agent. My answers come from fixed scenarios, not a model.",
+    "signupGain": {
+      "lead": "Comparing signups by country across the last two complete weeks.",
+      "queryTitle": "Signups by country, week over week",
+      "queryNote": "Weeks run Monday to Sunday in UTC. Deleted and test accounts are excluded.",
+      "chartTitle": "Change in signups by country",
+      "chartMeasure": "Absolute change in signups, {previous} to {last}, UTC",
+      "single": "{country} gained {change} {noun}, from {before} to {after}.",
+      "tie": "{countries} each gained {change} {noun}.",
+      "noGain": "No country gained signups.",
+      "other": "{country} went from {before} to {after}.",
+      "scope": "I compared {previous} with {last}. Both are complete Monday to Sunday weeks in UTC. Deleted accounts and test accounts are excluded. The chart shows absolute change.",
+      "empty": "No signups matched these dates.",
+      "partial": "I could read only {read} of {total} rows, so this answer may be incomplete."
+    },
+    "signupSeries": {
+      "lead": "Counting signups for each country in each of the last {weeks} complete weeks.",
+      "queryTitle": "Weekly signups by country",
+      "queryNote": "Weeks run Monday to Sunday in UTC. Empty weeks count as zero. Deleted and test accounts are excluded.",
+      "chartTitle": "Weekly signups by country",
+      "chartMeasure": "Signups per week, {range}, UTC",
+      "summary": "Signups by country, {range}.",
+      "totals": "Totals over the period: {totals}.",
+      "emptyWeeks": "No country had signups in the {weeks}. {pronoun} shown as zero.",
+      "scope": "Weeks run Monday to Sunday and are counted in UTC. The last week ended on Sunday {end} at 23:59 UTC. The current week is not complete, so it is left out. Deleted accounts and test accounts are excluded.",
+      "empty": "No signups matched these dates.",
+      "partial": "I could read only {read} of {total} rows, so I left out the totals."
+    },
+    "disableTestAccounts": {
+      "lead": "Looking for active test accounts.",
+      "queryTitle": "Active test accounts",
+      "queryNote": "Test accounts that are active and not deleted.",
+      "proposalTitle": "Disable {count} test {noun}",
+      "proposalIntent": "Set status to inactive for the active test {noun} with ID {ids}.",
+      "found": "I found {count} active test {noun}: IDs {ids}.",
+      "expected": "You asked for three. I found {count}. Check the list before you review.",
+      "drafted": "I drafted one update that sets status to inactive for these {noun} only.",
+      "unchanged": "Nothing has changed. The draft is in the proposal tab. It cannot be reviewed yet.",
+      "none": "I found no active test accounts. I drafted no change. Nothing has changed.",
+      "partial": "I could read only {read} of {total} rows. I drafted no change. Nothing has changed."
+    },
+    "slowCount": {
+      "lead": "Counting matching pairs of activity samples. This takes a while.",
+      "queryTitle": "Slow count over activity samples",
+      "queryNote": "Joins the table with itself on purpose, to give cancellation something to cancel.",
+      "answer": "The count finished: {count} matching pairs.",
+      "missingTable": "The activity samples table does not exist in {target} yet. It is built on demand. Nothing has changed."
+    },
+    "failingQuery": {
+      "lead": "Running a query against a table that does not exist.",
+      "queryTitle": "Query that fails on purpose",
+      "queryNote": "Reads from a table that is not in the schema, to show an error.",
+      "unexpected": "That query was expected to fail and did not. Nothing has changed.",
+      "table": "mirno_missing_table"
+    },
+    "fallback": {
+      "cannot": "I do not know that one.",
+      "targets": "I can see {count} {targetNoun}: {targets}.",
+      "tables": "{target} has {count} {tableNoun}: {tables}.",
+      "noTables": "I could not read the tables in {target}.",
+      "suggest": "Try one of these:",
+      "example": "{prompt}"
+    },
+    "denied": "I was not allowed to {action}. I stopped here. Nothing has changed.",
+    "failed": "I could not {action}. {reason} Nothing has changed.",
+    "unreadable": "{what} came back without data I can read. I have no figures to report. Nothing has changed.",
+    "actions": {
+      "describeAccounts": "read the accounts table definition",
+      "describeActivity": "read the activity samples table definition",
+      "runQuery": "run that query",
+      "showResult": "show the result",
+      "proposeChange": "draft that change",
+      "listTargets": "list the targets"
+    }
+  },
+  "testAccounts": 3
+}

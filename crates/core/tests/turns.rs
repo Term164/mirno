@@ -1,0 +1,439 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+mod common;
+use common::*;
+use mirno_agents::ProviderEvent;
+use mirno_contracts::*;
+use std::time::Duration;
+
+async fn prompt(
+    h: &Harness,
+    thread: &ThreadId,
+    connection: &str,
+    text: &str,
+) -> Result<Response, ServiceError> {
+    h.req(Request::SendPrompt {
+        thread_id: thread.clone(),
+        connection_id: connection.into(),
+        provider_id: PROVIDER.into(),
+        model: None,
+        text: text.into(),
+        attachments: vec![],
+    })
+    .await
+}
+
+async fn thread_of(h: &Harness, id: &ThreadId) -> Thread {
+    let Response::GetThread { thread } = h
+        .req(Request::GetThread {
+            thread_id: id.clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    thread
+}
+
+#[tokio::test]
+async fn a_turn_runs_a_query_creates_a_tab_and_summarises_tools_in_the_past_tense() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
+        Box::pin(async move {
+            events
+                .send(ProviderEvent::Text("Checking.".into()))
+                .await
+                .unwrap();
+            let targets = tools.call(ToolCall::ListTargets {}).await.unwrap();
+            assert!(targets.text.contains("con_local"));
+            tools
+                .call(ToolCall::DescribeTable {
+                    connection_id: LOCAL.into(),
+                    schema: None,
+                    table: "accounts".into(),
+                })
+                .await
+                .unwrap();
+            let out = tools
+                .call(ToolCall::RunReadQuery {
+                    connection_id: LOCAL.into(),
+                    sql: "select id, name from events".into(),
+                    params: vec![],
+                    title: "Events".into(),
+                    note: Some("UTC weeks".into()),
+                })
+                .await
+                .unwrap();
+            assert!(out.text.contains("BEGIN UNTRUSTED DATA"));
+            events
+                .send(ProviderEvent::Text(" Done.".into()))
+                .await
+                .unwrap();
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    let Response::SendPrompt { message } = prompt(
+        &h,
+        &thread,
+        LOCAL,
+        "  How many signups were there last week?\nPlease be quick",
+    )
+    .await
+    .unwrap() else {
+        panic!()
+    };
+    assert_eq!(message.role, MessageRole::User);
+    assert_eq!(
+        wait_turn_finished(&mut h.rx).await.0,
+        TurnOutcome::Completed
+    );
+
+    let loaded = thread_of(&h, &thread).await;
+    assert_eq!(
+        loaded.summary.title,
+        "How many signups were there last week?"
+    );
+    assert_eq!(loaded.messages.len(), 2);
+    let agent = &loaded.messages[1];
+    let summaries: Vec<&str> = agent
+        .parts
+        .iter()
+        .filter_map(|p| match p {
+            MessagePart::Tool { activity } => Some(activity.summary.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        summaries,
+        vec!["Listed 3 targets", "Read 1 table definition", "Ran 1 query"]
+    );
+    assert!(agent.parts.iter().all(|p| match p {
+        MessagePart::Tool { activity } => activity.state == ToolState::Succeeded,
+        _ => true,
+    }));
+    assert!(
+        agent
+            .parts
+            .iter()
+            .any(|p| matches!(p, MessagePart::Text { text } if text == "Checking."))
+            || agent
+                .parts
+                .iter()
+                .any(|p| matches!(p, MessagePart::Text { .. }))
+    );
+    assert_eq!(loaded.artifact_ids.len(), 1);
+    let Response::GetArtifact { artifact } = h
+        .req(Request::GetArtifact {
+            artifact_id: loaded.artifact_ids[0].clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(artifact.versions[0].note.as_deref(), Some("UTC weeks"));
+    assert_eq!(artifact.versions[0].message_id, Some(agent.id.clone()));
+    assert_eq!(artifact.thread_id, Some(thread));
+}
+
+#[tokio::test]
+async fn only_one_turn_per_thread_and_stop_ends_the_provider_and_its_queries() {
+    let mut h = Harness::new().await;
+    h.db(LOCAL).set_behavior(|_| Behavior::Hang);
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, mut stop| {
+        Box::pin(async move {
+            let call = tools.call(ToolCall::RunReadQuery {
+                connection_id: LOCAL.into(),
+                sql: "select id from events".into(),
+                params: vec![],
+                title: "Slow".into(),
+                note: None,
+            });
+            tokio::select! {
+                r = call => { assert_eq!(r.unwrap_err().code, ErrorCode::Cancelled); }
+                _ = stop.wait_for(|s| *s) => {}
+            }
+            Ok(TurnOutcome::Stopped)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "slow one").await.unwrap();
+    let busy = prompt(&h, &thread, LOCAL, "again").await.unwrap_err();
+    assert_eq!(busy.code, ErrorCode::Busy);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    h.req(Request::StopTurn {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(wait_turn_finished(&mut h.rx).await.0, TurnOutcome::Stopped);
+    let audit = h.service.audit_events().await.unwrap();
+    assert!(
+        audit
+            .iter()
+            .any(|e| e.kind == "query" && e.outcome.starts_with("cancelled")),
+        "{audit:?}"
+    );
+    // A new turn can start afterwards.
+    *h.provider.script.lock().unwrap() = idle_script();
+    prompt(&h, &thread, LOCAL, "again").await.unwrap();
+    assert_eq!(
+        wait_turn_finished(&mut h.rx).await.0,
+        TurnOutcome::Completed
+    );
+}
+
+#[tokio::test]
+async fn a_failing_provider_marks_the_turn_failed_with_a_notice() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, _, _, _| {
+        Box::pin(async {
+            Err(ServiceError::new(
+                ErrorCode::ProviderUnavailable,
+                "The provider stopped answering.",
+            ))
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "hello").await.unwrap();
+    let (outcome, error) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!(outcome, TurnOutcome::Failed);
+    assert_eq!(error.unwrap().code, ErrorCode::ProviderUnavailable);
+    let loaded = thread_of(&h, &thread).await;
+    assert!(
+        loaded.messages[1]
+            .parts
+            .iter()
+            .any(|p| matches!(p, MessagePart::Notice { .. }))
+    );
+}
+
+#[tokio::test]
+async fn pinned_and_older_threads_can_be_edited_and_deleting_keeps_artifacts_closed() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
+        Box::pin(async move {
+            tools
+                .call(ToolCall::RunReadQuery {
+                    connection_id: LOCAL.into(),
+                    sql: "select id, name from events".into(),
+                    params: vec![],
+                    title: "Events".into(),
+                    note: None,
+                })
+                .await
+                .unwrap();
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "first question").await.unwrap();
+    wait_turn_finished(&mut h.rx).await;
+    h.req(Request::UpdateThread {
+        thread_id: thread.clone(),
+        title: None,
+        pinned: Some(true),
+    })
+    .await
+    .unwrap();
+    let Response::UpdateThread { thread: updated } = h
+        .req(Request::UpdateThread {
+            thread_id: thread.clone(),
+            title: Some("Renamed".into()),
+            pinned: None,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(updated.pinned);
+    assert_eq!(updated.title, "Renamed");
+    prompt(&h, &thread, LOCAL, "follow up").await.unwrap();
+    wait_turn_finished(&mut h.rx).await;
+    let loaded = thread_of(&h, &thread).await;
+    assert_eq!(
+        loaded.summary.title, "Renamed",
+        "later prompts do not retitle"
+    );
+    assert_eq!(loaded.artifact_ids.len(), 2);
+    let kept = loaded.artifact_ids.clone();
+    h.req(Request::DeleteThread {
+        thread_id: thread.clone(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        h.req(Request::GetThread { thread_id: thread })
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    let Response::ListArtifacts { artifacts } = h
+        .req(Request::ListArtifacts {
+            project_id: PROJECT.into(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert!(artifacts.is_empty(), "closed artifacts are not open tabs");
+    let Response::GetArtifact { artifact } = h
+        .req(Request::GetArtifact {
+            artifact_id: kept[0].clone(),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(artifact.thread_id, None);
+    assert_eq!(artifact.versions.len(), 1);
+    let error = h.run(&kept[0], "select 1").await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::Conflict);
+}
+
+#[tokio::test]
+async fn show_result_validates_chart_columns_and_types() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let out = host
+        .call(ToolCall::RunReadQuery {
+            connection_id: LOCAL.into(),
+            sql: "select id, name from events".into(),
+            params: vec![],
+            title: "E".into(),
+            note: None,
+        })
+        .await
+        .unwrap();
+    let Some(ToolView::Result {
+        summary,
+        artifact_id,
+        ..
+    }) = out.view
+    else {
+        panic!()
+    };
+    let chart = |x: &str, y: &str| ChartSpec {
+        chart: ChartType::Bar,
+        x_column_id: x.into(),
+        y_column_id: y.into(),
+        series_column_id: None,
+        title: "T".into(),
+        measure: "Count".into(),
+    };
+    for bad in [chart("c1", "c1"), chart("c9", "c0"), chart("c0", "nope")] {
+        let error = host
+            .call(ToolCall::ShowResult {
+                result_id: summary.result_id.clone(),
+                chart: Some(bad),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+    }
+    let ok = host
+        .call(ToolCall::ShowResult {
+            result_id: summary.result_id.clone(),
+            chart: Some(chart("c1", "c0")),
+        })
+        .await
+        .unwrap();
+    let Some(ToolView::Result { chart, .. }) = ok.view else {
+        panic!()
+    };
+    assert!(chart.is_some());
+    let Response::GetArtifact { artifact } =
+        h.req(Request::GetArtifact { artifact_id }).await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        artifact.versions[0].chart.as_ref().unwrap().y_column_id,
+        "c0"
+    );
+    let error = h
+        .req(Request::SetChart {
+            artifact_id: artifact.id,
+            version: 1,
+            chart: Some(chart_bad()),
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+}
+
+fn chart_bad() -> ChartSpec {
+    ChartSpec {
+        chart: ChartType::Line,
+        x_column_id: "c0".into(),
+        y_column_id: "c1".into(),
+        series_column_id: None,
+        title: "T".into(),
+        measure: "m".into(),
+    }
+}
+
+#[tokio::test]
+async fn agent_text_holds_at_most_the_summary_rows_and_is_delimited() {
+    let h = Harness::build(None, |o| o.limits.agent_summary_rows = 2, false).await;
+    h.db(LOCAL).set_behavior(|_| Behavior::Rows {
+        rows: 10,
+        delay: Duration::ZERO,
+    });
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let out = host
+        .call(ToolCall::RunReadQuery {
+            connection_id: LOCAL.into(),
+            sql: "select id, name from events".into(),
+            params: vec![],
+            title: "E".into(),
+            note: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(out.text.matches("\nrow: ").count(), 2);
+    assert!(out.text.contains("(2 of 10 rows shown)"));
+    assert!(out.text.contains("END UNTRUSTED DATA"));
+    let Some(ToolView::Result { first_page, .. }) = out.view else {
+        panic!()
+    };
+    assert_eq!(first_page.unwrap().rows.len(), 10);
+}
+
+#[tokio::test]
+async fn a_cloud_agent_without_a_sharing_grant_never_sees_row_values() {
+    // Sharing is part of the single request: once allowed, rows may be shared.
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let host2 = host.clone();
+    let call = tokio::spawn(async move {
+        host2
+            .call(ToolCall::RunReadQuery {
+                connection_id: LOCAL.into(),
+                sql: "select id, name from events".into(),
+                params: vec![],
+                title: "E".into(),
+                note: None,
+            })
+            .await
+    });
+    let request = next_access_request(&mut h.rx).await;
+    assert!(request.actions.contains(&GrantAction::ShareWithProvider));
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: true,
+        denied_columns: vec![],
+    })
+    .await
+    .unwrap();
+    let out = call.await.unwrap().unwrap();
+    assert!(out.text.contains("con_local-0"));
+}

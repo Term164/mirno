@@ -296,10 +296,12 @@
       ]
     },
     "RelationKind": {
+      "description": "`virtual` covers relations backed by a module, whose real sources cannot be traced.",
       "type": "string",
       "enum": [
         "table",
-        "view"
+        "view",
+        "virtual"
       ]
     },
     "CatalogColumn": {

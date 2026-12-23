@@ -3,6 +3,17 @@
 //! Parsing is defence in depth. The restricted reader and the engine's own read-only
 //! controls enforce the same rules independently.
 
+mod analyze;
+mod classify;
+mod functions;
+mod grants;
+mod limits;
+mod names;
+mod prepare;
+mod read;
+mod scan;
+mod walk;
+
 use mirno_contracts::{
     Actor, Classification, Dialect, Environment, Grant, GrantAction, Permission, ServiceError,
     StatementSpan, TableRef, Target,
@@ -20,27 +31,34 @@ pub struct ReadStatement {
 }
 
 /// Accepts exactly one understood, read-only statement. Anything uncertain is refused.
-pub fn classify_read(_dialect: Dialect, _sql: &str) -> Result<ReadStatement, ServiceError> {
-    Err(ServiceError::new(
-        mirno_contracts::ErrorCode::SqlNotUnderstood,
-        "SQL classification is not built yet.",
-    ))
+///
+/// The classifier has no catalog. It cannot expand a view into the tables and columns behind it,
+/// and it cannot know that a generated column is computed from other columns. A query on a view
+/// therefore reports the view as a table and nothing else. The driver's scope check in the engine
+/// is what enforces table and column rules for views and generated columns, so a grant that
+/// restricts them must not rely on this function alone.
+///
+/// Names are reported as written for SQLite and MySQL, and folded for PostgreSQL. Constructs
+/// that read columns without naming them (wildcards, `NATURAL JOIN`, whole-row references,
+/// `rowid`, `MATCH`-style table names) are reported as `*`.
+///
+/// # Errors
+/// Returns the reason the text was refused: more than one statement, a change, a function that is
+/// not approved, or text that could not be understood.
+pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, ServiceError> {
+    read::classify_read(dialect, sql)
 }
 
 /// Splits a script for the editor. Offsets are UTF-8 bytes into `sql`.
 #[must_use]
-pub fn analyze(_dialect: Dialect, _sql: &str) -> Vec<StatementSpan> {
-    Vec::new()
+pub fn analyze(dialect: Dialect, sql: &str) -> Vec<StatementSpan> {
+    analyze::analyze(dialect, sql)
 }
 
+/// Says whether a single statement is a read, a change or refused.
 #[must_use]
-pub fn classify(_dialect: Dialect, _sql: &str) -> Classification {
-    Classification::Rejected {
-        error: ServiceError::new(
-            mirno_contracts::ErrorCode::SqlNotUnderstood,
-            "SQL classification is not built yet.",
-        ),
-    }
+pub fn classify(dialect: Dialect, sql: &str) -> Classification {
+    classify::classify(dialect, sql)
 }
 
 /// Permission label for an environment while no writer exists.
@@ -56,17 +74,18 @@ pub fn permission_for(environment: Environment) -> Permission {
 }
 
 /// Checks an actor against live grants. People reading in the desktop app do not need a grant.
+///
+/// # Errors
+/// `GrantRequired` when no grant matches, `GrantExpired` when the matching grant ran out, and
+/// `PermissionDenied` when the grant leaves out a table or denies a column.
 pub fn authorize(
-    _actor: &Actor,
-    _target: &Target,
-    _action: GrantAction,
-    _tables: &[TableRef],
-    _columns: &[String],
-    _grants: &[Grant],
-    _now: chrono::DateTime<chrono::Utc>,
+    actor: &Actor,
+    target: &Target,
+    action: GrantAction,
+    tables: &[TableRef],
+    columns: &[String],
+    grants: &[Grant],
+    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(), ServiceError> {
-    Err(ServiceError::new(
-        mirno_contracts::ErrorCode::GrantRequired,
-        "Grants are not built yet.",
-    ))
+    grants::authorize(actor, target, action, tables, columns, grants, now)
 }

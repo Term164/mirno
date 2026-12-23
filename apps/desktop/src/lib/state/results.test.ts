@@ -1,0 +1,206 @@
+import {
+  MirnoClient,
+  MirnoError,
+  type Cell,
+  type Outcome,
+  type QueryEvent,
+  type Request,
+  type ResultColumn,
+  type ServiceEvent,
+  type Transport,
+} from "@mirno/contracts";
+import { describe, expect, it } from "vitest";
+import { QueryRuns } from "./results.svelte";
+
+const target = { projectId: "p", connectionId: "c", revision: 1, database: "d" };
+const columns: ResultColumn[] = [{ id: "n", name: "n", type: "int", databaseType: "INTEGER" }];
+const row = (n: number): Cell[] => [{ t: "int", v: String(n) }];
+
+interface Script {
+  /** Throw this for getPage on the given sequence. */
+  failPage?: { sequence: number; code: "RESULT_EXPIRED" | "INTERNAL" };
+  failAck?: boolean;
+}
+
+/** A transport that records every request, so the order of getPage and acknowledgeBatch can be checked. */
+function scripted(script: Script = {}) {
+  const log: string[] = [];
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const transport: Transport = {
+    async send(request: Request): Promise<Outcome> {
+      if (request.kind === "getPage") {
+        log.push(`getPage:${request.sequence}`);
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, request.sequence === 0 ? 8 : 1));
+        inFlight -= 1;
+        if (script.failPage?.sequence === request.sequence) {
+          return { kind: "error", error: { code: script.failPage.code, message: "gone" } };
+        }
+        return {
+          kind: "ok",
+          response: {
+            kind: "getPage",
+            page: {
+              resultId: request.resultId,
+              sequence: request.sequence,
+              firstRow: request.sequence * 2,
+              rows: [row(request.sequence * 2), row(request.sequence * 2 + 1)],
+            },
+          },
+        };
+      }
+      if (request.kind === "acknowledgeBatch") {
+        log.push(`ack:${request.sequence}`);
+        if (script.failAck)
+          return { kind: "error", error: { code: "RESULT_EXPIRED", message: "late" } };
+        return { kind: "ok", response: { kind: "acknowledgeBatch" } };
+      }
+      throw new Error(`unexpected ${request.kind}`);
+    },
+    async subscribe(_listener: (event: ServiceEvent) => void) {
+      return () => undefined;
+    },
+  };
+  return { client: new MirnoClient(transport), log, maxInFlight: () => maxInFlight };
+}
+
+const started: QueryEvent = {
+  kind: "started",
+  queryId: "q1",
+  artifactId: "a1",
+  version: 1,
+  target,
+  columns,
+  resultId: "r1",
+};
+const batch = (sequence: number): QueryEvent => ({
+  kind: "batch",
+  queryId: "q1",
+  sequence,
+  pageId: `pg${sequence}`,
+  rows: 2,
+});
+const finished = (rows: number): QueryEvent => ({
+  kind: "finished",
+  queryId: "q1",
+  summary: {
+    resultId: "r1",
+    target,
+    columns,
+    rows,
+    pages: Math.ceil(rows / 2),
+    elapsedMs: 5,
+    truncated: null,
+    executedAt: "2026-12-22T10:00:00Z",
+  },
+});
+
+const settle = async (runs: QueryRuns) => {
+  await runs.obtain("q1").chain;
+  await runs.obtain("q1").chain;
+};
+
+describe("query events", () => {
+  it("fetches each page and then acknowledges it, one batch at a time", async () => {
+    const { client, log, maxInFlight } = scripted();
+    const runs = new QueryRuns(client, () => undefined);
+    for (const event of [started, batch(0), batch(1), batch(2), finished(6)]) runs.handle(event);
+    await settle(runs);
+    expect(log).toEqual(["getPage:0", "ack:0", "getPage:1", "ack:1", "getPage:2", "ack:2"]);
+    expect(maxInFlight()).toBe(1);
+    const run = runs.obtain("q1");
+    expect(run.status).toBe("ready");
+    expect(run.rows.rowCount).toBe(6);
+    expect(run.summary?.rows).toBe(6);
+  });
+
+  it("holds events that arrive before started and applies them in order", async () => {
+    const { client, log } = scripted();
+    const runs = new QueryRuns(client, () => undefined);
+    runs.handle(batch(0));
+    runs.handle(finished(2));
+    expect(runs.obtain("q1").status).toBe("running");
+    runs.handle(started);
+    await settle(runs);
+    expect(log).toEqual(["getPage:0", "ack:0"]);
+    expect(runs.obtain("q1").status).toBe("ready");
+  });
+
+  it("does not report finished until every page has arrived", async () => {
+    const { client } = scripted();
+    const seen: string[] = [];
+    const runs = new QueryRuns(client, (run, _id, _b, kind) =>
+      seen.push(`${kind}:${run.rows.loadedCount}`),
+    );
+    for (const event of [started, batch(0), batch(1), finished(4)]) runs.handle(event);
+    await settle(runs);
+    expect(seen).toEqual(["started:0", "finished:4"]);
+  });
+
+  it("marks the result expired, not failed, when a page has expired", async () => {
+    const { client, log } = scripted({ failPage: { sequence: 1, code: "RESULT_EXPIRED" } });
+    const kinds: string[] = [];
+    const runs = new QueryRuns(client, (_r, _id, _b, kind) => kinds.push(kind));
+    for (const event of [started, batch(0), batch(1), batch(2), finished(6)]) runs.handle(event);
+    await settle(runs);
+    const run = runs.obtain("q1");
+    expect(run.status).toBe("expired");
+    expect(run.error?.code).toBe("RESULT_EXPIRED");
+    expect(kinds).toContain("expired");
+    expect(kinds).not.toContain("failed");
+    expect(log).not.toContain("getPage:2");
+  });
+
+  it("fails on an unexpected page error", async () => {
+    const { client } = scripted({ failPage: { sequence: 0, code: "INTERNAL" } });
+    const runs = new QueryRuns(client, () => undefined);
+    for (const event of [started, batch(0), finished(2)]) runs.handle(event);
+    await settle(runs);
+    expect(runs.obtain("q1").status).toBe("failed");
+  });
+
+  it("tolerates an acknowledgement that arrives after the result expired", async () => {
+    const { client } = scripted({ failAck: true });
+    const runs = new QueryRuns(client, () => undefined);
+    for (const event of [started, batch(0), finished(2)]) runs.handle(event);
+    await settle(runs);
+    const run = runs.obtain("q1");
+    expect(run.status).toBe("ready");
+    expect(run.rows.rowCount).toBe(2);
+  });
+
+  it("records an unconfirmed cancel", async () => {
+    const { client } = scripted();
+    const runs = new QueryRuns(client, () => undefined);
+    for (const event of [
+      started,
+      batch(0),
+      { kind: "cancelled", queryId: "q1", confirmed: false } satisfies QueryEvent,
+    ])
+      runs.handle(event);
+    await settle(runs);
+    const run = runs.obtain("q1");
+    expect(run.status).toBe("cancelled");
+    expect(run.cancelConfirmed).toBe(false);
+    expect(run.rows.loadedCount).toBe(2);
+  });
+
+  it("handles a query that fails before it starts", async () => {
+    const { client } = scripted();
+    const runs = new QueryRuns(client, () => undefined);
+    runs.handle({
+      kind: "failed",
+      queryId: "q1",
+      error: { code: "SQL_NOT_UNDERSTOOD", message: "near FORM" },
+    } as QueryEvent);
+    await settle(runs);
+    expect(runs.obtain("q1").status).toBe("failed");
+    expect(runs.obtain("q1").error?.message).toBe("near FORM");
+  });
+
+  it("MirnoError carries the service error", () => {
+    expect(new MirnoError({ code: "INTERNAL", message: "x" }).detail.code).toBe("INTERNAL");
+  });
+});

@@ -1,0 +1,86 @@
+import type { Environment, Permission } from "@mirno/contracts";
+
+export type TargetTone = "accent" | "info" | "review" | "production";
+
+export interface TargetIdentity {
+  environment: Environment;
+  permission: Permission;
+  /** RFC 3339 time a dump was taken. Replaces the permission text for dumps. */
+  snapshotAt?: string | null | undefined;
+}
+
+export interface TargetPresentation {
+  /** "Production", "Local", "Unknown". The full word Production is used wherever execution is possible. */
+  environment: string;
+  /** "Read only", "Review changes", "Restricted", or "18 Dec snapshot" for a dump. */
+  detail: string;
+  tone: TargetTone;
+  /** "Production · Read only". */
+  text: string;
+}
+
+export function environmentLabel(environment: Environment): string {
+  switch (environment) {
+    case "local":
+      return "Local";
+    case "sandbox":
+      return "Sandbox";
+    case "productionDump":
+      return "Production dump";
+    case "production":
+      return "Production";
+    case "unclassified":
+      return "Unknown";
+  }
+}
+
+export function permissionLabel(permission: Permission): string {
+  switch (permission) {
+    case "readOnly":
+      return "Read only";
+    case "reviewChanges":
+      return "Review changes";
+    case "restricted":
+      return "Restricted";
+  }
+}
+
+export function environmentTone(environment: Environment): TargetTone {
+  switch (environment) {
+    case "local":
+      return "accent";
+    case "sandbox":
+      return "info";
+    case "productionDump":
+    case "unclassified":
+      return "review";
+    case "production":
+      return "production";
+  }
+}
+
+/** "18 Dec" in UTC, so a snapshot reads the same everywhere. */
+export function shortUtcDate(iso: string): string | null {
+  const time = Date.parse(iso);
+  if (Number.isNaN(time)) return null;
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  }).format(time);
+}
+
+export function presentTarget(identity: TargetIdentity): TargetPresentation {
+  const environment = environmentLabel(identity.environment);
+  let detail = permissionLabel(identity.permission);
+  if (identity.environment === "productionDump" && identity.snapshotAt) {
+    const date = shortUtcDate(identity.snapshotAt);
+    if (date) detail = `${date} snapshot`;
+  }
+  return {
+    environment,
+    detail,
+    tone: environmentTone(identity.environment),
+    text: `${environment} · ${detail}`,
+  };
+}

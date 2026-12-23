@@ -675,6 +675,7 @@
           ]
         },
         {
+          "description": "Denial takes effect at once. `allow: true` only asks: the service grants nothing until the\nhost's native confirmation, which this renderer cannot reach, is accepted.",
           "type": "object",
           "properties": {
             "kind": {
