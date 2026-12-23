@@ -3,13 +3,17 @@
 //! Every connection is read-only: `SQLITE_OPEN_READ_ONLY`, `mode=ro`, `query_only`, an authorizer
 //! and tightened engine limits. Nothing in this module can open a writer.
 
+mod bind;
 mod catalog;
 mod control;
 mod ddl;
+mod errors;
 mod functions;
 mod guard;
 mod identity;
+mod plan;
 mod scope;
+mod stream;
 mod uri;
 mod value;
 mod worker;
