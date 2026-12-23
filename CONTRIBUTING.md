@@ -48,7 +48,7 @@ It runs the first three groups of this table and prints the output of what faile
 | by hand     | `pnpm --filter @mirno/mcp-view render` | The view for other programs in Chromium, as pictures                                 |
 |             | `pnpm test:agents:live`                | A conversation with the real Claude Code. Uses your sign-in and counts to your usage |
 
-Run `servers` after a change to a driver or to the SQL check, and `installed` after a change to agents, views or paired programs. After a change to `packages/views` or `packages/mcp-view`, run `pnpm --filter @mirno/mcp-view build`: `mirno-mcp` ships the built file.
+Run `servers` after a change to a driver or to the SQL check (its SSH tests need OpenSSH's `sshd` and say so when it is missing), and `installed` after a change to agents, views or paired programs. After a change to `packages/views` or `packages/mcp-view`, run `pnpm --filter @mirno/mcp-view build`: `mirno-mcp` ships the built file.
 
 - Use synthetic fixtures and disposable databases only.
 - Change contracts in `crates/contracts`, then run `pnpm contracts:generate`.

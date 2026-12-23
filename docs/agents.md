@@ -71,7 +71,7 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 ## Limits
 
 - Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
-- On a Mac the file dialog may give the file a link points to. An update that puts the program in a new file then leaves the picked one behind or removes it, and it has to be picked again. This was not tried.
+- On a Mac, Mirno asks the file dialog for the link a person picks and not for the file behind it, so an update that moves the link is followed. That the dialog does so was not seen on screen yet.
 - Mirno does not check who made a picked program. It runs with the rights of the person, like one started from a terminal.
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.
 - `isolatedDynamicTools` is part of what Codex calls its experimental interface. If a later version drops it, Mirno stops the session and says so.
