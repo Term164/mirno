@@ -223,8 +223,12 @@ impl Service {
             statement: statement.clone(),
         };
         Ok(match session.resolve_change(request).await {
-            Ok(Resolved::Ready { set, unchanged }) => Found::Ready {
-                warnings: warnings(&statement, unchanged),
+            Ok(Resolved::Ready {
+                set,
+                unchanged,
+                notes,
+            }) => Found::Ready {
+                warnings: [warnings(&statement, unchanged), notes].concat(),
                 preview: self.preview_of(rt, proposal, session, set),
             },
             Ok(Resolved::Refused { reason }) => ineligible(reason),

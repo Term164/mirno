@@ -1,6 +1,6 @@
 use crate::{
     ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError, Endpoint, Resolved,
-    WriteLimits, change::not_on_this_engine,
+    WriteLimits,
 };
 use async_trait::async_trait;
 use mirno_contracts::{
@@ -166,18 +166,14 @@ pub trait Session: Send {
     /// Plans the statement. Never executes it.
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
     /// Finds the rows a change would touch, with their old and new values. Reads only.
-    async fn resolve_change(&mut self, _request: ChangeRequest) -> Result<Resolved, DriverError> {
-        Err(not_on_this_engine())
-    }
+    async fn resolve_change(&mut self, request: ChangeRequest) -> Result<Resolved, DriverError>;
     /// Says how the rows of a change are now. Reads only.
     async fn compare_change(
         &mut self,
-        _set: ChangeSet,
-        _value_max_bytes: usize,
-        _timeout: Duration,
-    ) -> Result<Compared, DriverError> {
-        Err(not_on_this_engine())
-    }
+        set: ChangeSet,
+        value_max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Compared, DriverError>;
 }
 
 /// What every session can do itself: read, plan, list and cancel. No session changes data. The two
@@ -229,7 +225,9 @@ pub async fn open_writer(
         Endpoint::Postgres(server) => {
             crate::postgres::open_writer(server, credentials, expected, set, limits).await
         }
-        Endpoint::Mysql(_) => Err(not_on_this_engine()),
+        Endpoint::Mysql(server) => {
+            crate::mysql::open_writer(server, credentials, expected, set, limits).await
+        }
     }
 }
 
@@ -249,7 +247,7 @@ pub async fn check_writer(
         Endpoint::Postgres(server) => {
             crate::postgres::check_writer(server, credentials, expected).await
         }
-        Endpoint::Mysql(_) => Err(not_on_this_engine()),
+        Endpoint::Mysql(server) => crate::mysql::check_writer(server, credentials, expected).await,
     }
 }
 

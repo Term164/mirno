@@ -201,13 +201,15 @@ describe("the setup form", () => {
     expect(document.body.innerHTML).not.toContain(SECRET);
   });
 
-  it("offers no account for changes on MySQL, chosen with the first click", async () => {
+  it("offers no account for changes for a file, chosen with the first click", async () => {
     await mountSetup();
     // Leaving the empty name shows a message above the engine, which must not move the click away.
     await expect.element(page.getByLabelText("Name")).toHaveFocus();
     const heading = page.getByRole("heading", { name: "Account for changes" });
     await expect.element(heading).toBeVisible();
     await page.getByRole("radio", { name: "MySQL" }).click();
+    await expect.element(heading).toBeVisible();
+    await page.getByRole("radio", { name: "SQLite" }).click();
     await expect.element(heading).not.toBeInTheDocument();
   });
 

@@ -14,6 +14,7 @@
 
 mod account;
 mod catalog;
+mod change;
 mod engine;
 mod errors;
 mod grants;
@@ -27,13 +28,15 @@ mod transport;
 mod value;
 mod worker;
 
+pub(crate) use change::{check_writer, open_writer};
+
 use crate::limits;
 use crate::net::{LocalRoute, local_address};
 use crate::stop::closed;
 use crate::{
-    CancelHandle, Credentials, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
-    ReadQuery, ServerEndpoint, ServerIdentity, Session, SessionRole, change::NOT_ON_THIS_ENGINE,
-    session_capabilities,
+    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
+    ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerEndpoint, ServerIdentity, Session,
+    SessionRole, session_capabilities,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
@@ -206,15 +209,13 @@ async fn establish(
     }
     let capabilities = session_capabilities(
         reason.map_or(Capability::Available, Capability::disabled),
-        Capability::disabled(NOT_ON_THIS_ENGINE),
+        account::cannot_change(conn, &facts.version)
+            .await
+            .map_or(Capability::Available, Capability::disabled),
     );
     Ok(Established {
         identity: ServerIdentity {
-            fingerprint: format!(
-                "mysql:{}:{}",
-                facts.uuid,
-                facts.names.canonical(&facts.database)
-            ),
+            fingerprint: facts.fingerprint(),
             server_version: format!("MySQL {}", facts.version),
             database: facts.database,
         },
@@ -331,6 +332,33 @@ impl Session for MysqlSession {
             id,
             flags,
             request,
+            reply,
+        })
+        .await
+    }
+
+    async fn resolve_change(&mut self, request: ChangeRequest) -> Result<Resolved, DriverError> {
+        self.submit(|id, flags, reply| Job::ResolveChange {
+            id,
+            flags,
+            request: Box::new(request),
+            reply,
+        })
+        .await
+    }
+
+    async fn compare_change(
+        &mut self,
+        set: ChangeSet,
+        value_max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<Compared, DriverError> {
+        self.submit(|id, flags, reply| Job::CompareChange {
+            id,
+            flags,
+            set: Box::new(set),
+            value_max_bytes,
+            timeout,
             reply,
         })
         .await

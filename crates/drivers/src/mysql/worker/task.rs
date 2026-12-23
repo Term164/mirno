@@ -2,8 +2,8 @@ use super::{Delivery, Shared};
 use crate::limits;
 use crate::mysql::{Established, names::Names};
 use crate::{
-    DriverError, DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, SessionRole,
-    net::LocalRoute,
+    ChangeRequest, ChangeSet, Compared, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
+    ReadQuery, Resolved, SessionRole, net::LocalRoute,
 };
 use mirno_contracts::CatalogTable;
 use mysql_async::Conn;
@@ -55,6 +55,20 @@ pub(in crate::mysql) enum Job {
         flags: Arc<JobFlags>,
         request: ExplainRequest,
         reply: oneshot::Sender<Result<Plan, DriverError>>,
+    },
+    ResolveChange {
+        id: u64,
+        flags: Arc<JobFlags>,
+        request: Box<ChangeRequest>,
+        reply: oneshot::Sender<Result<Resolved, DriverError>>,
+    },
+    CompareChange {
+        id: u64,
+        flags: Arc<JobFlags>,
+        set: Box<ChangeSet>,
+        value_max_bytes: usize,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<Compared, DriverError>>,
     },
 }
 
@@ -178,6 +192,40 @@ impl Worker {
                     Err(error) => Err(error),
                     Ok((mut conn, ctx)) => {
                         let outcome = self.explain(&mut conn, &ctx, &request).await;
+                        self.finish(conn, &ctx, outcome).await
+                    }
+                };
+                let _ = reply.send(result);
+            }
+            Job::ResolveChange {
+                id,
+                flags,
+                request,
+                reply,
+            } => {
+                let result = match self.start(id, &flags, request.timeout, None).await {
+                    Err(error) => Err(error),
+                    Ok((mut conn, ctx)) => {
+                        let outcome = self.resolve_change(&mut conn, &ctx, &request).await;
+                        self.finish(conn, &ctx, outcome).await
+                    }
+                };
+                let _ = reply.send(result);
+            }
+            Job::CompareChange {
+                id,
+                flags,
+                set,
+                value_max_bytes,
+                timeout,
+                reply,
+            } => {
+                let result = match self.start(id, &flags, timeout, None).await {
+                    Err(error) => Err(error),
+                    Ok((mut conn, ctx)) => {
+                        let outcome = self
+                            .compare_change(&mut conn, &ctx, &set, value_max_bytes, timeout)
+                            .await;
                         self.finish(conn, &ctx, outcome).await
                     }
                 };

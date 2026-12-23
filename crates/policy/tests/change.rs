@@ -101,6 +101,31 @@ fn anything_beyond_one_plain_update_is_refused_with_a_reason() {
 }
 
 #[test]
+fn on_mysql_a_value_cannot_use_a_column_that_was_set_before_it() {
+    for sql in [
+        "UPDATE t SET a = b, b = a",
+        "UPDATE t SET a = 1, b = `A` + 1",
+        "UPDATE t x SET a = 1, c = 2, b = CONCAT(x.a, 'z')",
+        "UPDATE t SET a = 1, b = (SELECT MAX(id) FROM u WHERE u.id = t.a)",
+    ] {
+        let Err(error) = read_change(Dialect::Mysql, sql) else {
+            panic!("{sql} was accepted");
+        };
+        assert_eq!(error.code, ErrorCode::CapabilityDisabled, "{sql}");
+        assert!(error.message.contains("sets first"), "{}", error.message);
+        // Every other database reads the old row for all of them.
+        read_change(Dialect::Postgres, &sql.replace('`', "")).unwrap();
+    }
+    for sql in [
+        "UPDATE t SET a = a + 1, b = 2",
+        "UPDATE t SET b = a, a = 1",
+        "UPDATE t SET a = 1, b = 'a' WHERE a = 2",
+    ] {
+        read_change(Dialect::Mysql, sql).unwrap();
+    }
+}
+
+#[test]
 fn a_second_statement_or_an_unapproved_function_is_refused() {
     assert_eq!(
         refused("UPDATE a SET x = 1; DROP TABLE a").code,

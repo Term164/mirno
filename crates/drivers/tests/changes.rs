@@ -271,7 +271,7 @@ async fn rows_that_have_the_new_values_already_are_left_out_and_counted() {
     let resolved = resolve(&db.path, "UPDATE accounts SET status = 'inactive'")
         .await
         .unwrap();
-    let Resolved::Ready { set, unchanged } = resolved else {
+    let Resolved::Ready { set, unchanged, .. } = resolved else {
         panic!("refused")
     };
     assert_eq!((set.rows.len(), unchanged), (3, 1));

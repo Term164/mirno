@@ -58,7 +58,7 @@ impl Waits {
         Self {
             statement: timeout,
             lock: timeout.min(Duration::from_millis(limits::LOCK_TIMEOUT_MS)),
-            idle: timeout + Duration::from_millis(limits::IDLE_TRANSACTION_GRACE_MS),
+            idle: timeout + Duration::from_millis(crate::limits::IDLE_TRANSACTION_GRACE_MS),
         }
     }
 }

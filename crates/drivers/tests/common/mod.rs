@@ -5,6 +5,8 @@
     reason = "tests fail by panicking"
 )]
 
+pub mod proxy;
+
 use mirno_contracts::{Cell, ColumnType, QueryParam, ResultColumn, defaults};
 use mirno_drivers::{
     Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ReadScope, Session,

@@ -18,5 +18,20 @@ pub(crate) const SERVER_STOP_GRACE_MS: u64 = 2_000;
 /// Longest engine message that is forwarded after it was cleaned.
 pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;
 
+/// Longest name copied into a message.
+pub(crate) const MAX_LABEL_CHARS: usize = 64;
+
+/// How long a server lets a transaction of this driver stay open without a statement, on top of
+/// the time its statements have. A slow reader does not lose its transaction, and a stuck driver
+/// cannot hold one open for long.
+pub(crate) const IDLE_TRANSACTION_GRACE_MS: u64 = 15_000;
+
+/// How long a commit that a server did not answer in time is waited for after that. Its outcome
+/// counts as unknown then, and a person can settle it.
+pub(crate) const LAST_ANSWER_MS: u64 = 300_000;
+
+/// How much of a value is shown when a row changed between the review and the approval.
+pub(crate) const CONFLICT_VALUE_BYTES: usize = 4_096;
+
 /// Levels of a query plan kept from an `EXPLAIN`. Below that the plan says it was cut off.
 pub(crate) const MAX_PLAN_DEPTH: usize = 64;

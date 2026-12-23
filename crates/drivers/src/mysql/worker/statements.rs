@@ -6,7 +6,7 @@ use crate::mysql::{
     plan, rows,
 };
 use crate::{DriverError, DriverEvent, ExplainRequest, Plan, QueryStats};
-use mirno_contracts::{CatalogTable, ErrorCode};
+use mirno_contracts::{CatalogTable, ErrorCode, QueryParam};
 use mysql_async::{Conn, Row, Statement, prelude::Queryable};
 use std::time::Duration;
 
@@ -61,6 +61,36 @@ impl Worker {
             .prepare(conn, ctx, &format!("EXPLAIN FORMAT=TREE {sql}"), scope)
             .await?;
         let check = Check::of(scope, baseline.as_ref());
+        let (fetched, _) = self
+            .collect(conn, ctx, statement, sql, params, check)
+            .await?;
+        let raw = fetched
+            .first()
+            .map(|row| rows::text(row, 0))
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| {
+                DriverError::new(
+                    ErrorCode::DatabaseError,
+                    "The server returned no plan for that statement.",
+                )
+            })?;
+        Ok(Plan {
+            nodes: plan::parse_tree(&raw),
+            raw,
+        })
+    }
+
+    /// Runs `statement` and reads all it returns, with the number of warnings. `sql` is the read
+    /// that decides which tables it touches. It is judged before and after when there is a check.
+    pub(super) async fn collect(
+        &self,
+        conn: &mut Conn,
+        ctx: &Ctx,
+        statement: Statement,
+        sql: &str,
+        params: &[QueryParam],
+        check: Option<Check<'_>>,
+    ) -> Result<(Vec<Row>, u16), DriverError> {
         let admitted = match check {
             Some(check) => match self.precheck(conn, ctx, check, sql, params).await {
                 Ok(admitted) => Some(admitted),
@@ -72,8 +102,12 @@ impl Worker {
             None => None,
         };
         let bound = Self::bind(&statement, params)?;
-        let fetched: Result<Vec<Row>, DriverError> = self
-            .step(ctx, Phase::Run, conn.exec(&statement, bound))
+        let fetched = self
+            .step(ctx, Phase::Run, async {
+                let mut result = conn.exec_iter(&statement, bound).await?;
+                let rows = result.collect::<Row>().await?;
+                Ok((rows, result.warnings()))
+            })
             .await;
         let _ = conn.close(statement).await;
         let fetched = match (fetched, check) {
@@ -89,20 +123,7 @@ impl Worker {
         if let Some(stop) = ctx.pending_stop() {
             return Err(stop.error());
         }
-        let raw = fetched
-            .first()
-            .map(|row| rows::text(row, 0))
-            .filter(|text| !text.is_empty())
-            .ok_or_else(|| {
-                DriverError::new(
-                    ErrorCode::DatabaseError,
-                    "The server returned no plan for that statement.",
-                )
-            })?;
-        Ok(Plan {
-            nodes: plan::parse_tree(&raw),
-            raw,
-        })
+        Ok(fetched)
     }
 
     pub(super) async fn query(

@@ -9,7 +9,7 @@ use super::engine;
 use super::grants::{Access, Proven, ProvenColumns, Rights, Violation};
 use super::names::{Names, is_system_schema, maybe_same, same_column};
 use crate::{DeniedColumn, DriverError, ReadScope};
-use mirno_contracts::ErrorCode;
+use mirno_contracts::{ErrorCode, TableRef};
 
 /// Reads the locks of another connection, by its connection id. The connection that is judged
 /// never reads the lock list itself, so a statement that does is seen as one. A connection the
@@ -265,6 +265,72 @@ impl Refusal {
 /// the table or hold it against others.
 fn is_read_lock(lock_type: &str) -> bool {
     matches!(lock_type, "SHARED_READ" | "SHARED_HIGH_PRIO" | "SHARED")
+}
+
+/// Why the locks of an update do not let it run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteRefusal {
+    /// The list does not show the lock of the table itself, so it cannot be trusted.
+    ListUnavailable,
+    /// The update would write to, or run, something that is not in the review.
+    ReachesOther,
+}
+
+impl WriteRefusal {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::ListUnavailable => {
+                "The server did not report the locks of this change, so Mirno could not see whether it reaches other tables."
+            }
+            Self::ReachesOther => {
+                "The change would also reach another table, through a trigger or a foreign key that the account cannot see. That could not be reviewed."
+            }
+        }
+    }
+}
+
+/// Judges the locks that a connection holds once the server planned an update of `table`. The
+/// server takes those of every table that a trigger or a foreign key could write to, and none for
+/// a trigger that only changes the row itself. `related` are the tables that visible foreign keys
+/// lead to: they are held whether or not the change touches them.
+pub(crate) fn judge_write_locks(
+    held: &[LockRow],
+    names: Names,
+    table: &TableRef,
+    related: impl Fn(&TableRef) -> bool,
+) -> Result<(), WriteRefusal> {
+    let mut own = false;
+    if held.len() > engine::MAX_LOCK_ROWS {
+        return Err(WriteRefusal::ReachesOther);
+    }
+    for lock in held {
+        let (Some(schema), name) = (lock.schema.as_deref(), lock.name.as_deref()) else {
+            return Err(WriteRefusal::ReachesOther);
+        };
+        let locked = TableRef {
+            schema: schema.to_owned(),
+            name: name.unwrap_or_default().to_owned(),
+        };
+        let allowed = match lock.object_type.as_str() {
+            "TABLE"
+                if names.same(schema, &table.schema) && names.same(&locked.name, &table.name) =>
+            {
+                own |= lock.status == "GRANTED" && lock.lock_type == "SHARED_WRITE";
+                true
+            }
+            "TABLE" => is_read_lock(&lock.lock_type) || related(&locked),
+            "SCHEMA" => lock.lock_type == "INTENTION_EXCLUSIVE",
+            _ => false,
+        };
+        if !allowed || lock.status != "GRANTED" {
+            return Err(WriteRefusal::ReachesOther);
+        }
+    }
+    if own {
+        Ok(())
+    } else {
+        Err(WriteRefusal::ListUnavailable)
+    }
 }
 
 /// Compares the locks with the scope. Returns what else it needs to know when it cannot decide yet.

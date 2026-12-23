@@ -5,6 +5,7 @@
 mod common;
 mod pg_support;
 
+use common::proxy::{Line, Proxy};
 use mirno_contracts::{Cell, Dialect, ErrorCode, TableRef};
 use mirno_drivers::{
     ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, DeniedColumn, DriverError,
@@ -14,11 +15,6 @@ use mirno_drivers::{
 use mirno_fixtures::Login;
 use pg_support::{TestDb, credentials, endpoint, server};
 use std::time::{Duration, Instant};
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
-    sync::watch,
-};
 use tokio_postgres::Client;
 
 const LIMITS: WriteLimits = WriteLimits {
@@ -247,7 +243,7 @@ const DEACTIVATE: &str = "UPDATE accounts SET status = 'inactive' WHERE seats < 
 async fn a_change_is_fixed_written_and_taken_back() {
     let db = Db::new().await;
     let before = db.dump("accounts").await;
-    let Resolved::Ready { set, unchanged } = db.resolve(DEACTIVATE).await.unwrap() else {
+    let Resolved::Ready { set, unchanged, .. } = db.resolve(DEACTIVATE).await.unwrap() else {
         panic!("refused")
     };
     assert_eq!((set.rows.len(), unchanged), (2, 1));
@@ -888,64 +884,6 @@ async fn a_database_that_is_not_utf8_offers_no_changes() {
     );
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Line {
-    Open,
-    /// What the client sends arrives. What the server answers waits.
-    Held,
-    Cut,
-}
-
-/// Stands between the writer and the server, and can lose or delay an answer.
-struct Proxy {
-    port: u16,
-    line: watch::Sender<Line>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Proxy {
-    async fn start() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (line, state) = watch::channel(Line::Open);
-        let task = tokio::spawn(async move {
-            while let Ok((client, _)) = listener.accept().await {
-                let upstream = TcpStream::connect((server().host.as_str(), server().port))
-                    .await
-                    .unwrap();
-                tokio::spawn(carry(client, upstream, state.clone()));
-            }
-        });
-        Self { port, line, task }
-    }
-}
-
-impl Drop for Proxy {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-async fn carry(client: TcpStream, upstream: TcpStream, mut line: watch::Receiver<Line>) {
-    let (mut from_client, mut to_client) = client.into_split();
-    let (mut from_server, mut to_server) = upstream.into_split();
-    let mut cut = line.clone();
-    let answers = async {
-        let mut buffer = vec![0; 16 * 1024];
-        while let Ok(read @ 1..) = from_server.read(&mut buffer).await {
-            if *line.wait_for(|line| *line != Line::Held).await.unwrap() == Line::Cut {
-                return;
-            }
-            to_client.write_all(&buffer[..read]).await.unwrap();
-        }
-    };
-    tokio::select! {
-        _ = tokio::io::copy(&mut from_client, &mut to_server) => {}
-        () = answers => {}
-        _ = cut.wait_for(|line| *line == Line::Cut) => {}
-    }
-}
-
 impl Db {
     async fn writer_through(
         &self,
@@ -982,7 +920,7 @@ impl Db {
 async fn a_commit_whose_answer_is_lost_is_not_known_to_have_happened() {
     let db = Db::new().await;
     let set = db.ready(DEACTIVATE).await;
-    let proxy = Proxy::start().await;
+    let proxy = Proxy::start(&server().host, server().port).await;
     let mut writer = db.writer_through(&proxy, &set, LIMITS).await;
     writer.apply().await.unwrap();
     proxy.line.send(Line::Held).unwrap();
@@ -999,7 +937,7 @@ async fn a_commit_whose_answer_is_lost_is_not_known_to_have_happened() {
 async fn an_answer_that_comes_late_is_still_heard() {
     let db = Db::new().await;
     let set = db.ready(DEACTIVATE).await;
-    let proxy = Proxy::start().await;
+    let proxy = Proxy::start(&server().host, server().port).await;
     let limits = WriteLimits {
         commit: Duration::from_millis(200),
         ..LIMITS
@@ -1020,7 +958,7 @@ async fn an_answer_that_comes_late_is_still_heard() {
 async fn a_server_that_stops_answering_does_not_hold_the_caller() {
     let db = Db::new().await;
     let set = db.ready(DEACTIVATE).await;
-    let proxy = Proxy::start().await;
+    let proxy = Proxy::start(&server().host, server().port).await;
     let limits = WriteLimits {
         write: Duration::from_millis(500),
         ..LIMITS

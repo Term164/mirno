@@ -1,6 +1,19 @@
 //! Small readers for result rows the driver builds itself.
 
-use mysql_async::{Row, Value};
+use mysql_async::{Conn, Error, Params, Row, Value, prelude::Queryable};
+
+/// Runs one of the driver's own questions, and keeps no statement on the server.
+pub(crate) async fn ask(
+    conn: &mut Conn,
+    sql: &str,
+    params: impl Into<Params>,
+) -> Result<Vec<Row>, Error> {
+    let params = params.into();
+    let statement = conn.prep(sql).await?;
+    let rows = conn.exec(&statement, params).await?;
+    conn.close(statement).await?;
+    Ok(rows)
+}
 
 /// Text of a column. The information schema may report names as binary strings, so bytes are
 /// read as UTF-8 whatever the declared character set.

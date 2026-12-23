@@ -127,7 +127,8 @@ async fn no_shape_changes_anything_for_an_account_that_may_write() {
     assert!(scratch.open(SessionRole::AgentReader).await.is_err());
     let mut session = scratch.open(SessionRole::Console).await.expect("console");
     assert!(!session.capabilities().safe_reads.is_available());
-    assert!(!session.capabilities().transactional_writes.is_available());
+    // The server takes reviewed changes, but only from a connection and an account of their own.
+    assert!(session.capabilities().transactional_writes.is_available());
 
     for sql in shapes(&file) {
         let result = run_query(session.as_mut(), read_query(&sql)).await;

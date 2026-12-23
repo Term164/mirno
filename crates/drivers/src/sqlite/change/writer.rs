@@ -17,6 +17,8 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, DriverError, NotApplied, RowState, ServerIdentity,
     WriteLimits,
+    change::server::{cannot_write, ended_early, not_as_reviewed, took_too_long},
+    messages::change as say,
 };
 use async_trait::async_trait;
 use mirno_contracts::ErrorCode;
@@ -60,17 +62,6 @@ struct SqliteWriter {
     answer: Option<oneshot::Receiver<CommitOutcome>>,
 }
 
-fn cannot_write(message: &str) -> DriverError {
-    DriverError::new(ErrorCode::DatabaseError, message)
-}
-
-fn stopped() -> DriverError {
-    DriverError::new(
-        ErrorCode::Internal,
-        "The writing connection stopped before it was asked to commit.",
-    )
-}
-
 pub(in crate::sqlite) async fn open(
     path: &Path,
     expected: &ServerIdentity,
@@ -93,7 +84,7 @@ pub(in crate::sqlite) async fn open(
             }
         })
         .map_err(|_| cannot_write("The database thread could not be started."))?;
-    opened.await.unwrap_or_else(|_| Err(stopped()))?;
+    opened.await.unwrap_or_else(|_| Err(ended_early()))?;
     Ok(Box::new(SqliteWriter {
         steps,
         limits,
@@ -105,10 +96,12 @@ pub(in crate::sqlite) async fn open(
 impl ChangeWriter for SqliteWriter {
     async fn apply(&mut self) -> Result<(), NotApplied> {
         let (reply, answer) = oneshot::channel();
-        self.steps.send(Step::Apply(reply)).map_err(|_| stopped())?;
+        self.steps
+            .send(Step::Apply(reply))
+            .map_err(|_| ended_early())?;
         let limit = self.limits.write + Duration::from_millis(guard::engine::STOP_GRACE_MS);
         match tokio::time::timeout(limit, answer).await {
-            Ok(answered) => answered.unwrap_or_else(|_| Err(stopped().into())),
+            Ok(answered) => answered.unwrap_or_else(|_| Err(ended_early().into())),
             Err(_) => {
                 // Without a sender the thread is never told to commit, so it undoes its work.
                 self.steps = mpsc::unbounded_channel().0;
@@ -120,7 +113,7 @@ impl ChangeWriter for SqliteWriter {
     async fn commit(&mut self) -> CommitOutcome {
         let (reply, answer) = oneshot::channel();
         if self.steps.send(Step::Commit(reply)).is_err() {
-            return CommitOutcome::NotCommitted(stopped());
+            return CommitOutcome::NotCommitted(ended_early());
         }
         let answer = self.answer.insert(answer);
         match tokio::time::timeout(self.limits.commit, answer).await {
@@ -133,13 +126,9 @@ impl ChangeWriter for SqliteWriter {
         match self.answer.take() {
             // The thread ended without a word, which does not say what is in the file.
             Some(answer) => answer.await.unwrap_or(CommitOutcome::Unknown),
-            None => CommitOutcome::NotCommitted(stopped()),
+            None => CommitOutcome::NotCommitted(ended_early()),
         }
     }
-}
-
-fn took_too_long() -> DriverError {
-    DriverError::new(ErrorCode::TimedOut, "The change took too long.")
 }
 
 struct Worker {
@@ -282,7 +271,7 @@ impl Worker {
 
     fn apply(&mut self) -> Result<(), NotApplied> {
         if self.applied || !self.db.is_autocommit() {
-            return Err(stopped().into());
+            return Err(ended_early().into());
         }
         let deadline = Instant::now() + self.limits.write;
         self.db
@@ -317,13 +306,13 @@ impl Worker {
         }
         self.update(&changed).map_err(|error| match error {
             Some(error) => engine(error),
-            None => unexpected().into(),
+            None => not_as_reviewed().into(),
         })?;
         let after = reader
             .compare(set, changed.positions(), usize::MAX)
             .map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
-            return Err(unexpected().into());
+            return Err(not_as_reviewed().into());
         }
         identity::verify(&self.configured, &self.fingerprint, db)?;
         Ok(())
@@ -353,7 +342,7 @@ impl Worker {
 
     fn commit(&mut self) -> CommitOutcome {
         if !std::mem::take(&mut self.applied) {
-            return CommitOutcome::NotCommitted(stopped());
+            return CommitOutcome::NotCommitted(ended_early());
         }
         // Keeping the way back took a moment, and the file can have been replaced meanwhile.
         if let Err(error) = identity::verify(&self.configured, &self.fingerprint, &self.db) {
@@ -382,10 +371,6 @@ impl Worker {
     }
 }
 
-fn unexpected() -> DriverError {
-    cannot_write("The database did not store exactly what was reviewed, so the change was undone.")
-}
-
 /// Never repeats the engine's text, which can quote values.
 fn write_error(error: &rusqlite::Error) -> DriverError {
     let rusqlite::Error::SqliteFailure(failure, message) = error else {
@@ -395,19 +380,11 @@ fn write_error(error: &rusqlite::Error) -> DriverError {
         Sq::OperationInterrupted => took_too_long(),
         Sq::DatabaseBusy | Sq::DatabaseLocked => cannot_write(LOCKED),
         Sq::ConstraintViolation => cannot_write(match failure.extended_code.get() {
-            rusqlite::ffi::SQLITE_CONSTRAINT_CHECK => {
-                "A new value breaks a rule of the table (CHECK)."
-            }
-            rusqlite::ffi::SQLITE_CONSTRAINT_NOTNULL => {
-                "A new value is missing where the table needs one (NOT NULL)."
-            }
+            rusqlite::ffi::SQLITE_CONSTRAINT_CHECK => say::BREAKS_CHECK,
+            rusqlite::ffi::SQLITE_CONSTRAINT_NOTNULL => say::BREAKS_NOT_NULL,
             rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-            | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => {
-                "A new value is already used by another row (UNIQUE)."
-            }
-            rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => {
-                "A new value refers to a row that does not exist (FOREIGN KEY)."
-            }
+            | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => say::BREAKS_UNIQUE,
+            rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => say::BREAKS_FOREIGN_KEY,
             rusqlite::ffi::SQLITE_CONSTRAINT_DATATYPE => {
                 "A new value is not of the type the column takes."
             }

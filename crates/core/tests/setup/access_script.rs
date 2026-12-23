@@ -143,10 +143,15 @@ async fn the_script_without_restricted_columns_grants_the_whole_schema() {
 async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
     let h = Harness::new().await;
     let db = add_server(&h, "my.test:3306");
-    *db.catalog.lock().unwrap() = vec![CatalogTable {
+    *db.catalog.lock().unwrap() = [
+        catalog_table("t`x", RelationKind::Table, &[("a", false), ("b`c", false)]),
+        catalog_table("open", RelationKind::Table, &[("a", false)]),
+    ]
+    .map(|table| CatalogTable {
         schema: "ap_p%".into(),
-        ..catalog_table("t`x", RelationKind::Table, &[("a", false), ("b`c", false)])
-    }];
+        ..table
+    })
+    .to_vec();
     let p = project(&h, "Mine").await;
     let mut d = draft(&p, "M");
     d.endpoint = DraftEndpoint::Mysql {
@@ -164,18 +169,44 @@ async fn the_mysql_script_escapes_names_and_grants_the_metadata_lock_table() {
     assert!(!notes.contains("needs its own grant"), "{notes}");
     assert!(sql.contains("CREATE USER 'mirno_reader'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;"), "{sql}");
     assert!(sql.contains("GRANT SELECT ON `ap\\_p\\%`.* TO"), "{sql}");
-    assert!(sql.contains("GRANT SELECT ON performance_schema.metadata_locks TO"));
+    let locks = "GRANT SELECT ON performance_schema.metadata_locks TO";
+    assert!(sql.contains(locks));
+    let (sql, _) = sql_of(&report.change_script);
+    assert!(
+        sql.contains("GRANT SELECT, UPDATE ON `ap\\_p\\%`.* TO 'mirno_writer'@"),
+        "{sql}"
+    );
+    assert!(sql.contains(locks), "{sql}");
     d.restricted_columns = vec![RestrictedColumn {
         table: "t`x".into(),
         column: "b`c".into(),
     }];
-    let report = check(&h, d, keep()).await;
+    let report = check(&h, d.clone(), keep()).await;
     let (sql, _) = script_of(&report);
     assert!(
         sql.contains("GRANT SELECT (`a`) ON `ap_p%`.`t``x`"),
         "{sql}"
     );
     assert!(!sql.contains("b``c"));
+    let (sql, notes) = sql_of(&report.change_script);
+    assert!(
+        sql.contains("GRANT SELECT (`a`) ON `ap_p%`.`t``x`"),
+        "{sql}"
+    );
+    assert!(
+        sql.contains("GRANT SELECT, UPDATE ON `ap_p%`.`open`"),
+        "{sql}"
+    );
+    assert!(!sql.contains("b``c"));
+    assert!(notes.iter().any(|n| n.contains("does not change a table")));
+
+    // With nothing left to change there is no account to make.
+    db.catalog.lock().unwrap().pop();
+    let report = check(&h, d, keep()).await;
+    assert!(matches!(
+        report.change_script,
+        AccessScript::Unavailable { reason } if reason.contains("Every table")
+    ));
 }
 
 #[tokio::test]

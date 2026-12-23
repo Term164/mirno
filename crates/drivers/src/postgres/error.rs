@@ -22,7 +22,6 @@
 //! 5. A statement that is slow, or that runs out of rows or bytes, shows its timing and its size,
 //!    as any statement does.
 
-use super::limits;
 use crate::stop::{self, Stop};
 use crate::{DriverError, FailureCategory};
 use mirno_contracts::ErrorCode;
@@ -54,13 +53,7 @@ impl Cause {
     };
 }
 
-/// A name or label from the database, made safe to put in a sentence.
-pub(super) fn label(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control())
-        .take(limits::MAX_LABEL_CHARS)
-        .collect()
-}
+pub(super) use crate::messages::label;
 
 pub(super) fn too_large(error: &tokio_postgres::Error) -> bool {
     let mut source = error.source();
@@ -350,15 +343,6 @@ mod tests {
             assert!(!text.contains('"') && !text.contains('\''), "{code}");
             assert!(text.len() < 90, "{code}: {text}");
         }
-    }
-
-    #[test]
-    fn labels_are_cleaned_and_capped() {
-        assert_eq!(label("a\nb\u{7}c"), "abc");
-        assert_eq!(
-            label(&"x".repeat(500)).chars().count(),
-            limits::MAX_LABEL_CHARS
-        );
     }
 }
 

@@ -8,9 +8,13 @@ use super::super::{
 use super::{
     quoted,
     rows::{Found, RowReader, Scratch, owned, stored},
-    shape::{Shape, Unfit},
+    shape::Shape,
 };
-use crate::{ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue};
+use crate::{
+    ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue,
+    change::server::{Unfit, count_fits},
+    messages::change as say,
+};
 use mirno_contracts::ErrorCode;
 use rusqlite::{Connection, types::Value};
 use std::{
@@ -116,14 +120,8 @@ impl Ctx {
             Err(Unfit(reason)) => return refused(reason),
         };
         let matched = self.matched_rows(db, request, &shape.key_names(), deadline)?;
-        if matched.is_empty() {
-            return refused("No row matches, so there is nothing to change.");
-        }
-        if matched.len() > request.rows_max as usize {
-            return refused(format!(
-                "This would change more than {} rows, which is the most one change may.",
-                request.rows_max
-            ));
+        if let Err(Unfit(reason)) = count_fits(matched.len(), request.rows_max) {
+            return refused(reason);
         }
         let scratch = Scratch::new(&shape.affinities(&changed)).map_err(engine)?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
@@ -172,7 +170,7 @@ impl Ctx {
             });
         }
         if rows.is_empty() {
-            return refused("Every row that matches has these values already.");
+            return refused(say::NOTHING_NEW);
         }
         Ok(Resolved::Ready {
             set: ChangeSet {
@@ -185,6 +183,7 @@ impl Ctx {
                 compared_columns: Vec::new(),
             },
             unchanged,
+            notes: Vec::new(),
         })
     }
 

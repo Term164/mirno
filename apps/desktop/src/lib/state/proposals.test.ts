@@ -1,5 +1,5 @@
 import { MirnoClient } from "@mirno/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixture, type FixtureName } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { AppState } from "./app.svelte";
@@ -32,15 +32,31 @@ describe("proposals", () => {
 
   it("keeps a statement a person wrote as a draft and shows it", async () => {
     const { app } = await started("fresh");
-    const connection = app.projectConnections[0]!;
-    await app.proposals.draft(connection.id, "Rename", "UPDATE accounts SET name = 'x'");
-    const tab = app.tabs.active;
-    expect(tab?.kind).toBe("proposal");
+    const tab = (await app.queries.newQueryTab({ sql: "UPDATE accounts SET name = 'x'" }))!;
+    await app.proposals.propose(tab);
+    expect(app.tabs.active?.kind).toBe("proposal");
     expect(app.proposals.list[0]).toMatchObject({
       actor: { kind: "person" },
       state: { kind: "draft" },
       proposedSql: "UPDATE accounts SET name = 'x'",
     });
+  });
+
+  it("proposes what is in the editor, also right after typing", async () => {
+    const { app } = await started("fresh");
+    const tab = (await app.queries.newQueryTab({ sql: "UPDATE accounts SET name = 'old'" }))!;
+    await vi.waitUntil(() => tab.writeAtCaret !== null);
+    tab.setSql("UPDATE accounts SET name = 'new'");
+    await app.proposals.propose(tab);
+    expect(app.proposals.list[0]).toMatchObject({
+      title: "UPDATE accounts SET name = 'new'",
+      proposedSql: "UPDATE accounts SET name = 'new'",
+    });
+
+    tab.setSql("SELECT 1");
+    await app.proposals.propose(tab);
+    expect(app.proposals.list).toHaveLength(1);
+    expect(app.railError?.message).toMatch(/changes nothing/);
   });
 
   it("drafts a revert of its own and leaves the receipt as it is", async () => {

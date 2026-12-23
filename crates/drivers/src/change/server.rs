@@ -1,0 +1,314 @@
+//! What the engines behind a server share. They compare rows by marks that the server makes, so
+//! the values of columns that are not part of a change stay there, and they wait for a commit that
+//! may be answered late or never.
+
+use super::{ChangeSet, ChangedRow, CommitOutcome, RowDigest, RowNow, RowState, StoredValue, hex};
+use crate::{DriverError, messages::change as say};
+use mirno_contracts::{Cell, ErrorCode};
+use sha2::{Digest, Sha256};
+use std::{future::Future, time::Duration};
+use tokio::{sync::oneshot, time::timeout};
+
+/// Why a table, a column or a value cannot take part. A sentence for people.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Unfit(pub String);
+
+/// Collects what makes a table the one that was reviewed.
+pub(crate) struct Definition(Sha256);
+
+impl Definition {
+    pub fn new(start: &[u8]) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(start);
+        Self(hash)
+    }
+
+    /// The length goes in as well, so two lists of texts never give the same bytes.
+    pub fn add(&mut self, part: &str) {
+        self.0.update((part.len() as u64).to_le_bytes());
+        self.0.update(part.as_bytes());
+    }
+
+    pub fn finish(self) -> String {
+        hex(&self.0.finalize())
+    }
+}
+
+/// Stands for one value of a column: the SHA-256 of its text, or nothing for a missing value.
+pub(crate) type Mark = Option<String>;
+
+/// A mark for each compared column of one row, in their order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Marks(pub Vec<Mark>);
+
+impl Marks {
+    pub fn digest(&self) -> RowDigest {
+        digest(self.0.iter())
+    }
+
+    /// The digest of this row with other values in some of its columns. `at` says where each of
+    /// `new` stands among the marks.
+    pub fn digest_with(&self, at: &[usize], new: &[Mark]) -> RowDigest {
+        digest(self.0.iter().enumerate().map(|(position, old)| {
+            at.iter()
+                .position(|&changed| changed == position)
+                .and_then(|index| new.get(index))
+                .unwrap_or(old)
+        }))
+    }
+}
+
+/// A missing value and a mark never give the same bytes, because every mark has the same length.
+fn digest<'a>(marks: impl Iterator<Item = &'a Mark>) -> RowDigest {
+    let mut hash = Sha256::new();
+    for mark in marks {
+        hash.update(mark.as_deref().unwrap_or("-"));
+        hash.update([b'\n']);
+    }
+    RowDigest::finish(hash)
+}
+
+/// The key of a row that a change matches, with its new values as the columns would hold them.
+pub(crate) struct Matched {
+    pub key: Vec<StoredValue>,
+    pub after: Vec<StoredValue>,
+    pub marks: Vec<Mark>,
+}
+
+/// A matched row as it is now.
+pub(crate) struct Standing {
+    /// The changed columns, or why they cannot be shown or put back.
+    pub before: Result<Vec<StoredValue>, Unfit>,
+    pub marks: Marks,
+}
+
+/// Refuses a change of no row or of too many.
+pub(crate) fn count_fits(rows: usize, rows_max: u32) -> Result<(), Unfit> {
+    if rows == 0 {
+        Err(Unfit(say::NOTHING_MATCHES.to_owned()))
+    } else if rows > rows_max as usize {
+        Err(Unfit(say::too_many_rows(rows_max)))
+    } else {
+        Ok(())
+    }
+}
+
+/// The rows that a change alters, and how many hold its values already.
+///
+/// `at` says where each changed column stands among the marks. The first `asked` of them are set by
+/// the statement. The rest are set by the table along with them, and alone they are no change.
+pub(crate) fn changed_rows(
+    matched: Vec<Matched>,
+    found: Vec<Option<Standing>>,
+    at: &[usize],
+    asked: usize,
+) -> Result<(Vec<ChangedRow>, u32), Unfit> {
+    let mut changed = Vec::with_capacity(matched.len());
+    let mut unchanged = 0;
+    for (new, row) in matched.into_iter().zip(found) {
+        let Some(row) = row else {
+            return Err(Unfit(
+                "A key does not name a row, so the rows cannot be told apart.".to_owned(),
+            ));
+        };
+        let digest_before = row.marks.digest();
+        let own = at.iter().zip(&new.marks).take(asked);
+        let (own_at, own_marks): (Vec<usize>, Vec<Mark>) =
+            own.map(|(&at, mark)| (at, mark.clone())).unzip();
+        if row.marks.digest_with(&own_at, &own_marks) == digest_before {
+            unchanged += 1;
+            continue;
+        }
+        changed.push(ChangedRow {
+            digest_after: row.marks.digest_with(at, &new.marks),
+            digest_before,
+            before: row.before?,
+            after: new.after,
+            key: new.key,
+        });
+    }
+    if changed.is_empty() {
+        return Err(Unfit(say::NOTHING_NEW.to_owned()));
+    }
+    Ok((changed, unchanged))
+}
+
+/// How a row stands to a change, with its changed columns as cells. `None` for a row that is gone.
+pub(crate) fn row_now(wanted: &ChangedRow, found: Option<(RowDigest, Vec<Cell>)>) -> RowNow {
+    let Some((digest, values)) = found else {
+        return RowNow {
+            state: RowState::Other,
+            values: None,
+        };
+    };
+    RowNow {
+        state: if digest == wanted.digest_before {
+            RowState::Before
+        } else if digest == wanted.digest_after {
+            RowState::After
+        } else {
+            RowState::Other
+        },
+        values: Some(values),
+    }
+}
+
+pub(crate) fn cannot_write(message: impl Into<String>) -> DriverError {
+    DriverError::new(ErrorCode::DatabaseError, message)
+}
+
+pub(crate) fn ended_early() -> DriverError {
+    DriverError::new(ErrorCode::Internal, say::ENDED_EARLY)
+}
+
+pub(crate) fn took_too_long() -> DriverError {
+    DriverError::new(ErrorCode::TimedOut, say::TOOK_TOO_LONG)
+}
+
+/// A row that was written is not what the person saw.
+pub(crate) fn not_as_reviewed() -> DriverError {
+    cannot_write(say::NOT_AS_REVIEWED)
+}
+
+/// Why an account cannot be used for changes.
+pub(crate) fn unfit_account(reason: &str) -> DriverError {
+    DriverError::new(
+        ErrorCode::CapabilityDisabled,
+        format!("{reason} Changes need an account that can only read and update rows."),
+    )
+}
+
+pub(crate) fn wrong_database() -> DriverError {
+    DriverError::new(
+        ErrorCode::IdentityMismatch,
+        "The account for changes reaches another database than the one that is read.",
+    )
+}
+
+/// A commit that was asked for, until it is answered.
+#[derive(Default)]
+pub(crate) struct Commit(Option<oneshot::Receiver<CommitOutcome>>);
+
+impl Commit {
+    /// Runs `work`, which asks the server to commit, and waits `wait` for its answer. The work goes
+    /// on for up to `longest` apart from this call, so the connection it owns stays open when the
+    /// answer is late.
+    pub async fn ask(
+        &mut self,
+        work: impl Future<Output = CommitOutcome> + Send + 'static,
+        wait: Duration,
+        longest: Duration,
+    ) -> CommitOutcome {
+        let (reply, answer) = oneshot::channel();
+        tokio::spawn(async move {
+            let outcome = timeout(longest, work).await;
+            let _ = reply.send(outcome.unwrap_or(CommitOutcome::Unknown));
+        });
+        match timeout(wait, self.0.insert(answer)).await {
+            Ok(answered) => answered.unwrap_or(CommitOutcome::Unknown),
+            Err(_) => CommitOutcome::Unanswered,
+        }
+    }
+
+    pub async fn last_answer(&mut self) -> CommitOutcome {
+        match self.0.take() {
+            Some(answer) => answer.await.unwrap_or(CommitOutcome::Unknown),
+            None => CommitOutcome::NotCommitted(ended_early()),
+        }
+    }
+}
+
+/// Where each changed column of `set` stands among the compared ones.
+pub(crate) fn positions(changed: &[String], compared: &[String]) -> Option<Vec<usize>> {
+    changed
+        .iter()
+        .map(|name| compared.iter().position(|other| other == name))
+        .collect()
+}
+
+/// The keys of a set, in its order.
+pub(crate) fn keys_of(set: &ChangeSet) -> impl Iterator<Item = &[StoredValue]> {
+    set.rows.iter().map(|row| row.key.as_slice())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+
+    fn mark(text: &str) -> Mark {
+        Some(hex(&Sha256::digest(text.as_bytes())))
+    }
+
+    fn matched(marks: Vec<Mark>) -> Matched {
+        Matched {
+            key: vec![StoredValue::Integer(1)],
+            after: vec![StoredValue::Null; marks.len()],
+            marks,
+        }
+    }
+
+    fn standing(marks: Vec<Mark>) -> Option<Standing> {
+        Some(Standing {
+            before: Ok(vec![StoredValue::Null]),
+            marks: Marks(marks),
+        })
+    }
+
+    #[test]
+    fn rows_that_differ_in_a_missing_value_or_in_where_a_value_ends_have_other_digests() {
+        let rows = [
+            [None, mark("")],
+            [mark(""), None],
+            [mark("-"), mark("")],
+            [mark("ab"), mark("c")],
+            [mark("a"), mark("bc")],
+        ];
+        let digests: Vec<RowDigest> = rows.iter().map(|m| Marks(m.to_vec()).digest()).collect();
+        for (at, one) in digests.iter().enumerate() {
+            assert!(!digests[at + 1..].contains(one), "row {at}");
+        }
+    }
+
+    #[test]
+    fn a_digest_with_other_values_is_the_digest_of_the_changed_row() {
+        let before = Marks(vec![mark("1"), None, mark("3")]);
+        let after = Marks(vec![mark("9"), None, None]);
+        assert_eq!(
+            before.digest_with(&[2, 0], &[None, mark("9")]),
+            after.digest()
+        );
+    }
+
+    #[test]
+    fn a_column_that_the_table_sets_is_no_change_on_its_own() {
+        let row = || standing(vec![mark("id"), mark("same"), mark("old time")]);
+        let stamped = |value: &str| matched(vec![mark(value), mark("new time")]);
+        let refused = changed_rows(vec![stamped("same")], vec![row()], &[1, 2], 1);
+        assert_eq!(refused.unwrap_err(), Unfit(say::NOTHING_NEW.to_owned()));
+
+        let both = vec![stamped("same"), stamped("other")];
+        let (rows, unchanged) = changed_rows(both, vec![row(), row()], &[1, 2], 1).unwrap();
+        assert_eq!((rows.len(), unchanged), (1, 1));
+        let expected = Marks(vec![mark("id"), mark("other"), mark("new time")]);
+        assert_eq!(rows[0].digest_after, expected.digest());
+    }
+
+    #[tokio::test]
+    async fn a_late_answer_to_a_commit_is_heard_and_none_at_all_is_unknown() {
+        let second = Duration::from_millis(20);
+        let after = |time: Duration| async move {
+            tokio::time::sleep(time).await;
+            CommitOutcome::Committed
+        };
+        let mut late = Commit::default();
+        let outcome = late.ask(after(second * 3), second, second * 9).await;
+        assert_eq!(outcome, CommitOutcome::Unanswered);
+        assert_eq!(late.last_answer().await, CommitOutcome::Committed);
+
+        let mut never = Commit::default();
+        let outcome = never.ask(after(second * 99), second, second * 9).await;
+        assert_eq!(outcome, CommitOutcome::Unanswered);
+        assert_eq!(never.last_answer().await, CommitOutcome::Unknown);
+    }
+}

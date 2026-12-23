@@ -23,6 +23,7 @@
 //! - The control connection is closed whenever a call on it did not finish, and the next call
 //!   opens a new one. A connection left in the middle of an exchange is never used again.
 
+mod changes;
 mod checked;
 mod control;
 mod lifecycle;

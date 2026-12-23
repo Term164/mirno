@@ -3,7 +3,7 @@
 
 use super::engine;
 use super::errors::{Phase, map};
-use super::grants::{Line, Rights, Violation, assess, parse_line};
+use super::grants::{Line, Rights, Violation, assess, parse_line, writer_rule};
 use super::locks::{LockRow, lock_list_sql, probe_sql};
 use super::names::Names;
 use super::rows::{opt_text, opt_uint, text};
@@ -21,6 +21,17 @@ pub(crate) struct Server {
     pub uuid: String,
     pub database: String,
     pub names: Names,
+}
+
+impl Server {
+    /// Tells this database on this server from every other one.
+    pub fn fingerprint(&self) -> String {
+        format!(
+            "mysql:{}:{}",
+            self.uuid,
+            self.names.canonical(&self.database)
+        )
+    }
 }
 
 /// Leading `major.minor.patch` of a version string such as `8.4.13` or `8.0.36-0ubuntu0.22.04.1`.
@@ -87,6 +98,48 @@ pub(crate) async fn inspect(
     })
 }
 
+/// Why no change can be applied on this server, whatever the account. An answer that does not come
+/// is a reason as well.
+pub(crate) async fn cannot_change(conn: &mut Conn, version: &str) -> Option<&'static str> {
+    if parse_version(version).unwrap_or_default() < engine::MIN_CHANGE_VERSION {
+        return Some("Changes need MySQL 8.0.19 or later.");
+    }
+    let asked: Result<Option<Row>, _> = conn
+        .query_first(
+            "SELECT @@global.read_only OR @@global.super_read_only OR @@global.innodb_read_only, \
+             @@global.innodb_flush_log_at_trx_commit, @@global.log_bin, @@global.sync_binlog",
+        )
+        .await;
+    let answers = asked.ok().flatten().map(|row| {
+        (
+            opt_uint(&row, 0),
+            opt_uint(&row, 1),
+            opt_uint(&row, 2),
+            opt_uint(&row, 3),
+        )
+    });
+    durable(answers)
+}
+
+/// `(read-only, redo log setting, binary log is on, binary log setting)`.
+type Durability = (Option<u64>, Option<u64>, Option<u64>, Option<u64>);
+
+/// A change that is reported as done must still be there after a crash of the server. With a
+/// binary log it is that log that must be on the disk.
+fn durable(answers: Option<Durability>) -> Option<&'static str> {
+    match answers {
+        Some((Some(0), Some(1), Some(0), _) | (Some(0), Some(1), Some(1), Some(1))) => None,
+        Some((Some(1), ..)) => Some("This server only allows reading."),
+        Some((Some(0), Some(0 | 2), ..)) => Some(
+            "This server can lose a finished change in a crash (innodb_flush_log_at_trx_commit is not 1), so Mirno does not change its data.",
+        ),
+        Some((Some(0), Some(1), Some(1), Some(_))) => Some(
+            "This server can lose a finished change in a crash (sync_binlog is not 1), so Mirno does not change its data.",
+        ),
+        _ => Some("The server did not say whether it keeps a finished change after a crash."),
+    }
+}
+
 /// Reads a list of accounts such as ``` `r1`@`%`,`r2`@`localhost` ```.
 fn role_list(list: &str) -> Option<Vec<super::grants::Role>> {
     let list = list.trim();
@@ -100,7 +153,8 @@ fn role_list(list: &str) -> Option<Vec<super::grants::Role>> {
     }
 }
 
-fn quote(name: &str) -> String {
+/// A name as an identifier in SQL.
+pub(crate) fn quote(name: &str) -> String {
     format!("`{}`", name.replace('`', "``"))
 }
 
@@ -120,6 +174,33 @@ pub(crate) async fn load_rights(
     conn: &mut Conn,
     active_roles: Option<&str>,
 ) -> Result<(Rights, Option<Violation>), mysql_async::Error> {
+    let grants = load_grants(conn, active_roles).await?;
+    let (rights, violation) = assess(&grants.all, grants.complete);
+    let (now, _) = assess(&grants.active, grants.active_complete);
+    Ok((
+        rights
+            .with_active(now)
+            .with_partial_revokes(grants.partial_revokes),
+        violation,
+    ))
+}
+
+/// Every line of `SHOW GRANTS` that applies to an account.
+struct Grants {
+    /// With every role that the account could use.
+    all: Vec<Line>,
+    /// Every line was read and understood.
+    complete: bool,
+    /// With the roles that are in use.
+    active: Vec<Line>,
+    active_complete: bool,
+    partial_revokes: Option<bool>,
+}
+
+async fn load_grants(
+    conn: &mut Conn,
+    active_roles: Option<&str>,
+) -> Result<Grants, mysql_async::Error> {
     // The roles in use are those of the connection that runs the statement. Another connection of
     // the same account can have other roles active, so its answer is not evidence.
     let active_roles = match active_roles {
@@ -175,14 +256,13 @@ pub(crate) async fn load_rights(
     }
     let (all_lines, all_complete) = with_roles(conn, &base, every).await?;
     let (active_lines, active_complete) = with_roles(conn, &base, active).await?;
-    let (rights, violation) = assess(&all_lines, complete && all_complete);
-    let (now, _) = assess(&active_lines, complete && active_complete);
-    Ok((
-        rights
-            .with_active(now)
-            .with_partial_revokes(partial_revokes),
-        violation,
-    ))
+    Ok(Grants {
+        all: all_lines,
+        complete: complete && all_complete,
+        active: active_lines,
+        active_complete: complete && active_complete,
+        partial_revokes,
+    })
 }
 
 /// The account's own grants and what `roles` add to them. False when a role's grants could not be
@@ -218,6 +298,15 @@ async fn with_roles(
         Err(other) => return Err(other),
     }
     Ok((lines, complete))
+}
+
+/// Why this account cannot be used for changes, if anything speaks against it.
+pub(crate) async fn writer_violation(
+    conn: &mut Conn,
+) -> Result<Option<Violation>, mysql_async::Error> {
+    load_grants(conn, None)
+        .await
+        .map(|grants| writer_rule(&grants.all, grants.complete))
 }
 
 /// Makes the roles of this connection those of the connection that ran the statement. What the
@@ -301,13 +390,64 @@ pub(crate) async fn read_lock_loss(conn: &mut Conn) -> Result<Option<u64>, mysql
     Ok(row.and_then(|row| opt_uint(&row, 1)))
 }
 
-/// Reads the locks another connection holds. The caller must not be the connection it asks about.
+/// Reads the locks of a connection. One that judges a statement of a caller must not be the
+/// connection it asks about.
 pub(crate) async fn read_locks(
     control: &mut Conn,
     connection_id: u32,
 ) -> Result<Vec<LockRow>, mysql_async::Error> {
     let rows: Vec<Row> = control.query(lock_list_sql(connection_id)).await?;
     Ok(rows.iter().map(lock_row).collect())
+}
+
+/// The rows that the server wrote for this session so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Written {
+    pub updated: u64,
+    pub inserted: u64,
+    pub deleted: u64,
+}
+
+/// Reads the counters of [`Written`]. `None` when one of them is missing.
+pub(crate) async fn read_written(conn: &mut Conn) -> Result<Option<Written>, mysql_async::Error> {
+    let rows: Vec<Row> = conn
+        .query(
+            "SHOW SESSION STATUS WHERE Variable_name IN \
+             ('Handler_update', 'Handler_write', 'Handler_delete')",
+        )
+        .await?;
+    let counted = |name: &str| {
+        rows.iter()
+            .find(|row| text(row, 0).eq_ignore_ascii_case(name))
+            .and_then(|row| opt_uint(row, 1))
+    };
+    Ok((|| {
+        Some(Written {
+            updated: counted("Handler_update")?,
+            inserted: counted("Handler_write")?,
+            deleted: counted("Handler_delete")?,
+        })
+    })())
+}
+
+/// The same as [`lock_list_works`], for a connection that asks about itself.
+pub(crate) async fn own_locks_are_listed(conn: &mut Conn, probe: &str) -> bool {
+    let id = conn.id();
+    let attempt = async {
+        conn.query_drop(probe_sql(probe)).await?;
+        let rows = read_locks(conn, id).await;
+        conn.query_drop("DO RELEASE_ALL_LOCKS()").await?;
+        rows
+    };
+    attempt.await.is_ok_and(|rows| shows_probe(&rows, probe))
+}
+
+fn shows_probe(rows: &[LockRow], probe: &str) -> bool {
+    rows.iter().any(|row| {
+        row.object_type == "USER LEVEL LOCK"
+            && row.name.as_deref() == Some(probe)
+            && row.status == "GRANTED"
+    })
 }
 
 /// True when a lock taken by `conn` shows up in the list read by `control`. A server with the
@@ -320,14 +460,7 @@ pub(crate) async fn lock_list_works(conn: &mut Conn, control: &mut Conn, probe: 
         conn.query_drop("DO RELEASE_ALL_LOCKS()").await?;
         rows
     };
-    match attempt.await {
-        Ok(rows) => rows.iter().any(|row| {
-            row.object_type == "USER LEVEL LOCK"
-                && row.name.as_deref() == Some(probe)
-                && row.status == "GRANTED"
-        }),
-        Err(_) => false,
-    }
+    attempt.await.is_ok_and(|rows| shows_probe(&rows, probe))
 }
 
 pub(crate) fn lock_row(row: &Row) -> LockRow {
@@ -354,6 +487,32 @@ mod tests {
         assert_eq!(parse_version(""), None);
         assert!((8, 0, 15) < engine::MIN_VERSION);
         assert!((8, 0, 16) >= engine::MIN_VERSION);
+    }
+
+    #[test]
+    fn a_server_that_can_lose_a_finished_change_is_not_written_to() {
+        let on = Some(1);
+        let off = Some(0);
+        assert_eq!(durable(Some((off, on, off, Some(0)))), None);
+        assert_eq!(durable(Some((off, on, on, on))), None);
+        for (answers, named) in [
+            (Some((on, on, off, on)), "only allows reading"),
+            (
+                Some((off, Some(2), off, on)),
+                "innodb_flush_log_at_trx_commit",
+            ),
+            (Some((off, off, on, on)), "innodb_flush_log_at_trx_commit"),
+            (Some((off, on, on, off)), "sync_binlog"),
+            (Some((off, on, on, Some(100))), "sync_binlog"),
+            (Some((off, on, None, on)), "did not say"),
+            (Some((None, on, off, on)), "did not say"),
+            (None, "did not say"),
+        ] {
+            assert!(
+                durable(answers).is_some_and(|reason| reason.contains(named)),
+                "{answers:?}"
+            );
+        }
     }
 
     #[test]

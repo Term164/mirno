@@ -1,13 +1,12 @@
 //! Whether a table can take part in a change, and what it looks like.
 
 use super::super::{code_paths, error::label, run::quote_ident};
-use crate::change::hex;
+use crate::{
+    change::server::{Definition, Unfit},
+    messages::change as say,
+};
 use mirno_contracts::{ColumnType, TableRef};
-use sha2::{Digest, Sha256};
 use tokio_postgres::{GenericClient, Row};
-
-/// Why a table or a column cannot take part. A sentence for people.
-pub(super) struct Unfit(pub String);
 
 type Fit<T> = Result<Result<T, Unfit>, tokio_postgres::Error>;
 
@@ -228,12 +227,10 @@ impl Shape {
         let (oid, rules): (u32, Vec<String>) = (relation.try_get(1)?, relation.try_get(2)?);
         let key: Vec<i16> = relation.try_get(3)?;
         if key.is_empty() {
-            return unfit(format!(
-                "{shown} has no primary key, so its rows cannot be told apart."
-            ));
+            return unfit(say::no_key(&shown));
         }
         let rows = client.query(COLUMNS_SQL, &[&oid]).await?;
-        let mut definition = Definition::new(oid);
+        let mut definition = Definition::new(&oid.to_le_bytes());
         let mut columns = Vec::with_capacity(rows.len());
         let mut keyable = Vec::with_capacity(rows.len());
         for row in &rows {
@@ -296,20 +293,13 @@ impl Shape {
             let column = &self.columns[position];
             let shown = label(&column.name);
             if self.keys.contains(&position) {
-                return unfit(format!(
-                    "{shown} is part of the primary key. A change of a key cannot be reviewed."
-                ));
+                return unfit(say::part_of_key(&shown));
             }
             if column.kind.is_none() {
-                return unfit(format!(
-                    "{shown} has a type that Mirno cannot show in full, so it cannot be reviewed."
-                ));
+                return unfit(say::not_shown_in_full(&shown));
             }
             if let Some(other) = self.referenced_by(client, column.attnum).await? {
-                return unfit(format!(
-                    "{} refers to {shown}, so a change could reach its rows as well.",
-                    label(&other)
-                ));
+                return unfit(say::referred_to(&label(&other), &shown));
             }
             chosen.push(position);
         }
@@ -513,25 +503,4 @@ fn mark(value: &str) -> String {
         "pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to({}, 'UTF8')), 'hex')",
         text(value)
     )
-}
-
-/// Collects what makes a table the one that was reviewed.
-struct Definition(Sha256);
-
-impl Definition {
-    fn new(oid: u32) -> Self {
-        let mut hash = Sha256::new();
-        hash.update(oid.to_le_bytes());
-        Self(hash)
-    }
-
-    /// The length goes in as well, so two lists of texts never give the same bytes.
-    fn add(&mut self, part: &str) {
-        self.0.update((part.len() as u64).to_le_bytes());
-        self.0.update(part.as_bytes());
-    }
-
-    fn finish(self) -> String {
-        hex(&self.0.finalize())
-    }
 }

@@ -6,9 +6,9 @@
 //! not read does not appear.
 
 use super::engine;
-use super::rows::{opt_text, opt_uint, text};
+use super::rows::{ask, opt_text, opt_uint, text};
 use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
-use mysql_async::{Conn, Error, Row, prelude::Queryable};
+use mysql_async::{Conn, Error, Row};
 use std::collections::BTreeMap;
 
 const TABLES: &str = "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT \
@@ -48,9 +48,7 @@ pub(crate) async fn fetch_up_to(
     most: usize,
 ) -> Result<Listed<Vec<Row>>, Error> {
     let bounded = format!("{sql} LIMIT {}", most + 1);
-    let statement = conn.prep(bounded).await?;
-    let rows: Vec<Row> = conn.exec(&statement, (database.to_owned(),)).await?;
-    conn.close(statement).await?;
+    let rows = ask(conn, &bounded, (database.to_owned(),)).await?;
     Ok(if rows.len() > most {
         Listed::TooMany
     } else {

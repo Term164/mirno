@@ -11,6 +11,7 @@
 //! the accessor only exempts a read from the table list when it names a real view that is listed.
 
 use super::guard::Denial;
+use crate::messages::label;
 use crate::{DeniedColumn, DriverError, ReadScope};
 use mirno_contracts::{ErrorCode, TableRef};
 use rusqlite::{Connection, params};
@@ -38,10 +39,6 @@ pub(crate) struct ActiveScope {
 
 fn same(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
-}
-
-fn label(text: &str) -> String {
-    text.chars().filter(|c| !c.is_control()).take(64).collect()
 }
 
 /// What the authorizer cannot see: the views in `main`, split by whether their body can be judged.
