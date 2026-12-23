@@ -79,22 +79,27 @@ pub fn terminal_id(event: &QueryEvent) -> &mirno_contracts::QueryId {
     }
 }
 
-/// Drains whatever is already queued, returning terminal events for `query`.
+/// Counts terminal events of `query` that follow the first one. Publishing the tab again is the
+/// last thing a query does, so when that event arrives nothing else of it can still come.
 pub async fn extra_terminals(
     rx: &mut mpsc::Receiver<ServiceEvent>,
     query: &mirno_contracts::QueryId,
 ) -> usize {
-    tokio::time::sleep(Duration::from_millis(150)).await;
     let mut n = 0;
-    while let Ok(event) = rx.try_recv() {
-        if let ServiceEvent::Query { event } = event
-            && is_terminal(&event)
-            && terminal_id(&event) == query
-        {
-            n += 1;
+    loop {
+        let next = tokio::time::timeout(Duration::from_secs(10), rx.recv())
+            .await
+            .expect("the query never published its tab again");
+        match next {
+            Some(ServiceEvent::Artifact { .. }) | None => return n,
+            Some(ServiceEvent::Query { event })
+                if is_terminal(&event) && terminal_id(&event) == query =>
+            {
+                n += 1;
+            }
+            Some(_) => {}
         }
     }
-    n
 }
 
 pub async fn next_access_request(rx: &mut mpsc::Receiver<ServiceEvent>) -> AccessRequest {

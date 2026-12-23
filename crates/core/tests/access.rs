@@ -1,66 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
 mod common;
 use common::*;
-use mirno_agents::{ProviderEvent, ToolHost};
+use mirno_agents::ProviderEvent;
 use mirno_contracts::*;
-use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
-
-fn run_call(connection: &str, sql: &str) -> ToolCall {
-    ToolCall::RunReadQuery {
-        connection_id: connection.into(),
-        sql: sql.into(),
-        params: vec![],
-        title: "Check".into(),
-        note: Some("UTC".into()),
-    }
-}
-
-fn spawn_call(
-    host: &Arc<dyn ToolHost>,
-    call: ToolCall,
-) -> JoinHandle<Result<ToolOutput, ServiceError>> {
-    let host = Arc::clone(host);
-    tokio::spawn(async move { host.call(call).await })
-}
-
-async fn resolve(
-    h: &Harness,
-    request: &AccessRequest,
-    allow: bool,
-) -> Result<Option<Grant>, ServiceError> {
-    match h
-        .req(Request::ResolveAccess {
-            access_request_id: request.id.clone(),
-            allow,
-            denied_columns: vec![],
-        })
-        .await?
-    {
-        Response::ResolveAccess { grant } => Ok(grant),
-        other => panic!("{other:?}"),
-    }
-}
-
-async fn grants(h: &Harness) -> Vec<Grant> {
-    let Response::ListGrants { grants } = h
-        .req(Request::ListGrants {
-            project_id: PROJECT.into(),
-        })
-        .await
-        .unwrap()
-    else {
-        panic!()
-    };
-    grants
-}
-
-fn result_id_of(output: &ToolOutput) -> ResultId {
-    match &output.view {
-        Some(ToolView::Result { summary, .. }) => summary.result_id.clone(),
-        other => panic!("{other:?}"),
-    }
-}
 
 fn resolve_in_background(h: &Harness, request: &AccessRequest) -> JoinHandle<ResponseEnvelope> {
     let session = h.session.clone();
@@ -413,7 +356,7 @@ async fn revoking_a_grant_stops_its_running_query_and_blocks_page_fetches() {
         &host,
         run_call(PROD, "select id, name from events where id > 0"),
     );
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    h.db(PROD).wait_executed(2).await;
     h.req(Request::RevokeGrant { grant_id: grant.id })
         .await
         .unwrap();

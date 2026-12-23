@@ -172,7 +172,7 @@ async fn a_query_running_while_the_connection_changes_ends_as_target_changed() {
         .run(&artifact.id, "select id from accounts")
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    db.wait_executed(1).await;
     let mut d = edit(&c, draft(&p, "A"));
     d.environment = Environment::Sandbox;
     let (c2, _, changed) = save(&h, d, keep()).await.unwrap();
