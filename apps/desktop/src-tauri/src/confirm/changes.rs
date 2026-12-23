@@ -3,7 +3,7 @@
 //! Names and values come from a database or an agent. Each one is put on one line, so it cannot
 //! add a line that looks like Mirno wrote it.
 
-use mirno_contracts::{Cell, NamedCell, RowChange};
+use mirno_contracts::{Cell, Environment, NamedCell, RowChange};
 use mirno_core::{ChangePrompt, ForgetPrompt, SettlePrompt};
 
 use super::{environment_label, limits, name, object};
@@ -23,11 +23,29 @@ fn rows(number: u32) -> String {
 
 pub(super) fn change_title(prompt: &ChangePrompt) -> String {
     let what = count(prompt.rows.len(), "row", "rows");
-    let environment = prompt.environment.label();
+    let place = place(prompt);
     if prompt.is_revert {
-        format!("Revert {what} in {environment}?")
+        format!("Revert {what} in {place}?")
     } else {
-        format!("Update {what} in {environment}?")
+        format!("Update {what} in {place}?")
+    }
+}
+
+/// The environment, or the name of the connection when nobody has said which environment it is.
+fn place(prompt: &ChangePrompt) -> String {
+    match prompt.environment {
+        Environment::Unclassified => name(&prompt.connection_name),
+        known => known.label().to_owned(),
+    }
+}
+
+/// The database and the table in it. On MySQL the schema is the database, so it is named once.
+fn table(prompt: &ChangePrompt) -> String {
+    let table = object(&format!("{}.{}", prompt.table.schema, prompt.table.name));
+    if prompt.table.schema == prompt.database {
+        table
+    } else {
+        format!("{}, {table}", name(&prompt.database))
     }
 }
 
@@ -127,15 +145,14 @@ pub(super) fn render_change(prompt: &ChangePrompt) -> String {
          Connection: {connection}\n\
          Environment: {environment}\n\
          Endpoint: {endpoint}\n\
-         Table: {database}, {table}\n\n\
+         Table: {table}\n\n\
          {rows}\n\n\
          Revert is available for {days} if these rows remain unchanged. No changes have been made.",
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
         endpoint = name(&prompt.endpoint_label),
-        database = name(&prompt.database),
-        table = object(&format!("{}.{}", prompt.table.schema, prompt.table.name)),
+        table = table(prompt),
         rows = lines.join("\n"),
         days = count(prompt.retention_days as usize, "day", "days"),
     )
@@ -221,7 +238,7 @@ fn target(project: &str, connection: &str, environment: &str, title: &str, chang
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mirno_contracts::{Environment, OutcomeEvidence, TableRef, defaults};
+    use mirno_contracts::{OutcomeEvidence, TableRef, defaults};
 
     fn cell(column: &str, value: Cell) -> NamedCell {
         NamedCell {
@@ -273,6 +290,26 @@ mod tests {
         };
         assert_eq!(change_title(&one), "Revert 1 row in Production?");
         assert_eq!(approve_label(&one), "Approve 1 update once");
+    }
+
+    #[test]
+    fn a_connection_of_unknown_environment_is_named() {
+        let prompt = ChangePrompt {
+            environment: Environment::Unclassified,
+            ..change([1].into_iter(), "x")
+        };
+        assert_eq!(change_title(&prompt), "Update 1 row in Main?");
+        let text = render_change(&prompt);
+        assert!(text.contains("Environment: Unknown, handled like production"));
+    }
+
+    #[test]
+    fn a_schema_that_is_the_database_is_named_once() {
+        let prompt = ChangePrompt {
+            database: "main".into(),
+            ..change([1].into_iter(), "x")
+        };
+        assert!(render_change(&prompt).contains("\nTable: main.accounts\n"));
     }
 
     #[test]

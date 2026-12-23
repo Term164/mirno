@@ -8,7 +8,8 @@
 
   interface Props {
     sql: string;
-    dialect: Dialect;
+    /** Null when it is not known any more. The SQL is shown without its colours then. */
+    dialect: Dialect | null;
     /** Accessible name, such as "SQL for version 2". */
     label?: string;
   }
@@ -25,7 +26,7 @@
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ "aria-label": label, "aria-readonly": "true" }),
       lineNumbers(),
-      sqlLanguage(dialect),
+      dialect ? sqlLanguage(dialect) : [],
       mirnoHighlighting,
       mirnoEditorTheme,
     ];

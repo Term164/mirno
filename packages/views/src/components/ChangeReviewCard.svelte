@@ -4,7 +4,7 @@
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
   import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
-  import { environmentLabel } from "../format/target";
+  import { environmentLabel, placeLabel } from "../format/target";
   import type { ReviewMode } from "./review";
   import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
@@ -51,7 +51,7 @@
   let sqlOpen = $state(false);
 
   const envText = $derived(environmentLabel(environment));
-  const heading = $derived(reviewHeading(plan, envText));
+  const heading = $derived(reviewHeading(plan, placeLabel(environment, connectionName)));
   const tone = $derived(reviewTone(environment));
   const locked = $derived(review.mode === "ask" && (review.waiting || review.busy === true));
 

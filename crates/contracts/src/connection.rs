@@ -22,7 +22,7 @@ impl Environment {
             Self::Sandbox => "Sandbox",
             Self::ProductionDump => "Production dump",
             Self::Production => "Production",
-            Self::Unclassified => "Unclassified",
+            Self::Unclassified => "Unknown",
         }
     }
 }

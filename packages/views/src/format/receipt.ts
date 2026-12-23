@@ -20,13 +20,13 @@ export interface ReceiptCopy {
 }
 
 /** What a receipt says about itself. An unknown state is read as not confirmed, never as saved. */
-export function receiptCopy(receipt: Receipt, environmentLabel: string): ReceiptCopy {
+export function receiptCopy(receipt: Receipt, place: string): ReceiptCopy {
   switch (receipt.state) {
     case "committed":
       return {
         tone: "success",
         title: receipt.reverts ? "Reverted" : "Saved",
-        body: `Changed ${pluralRows(receipt.rows)} in ${environmentLabel}.${receipt.committedAt ? ` Committed ${formatUtc(receipt.committedAt)}.` : ""}`,
+        body: `Changed ${pluralRows(receipt.rows)} in ${place}.${receipt.committedAt ? ` Committed ${formatUtc(receipt.committedAt)}.` : ""}`,
       };
     case "notCommitted":
       return {

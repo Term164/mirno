@@ -248,8 +248,8 @@ fn render_removal(prompt: &RemovalPrompt) -> String {
          Connection: {connection}\n\
          Environment: {environment}\n\
          Endpoint: {endpoint}\n\n\
-         Its saved password is deleted and agent access to it ends. Threads and saved queries \
-         stay readable, but nothing can run on this connection again.",
+         Its saved password is deleted and agent access to it ends. Threads, saved queries and \
+         changes stay readable, but nothing can run on this connection again.",
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),

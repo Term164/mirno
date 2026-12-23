@@ -270,6 +270,20 @@ describe("ResultGrid editing", () => {
     await expect.element(screen.getByRole("grid")).toHaveFocus();
   });
 
+  it("draws its focus frame over the header and the rows", async () => {
+    const { screen, field } = await editable();
+    await userEvent.keyboard("{ArrowDown}{F2}");
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByRole("grid")).toHaveFocus();
+    const grid = screen.getByRole("grid").element();
+    const frame = getComputedStyle(grid, "::after");
+    expect(frame.content).toBe('""');
+    const inside = [...grid.querySelectorAll("*")].map((e) => Number(getComputedStyle(e).zIndex));
+    const highest = Math.max(...inside.filter((z) => !Number.isNaN(z)));
+    expect(Number(frame.zIndex)).toBeGreaterThan(highest);
+  });
+
   it("cancels with Escape, and leaving an untouched NULL keeps it NULL", async () => {
     const { edits, field } = await editable();
     await userEvent.keyboard("{F2}typed{Escape}");

@@ -31,9 +31,9 @@ export function pluralRows(count: number): string {
   return `${count} ${count === 1 ? "row" : "rows"}`;
 }
 
-export function reviewHeading(plan: ChangePlan, environmentLabel: string): string {
+export function reviewHeading(plan: ChangePlan, place: string): string {
   const verb = changeVerb(plan.sql);
-  return `${verb} ${pluralRows(plan.rows.length)} in ${plan.table.name} on ${environmentLabel}?`;
+  return `${verb} ${pluralRows(plan.rows.length)} in ${plan.table.name} on ${place}?`;
 }
 
 /** The words of the button that asks for an approval. */

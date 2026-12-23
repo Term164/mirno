@@ -173,6 +173,11 @@
     color: var(--mirno-muted);
     cursor: not-allowed;
   }
+  /* These buttons begin at the edge of the window, which would cut a frame around them. */
+  :global(.project-btn:focus-visible),
+  :global(.newtabs-btn:focus-visible) {
+    outline-offset: calc(-1 * var(--mirno-ring));
+  }
   :global(.menu-sep) {
     height: 1px;
     margin: 4px 0;

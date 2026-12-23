@@ -2,7 +2,7 @@
   import type { Environment, Permission, Receipt } from "@mirno/contracts";
   import { receiptCopy } from "../format/receipt";
   import { recoverySentence } from "../format/review";
-  import { environmentLabel } from "../format/target";
+  import { placeLabel } from "../format/target";
   import { formatUtc } from "../format/time";
   import type { NoticeAction } from "./notice";
   import StateNotice from "./StateNotice.svelte";
@@ -19,9 +19,7 @@
 
   let { receipt, environment, permission, connectionName, actions = [] }: Props = $props();
 
-  const env = $derived(environmentLabel(environment));
-
-  const copy = $derived(receiptCopy(receipt, env));
+  const copy = $derived(receiptCopy(receipt, placeLabel(environment, connectionName)));
 </script>
 
 <section class="receipt" aria-label="Receipt: {receipt.title}">

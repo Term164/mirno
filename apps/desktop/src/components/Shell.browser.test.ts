@@ -17,13 +17,14 @@ afterEach(() => {
   prefs.setLayout(defaultLayout());
 });
 
-function mountWindow(name: FixtureName = "fresh") {
+async function mountWindow(name: FixtureName = "fresh") {
   const transport = createMemoryTransport(fixture(name).seed, { agentDelayMs: 0 });
-  return render(App, {
+  const screen = render(App, {
     client: new MirnoClient(transport),
     transport,
     startupError: null,
   });
+  return Object.assign(await screen, { service: transport.service });
 }
 
 describe("New thread", () => {
@@ -151,5 +152,23 @@ describe("the list of changes", () => {
     await expect
       .element(rail.getByRole("button", { name: /Revert: Deactivate 3 test accounts.*Draft/ }))
       .toBeVisible();
+  });
+
+  it("keeps the receipt of a removed connection readable, and only offers what still works", async () => {
+    const screen = await mountWindow("receipt");
+    const change = fixture("receipt").seed.proposals!.find((p) => p.state.kind === "committed")!;
+    screen.service.emit({ kind: "connectionRemoved", connectionId: change.target.connectionId });
+    const rail = screen.getByRole("complementary", { name: "Project" });
+    await rail.getByRole("tab", { name: "Changes" }).click();
+    await rail
+      .getByRole("button", { name: /Deactivate 3 test accounts.*Connection removed/ })
+      .click();
+    await expect.element(screen.getByText("The connection was removed")).toBeVisible();
+    await expect.element(screen.getByText(/^Changed 3 rows in /)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Delete old values" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Revert", exact: true }))
+      .not.toBeInTheDocument();
+    await expect.element(screen.getByRole("textbox", { name: "SQL of this change" })).toBeVisible();
   });
 });
