@@ -1,5 +1,6 @@
 import type { Proposal, Receipt, Request, ServiceEvent } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { settle } from "./wait";
 import { analyze, createMemoryTransport } from "./memory-transport";
 import { fixture } from "./fixtures";
 import {
@@ -105,8 +106,6 @@ describe("the in-memory service", () => {
     return { transport, events, artifactId: created.response.artifact.id };
   }
 
-  const nextTick = () => new Promise((resolve) => setTimeout(resolve, 20));
-
   it("accepts a run on a disconnected connection and fails it with an event", async () => {
     const { transport, events, artifactId } = await started();
     await transport.send({ kind: "disconnect", connectionId: "con_lumen_local" });
@@ -117,7 +116,7 @@ describe("the in-memory service", () => {
       params: [],
     });
     expect(outcome.kind).toBe("ok");
-    await nextTick();
+    await settle();
     const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
     expect(failed).toMatchObject({ event: { error: { code: "DISCONNECTED" } } });
   });
@@ -131,7 +130,7 @@ describe("the in-memory service", () => {
       params: [],
     });
     expect(outcome.kind).toBe("ok");
-    await nextTick();
+    await settle();
     const failed = events.find((e) => e.kind === "query" && e.event.kind === "failed");
     expect(failed).toMatchObject({ event: { error: { code: "DATABASE_ERROR" } } });
   });

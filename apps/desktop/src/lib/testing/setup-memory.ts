@@ -12,6 +12,7 @@ import {
   type SetupResponse,
 } from "@mirno/contracts";
 import type { SetupTransport } from "../setup/client";
+import { sleep } from "./memory/failure";
 
 /**
  * An in-memory setup service for tests and the fixture gallery. It answers like the real one in
@@ -139,7 +140,6 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
   const projects = [...(options.projects ?? SAMPLE_PROJECTS)];
   const linkListeners = new Set<(connected: boolean) => void>();
   let checks = 0;
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
   const ok = (response: SetupResponse): SetupOutcome => ({ kind: "ok", response });
   const fail = (error: ServiceError): SetupOutcome => ({ kind: "error", error });

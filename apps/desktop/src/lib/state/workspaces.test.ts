@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+import { gate, lost, open, secondProject } from "../testing/harness";
+import { settle, until } from "../testing/wait";
+import type { AppState } from "./app.svelte";
+
+describe("tabs and projects", () => {
+  it("does not bring a closed tab back when its query ends", async () => {
+    const { app, transport } = await open("fresh");
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const artifact = tab.artifact;
+    await app.queries.closeTab(tab.id);
+    app.handle({ kind: "artifact", artifact });
+    expect(app.tabs.find(tab.id)).toBeUndefined();
+    // Opening it on purpose still works.
+    await app.queries.focusArtifact(artifact.id, null);
+    expect(app.tabs.find(tab.id)).toBeDefined();
+    void transport;
+  });
+
+  it("shows a tab another program asked for, in its own project", async () => {
+    const { app, transport } = await open("fresh");
+    const first = app.projectId!;
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const { artifact } = tab;
+    await app.queries.closeTab(tab.id);
+    app.handle({ kind: "artifactRequested", artifact });
+    expect(app.tabs.active?.id).toBe(artifact.id);
+
+    await app.selectProject(secondProject(app, transport).id);
+    await app.queries.newQueryTab({ sql: "SELECT 2" });
+    app.handle({ kind: "artifactRequested", artifact });
+    expect(app.projectId).toBe(first);
+    expect(app.tabs.active?.id).toBe(artifact.id);
+    expect(app.tabs.tabs.filter((t) => t.id === artifact.id)).toHaveLength(1);
+
+    const target = { ...artifact.target, connectionId: "con_unknown" };
+    app.handle({ kind: "artifactRequested", artifact: { ...artifact, id: "art_x", target } });
+    expect(app.tabs.active?.id).toBe(artifact.id);
+  });
+
+  it("keeps late answers in the project they were asked for", async () => {
+    const { app, transport } = await open("fresh");
+    const other = secondProject(app, transport);
+    const first = app.projectId!;
+    const threads = gate(transport, "listThreads");
+    const created = gate(transport, "createArtifact");
+    const newThreads = gate(transport, "createThread");
+    created.close();
+    newThreads.close();
+    threads.close();
+    const tab = app.queries.newQueryTab({ sql: "SELECT 'first'" });
+    const thread = app.threads.newThread();
+    const search = app.threads.refresh();
+    await until(() => created.seen.length + newThreads.seen.length + threads.seen.length === 3);
+    const moved = app.selectProject(other.id);
+    await until(() => threads.seen.length === 2);
+    await Promise.all([created.release(), newThreads.release(), threads.release(), search]);
+    await threads.release();
+    await Promise.all([tab, thread, moved]);
+    expect(app.projectId).toBe(other.id);
+    expect(app.tabs.find((await tab)!.id)).toBeUndefined();
+    expect(app.threads.list.every((t) => t.projectId === other.id)).toBe(true);
+    expect(app.threads.activeId).toBeNull();
+    threads.open();
+    await app.selectProject(first);
+    expect(app.tabs.find((await tab)!.id)).toBeDefined();
+    expect(app.threads.activeId).toBe((await thread)!.id);
+  });
+
+  it("puts a slow list of threads into its own project, and only the newest one", async () => {
+    const { app, transport } = await open("investigation");
+    const other = secondProject(app, transport);
+    const first = app.workspace;
+    const all = app.threads.list.length;
+    expect(all).toBeGreaterThan(0);
+    const threads = gate(transport, "listThreads");
+    threads.close();
+    const everything = app.threads.refresh();
+    await until(() => threads.seen.length === 1);
+    app.threads.search = "nothing has this title";
+    const search = app.threads.refresh();
+    await until(() => threads.seen.length === 2);
+    const moved = app.selectProject(other.id);
+    await until(() => threads.seen.length === 3);
+    await threads.release(2);
+    await threads.release(1);
+    await threads.release(0);
+    await Promise.all([everything, search, moved]);
+    expect(app.threads.list).toEqual([]);
+    expect(first.threads).toEqual([]);
+  });
+
+  it("opens the results of a thread in the thread's project", async () => {
+    const { app, transport } = await open("investigation");
+    const other = secondProject(app, transport);
+    const thread = app.threads.list.find((t) =>
+      [...transport.service.artifacts.values()].some((a) => a.threadId === t.id),
+    )!;
+    for (const tab of app.tabs.queryTabs()) await app.queries.closeTab(tab.id);
+    app.threads.conversations.delete(thread.id);
+    const artifacts = gate(transport, "getArtifact");
+    artifacts.close();
+    const opening = app.threads.open(thread.id);
+    await until(() => artifacts.seen.length === 1);
+    await app.selectProject(other.id);
+    artifacts.open();
+    await artifacts.release();
+    await opening;
+    expect(app.tabs.tabs).toHaveLength(0);
+    await app.selectProject(thread.projectId);
+    expect(app.tabs.tabs.length).toBeGreaterThan(0);
+  });
+
+  it("keeps text, results and a running query while another project is in front", async () => {
+    const { app, transport } = await open("fresh", { streamDelayMs: 5 });
+    const other = secondProject(app, transport);
+    const first = app.projectId!;
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT * FROM activity_samples" }))!;
+    gate(transport, "updateDraft").fail(lost);
+    await app.runner.run(tab, "statement");
+    tab.setSql("SELECT 'never stored'");
+    await app.selectProject(other.id);
+    expect(app.tabs.tabs).toHaveLength(0);
+    await until(() => tab.activeResult?.status === "ready");
+    await app.selectProject(first);
+    expect(app.tabs.find(tab.id)).toBe(tab);
+    expect(tab.sql).toBe("SELECT 'never stored'");
+    expect(tab.activeResult?.skipped).toBe(false);
+    expect(tab.activeResult?.rows.loadedCount).toBe(tab.activeResult?.rows.rowCount);
+  });
+
+  it("does not open closed tabs again when a project is shown again", async () => {
+    const { app, transport } = await open("investigation");
+    const other = secondProject(app, transport);
+    const first = app.projectId!;
+    const closed = app.tabs.activeQuery!.id;
+    await app.queries.closeTab(closed);
+    const left = app.tabs.tabs.map((t) => t.id);
+    await app.selectProject(other.id);
+    await app.selectProject(first);
+    expect(app.tabs.tabs.map((t) => t.id)).toEqual(left);
+  });
+
+  it("starts another project with its own empty lists", async () => {
+    const { app, transport } = await open("investigation");
+    const other = secondProject(app, transport);
+    expect(app.access.grants.length + app.queries.saved.length).toBeGreaterThan(0);
+    app.threads.attach(app.tabs.activeQuery!.artifactId);
+    gate(transport, "listGrants").fail(lost);
+    gate(transport, "listSavedQueries").fail(lost);
+    await app.selectProject(other.id);
+    expect(app.access.grants).toEqual([]);
+    expect(app.queries.saved).toEqual([]);
+    expect(app.threads.attachments).toEqual([]);
+    expect(app.loadError?.message).toBe(lost.message);
+  });
+
+  it("leaves a thread that does not match the search out of the list", async () => {
+    const { app } = await open("investigation");
+    app.threads.search = "nothing has this title";
+    await app.threads.refresh();
+    expect(app.threads.list).toHaveLength(0);
+    const thread = { id: "thr_new", projectId: app.projectId!, title: "Another", pinned: false };
+    app.handle({ kind: "thread", thread: { ...thread, updatedAt: new Date().toISOString() } });
+    await settle();
+    expect(app.threads.list).toHaveLength(0);
+  });
+
+  it("ignores tabs and grants of other projects", async () => {
+    const { app } = await open("investigation");
+    const artifact = app.tabs.activeQuery!.artifact;
+    const target = { ...artifact.target, connectionId: "con_elsewhere" };
+    for (const tab of app.tabs.tabs) app.tabs.close(tab.id);
+    app.handle({ kind: "artifact", artifact: { ...artifact, id: "art_elsewhere", target } });
+    expect(app.tabs.tabs).toHaveLength(0);
+    const grant = { ...app.access.grants[0]!, id: "gnt_elsewhere", projectId: "prj_elsewhere" };
+    app.handle({ kind: "grant", grant });
+    expect(app.access.grants.some((g) => g.id === "gnt_elsewhere")).toBe(false);
+  });
+
+  it("keeps the rows of a finished query in its tab alone", async () => {
+    const { app } = await open("investigation");
+    const tab = app.tabs.activeQuery!;
+    await app.runner.run(tab, "statement");
+    await until(() => tab.activeResult?.status === "ready");
+    expect(tab.activeResult?.rows.loadedCount).toBeGreaterThan(0);
+    expect(app.runner.runs.held).toBe(0);
+  });
+
+  async function slowTab(app: AppState) {
+    const local = app.projectConnections.find((c) => c.environment === "local")!;
+    return (await app.queries.newQueryTab({
+      connectionId: local.id,
+      sql: "SELECT * FROM activity_samples",
+    }))!;
+  }
+
+  it("stops a query whose tab was closed while it was starting", async () => {
+    const { app, transport } = await open("fresh", { streamDelayMs: 20 });
+    const runs = gate(transport, "runArtifact");
+    const stops = gate(transport, "cancelQuery");
+    runs.close();
+    const tab = await slowTab(app);
+    const run = app.runner.run(tab, "statement");
+    await until(() => runs.seen.length === 1);
+    await app.queries.closeTab(tab.id);
+    await runs.release();
+    await run;
+    expect(stops.seen).toHaveLength(1);
+  });
+
+  it("does not ask to stop a query that had already ended when its tab was closed", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const stops = gate(transport, "cancelQuery");
+    runs.close();
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const run = app.runner.run(tab, "statement");
+    await until(() => runs.seen.length === 1);
+    // The service has answered and the query has ended. Its events are on their way to the window.
+    await until(() =>
+      transport.service.artifactOf(tab.artifactId).versions.some((v) => v.result !== null),
+    );
+    await settle();
+    await app.queries.closeTab(tab.id);
+    await runs.release();
+    await run;
+    expect(stops.seen).toHaveLength(0);
+  });
+
+  it("remembers Stop pressed before the query had started", async () => {
+    const { app, transport } = await open("fresh");
+    const runs = gate(transport, "runArtifact");
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    const run = app.runner.run(tab, "statement");
+    expect(tab.running).toBe(true);
+    await app.runner.cancel(tab);
+    await run;
+    expect(runs.seen).toHaveLength(0);
+    expect(tab.running).toBe(false);
+  });
+});
