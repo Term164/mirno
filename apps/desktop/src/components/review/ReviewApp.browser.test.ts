@@ -85,26 +85,30 @@ describe("ReviewApp", () => {
           key: [{ column: "id", value: { t: "int", v: "118" } }],
           before: [{ column: "status", value: text("active") }],
           after: [{ column: "status", value: text("locked") }],
+          alsoChanged: ["seats"],
         },
         {
           key: [{ column: "id", value: { t: "int", v: "203" } }],
           before: [{ column: "status", value: text("active") }],
           after: [],
+          alsoChanged: [],
         },
         {
           key: [{ column: "id", value: { t: "int", v: "300" } }],
           before: [{ column: "status", value: text("active") }],
           after: [{ column: "status", value: text("active") }],
+          alsoChanged: ["note", "code"],
         },
       ],
     };
     await open({ finds });
     await expect.element(page.getByText(finds.summary)).toBeVisible();
     await expect.element(page.getByRole("columnheader", { name: "Current status" })).toBeVisible();
-    await expect.element(page.getByRole("cell", { name: "locked" })).toBeVisible();
+    await expect.element(page.getByRole("cell", { name: /^locked/ })).toBeVisible();
     await expect.element(page.getByRole("cell", { name: "Row deleted" })).toBeVisible();
     // The same value twice would leave a person wondering what the conflict is.
-    expect(page.getByText("Another column changed").elements()).toHaveLength(1);
+    await expect.element(page.getByText("Also changed: note, code")).toBeVisible();
+    await expect.element(page.getByText("Also changed: seats")).toBeVisible();
     expect(approve().elements()).toHaveLength(0);
   });
 

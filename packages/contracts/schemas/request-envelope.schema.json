@@ -516,6 +516,34 @@
           ]
         },
         {
+          "description": "The whole text of a cell that is cut in its page. `row` counts over the whole result.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getCellValue"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "row": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "columnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "row",
+            "columnId"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {

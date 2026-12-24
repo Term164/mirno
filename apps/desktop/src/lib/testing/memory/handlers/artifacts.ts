@@ -1,9 +1,21 @@
-import type { SavedQuery } from "@mirno/contracts";
+import type { Cell, SavedQuery } from "@mirno/contracts";
+import type { MemoryService } from "../../memory-transport";
 import { analyze } from "../analyze";
 import { Failure } from "../failure";
 import type { Handlers } from "./types";
 
 const PLAN_NOTE = "This is a plan estimate. The query was not run and nothing was measured.";
+
+function keptPages(service: MemoryService, resultId: string): Cell[][][] {
+  const pages = service.results.get(resultId);
+  if (!pages)
+    throw new Failure({
+      code: "RESULT_EXPIRED",
+      message: "That result is no longer kept in memory. Run the query again to see it.",
+      nextAction: "runAgain",
+    });
+  return pages;
+}
 
 export const artifactHandlers = {
   listArtifacts: (service, request) => ({
@@ -80,13 +92,7 @@ export const artifactHandlers = {
     return { kind: "acknowledgeBatch" };
   },
   getPage: (service, request) => {
-    const pages = service.results.get(request.resultId);
-    if (!pages)
-      throw new Failure({
-        code: "RESULT_EXPIRED",
-        message: "That result is no longer kept in memory. Run the query again to see it.",
-        nextAction: "runAgain",
-      });
+    const pages = keptPages(service, request.resultId);
     const rows = pages[request.sequence];
     if (!rows) throw new Failure({ code: "NOT_FOUND", message: "That page does not exist." });
     const firstRow = pages.slice(0, request.sequence).reduce((sum, p) => sum + p.length, 0);
@@ -94,6 +100,17 @@ export const artifactHandlers = {
       kind: "getPage",
       page: { resultId: request.resultId, sequence: request.sequence, firstRow, rows },
     };
+  },
+  getCellValue: (service, request) => {
+    const row = keptPages(service, request.resultId).flat()[request.row];
+    // Every engine numbers the columns of a result from c0.
+    const cell = row?.[Number(request.columnId.slice(1))];
+    if (cell?.t !== "text" || !cell.truncated)
+      throw new Failure({ code: "INVALID_REQUEST", message: "That value is not cut off." });
+    throw new Failure({
+      code: "RESULT_EXPIRED",
+      message: "This value is too long to show in full. Select a part of it in the query.",
+    });
   },
   explainArtifact: (service, request) => {
     const artifact = service.artifactOf(request.artifactId);

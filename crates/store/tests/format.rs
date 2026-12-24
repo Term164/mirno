@@ -44,6 +44,19 @@ fn the_form_of_changes_and_receipts_is_pinned() {
     );
 }
 
+/// Whether everything in `old` is in `new` as well. A later version may write more.
+fn keeps(new: &Value, old: &Value) -> bool {
+    match (new, old) {
+        (Value::Object(new), Value::Object(old)) => old
+            .iter()
+            .all(|(name, old)| new.get(name).is_some_and(|new| keeps(new, old))),
+        (Value::Array(new), Value::Array(old)) => {
+            new.len() == old.len() && new.iter().zip(old).all(|(new, old)| keeps(new, old))
+        }
+        _ => new == old,
+    }
+}
+
 /// Texts as an earlier version wrote them.
 #[test]
 fn a_change_from_an_earlier_version_can_be_read() {
@@ -51,7 +64,9 @@ fn a_change_from_an_earlier_version_can_be_read() {
     let mut states = Vec::new();
     for text in texts.lines() {
         let proposal: Proposal = serde_json::from_str(text).unwrap();
-        assert_eq!(serde_json::to_string(&proposal).unwrap(), text);
+        let old: Value = serde_json::from_str(text).unwrap();
+        let new = serde_json::to_value(&proposal).unwrap();
+        assert!(keeps(&new, &old), "{new} lost a part of {old}");
         let state = serde_json::to_value(&proposal.state).unwrap();
         states.push(state["kind"].as_str().unwrap().to_owned());
     }

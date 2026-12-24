@@ -48,7 +48,9 @@
   const current = $derived(proposal?.state ?? null);
   const secondsRemaining = $derived(review?.secondsRemaining ?? null);
   const shown = $derived(current && review ? stateAt(current, review.clock.now) : null);
-  const notice = $derived(shown ? proposalNotice(shown, connection?.name ?? "") : null);
+  const notice = $derived(
+    shown ? proposalNotice(shown, connection?.name ?? "", !!proposal?.reverts) : null,
+  );
 
   const tests = $derived(
     (subject?.dumps ?? []).map((dump) => ({

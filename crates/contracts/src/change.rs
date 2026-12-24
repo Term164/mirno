@@ -10,7 +10,15 @@ contract! {
 
 contract! {
     #[derive(Eq)]
-    pub struct RowChange { pub key: Vec<NamedCell>, pub before: Vec<NamedCell>, pub after: Vec<NamedCell> }
+    pub struct RowChange {
+        pub key: Vec<NamedCell>,
+        pub before: Vec<NamedCell>,
+        pub after: Vec<NamedCell>,
+        /// In a conflict, the columns outside the change that somebody changed. Empty when there is
+        /// none or when it is not known.
+        #[serde(default)]
+        pub also_changed: Vec<String>,
+    }
 }
 
 contract! {

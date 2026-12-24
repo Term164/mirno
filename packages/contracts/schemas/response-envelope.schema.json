@@ -474,6 +474,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "getCellValue"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "explainArtifact"
             },
             "plan": {
@@ -3636,6 +3653,14 @@
           "items": {
             "$ref": "#/$defs/NamedCell"
           }
+        },
+        "alsoChanged": {
+          "description": "In a conflict, the columns outside the change that somebody changed. Empty when there is\nnone or when it is not known.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false,

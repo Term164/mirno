@@ -3,6 +3,7 @@ use mirno_contracts::{
     Actor, ArtifactId, Cell, GrantId, ResultColumn, ResultId, ResultPage, ResultSummary, TableRef,
     Target,
 };
+use mirno_drivers::RowBatch;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex},
@@ -30,6 +31,8 @@ pub(crate) struct ResultMeta {
 
 struct StoredPage {
     rows: Arc<Vec<Vec<Cell>>>,
+    /// The whole text of cells that are cut in `rows`, by row and column.
+    long: HashMap<(usize, usize), String>,
     weight: usize,
     tick: u64,
     /// Read by a paired program.
@@ -55,6 +58,16 @@ pub(crate) enum PageLookup {
     /// The handle is not known, for example after a restart.
     Unknown,
     OutOfRange,
+}
+
+pub(crate) enum ValueLookup {
+    Found(String),
+    /// The cell is cut, and its whole text of this many bytes was not kept.
+    NotKept(u64),
+    /// The page is gone.
+    Expired,
+    /// There is no such cell, or it is not cut.
+    NotCut,
 }
 
 /// What a stored page weighs beyond its cells.
@@ -102,18 +115,14 @@ impl ResultStore {
         }
     }
 
-    pub(crate) fn put_page(
-        &self,
-        id: &ResultId,
-        sequence: u32,
-        first_row: u32,
-        rows: Vec<Vec<Cell>>,
-    ) {
+    pub(crate) fn put_page(&self, id: &ResultId, sequence: u32, first_row: u32, batch: RowBatch) {
+        let RowBatch { rows, long } = batch;
         let weight = self.overhead.page
             + rows
                 .iter()
                 .map(|row| self.overhead.row + row.iter().map(Cell::weight).sum::<usize>())
-                .sum::<usize>();
+                .sum::<usize>()
+            + long.iter().map(|value| value.text.len()).sum::<usize>();
         let mut inner = self.inner.guard();
         let Some(meta) = inner.metas.get_mut(id) else {
             return;
@@ -131,6 +140,10 @@ impl ResultStore {
             (id.clone(), sequence),
             StoredPage {
                 rows: Arc::new(rows),
+                long: long
+                    .into_iter()
+                    .map(|value| ((value.row, value.column), value.text))
+                    .collect(),
                 weight,
                 tick,
                 of_program,
@@ -188,18 +201,37 @@ impl ResultStore {
         })
     }
 
+    /// The whole text of a cell that is cut in its page. The row is counted over the whole result.
+    pub(crate) fn whole_value(&self, id: &ResultId, row: u32, column: usize) -> ValueLookup {
+        let inner = self.inner.guard();
+        let Some((sequence, row)) = inner.locate(id, row) else {
+            return ValueLookup::NotCut;
+        };
+        let Some(page) = inner.pages.get(&(id.clone(), sequence)) else {
+            return ValueLookup::Expired;
+        };
+        let cell = page.rows.get(row).and_then(|cells| cells.get(column));
+        let Some(Cell::Text {
+            truncated: true,
+            bytes,
+            ..
+        }) = cell
+        else {
+            return ValueLookup::NotCut;
+        };
+        page.long
+            .get(&(row, column))
+            .map_or(ValueLookup::NotKept(*bytes), |text| {
+                ValueLookup::Found(text.clone())
+            })
+    }
+
     /// One row, counted over the whole result. `None` when it is not kept or never was.
     pub(crate) fn row(&self, id: &ResultId, index: u32) -> Option<Vec<Cell>> {
-        let sequence = {
-            let inner = self.inner.guard();
-            let pages = &inner.metas.get(id)?.pages;
-            let mut before = pages.iter().filter(|(_, page)| page.first_row <= index);
-            *before.next_back()?.0
-        };
+        let (sequence, at) = self.inner.guard().locate(id, index)?;
         let PageLookup::Found(page) = self.get_page(id, sequence) else {
             return None;
         };
-        let at = usize::try_from(index.checked_sub(page.first_row)?).ok()?;
         page.rows.into_iter().nth(at)
     }
 
@@ -220,6 +252,15 @@ impl ResultStore {
 }
 
 impl Inner {
+    /// The page of a row that is counted over the whole result, and its place in that page.
+    fn locate(&self, id: &ResultId, row: u32) -> Option<(u32, usize)> {
+        let pages = &self.metas.get(id)?.pages;
+        let mut before = pages.iter().filter(|(_, page)| page.first_row <= row);
+        let (sequence, page) = before.next_back()?;
+        let at = usize::try_from(row.checked_sub(page.first_row)?).ok()?;
+        Some((*sequence, at))
+    }
+
     fn evict(&mut self, tick: u64) {
         if let Some(key) = self.lru.remove(&tick)
             && let Some(page) = self.pages.remove(&key)
@@ -251,6 +292,7 @@ impl Inner {
 mod tests {
     use super::*;
     use mirno_contracts::{ColumnType, Target};
+    use mirno_drivers::LongValue;
 
     fn meta(id: &str) -> ResultMeta {
         ResultMeta {
@@ -280,10 +322,44 @@ mod tests {
 
     const OVERHEAD: Overhead = Overhead { page: 64, row: 24 };
 
-    fn rows(n: usize) -> Vec<Vec<Cell>> {
-        (0..n)
-            .map(|i| vec![Cell::text(format!("value-{i:040}"))])
-            .collect()
+    fn rows(n: usize) -> RowBatch {
+        RowBatch {
+            rows: (0..n)
+                .map(|i| vec![Cell::text(format!("value-{i:040}"))])
+                .collect(),
+            long: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_whole_text_of_a_cut_cell_is_found_counts_and_goes_with_its_page() {
+        let store = ResultStore::new(10_000, 10_000, 8, OVERHEAD);
+        let id = ResultId::from("r");
+        store.begin(meta("r"));
+        let cut = || Cell::Text {
+            v: "aa".into(),
+            truncated: true,
+            bytes: 500,
+        };
+        let batch = RowBatch {
+            rows: vec![vec![cut(), cut()], vec![Cell::int(2), cut()]],
+            long: vec![LongValue {
+                row: 0,
+                column: 1,
+                text: "a".repeat(500),
+            }],
+        };
+        store.put_page(&id, 0, 0, rows(3));
+        store.put_page(&id, 1, 3, batch);
+        assert!(store.bytes() > 500);
+        let at = |row, column| store.whole_value(&id, row, column);
+        assert!(matches!(at(3, 1), ValueLookup::Found(text) if text.len() == 500));
+        assert!(matches!(at(3, 0), ValueLookup::NotKept(500)));
+        assert!(matches!(at(4, 0), ValueLookup::NotCut));
+        assert!(matches!(at(0, 0), ValueLookup::NotCut));
+        assert!(matches!(at(99, 9), ValueLookup::NotCut));
+        store.put_page(&id, 2, 5, rows(150));
+        assert!(matches!(at(3, 1), ValueLookup::Expired));
     }
 
     #[test]
@@ -312,7 +388,7 @@ mod tests {
         store.begin(meta("res_1"));
         store.put_page(&id, 0, 0, rows(3));
         store.put_page(&id, 1, 3, rows(2));
-        let wanted = |place: usize| Some(rows(3).remove(place));
+        let wanted = |place: usize| Some(rows(3).rows.remove(place));
         assert_eq!(store.row(&id, 2), wanted(2));
         assert_eq!(store.row(&id, 3), wanted(0));
         assert_eq!(store.row(&id, 5), None);

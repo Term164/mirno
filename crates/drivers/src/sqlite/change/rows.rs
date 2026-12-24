@@ -2,7 +2,7 @@
 
 use super::shape::{Affinity, Shape};
 use crate::{
-    ChangeSet, RowDigest, RowNow, StoredValue,
+    ChangeSet, ColumnMarks, RowDigest, RowNow, RowPrint, StoredValue,
     change::common::{replaced, row_now},
 };
 use mirno_contracts::{Cell, ColumnType};
@@ -59,13 +59,24 @@ impl Row {
             .collect()
     }
 
-    pub(super) fn digest(&self) -> RowDigest {
-        digest(self.0.iter())
+    pub(super) fn print(&self) -> RowPrint {
+        print(self.0.iter())
     }
 
-    /// The digest of this row with other values in some of its columns.
-    pub(super) fn digest_with(&self, positions: &[usize], values: &[Value]) -> RowDigest {
-        digest(replaced(&self.0, positions, values))
+    /// What stands for this row with other values in some of its columns.
+    pub(super) fn print_with(&self, positions: &[usize], values: &[Value]) -> RowPrint {
+        print(replaced(&self.0, positions, values))
+    }
+}
+
+fn print<'a>(values: impl Iterator<Item = &'a Value> + Clone) -> RowPrint {
+    let each: Vec<RowDigest> = values
+        .clone()
+        .map(|value| digest(std::iter::once(value)))
+        .collect();
+    RowPrint {
+        digest: digest(values),
+        columns: ColumnMarks::new(each.iter().map(|mark| mark.0.as_str())),
     }
 }
 
@@ -90,7 +101,11 @@ fn digest<'a>(values: impl Iterator<Item = &'a Value>) -> RowDigest {
 }
 
 /// Reads rows of one table by key.
-pub(super) struct RowReader<'db>(Statement<'db>);
+pub(super) struct RowReader<'db> {
+    statement: Statement<'db>,
+    /// Every column of the table.
+    names: Vec<String>,
+}
 
 pub(super) enum Found {
     One(Row),
@@ -101,12 +116,17 @@ pub(super) enum Found {
 
 impl<'db> RowReader<'db> {
     pub(super) fn new(db: &'db Connection, shape: &Shape) -> rusqlite::Result<Self> {
-        db.prepare(&shape.select_row()).map(Self)
+        Ok(Self {
+            statement: db.prepare(&shape.select_row())?,
+            names: shape.all_names(),
+        })
     }
 
     pub(super) fn read(&mut self, key: &[StoredValue]) -> rusqlite::Result<Found> {
-        let width = self.0.column_count();
-        let mut rows = self.0.query(params_from_iter(key.iter().map(bound)))?;
+        let width = self.statement.column_count();
+        let mut rows = self
+            .statement
+            .query(params_from_iter(key.iter().map(bound)))?;
         let Some(row) = rows.next()? else {
             return Ok(Found::Gone);
         };
@@ -137,11 +157,11 @@ impl<'db> RowReader<'db> {
                             .into_iter()
                             .map(|value| shown(value, text_max_bytes))
                             .collect();
-                        Some((row.digest(), values))
+                        Some((row.print(), values))
                     }
                     Found::Gone | Found::Several => None,
                 };
-                Ok(row_now(wanted, found))
+                Ok(row_now(wanted, &self.names, found))
             })
             .collect()
     }
@@ -219,7 +239,7 @@ mod tests {
             Value::Text("x".to_owned()),
         ]);
         let new = [Value::Text("x".to_owned()), Value::Integer(9)];
-        assert_eq!(row.digest_with(&[2, 0], &new), changed.digest());
+        assert_eq!(row.print_with(&[2, 0], &new), changed.print());
     }
 
     /// Digests are kept with the way back of a change, so their bytes are fixed.
@@ -233,12 +253,12 @@ mod tests {
             Value::Blob(vec![0, 255]),
         ]);
         assert_eq!(
-            row.digest().0,
+            row.print().digest.0,
             "f29af64789cafa12fbfadc6bb6f0e60ec9040e432d773f5203496f82f9d1827b"
         );
         let new = [Value::Text("x".to_owned()), Value::Integer(-1)];
         assert_eq!(
-            row.digest_with(&[3, 0], &new).0,
+            row.print_with(&[3, 0], &new).digest.0,
             "ddcf7390bc5c05c9e546051a7482ca8d1b9b58bc797d2d18dc4e839425a6c22b"
         );
     }

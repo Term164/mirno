@@ -82,7 +82,11 @@ impl Ctx {
                 cells.push(value::to_cell(raw, *column_type, query.cell_preview_bytes));
             }
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            match batcher.push(cells, weight) {
+            let again = |index: usize, max| {
+                let raw = row.get_ref(index).ok()?;
+                Some(value::to_cell(raw, *types.get(index)?, max))
+            };
+            match batcher.push(cells, weight, again) {
                 Ok(Some(batch)) => self.send(sink, DriverEvent::Rows(batch), deadline)?,
                 Ok(None) => {}
                 Err(reason) => {

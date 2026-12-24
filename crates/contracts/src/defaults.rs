@@ -183,6 +183,16 @@ pub struct Batch {
     pub acknowledge_timeout_ms: u64,
 }
 
+/// How much text is kept so that a person can read a long value in full.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LongValueLimits {
+    /// A longer value is only ever a preview.
+    pub value_max_bytes: usize,
+    /// All the long values of one result.
+    pub result_max_bytes: usize,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
@@ -194,6 +204,7 @@ pub struct Limits {
     pub batch: Batch,
     pub result_store_bytes: usize,
     pub cell_preview_bytes: usize,
+    pub long_values: LongValueLimits,
     pub concurrent_queries_per_target: usize,
     pub agent_summary_rows: usize,
     /// Rows are left out of what an agent reads once this much is written.

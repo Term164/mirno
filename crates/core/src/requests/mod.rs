@@ -220,6 +220,14 @@ impl Service {
                     .await?,
             },
 
+            Request::GetCellValue {
+                result_id,
+                row,
+                column_id,
+            } => Response::GetCellValue {
+                value: self.fetch_cell_value(&result_id, row, &column_id).await?,
+            },
+
             // Access
             Request::ResolveAccess {
                 access_request_id,

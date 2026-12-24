@@ -254,6 +254,9 @@ async fn long_values_are_cut_for_the_preview_and_keep_their_size() {
         other => panic!("{other:?}"),
     }
     assert_eq!(result.rows[0][1], Cell::Bytes { size: 6_000_000 });
+    // The text is longer than one value may be. The JSON is not.
+    let json = format!("[\"{}\"]", "x".repeat(100_000));
+    assert_eq!(result.long, [(0, 2, json)]);
     assert!(matches!(
         &result.rows[0][2],
         Cell::Text {

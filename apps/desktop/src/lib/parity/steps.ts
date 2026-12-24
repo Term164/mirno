@@ -52,6 +52,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   cancelQuery: "step",
   acknowledgeBatch: "step",
   getPage: "step",
+  getCellValue: "step",
   explainArtifact: "step",
   listSavedQueries: "step",
   saveQuery: "step",
@@ -287,6 +288,15 @@ export const STEPS: Step[] = [
       kind: "getPage",
       resultId: id(c, "result"),
       sequence: Number(c.ids["sequence"] ?? 0),
+    }),
+  },
+  {
+    name: "read a value in full that is not cut off",
+    request: (c) => ({
+      kind: "getCellValue",
+      resultId: id(c, "result"),
+      row: 0,
+      columnId: id(c, "column"),
     }),
   },
   {
@@ -575,6 +585,10 @@ export const STEPS: Step[] = [
   {
     name: "read a page of an unknown result",
     request: () => ({ kind: "getPage", resultId: MISSING, sequence: 0 }),
+  },
+  {
+    name: "read a value of an unknown result",
+    request: () => ({ kind: "getCellValue", resultId: MISSING, row: 0, columnId: "c0" }),
   },
   {
     name: "copy an unknown artifact",

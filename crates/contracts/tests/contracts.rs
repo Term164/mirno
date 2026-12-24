@@ -391,7 +391,7 @@ const REVIEW_REQUESTS: &str = "loadReview preview askApproval testOnDump";
 const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog listThreads \
     createThread getThread updateThread deleteThread listArtifacts getArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
-    runArtifact cancelQuery acknowledgeBatch getPage explainArtifact listSavedQueries \
+    runArtifact cancelQuery acknowledgeBatch getPage getCellValue explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal testOnDump \
     openReview listReceipts draftChange getEditing draftEdits revertReceipt checkOutcome settleOutcome forgetRecovery openSetup";

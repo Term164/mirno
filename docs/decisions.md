@@ -43,6 +43,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Text came through a queue and tool calls did not, so stored answers had them in the wrong order. (2026-12-22)
 - After a lost link the window fetches everything again. A query that ran meanwhile shows its stored result, or is stopped and says so.
   Why: Its events are gone, so the window cannot tell how far it is. Only the browser version has a link that can be lost. (2026-12-22)
+- A result carries the start of a long value. The whole text stays in the service with the kept result, up to `limits.longValues`, and `getCellValue` reads one of them. A paired program gets none.
+  Why: Running the query again for one value could give another row, and sending every long text with every page would make scrolling slow. (2026-12-24)
 
 ## What an agent may read
 
@@ -117,6 +119,8 @@ How it works is in [Changing data](changes.md).
   Why: Then it works once, whatever fails afterwards, and a restart leaves nothing that can still be approved. (2026-12-23)
 - A row is compared as a whole before it changes, not only in the columns of the change.
   Why: A person decided on the row they saw. Another column can be the reason for the decision. (2026-12-23)
+- A conflict names the columns outside the change that somebody else changed. Each row of a change keeps a short mark per column for that. The marks decide nothing: whether a row is as it was is still told by the digest of the whole row.
+  Why: "The row changed" next to two equal values left a person with nothing to look for. (2026-12-24)
 - The way back and a pending receipt are forced to disk before the commit. A receipt that is still pending at the next start becomes unknown.
   Why: After a crash Mirno cannot tell whether the commit arrived. Saying so is the only true answer, and trying again could change data twice. (2026-12-23)
 - Checking an unknown outcome shows counts and decides nothing.
@@ -277,6 +281,8 @@ How it works is in [Changing data](changes.md).
   Why: Nobody owned closing before: the page asked itself, `window.close()` does nothing in some webviews, and the title bar skipped the page altogether. One owner means unsaved input is asked about once, secrets are dropped only when the window goes, and a hung page can always be closed. (2026-12-22)
 - On macOS, Quit is Mirno's own menu item and asks the windows like a close button does.
   Why: The standard item ends the process without asking any window. Quit from the Dock and logging out still do that, because the window library offers no way to hold them. At most the last half second of typing, and an unsaved connection form, can be lost there. (2026-12-22)
+- On macOS, Close Window is Mirno's own menu item with ⇧⌘W. ⌘W goes to the page, which closes a tab.
+  Why: ⌘W closes a tab in every program with tabs. Here it closed the window with all of them. (2026-12-24)
 - The window's state has one owner per subject in `apps/desktop/src/lib/state`: connections, threads, access requests, proposals, query tabs and running queries. `app.svelte.ts` only creates them and passes events on. The life of a run and of a closing tab are plain functions without Svelte.
   Why: One file held all of it, and every change touched it. The two lifecycles are where the races were, and as plain functions they can be tested step by step. (2026-12-22)
 - Text from a database or an agent is shown through `inert`, which turns control characters and characters that change the reading direction into visible codes. Copying gives the exact text.

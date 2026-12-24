@@ -291,6 +291,17 @@ async fn limits_truncation_and_batches_behave_like_the_other_engines() {
         }
         other => panic!("{other:?}"),
     }
+    assert_eq!(result.long, [(0, 0, "é".repeat(10_000))]);
+    // A container is written anew for its whole text, and JSON keeps its own.
+    let mut query = read_query(
+        "SELECT array_fill('ab'::text, ARRAY[2000]), \
+         jsonb_build_object('a', repeat('x', 5000)), 1",
+    );
+    query.cell_preview_bytes = 100;
+    let result = run_query(&mut *session, query).await.expect("rows");
+    let list = format!("{{{}}}", vec!["ab"; 2000].join(","));
+    let json = format!("{{\"a\": \"{}\"}}", "x".repeat(5000));
+    assert_eq!(result.long, [(0, 0, list), (0, 1, json)]);
     let result = run(&mut *session, "SELECT 1 AS one WHERE false")
         .await
         .expect("rows");

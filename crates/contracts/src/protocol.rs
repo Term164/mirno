@@ -53,6 +53,8 @@ contract! {
         CancelQuery { query_id: QueryId },
         AcknowledgeBatch { query_id: QueryId, sequence: u32 },
         GetPage { result_id: ResultId, sequence: u32 },
+        /// The whole text of a cell that is cut in its page. `row` counts over the whole result.
+        GetCellValue { result_id: ResultId, row: u32, column_id: String },
         ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
 
         ListSavedQueries { project_id: ProjectId },
@@ -159,6 +161,7 @@ contract! {
         CancelQuery,
         AcknowledgeBatch,
         GetPage { page: ResultPage },
+        GetCellValue { value: String },
         ExplainArtifact { plan: ExplainPlan },
 
         ListSavedQueries { saved_queries: Vec<SavedQuery> },

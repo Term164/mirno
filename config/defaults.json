@@ -25,6 +25,7 @@
     },
     "resultStoreBytes": 67108864,
     "cellPreviewBytes": 4096,
+    "longValues": { "valueMaxBytes": 1048576, "resultMaxBytes": 16777216 },
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
     "agentResultMaxBytes": 65536,

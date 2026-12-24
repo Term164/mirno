@@ -268,6 +268,9 @@ async fn an_edit_after_the_change_pauses_the_revert_until_it_is_gone() {
         "Row 118 of accounts changed after this update. The revert is paused. No rows were updated."
     );
     assert_eq!(rows.len(), 1);
+    // The values of the change are as it left them, so the reason has to be named.
+    assert_eq!(rows[0].before, rows[0].after);
+    assert_eq!(rows[0].also_changed, ["note"]);
     assert_eq!(b.rows(LOCAL), edited);
     b.sql(LOCAL, "UPDATE accounts SET note = NULL WHERE id = 118");
     let again = b.revert(&first.id).await.unwrap();

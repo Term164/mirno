@@ -133,7 +133,8 @@ impl RowReader<'_> {
             .map(|(wanted, row)| {
                 row_now(
                     wanted,
-                    row.map(|row| (row.marks.digest(), self.shown(&row))),
+                    self.compared,
+                    row.map(|row| (row.marks.print(), self.shown(&row))),
                 )
             })
             .collect())

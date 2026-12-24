@@ -55,10 +55,12 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 ### Reading
 
+- A query can call only the built-in functions that Mirno knows to read and do nothing else. Functions you wrote, functions of an extension and the rest are refused by name. The lists are in `crates/policy/src/functions.rs`.
 - The SQL check refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
+- A value longer than 4 KiB is shown up to there and can be loaded in full up to 1 MiB, while its result is kept and as long as the long values of the result stay below 16 MiB together.
 - Rows can be copied, also for a spreadsheet. There is no export to a file.
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
 

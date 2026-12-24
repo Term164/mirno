@@ -67,7 +67,7 @@ A result says at once when its table could not be changed anyway, for example be
 
 ## Undoing
 
-A receipt keeps the way back for seven days: the same kind of change set, in the other direction. **Revert** makes a new proposal from it, which needs its own review. If a row is no longer as the change left it, nothing is written and the conflict is shown. A person can delete the way back at any time. The receipt stays.
+A receipt keeps the way back for seven days: the same kind of change set, in the other direction. **Revert** makes a new proposal from it, which needs its own review. If a row is no longer as the change left it, nothing is written, and the conflict shows the row with the names of the columns that changed. For a change made before Mirno kept a mark for each column, it says only that another column changed. A person can delete the way back at any time. The receipt stays.
 
 What is stored has a format number. A change from a version of Mirno that this one cannot read is left out of the list and kept in the file. It cannot be reverted until a version that knows its format is used.
 

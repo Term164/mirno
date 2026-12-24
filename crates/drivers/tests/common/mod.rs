@@ -9,8 +9,8 @@ pub mod proxy;
 
 use mirno_contracts::{Cell, ColumnType, QueryParam, ResultColumn, defaults};
 use mirno_drivers::{
-    Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery, ReadScope, Session,
-    SessionRole, StatementNames, connect,
+    Credentials, DriverError, DriverEvent, Endpoint, LongValues, QueryStats, ReadQuery, ReadScope,
+    Session, SessionRole, StatementNames, connect,
 };
 use std::{
     collections::hash_map::DefaultHasher,
@@ -89,6 +89,10 @@ pub fn query_for(sql: &str, names: Option<StatementNames>) -> ReadQuery {
         batch_rows: limits.batch.max_rows,
         batch_bytes: limits.batch.max_bytes,
         cell_preview_bytes: limits.cell_preview_bytes,
+        long_values: LongValues {
+            value_max_bytes: limits.long_values.value_max_bytes,
+            total_max_bytes: limits.long_values.result_max_bytes,
+        },
         scope: ReadScope::default(),
         names,
     }
@@ -126,6 +130,8 @@ pub struct Collected {
     pub columns: Vec<ResultColumn>,
     pub rows: Vec<Vec<Cell>>,
     pub batches: Vec<Vec<Vec<Cell>>>,
+    /// The row in its batch, the column and the whole text of the cells that were cut.
+    pub long: Vec<(usize, usize, String)>,
     pub stats: QueryStats,
 }
 
@@ -155,6 +161,7 @@ pub async fn run_query(
     let mut columns = Vec::new();
     let mut rows = Vec::new();
     let mut batches = Vec::new();
+    let mut long = Vec::new();
     let mut seen_columns = 0;
     for (index, event) in events.iter().enumerate() {
         match event {
@@ -164,8 +171,9 @@ pub async fn run_query(
                 columns.clone_from(c);
             }
             DriverEvent::Rows(r) => {
-                rows.extend(r.iter().cloned());
-                batches.push(r.clone());
+                rows.extend(r.rows.iter().cloned());
+                batches.push(r.rows.clone());
+                long.extend(r.long.iter().map(|l| (l.row, l.column, l.text.clone())));
             }
         }
     }
@@ -175,6 +183,7 @@ pub async fn run_query(
         columns,
         rows,
         batches,
+        long,
         stats,
     })
 }

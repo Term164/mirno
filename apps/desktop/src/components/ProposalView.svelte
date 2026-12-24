@@ -50,7 +50,9 @@
   const state = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
   const receipt = $derived(proposal ? receiptOf(proposal, app.proposals.receipts) : null);
   const secondsRemaining = $derived(secondsLeft(state, app.clock.now));
-  const notice = $derived(connection ? proposalNotice(state, connection.name) : null);
+  const notice = $derived(
+    connection ? proposalNotice(state, connection.name, !!proposal?.reverts) : null,
+  );
   const removed = $derived(removedNotice(receipt !== null));
   const off = $derived(connection ? changesOff(connection) : null);
   const card = $derived(

@@ -56,6 +56,7 @@ export type Request =
   | { kind: "cancelQuery"; queryId: QueryId }
   | { kind: "acknowledgeBatch"; queryId: QueryId; sequence: number }
   | { kind: "getPage"; resultId: ResultId; sequence: number }
+  | { kind: "getCellValue"; resultId: ResultId; row: number; columnId: string }
   | { kind: "explainArtifact"; artifactId: ArtifactId; sql: string; params: Array<QueryParam> }
   | { kind: "listSavedQueries"; projectId: ProjectId }
   | { kind: "saveQuery"; artifactId: ArtifactId; title: string }

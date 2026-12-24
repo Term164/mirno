@@ -16,7 +16,7 @@ use super::{
     value::{self, Decoded},
 };
 use crate::batching::{Batcher, result_column};
-use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope};
+use crate::{DriverError, DriverEvent, Plan, QueryStats, ReadQuery, ReadScope, RowBatch};
 use mirno_contracts::{CatalogTable, Cell, ErrorCode, QueryParam, ResultColumn, TruncationReason};
 use std::{
     collections::HashMap,
@@ -318,7 +318,7 @@ impl Fallback {
 /// What one fetched chunk came to.
 struct Taken {
     /// The batches that are full.
-    batches: Vec<Vec<Vec<Cell>>>,
+    batches: Vec<RowBatch>,
     /// The size of the largest row as the server sent it.
     largest: usize,
     truncated: Option<TruncationReason>,
@@ -347,6 +347,7 @@ async fn take(
         }
         let mut cells = Vec::with_capacity(types.len());
         let mut size = 0;
+        let mut rendered = Vec::new();
         for (index, ty) in types.iter().enumerate() {
             let Raw(raw) = row.try_get(index).map_err(|_| unexpected())?;
             size += raw.map_or(0, <[u8]>::len);
@@ -355,7 +356,11 @@ async fn take(
                 Decoded::ServerText => match raw {
                     None => Cell::Null,
                     Some(bytes) => match fallback.render(env, tx, ty, bytes).await? {
-                        Some(text) => value::server_text_cell(&text, preview),
+                        Some(text) => {
+                            let cell = value::server_text_cell(&text, preview);
+                            rendered.push((index, text));
+                            cell
+                        }
                         None => Cell::Unsupported {
                             type_name: value::type_name(ty),
                         },
@@ -366,7 +371,17 @@ async fn take(
         }
         taken.largest = taken.largest.max(size);
         let weight: usize = cells.iter().map(Cell::weight).sum();
-        match batcher.push(cells, weight) {
+        let again = |index: usize, max| {
+            if let Some((_, text)) = rendered.iter().find(|(at, _)| *at == index) {
+                return Some(value::server_text_cell(text, max));
+            }
+            let Raw(raw) = row.try_get(index).ok()?;
+            match value::decode(types.get(index)?, raw, max) {
+                Decoded::Cell(cell) => Some(cell),
+                Decoded::ServerText => None,
+            }
+        };
+        match batcher.push(cells, weight, again) {
             Ok(Some(full)) => taken.batches.push(full),
             Ok(None) => {}
             Err(reason) => {

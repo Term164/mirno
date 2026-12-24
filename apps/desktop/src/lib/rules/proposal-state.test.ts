@@ -33,7 +33,12 @@ describe("proposalNotice", () => {
 
   it("lets a conflict say itself what changed", () => {
     const summary = "Row 118 of accounts changed since the review. No rows were updated.";
-    expect(at({ kind: "conflict", summary, rows: [] })?.title).toBe(summary);
+    const conflict: ProposalState = { kind: "conflict", summary, rows: [] };
+    expect(at(conflict)).toMatchObject({
+      title: summary,
+      body: expect.stringContaining("Refresh the preview"),
+    });
+    expect(proposalNotice(conflict, "Orders", true)?.body).toMatch(/write a new change/);
   });
 
   it("announces a failure at once and the rest politely", () => {

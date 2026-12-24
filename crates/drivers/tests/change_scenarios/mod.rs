@@ -70,7 +70,7 @@ pub trait Engine: Sized {
     async fn proxy(&self) -> Proxy;
 
     /// Edits of row 118 after the review of [`DEACTIVATE`], and how the row stands to the change.
-    fn conflicting_edits() -> &'static [(&'static str, RowState)];
+    fn conflicting_edits() -> &'static [(&'static str, RowState, &'static [&'static str])];
     /// Alterations of `accounts` and how to undo each.
     fn alterations() -> &'static [(&'static str, &'static str)];
     /// Changes that are refused, and a part of the reason.
@@ -282,7 +282,7 @@ pub async fn tables_whose_changes_reach_further_are_refused<E: Engine>() {
 pub async fn a_row_that_changed_since_the_review_stops_everything<E: Engine>() {
     let db = E::new().await;
     let set = db.ready(DEACTIVATE).await;
-    for &(edit, now) in E::conflicting_edits() {
+    for &(edit, now, changed) in E::conflicting_edits() {
         db.sql(edit).await;
         let left = db.dump("accounts").await;
         let mut writer = db.writer(&set).await;
@@ -291,6 +291,7 @@ pub async fn a_row_that_changed_since_the_review_stops_everything<E: Engine>() {
         };
         assert_eq!(rows[0].state, RowState::Before, "{edit}");
         assert_eq!(rows[1].state, now, "{edit}");
+        assert_eq!(rows[1].changed, changed, "{edit}");
         assert_eq!(rows[1].values.is_none(), edit.starts_with("DELETE"));
         assert!(matches!(
             writer.commit().await,

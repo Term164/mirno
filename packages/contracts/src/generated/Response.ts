@@ -55,6 +55,7 @@ export type Response =
   | { kind: "cancelQuery" }
   | { kind: "acknowledgeBatch" }
   | { kind: "getPage"; page: ResultPage }
+  | { kind: "getCellValue"; value: string }
   | { kind: "explainArtifact"; plan: ExplainPlan }
   | { kind: "listSavedQueries"; savedQueries: Array<SavedQuery> }
   | { kind: "saveQuery"; savedQuery: SavedQuery }

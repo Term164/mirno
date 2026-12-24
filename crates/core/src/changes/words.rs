@@ -28,6 +28,7 @@ pub(super) fn row_changes(set: &ChangeSet) -> Vec<RowChange> {
             key: named(&set.key_columns, cells(&row.key)),
             before: named(&set.changed_columns, cells(&row.before)),
             after: named(&set.changed_columns, cells(&row.after)),
+            also_changed: Vec::new(),
         })
         .collect()
 }
@@ -119,6 +120,11 @@ pub(super) fn differences(
                 &set.changed_columns,
                 now.values.unwrap_or_default().into_iter(),
             ),
+            also_changed: now
+                .changed
+                .into_iter()
+                .filter(|name| !set.changed_columns.contains(name))
+                .collect(),
         })
         .collect();
     Some(Differences {

@@ -368,12 +368,24 @@ async fn conditions_and_values_cannot_read_a_denied_column() {
 
 #[tokio::test]
 async fn one_row_that_changed_since_the_review_stops_all_of_them() {
-    for edit in [
-        "UPDATE accounts SET seats = 6 WHERE id = 118",
+    for (edit, changed) in [
+        (
+            "UPDATE accounts SET seats = 6 WHERE id = 118",
+            &["seats"][..],
+        ),
         // Another column than the ones the change sets.
-        "UPDATE accounts SET code = 'S-119' WHERE id = 118",
-        "UPDATE accounts SET picture = x'02' WHERE id = 118",
-        "PRAGMA foreign_keys = OFF; DELETE FROM accounts WHERE id = 118",
+        (
+            "UPDATE accounts SET code = 'S-119' WHERE id = 118",
+            &["code"],
+        ),
+        (
+            "UPDATE accounts SET picture = x'02' WHERE id = 118",
+            &["picture"],
+        ),
+        (
+            "PRAGMA foreign_keys = OFF; DELETE FROM accounts WHERE id = 118",
+            &[],
+        ),
     ] {
         let db = db();
         let set = ready(&db.path, DISABLE).await;
@@ -388,6 +400,8 @@ async fn one_row_that_changed_since_the_review_stops_all_of_them() {
             [RowState::Before, RowState::Other, RowState::Before],
             "{edit}"
         );
+        assert_eq!(rows[1].changed, changed, "{edit}");
+        assert!(rows[0].changed.is_empty(), "{edit}");
         assert_eq!(dump(&db.path, "accounts"), after_edit, "{edit}");
     }
 }

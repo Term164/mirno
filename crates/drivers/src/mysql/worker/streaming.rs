@@ -2,9 +2,9 @@ use super::{Ctx, Worker};
 use crate::batching::{Batcher, result_column};
 use crate::mysql::{errors::Phase, value};
 use crate::stop::Stop;
-use crate::{DriverError, DriverEvent, ReadQuery};
+use crate::{DriverError, DriverEvent, ReadQuery, RowBatch};
 use mirno_contracts::{Cell, ResultColumn, TruncationReason};
-use mysql_async::{BinaryProtocol, Column, QueryResult, Row};
+use mysql_async::{BinaryProtocol, Column, QueryResult, Value};
 use tokio::{sync::mpsc, time::Instant};
 
 pub(super) type Streamed<'a> = QueryResult<'a, 'static, BinaryProtocol>;
@@ -19,7 +19,7 @@ pub(super) struct Delivery<'a> {
 pub(super) struct Collected {
     pub(super) columns: Vec<ResultColumn>,
     /// Batches held back until the checks pass. Empty when rows were streamed.
-    pub(super) held: Vec<Vec<Vec<Cell>>>,
+    pub(super) held: Vec<RowBatch>,
     pub(super) emitted: u64,
     pub(super) truncated: Option<TruncationReason>,
 }
@@ -84,7 +84,7 @@ impl Worker {
             .await?;
         }
         let mut batcher = Batcher::new(query);
-        let mut held: Vec<Vec<Vec<Cell>>> = Vec::new();
+        let mut held: Vec<RowBatch> = Vec::new();
         let mut truncated = None;
         let mut cut_at = None;
         loop {
@@ -106,9 +106,13 @@ impl Worker {
                 cut_at = Some(self.cut(ctx).await);
                 break;
             }
-            let cells = convert(&shape, row, query.cell_preview_bytes);
+            let values = row.unwrap();
+            let cells = convert(&shape, &values, query.cell_preview_bytes);
             let weight: usize = cells.iter().map(Cell::weight).sum();
-            match batcher.push(cells, weight) {
+            let again = |index: usize, max| {
+                Some(value::to_cell(shape.get(index)?, values.get(index)?, max))
+            };
+            match batcher.push(cells, weight, again) {
                 Err(reason) => {
                     truncated = Some(reason);
                     cut_at = Some(self.cut(ctx).await);
@@ -224,8 +228,7 @@ impl Worker {
     }
 }
 
-pub(super) fn convert(columns: &[Column], row: Row, preview_bytes: usize) -> Vec<Cell> {
-    let values = row.unwrap();
+pub(super) fn convert(columns: &[Column], values: &[Value], preview_bytes: usize) -> Vec<Cell> {
     columns
         .iter()
         .zip(values.iter())

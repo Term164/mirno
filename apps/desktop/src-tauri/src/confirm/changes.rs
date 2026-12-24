@@ -263,6 +263,7 @@ mod tests {
                     key: vec![cell("id", Cell::int(id))],
                     before: vec![cell("status", Cell::text("active"))],
                     after: vec![cell("status", Cell::text(new))],
+                    also_changed: Vec::new(),
                 })
                 .collect(),
             retention_days: 7,
