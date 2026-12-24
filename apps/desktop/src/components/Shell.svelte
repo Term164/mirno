@@ -121,6 +121,15 @@
       {#if layout.railDocked}
         <aside class="rail" style:width="{layout.railPx}px" aria-label="Project">
           <Rail docked onToggle={() => toggle("rail")} />
+          <Splitter
+            pane="rail"
+            label="Resize project pane"
+            value={layout.railPx}
+            min={RAIL_RANGE.min}
+            max={maxPaneWidth("rail", width, layout)}
+            position={layout.railPx}
+            onChange={(next) => resize("rail", next)}
+          />
         </aside>
       {/if}
       <main class="center" style:width="{layout.centerPx}px" aria-label="Workspace">
@@ -134,30 +143,16 @@
       {#if layout.agentDocked}
         <aside class="agent" style:width="{layout.agentPx}px" aria-label="Agent">
           <AgentPane docked onToggle={() => toggle("agent")} />
+          <Splitter
+            pane="agent"
+            label="Resize agent pane"
+            value={layout.agentPx}
+            min={AGENT_RANGE.min}
+            max={maxPaneWidth("agent", width, layout)}
+            position={width - layout.agentPx}
+            onChange={(next) => resize("agent", next)}
+          />
         </aside>
-      {/if}
-
-      {#if layout.railDocked}
-        <Splitter
-          pane="rail"
-          label="Resize project pane"
-          value={layout.railPx}
-          min={RAIL_RANGE.min}
-          max={maxPaneWidth("rail", width, layout)}
-          position={layout.railPx}
-          onChange={(next) => resize("rail", next)}
-        />
-      {/if}
-      {#if layout.agentDocked}
-        <Splitter
-          pane="agent"
-          label="Resize agent pane"
-          value={layout.agentPx}
-          min={AGENT_RANGE.min}
-          max={maxPaneWidth("agent", width, layout)}
-          position={width - layout.agentPx}
-          onChange={(next) => resize("agent", next)}
-        />
       {/if}
 
       {#if overlayRail}

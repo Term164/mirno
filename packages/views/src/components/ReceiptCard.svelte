@@ -24,7 +24,7 @@
 
 <section class="receipt" aria-label="Receipt: {receipt.title}">
   <header>
-    <h3>{receipt.title}</h3>
+    <h2>{receipt.title}</h2>
     <TargetBadge {environment} {permission} name={connectionName} />
   </header>
   <StateNotice tone={copy.tone} title={copy.title} body={copy.body} live="status" {actions} />
@@ -62,7 +62,7 @@
     align-items: center;
     gap: var(--mirno-space-3);
   }
-  h3 {
+  h2 {
     margin: 0;
     font-size: var(--mirno-text-heading);
     line-height: var(--mirno-leading-heading);

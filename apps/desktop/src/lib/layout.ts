@@ -28,6 +28,7 @@ export const SPLIT_STEP_PX = {
   large: defaults.layout.splitStepLargePx,
 } as const;
 export const EDITOR_MIN_PX = defaults.layout.editorMinPx;
+export const RESULTS_MIN_PX = defaults.layout.resultsMinPx;
 /** Fraction of the centre column given to the editor above the results. */
 export const SPLIT_RANGE = {
   min: defaults.layout.editorSplitMin,

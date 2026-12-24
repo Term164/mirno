@@ -122,7 +122,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
+    min-width: 8ch;
   }
   .grow {
     flex: 1;
@@ -131,11 +131,17 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
   }
+  /* Gives way before the target of the tab does. */
   .newtabs {
+    flex: 0 4 auto;
+    min-width: 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
   .div {

@@ -44,7 +44,7 @@
     {/snippet}
   </Tooltip.Trigger>
   <Tooltip.Portal>
-    <Tooltip.Content class="mirno-tooltip" sideOffset={6}>
+    <Tooltip.Content role="tooltip" class="mirno-tooltip" sideOffset={6}>
       {label}{#if shortcut}<span class="kbd"> · {shortcut}</span>{/if}
     </Tooltip.Content>
   </Tooltip.Portal>

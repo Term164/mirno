@@ -100,7 +100,10 @@
   {:else}
     <div class="which">
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger class="explorer-pick" aria-label="Connection to explore">
+        <DropdownMenu.Trigger
+          class="explorer-pick"
+          aria-label="{connection?.name}. Connection to explore"
+        >
           <span class="pick-name">{connection?.name}</span>
           <ChevronDown size={14} aria-hidden="true" />
         </DropdownMenu.Trigger>

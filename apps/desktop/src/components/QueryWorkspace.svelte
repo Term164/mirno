@@ -4,7 +4,7 @@
   import { useCommands } from "../lib/commands/commands.svelte";
   import { completionSchema } from "../lib/sql";
   import { prefs } from "../lib/prefs.svelte";
-  import { EDITOR_MIN_PX, SPLIT_RANGE } from "../lib/layout";
+  import { EDITOR_MIN_PX, RESULTS_MIN_PX, SPLIT_RANGE } from "../lib/layout";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import ParamsPanel from "./ParamsPanel.svelte";
   import QueryToolbar from "./QueryToolbar.svelte";
@@ -108,7 +108,7 @@
     onChange={(next) => prefs.setLayout({ ...prefs.layout, editorSplit: next })}
   />
 
-  <section class="results" aria-label="Results">
+  <section class="results" style:min-height="{RESULTS_MIN_PX}px" aria-label="Results">
     <ResultsPane {tab} />
   </section>
 </div>
@@ -119,6 +119,7 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+    overflow: hidden auto;
   }
   /* The pane is never shorter than its parts: banner, editor at its minimum, parameters and the bar.
      That is the automatic minimum of a flex item. WebKit does not apply min-content here. */
@@ -142,9 +143,9 @@
     contain: size;
     min-height: var(--editor-min);
   }
+  /* A short or zoomed window scrolls the whole work area, so some rows always show. */
   .results {
     flex: 1;
-    min-height: 0;
     display: flex;
     flex-direction: column;
   }

@@ -176,7 +176,10 @@
     white-space: nowrap;
   }
   .env {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 6ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);

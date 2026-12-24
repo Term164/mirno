@@ -56,6 +56,8 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    min-width: 0;
+    max-width: 100%;
     font-family: var(--mirno-font-sans);
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
@@ -80,7 +82,16 @@
     border-radius: var(--mirno-radius-control);
     background: color-mix(in srgb, var(--tone) 8%, var(--mirno-surface));
   }
+  /* Only the name gives way. The environment and what is allowed always show in full. */
+  .env,
+  .perm,
+  .sep {
+    flex: none;
+  }
   .name {
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--mirno-ink);
     font-weight: 500;
   }

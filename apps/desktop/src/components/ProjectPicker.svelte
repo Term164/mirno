@@ -17,7 +17,7 @@
       class="project-btn"
       aria-label="Project: {app.project?.name ?? 'none'}. Change project"
     >
-      <span class="name">{app.project?.name ?? "No project"}</span>
+      <span class="name" title={app.project?.name}>{app.project?.name ?? "No project"}</span>
       <ChevronDown size={14} aria-hidden="true" />
     </DropdownMenu.Trigger>
     <DropdownMenu.Portal>
@@ -82,8 +82,9 @@
       class="newtabs-btn"
       data-tone={defaultTone}
       disabled={app.projectConnections.length === 0}
-      aria-label="New tabs use {defaultConnection?.name ??
-        'no connection'}. Change the connection for new tabs"
+      title={defaultConnection?.name}
+      aria-label="New tabs · {defaultConnection?.name ??
+        'none'}. Change the connection for new tabs"
     >
       New tabs · {defaultConnection?.name ?? "none"}
     </DropdownMenu.Trigger>
@@ -142,6 +143,17 @@
     font-size: var(--mirno-text-heading);
     line-height: var(--mirno-leading-heading);
     font-weight: 700;
+  }
+  :global(.project-btn),
+  :global(.newtabs-btn) {
+    max-width: calc(100% + 8px);
+  }
+  :global(.newtabs-btn),
+  .name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   :global(.project-btn:hover) {
     background: var(--mirno-hover);

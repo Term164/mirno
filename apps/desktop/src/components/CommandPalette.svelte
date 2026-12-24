@@ -124,6 +124,10 @@
     font-size: var(--mirno-text-chat);
     outline: none;
   }
+  /* The field fills the top of the palette, so a line under it says where the keyboard is. */
+  .q:focus-visible {
+    box-shadow: inset 0 calc(-1 * var(--mirno-ring)) var(--mirno-focus);
+  }
   ul {
     margin: 0;
     padding: 4px;

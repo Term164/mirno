@@ -21,6 +21,8 @@
   const proposeChange = $derived(commands.get("proposeChange"));
 
   const connection = $derived(app.connection(tab.connectionId));
+  const shownVersion = $derived(tab.activeVersion ? `Version ${tab.activeVersion}` : "No versions");
+  const runName = $derived(connection ? runLabel(connection) : "Run");
   const blocked = $derived(app.runner.blockReason(tab));
   const runDisabled = $derived(blocked !== null);
   const others = $derived(app.projectConnections.filter((c) => c.id !== tab.connectionId));
@@ -35,10 +37,10 @@
       <DropdownMenu.Trigger
         class="tool"
         disabled={tab.versions.length === 0}
-        aria-label="Version history"
+        aria-label="{shownVersion}. Version history"
       >
         <History size={14} aria-hidden="true" />
-        {tab.activeVersion ? `Version ${tab.activeVersion}` : "No versions"}
+        {shownVersion}
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
@@ -74,7 +76,7 @@
       <DropdownMenu.Trigger
         class="tool"
         disabled={others.length === 0 && !sameRevisionStale}
-        aria-label="Copy this tab to another connection"
+        aria-label="Copy to another connection"
       >
         <Copy size={14} aria-hidden="true" /> Copy to
       </DropdownMenu.Trigger>
@@ -167,11 +169,11 @@
         class="m-btn primary run"
         disabled={runDisabled}
         aria-describedby={runDisabled ? `run-reason-${tab.id}` : undefined}
-        title="{runStatement.shortcutLabel} runs the selection or the statement under the cursor"
+        title="{runName}. {runStatement.shortcutLabel} runs the selection or the statement under the cursor"
         onclick={() => void runStatement.run()}
       >
         <Play size={14} aria-hidden="true" />
-        {connection ? runLabel(connection) : "Run"}
+        <span class="run-name">{runName}</span>
       </button>
     {/if}
   </div>
@@ -182,6 +184,7 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
     gap: 8px;
     flex: none;
     padding: 8px 12px;
@@ -194,6 +197,7 @@
     min-width: 0;
   }
   .right {
+    flex: 1 1 auto;
     flex-wrap: wrap;
     justify-content: flex-end;
   }
@@ -224,7 +228,14 @@
   }
   .run {
     min-height: 32px;
+    max-width: 100%;
     padding-inline: var(--mirno-space-4);
+  }
+  .run-name {
+    max-width: 32ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .reason {
     color: var(--mirno-review);

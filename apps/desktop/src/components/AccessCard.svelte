@@ -34,7 +34,7 @@
 <section class="card" aria-label="Access request" data-decision={card.decision}>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
-    <h3>{program ?? "An agent"} is asking for access</h3>
+    <h2>{program ?? "An agent"} is asking for access</h2>
   </header>
   <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
@@ -181,7 +181,7 @@
     align-items: center;
     gap: 8px;
   }
-  h3 {
+  h2 {
     font-size: var(--mirno-text-chat);
     font-weight: 700;
   }
