@@ -86,9 +86,9 @@
   .caveat {
     color: var(--mirno-muted);
   }
-  .caveat {
-    font-weight: 600;
-    color: var(--mirno-review);
+  /* A button is as wide as its words. It does not span the pane. */
+  .explain :global(.m-btn) {
+    justify-self: start;
   }
   h3 {
     font-size: var(--mirno-text-heading);

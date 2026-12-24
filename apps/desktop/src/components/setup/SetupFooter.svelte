@@ -23,6 +23,7 @@
   const reload = $derived(setup.reloadOffered);
   const taken = $derived(setup.saveError?.code === "NAME_TAKEN");
   const note = $derived(setup.checkNote);
+  const checkBlocker = $derived(setup.checkBlocker);
 
   let alertBox = $state<HTMLElement | undefined>();
   let keepButton = $state<HTMLButtonElement | undefined>();
@@ -85,6 +86,18 @@
         </button>
       {/if}
       <span class="grow"></span>
+      {#if !note.checked}
+        <!-- The same check as in the Check section, within reach of the sentence that asks for it. -->
+        <button
+          type="button"
+          class="m-btn"
+          aria-disabled={checkBlocker || setup.checkSession.checking ? "true" : undefined}
+          title={checkBlocker ?? undefined}
+          onclick={() => void setup.check()}
+        >
+          {setup.checkSession.checking ? "Checking" : "Check these settings"}
+        </button>
+      {/if}
       <button
         type="button"
         class="m-btn"

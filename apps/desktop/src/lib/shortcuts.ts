@@ -31,6 +31,11 @@ export function matchesShortcut(event: KeyboardEvent, spec: string, mac: boolean
   return event.key.toLowerCase() === wanted.key;
 }
 
+/** Whether a key asks to close a window that has no tabs: Escape, or what closes a tab elsewhere. */
+export function asksToClose(event: KeyboardEvent): boolean {
+  return event.key === "Escape" || matchesShortcut(event, shortcut("closeTab"));
+}
+
 const KEY_NAMES: Record<string, string> = { enter: "Enter", escape: "Esc" };
 
 export function displayShortcut(spec: string, mac: boolean = isMac): string {

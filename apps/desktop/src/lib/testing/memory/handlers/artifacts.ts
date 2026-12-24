@@ -1,21 +1,10 @@
-import type { Cell, SavedQuery } from "@mirno/contracts";
-import type { MemoryService } from "../../memory-transport";
+import type { SavedQuery } from "@mirno/contracts";
 import { analyze } from "../analyze";
+import { keptPages, shownBy } from "../edits";
 import { Failure } from "../failure";
 import type { Handlers } from "./types";
 
 const PLAN_NOTE = "This is a plan estimate. The query was not run and nothing was measured.";
-
-function keptPages(service: MemoryService, resultId: string): Cell[][][] {
-  const pages = service.results.get(resultId);
-  if (!pages)
-    throw new Failure({
-      code: "RESULT_EXPIRED",
-      message: "That result is no longer kept in memory. Run the query again to see it.",
-      nextAction: "runAgain",
-    });
-  return pages;
-}
 
 export const artifactHandlers = {
   listArtifacts: (service, request) => ({
@@ -102,9 +91,9 @@ export const artifactHandlers = {
     };
   },
   getCellValue: (service, request) => {
-    const row = keptPages(service, request.resultId).flat()[request.row];
-    // Every engine numbers the columns of a result from c0.
-    const cell = row?.[Number(request.columnId.slice(1))];
+    const { version, pages } = shownBy(service, request.resultId);
+    const at = version.result?.columns.findIndex((column) => column.id === request.columnId) ?? -1;
+    const cell = pages.flat()[request.row]?.[at];
     if (cell?.t !== "text" || !cell.truncated)
       throw new Failure({ code: "INVALID_REQUEST", message: "That value is not cut off." });
     throw new Failure({

@@ -87,6 +87,30 @@ export function scopeText(
   return `Covers all ${total} rows of this result. The query itself is unchanged.`;
 }
 
+/**
+ * The same in a few words, for the toolbar. With a filter it counts what the filter kept, because
+ * that is what the person is looking at.
+ */
+export function scopeLabel(
+  source: { rowCount: number; loadedCount: number },
+  truncated: boolean,
+  matched: number | null,
+): string {
+  const loaded = formatCount(source.loadedCount);
+  if (matched !== null) return `${formatCount(matched)} of ${loaded} loaded rows`;
+  if (truncated) return source.loadedCount === 1 ? "First row" : `First ${loaded} rows`;
+  if (source.loadedCount < source.rowCount)
+    return `${loaded} of ${formatCount(source.rowCount)} rows loaded`;
+  if (source.rowCount === 1) return "1 row";
+  return `All ${formatCount(source.rowCount)} rows`;
+}
+
+/** What a copy did, short enough to show next to the button. */
+export function copyNotice(result: Pick<CopyResult, "rows" | "cols">): string {
+  if (result.rows === 1 && result.cols === 1) return "Copied 1 value";
+  return `Copied ${plural(result.rows, "row", "rows")}, ${plural(result.cols, "column", "columns")}`;
+}
+
 const ROW_LIMIT_TEXT = "Truncated. The query stopped at the row limit, so more rows exist.";
 
 export function truncationText(reason: TruncationReason): string {

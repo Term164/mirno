@@ -15,7 +15,9 @@
   import { actorLabel } from "../lib/rules/grants";
   import { dumpsFor, testsOf } from "../lib/rules/dump-tests";
   import {
+    QUIET_RECEIPT_ACTIONS,
     RECEIPT_ACTION_LABELS,
+    RECEIPT_ACTION_NOTES,
     canDiscard,
     cardOf,
     changeStatus,
@@ -44,6 +46,8 @@
 
   let { tab }: Props = $props();
   const app = useApp();
+  const providerName = (id: string): string | undefined =>
+    app.providers.list.find((provider) => provider.id === id)?.name;
 
   const proposal = $derived(app.proposals.list.find((p) => p.id === tab.proposalId) ?? null);
   const connection = $derived(app.connection(proposal?.target.connectionId));
@@ -69,16 +73,21 @@
     markNotSaved: (id) => app.proposals.settle(id, false),
     forget: (id) => app.proposals.forget(id),
   };
-  const receiptButtons = $derived.by((): NoticeAction[] => {
+  const receiptButtonsFor = (quiet: boolean): NoticeAction[] => {
     if (!receipt) return [];
     const { id } = receipt;
     const wait = app.proposals.working ? { disabled: true } : {};
-    return receiptActions(receipt, app.clock.now, connection !== null).map((action) => ({
-      label: RECEIPT_ACTION_LABELS[action],
-      onclick: () => void run[action](id),
-      ...wait,
-    }));
-  });
+    return receiptActions(receipt, app.clock.now, connection !== null)
+      .filter((action) => QUIET_RECEIPT_ACTIONS.has(action) === quiet)
+      .map((action) => ({
+        label: RECEIPT_ACTION_LABELS[action],
+        title: RECEIPT_ACTION_NOTES[action],
+        onclick: () => void run[action](id),
+        ...wait,
+      }));
+  };
+  const receiptButtons = $derived(receiptButtonsFor(false));
+  const quietReceiptButtons = $derived(receiptButtonsFor(true));
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
   const dumps = $derived(proposal && connection ? dumpsFor(proposal, connection, others) : []);
   const copies = $derived(
@@ -108,9 +117,8 @@
       <h2>{proposal.title}</h2>
       {#if proposal.intent}<p class="intent">{proposal.intent}</p>{/if}
       <p class="meta">
-        Proposed by {actorLabel(proposal.actor)} on {connection?.name ?? "a removed connection"} · {formatUtc(
-          proposal.createdAt,
-        )}
+        Proposed by {actorLabel(proposal.actor, providerName)} on {connection?.name ??
+          "a removed connection"} · {formatUtc(proposal.createdAt)}
       </p>
     </header>
 
@@ -135,7 +143,7 @@
         <StateNotice
           {...receiptCopy(receipt, receipt.target.database)}
           live="status"
-          actions={receiptButtons}
+          actions={[...receiptButtons, ...quietReceiptButtons]}
         />
       {/if}
     {:else if card === "review" && state?.kind === "previewed" && connection && app.project}
@@ -160,7 +168,9 @@
         environment={connection.environment}
         permission={connection.permission}
         connectionName={connection.name}
+        snapshotAt={connection.snapshotAt ?? null}
         actions={receiptButtons}
+        quietActions={quietReceiptButtons}
       />
     {:else if card === "notice" && notice}
       <StateNotice tone={notice.tone} title={notice.title} body={notice.body} live={notice.live} />

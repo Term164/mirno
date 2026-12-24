@@ -279,6 +279,14 @@ export const RECEIPT_ACTION_LABELS: Record<ReceiptAction, string> = {
   forget: "Delete old values",
 };
 
+/** Rarely wanted and not undoable, so they are offered apart from the others and more quietly. */
+export const QUIET_RECEIPT_ACTIONS: ReadonlySet<ReceiptAction> = new Set(["forget"]);
+
+/** What an action does, where its name alone does not say what it costs. */
+export const RECEIPT_ACTION_NOTES: Partial<Record<ReceiptAction, string>> = {
+  forget: "Deletes the values kept for a revert. After that this change cannot be reverted here.",
+};
+
 /** What a person can do with a receipt now. Without its connection nothing can be run or read. */
 export function receiptActions(
   receipt: Receipt,

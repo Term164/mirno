@@ -69,7 +69,9 @@ export class QueryEngine {
     const text = sql.toLowerCase();
     if (/pg_sleep|activity_samples|slow_sign_in/.test(text)) return "slow";
     if (/signup_comparison|previous_week|signups/.test(text)) return signupDataset(connection.id);
-    if (/\bfrom\s+(?:core\.)?accounts\b/.test(text)) {
+    // A name may be quoted, as the first look at a table from the Explorer writes it.
+    const from = (table: string): RegExp => new RegExp(`\\bfrom\\s+(?:"?core"?\\.)?"?${table}\\b`);
+    if (from("accounts").test(text)) {
       const data = accountsDataset();
       const country = params[0]?.value;
       if (country && country.t === "text" && /country\s*=\s*[?$]/.test(text)) {
@@ -81,8 +83,8 @@ export class QueryEngine {
       }
       return data;
     }
-    if (/\bfrom\s+(?:core\.)?events\b/.test(text)) return eventsDataset();
-    if (/\bfrom\s+(?:core\.)?ledger_entries\b/.test(text)) return ledgerDataset();
+    if (from("events").test(text)) return eventsDataset();
+    if (from("ledger_entries").test(text)) return ledgerDataset();
     if (/^\s*select\s+1\b/.test(text)) {
       return {
         columns: [{ id: "one", name: "1", type: "int", databaseType: "INTEGER" }],

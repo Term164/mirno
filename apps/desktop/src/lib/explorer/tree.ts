@@ -59,11 +59,48 @@ function tableChildren(table: CatalogTable, parent: string): TreeNode[] {
   return [...columns, ...indexes, ...foreignKeys];
 }
 
-/** The rows the tree shows: every schema, and the children of whatever is open. */
-export function buildTree(catalog: Catalog | null, open: ReadonlySet<string>): TreeNode[] {
+/** Whether a table is kept by the filter: its own name, or the name of one of its columns. */
+function matches(table: CatalogTable, needle: string): boolean {
+  if (table.name.toLowerCase().includes(needle)) return true;
+  return table.columns.some((column) => column.name.toLowerCase().includes(needle));
+}
+
+/** The tables the filter keeps. An empty filter keeps them all. */
+export function filterTables(catalog: Catalog | null, filter: string): CatalogTable[] {
+  const needle = filter.trim().toLowerCase();
+  const tables = catalog?.tables ?? [];
+  return needle === "" ? [...tables] : tables.filter((table) => matches(table, needle));
+}
+
+/**
+ * What counts as open. With a filter every schema is, so that nothing found stays hidden behind a
+ * closed one.
+ */
+export function openWith(
+  catalog: Catalog | null,
+  open: ReadonlySet<string>,
+  filter: string,
+): ReadonlySet<string> {
+  if (filter.trim() === "") return open;
+  return new Set([
+    ...open,
+    ...filterTables(catalog, filter).map((table) => schemaId(table.schema)),
+  ]);
+}
+
+/**
+ * The rows the tree shows: every schema, and the children of whatever is open. With a filter only
+ * the tables it keeps are listed.
+ */
+export function buildTree(
+  catalog: Catalog | null,
+  open: ReadonlySet<string>,
+  filter = "",
+): TreeNode[] {
   if (!catalog) return [];
+  const tables = filterTables(catalog, filter);
   const out: TreeNode[] = [];
-  for (const schema of new Set(catalog.tables.map((table) => table.schema))) {
+  for (const schema of new Set(tables.map((table) => table.schema))) {
     const sid = schemaId(schema);
     out.push({
       id: sid,
@@ -75,7 +112,7 @@ export function buildTree(catalog: Catalog | null, open: ReadonlySet<string>): T
       badges: [],
     });
     if (!open.has(sid)) continue;
-    for (const table of catalog.tables.filter((candidate) => candidate.schema === schema)) {
+    for (const table of tables.filter((candidate) => candidate.schema === schema)) {
       const tid = tableId(table);
       out.push({
         id: tid,

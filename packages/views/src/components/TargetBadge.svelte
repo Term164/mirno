@@ -10,6 +10,12 @@
     /** Connection name. Shown on request, and always in the tooltip. */
     name?: string | undefined;
     showName?: boolean;
+    /**
+     * Says only where, not what the connection allows. For a record of something that happened,
+     * such as a receipt: "Read only" next to a saved change would contradict it. The date of a
+     * dump stays, because it is part of which data it was.
+     */
+    whereOnly?: boolean;
     /** "text" is the plain coloured line of the working view. "pill" adds a quiet outline. */
     variant?: "text" | "pill";
   }
@@ -20,6 +26,7 @@
     snapshotAt = null,
     name,
     showName = false,
+    whereOnly = false,
     variant = "text",
   }: Props = $props();
 
@@ -28,7 +35,9 @@
   const showNameNow = $derived(
     showName && name !== undefined && !repeatsEnvironment(environment, name),
   );
-  const tooltip = $derived(name ? `${name} · ${presentation.text}` : presentation.text);
+  const detailShown = $derived(!whereOnly || presentation.snapshot);
+  const text = $derived(detailShown ? presentation.text : presentation.environment);
+  const tooltip = $derived(name ? `${name} · ${text}` : text);
 </script>
 
 <span
@@ -44,9 +53,11 @@
     <span class="mirno-sr-only">, </span>
   {/if}
   <span class="env">{presentation.environment}</span>
-  <span class="sep" aria-hidden="true">·</span>
-  <span class="mirno-sr-only">, </span>
-  <span class="perm">{presentation.detail}</span>
+  {#if detailShown}
+    <span class="sep" aria-hidden="true">·</span>
+    <span class="mirno-sr-only">, </span>
+    <span class="perm">{presentation.detail}</span>
+  {/if}
 </span>
 
 <style>

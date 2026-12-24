@@ -1,6 +1,6 @@
 import type { ConnectionStatus, NextAction } from "@mirno/contracts";
-import { formatCount, formatUtc, type NoticeTone } from "@mirno/views/plain";
-import { staleTitle } from "./stale";
+import { formatCount, formatUtc, pluralRows, type NoticeTone } from "@mirno/views/plain";
+import { staleTitle, type ChangeSince } from "./stale";
 
 /** What pressing a notice button does. The pane maps each to a call, so the rule stays pure. */
 export type NoticeEffect =
@@ -10,6 +10,8 @@ export type NoticeEffect =
   /** The open version again, or the tab when none is open. */
   | { kind: "runAgain" }
   | { kind: "editSql" }
+  /** Keeps the statement at the cursor as a draft to review. Nothing runs. */
+  | { kind: "proposeChange" }
   | { kind: "fillBindings" }
   | { kind: "copyToCurrentRevision" }
   | { kind: "openProviderSetup" };
@@ -43,6 +45,10 @@ export interface PlacedNotice {
 export interface ResultStateInput {
   view: "table" | "chart" | "explain";
   runError: { message: string; nextAction?: NextAction | undefined } | null;
+  /** The statement at the cursor would change data, so it can be proposed instead of run. */
+  canPropose: boolean;
+  /** A change that was committed on this connection after the rows were read. */
+  changedSince: ChangeSince | null;
   connection: { name: string; status: ConnectionStatus["kind"] } | null;
   isCopy: boolean;
   /** The version in use, or null when nothing has run. */
@@ -87,6 +93,9 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
       spec("production", "This did not run", {
         body: runError.message,
         live: "alert",
+        buttons: input.canPropose
+          ? [{ label: "Propose this change", effect: { kind: "proposeChange" }, disabled: null }]
+          : [],
         followUp: runError.nextAction,
       }),
     );
@@ -105,6 +114,19 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
             : []),
           { label: "Run again", effect: { kind: "run" }, disabled: "Reconnect first." },
         ],
+      }),
+    );
+  }
+
+  if (result !== null && result.status === "ready" && connected && input.changedSince) {
+    const change = input.changedSince;
+    add(
+      "notice",
+      spec("review", `Read before a change at ${formatUtc(change.at)}`, {
+        compact: true,
+        live: "status",
+        body: `"${change.title}" changed ${pluralRows(change.rows)} on ${targetName} after these rows were read. Run again to see the rows as they are now.`,
+        buttons: [{ label: "Run again", effect: { kind: "runAgain" }, disabled: null }],
       }),
     );
   }
@@ -139,6 +161,8 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
       }),
     );
   } else if (result.status === "failed") {
+    // The failure of an earlier version is not news next to why this one did not start.
+    if (runError) return notices;
     add(
       "empty",
       spec("production", "The query failed", {
@@ -148,9 +172,11 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
       }),
     );
   } else if (result.status === "ready" && result.rowCount === 0) {
+    // Above the grid and not instead of it, so the columns of the empty result can still be read.
     add(
-      "empty",
+      "notice",
       spec("neutral", "No rows matched", {
+        compact: true,
         body: "The query ran and returned no rows. That is a result, not an error.",
       }),
     );

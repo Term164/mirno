@@ -1,6 +1,6 @@
 import { defaults } from "@mirno/contracts";
 import type { AppState } from "../state/app.svelte";
-import { previewQuery } from "../sql";
+import { openPreview } from "../preview-tab";
 
 /** A place the palette can jump to. Unlike a command it has no shortcut. */
 export interface Target {
@@ -39,14 +39,8 @@ export function paletteTargets(app: AppState): Target[] {
     for (const table of catalog?.tables ?? []) {
       list.push({
         id: `table:${connection.id}:${table.schema}.${table.name}`,
-        label: `Query ${table.name} on ${connection.name}`,
-        run: async () => {
-          await app.queries.newQueryTab({
-            connectionId: connection.id,
-            sql: previewQuery(connection.dialect, table.schema, table.name),
-            title: table.name,
-          });
-        },
+        label: `Show rows of ${table.name} on ${connection.name}`,
+        run: () => openPreview(app, connection, table),
       });
     }
   }

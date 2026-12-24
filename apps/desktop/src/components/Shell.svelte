@@ -27,10 +27,17 @@
     },
     connectionName: (tab) => app.connection(tab.connectionId)?.name ?? "",
     runBlockReason: (tab) => app.runner.blockReason(tab),
-    run: (tab, scope) => app.runner.run(tab, scope),
+    get hasTab() {
+      return app.tabs.active !== null;
+    },
+    run: (tab) => app.runner.run(tab),
     cancel: (tab) => app.runner.cancel(tab),
     proposeChange: (tab) => app.proposals.propose(tab),
     newTab: async () => void (await app.queries.newQueryTab()),
+    closeTab: async () => {
+      const id = app.tabs.activeId;
+      if (id) await app.queries.closeTab(id);
+    },
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),
     attachActiveTab: () => attachCurrent(),

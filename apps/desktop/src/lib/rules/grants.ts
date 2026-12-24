@@ -17,13 +17,19 @@ export function splitGrants(
   };
 }
 
-/** Who is asking or who holds a grant, in words for the person. */
-export function actorLabel(actor: Actor): string {
+/**
+ * Who is asking or who holds a grant, in words for the person. An agent goes by the name of its
+ * provider when the window knows it.
+ */
+export function actorLabel(
+  actor: Actor,
+  providerName?: (providerId: string) => string | undefined,
+): string {
   switch (actor.kind) {
     case "person":
       return "you";
     case "agent":
-      return "an agent";
+      return providerName?.(actor.providerId) ?? "an agent";
     case "externalClient":
       return actor.name;
   }
@@ -68,6 +74,16 @@ export function describeGrant(grant: Grant): GrantDescription {
   };
 }
 
+export interface HideableColumn {
+  name: string;
+  tables: string[];
+  /**
+   * The account that reads for agents and programs cannot read this column in any of the tables,
+   * so there is nothing left to choose.
+   */
+  restricted: boolean;
+}
+
 /**
  * Column names a person can choose to hide, with the tables that have each. A grant hides a name
  * in every table it covers, so one entry stands for all of them.
@@ -75,13 +91,18 @@ export function describeGrant(grant: Grant): GrantDescription {
 export function hideableColumns(
   catalog: Pick<Catalog, "tables"> | null,
   covered: readonly TableRef[],
-): { name: string; tables: string[] }[] {
-  const byName = new Map<string, string[]>();
+): HideableColumn[] {
+  const byName = new Map<string, HideableColumn>();
   for (const table of catalog?.tables ?? []) {
     if (covered.length > 0 && !covered.some((t) => tableKey(t) === tableKey(table))) continue;
     for (const column of table.columns) {
-      byName.set(column.name, [...(byName.get(column.name) ?? []), table.name]);
+      const known = byName.get(column.name);
+      byName.set(column.name, {
+        name: column.name,
+        tables: [...(known?.tables ?? []), table.name],
+        restricted: (known?.restricted ?? true) && column.restricted === true,
+      });
     }
   }
-  return [...byName].map(([name, tables]) => ({ name, tables }));
+  return [...byName.values()];
 }

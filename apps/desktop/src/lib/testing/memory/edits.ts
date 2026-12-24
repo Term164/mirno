@@ -34,11 +34,17 @@ interface Shown {
   pages: Cell[][][];
 }
 
-function shownBy(state: MemoryState, resultId: string): Shown {
+export function keptPages(state: MemoryState, resultId: string): Cell[][][] {
   const pages = state.results.get(resultId);
+  if (!pages) throw expired();
+  return pages;
+}
+
+export function shownBy(state: MemoryState, resultId: string): Shown {
+  const pages = keptPages(state, resultId);
   for (const artifact of state.artifacts.values()) {
     const version = artifact.versions.find((v) => v.result?.resultId === resultId);
-    if (version && pages)
+    if (version)
       return { version, pages, connection: state.connectionOf(artifact.target.connectionId) };
   }
   throw expired();
@@ -46,7 +52,7 @@ function shownBy(state: MemoryState, resultId: string): Shown {
 
 /** Knows a query of one table by its text. The real service takes the statement apart. */
 function tableOf(sql: string): string | null {
-  return /\bjoin\b/i.test(sql) ? null : (/\bfrom\s+(?:core\.)?(\w+)/i.exec(sql)?.[1] ?? null);
+  return /\bjoin\b/i.test(sql) ? null : (/\bfrom\s+(?:"?core"?\.)?"?(\w+)/i.exec(sql)?.[1] ?? null);
 }
 
 export function editingOf(state: MemoryState, resultId: string): ResultEditing {

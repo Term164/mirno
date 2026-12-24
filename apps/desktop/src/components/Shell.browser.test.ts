@@ -183,3 +183,91 @@ describe("the project menu", () => {
     expect(getComputedStyle(arrow).opacity).toBe("1");
   });
 });
+
+describe("the Explorer", () => {
+  async function openExplorer(name: FixtureName = "fresh") {
+    const screen = await mountWindow(name);
+    const rail = screen.getByRole("complementary", { name: "Project" });
+    await rail.getByRole("tab", { name: "Explorer" }).click();
+    const tree = rail.getByRole("tree");
+    await expect.element(tree).toBeVisible();
+    return { screen, rail, tree };
+  }
+  const firstTable = (tree: ReturnType<typeof page.getByRole>) =>
+    tree.element().querySelector<HTMLElement>('[role="treeitem"][aria-level="2"]')!;
+
+  it("shows the rows of a table with one click, and brings the same tab back on a second", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    firstTable(tree).click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await expect.poll(() => strip.element().querySelector(".text")?.textContent).toBe(name);
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    firstTable(tree).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    expect(strip.getByRole("tab").elements().length).toBe(1);
+  });
+
+  it("opens and closes a table with its arrow and opens nothing else", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const row = firstTable(tree);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    row.querySelector<HTMLElement>(".twisty")!.click();
+    await expect.poll(() => firstTable(tree).getAttribute("aria-expanded")).toBe("true");
+    await expect
+      .poll(() => tree.element().querySelectorAll('[role="treeitem"][aria-level="3"]').length)
+      .toBeGreaterThan(0);
+    await expect
+      .element(screen.getByRole("tablist", { name: "Open tabs" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens the structure of a table from its own button", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    firstTable(tree).querySelector<HTMLElement>("button.structure")!.click();
+    await expect
+      .element(screen.getByRole("button", { name: `Show rows of ${name}` }))
+      .toBeVisible();
+  });
+
+  it("filters the tables by name and says when nothing has that name", async () => {
+    const { rail, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const all = tree.element().querySelectorAll('[aria-level="2"]').length;
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    const field = rail.getByRole("searchbox", { name: "Filter tables and columns" });
+    await field.fill(name);
+    await expect
+      .poll(() => tree.element().querySelectorAll('[aria-level="2"]').length)
+      .toBeLessThanOrEqual(all);
+    await expect.element(tree.getByText(name, { exact: true }).first()).toBeVisible();
+    await field.fill("no such name anywhere");
+    await expect.element(rail.getByText("No table or column has this in its name.")).toBeVisible();
+  });
+});
+
+describe("keys for tabs", () => {
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+
+  it("opens a SQL tab and closes the one in front", async () => {
+    const screen = await mountWindow();
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await userEvent.keyboard(`{${mod}>}w{/${mod}}`);
+    await expect.element(strip).not.toBeInTheDocument();
+  });
+
+  it("lists the shortcuts in Settings", async () => {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "Settings", exact: true }).click();
+    await screen.getByRole("button", { name: "Shortcuts", exact: true }).click();
+    await expect.element(screen.getByText("Close this tab")).toBeVisible();
+    await expect.element(screen.getByText("Arrow keys move between cells.")).toBeVisible();
+  });
+});

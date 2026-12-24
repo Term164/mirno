@@ -22,6 +22,8 @@ export type GridCommand =
   | { kind: "selectColumn" }
   | { kind: "inspect" }
   | { kind: "edit" }
+  /** Opens the menu of the cell in focus. */
+  | { kind: "menu" }
   | { kind: "closeInspect" }
   | { kind: "move"; key: NavigationKey; jump: boolean; extend: boolean };
 
@@ -63,6 +65,10 @@ const KEY_HELP: readonly KeyHelp[] = [
   },
   { shortcuts: [], sentence: "Enter inspects the value." },
   {
+    shortcuts: ["Shift+F10"],
+    sentence: "Shift with F10, or a right click, opens a menu to copy the value or its row.",
+  },
+  {
     shortcuts: [EDIT_KEY],
     sentence: `${EDIT_KEY} edits the value. An edit is not saved until a change is reviewed.`,
     editing: true,
@@ -77,11 +83,12 @@ export const keyShortcuts = (editing: boolean): string =>
     .flatMap((help) => help.shortcuts)
     .join(" ");
 
+/** What the keys of a grid do, one sentence each, for a list a person reads. */
+export const keyHelpLines = (editing: boolean): string[] =>
+  helpFor(editing).map((help) => help.sentence);
+
 /** The sentences that tell a screen reader which keys the grid takes. */
-export const keyHelp = (editing: boolean): string =>
-  helpFor(editing)
-    .map((help) => help.sentence)
-    .join(" ");
+export const keyHelp = (editing: boolean): string => keyHelpLines(editing).join(" ");
 
 const NAVIGATION: Record<NavigationKey, true> = {
   ArrowUp: true,
@@ -120,6 +127,9 @@ export function gridCommand(input: KeyInput, context: KeyContext): GridCommand |
   if (input.key === " " && (input.shiftKey || mod)) {
     return { kind: input.shiftKey ? "selectRow" : "selectColumn" };
   }
+  if (input.key === "ContextMenu" || (input.key === "F10" && input.shiftKey && !mod)) {
+    return { kind: "menu" };
+  }
   if (input.key === EDIT_KEY && context.editing) return { kind: "edit" };
   if (input.key === "Enter" || input.key === EDIT_KEY) return { kind: "inspect" };
   if (input.key === "Escape" && context.inspecting) return { kind: "closeInspect" };
@@ -142,6 +152,7 @@ export function stopsPropagation(command: GridCommand): boolean {
     case "selectColumn":
     case "inspect":
     case "edit":
+    case "menu":
     case "move":
       return false;
     default:

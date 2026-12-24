@@ -9,6 +9,7 @@
   import AppearanceSection from "./settings/AppearanceSection.svelte";
   import ProgramsSection from "./settings/ProgramsSection.svelte";
   import ProvidersSection from "./settings/ProvidersSection.svelte";
+  import ShortcutsSection from "./settings/ShortcutsSection.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
   const ui = useUi();
@@ -18,6 +19,7 @@
     { id: "access", label: "Access grants" },
     { id: "providers", label: "Providers" },
     { id: "programs", label: "Programs" },
+    { id: "shortcuts", label: "Shortcuts" },
     { id: "about", label: "About" },
   ];
 </script>
@@ -64,6 +66,8 @@
         <ProvidersSection />
       {:else if ui.settingsSection === "programs"}
         <ProgramsSection />
+      {:else if ui.settingsSection === "shortcuts"}
+        <ShortcutsSection />
       {:else}
         <AboutSection />
       {/if}
@@ -75,7 +79,8 @@
   :global(.settings-dialog) {
     --modal-width: 720px;
     --modal-top: 10vh;
-    max-height: 78vh;
+    /* One height for every section, so the dialog does not jump when the section changes. */
+    height: min(78vh, 600px);
     display: flex;
     flex-direction: column;
   }

@@ -102,11 +102,7 @@ export class QueryRunner {
 
   /* ---------- running ---------- */
 
-  async run(
-    tab: QueryTab,
-    scope: "statement" | "script" = "statement",
-    override?: RunRequest,
-  ): Promise<void> {
+  async run(tab: QueryTab, override?: RunRequest): Promise<void> {
     if (tab.busy) return;
     const blocked = this.#block(tab);
     if (blocked) {
@@ -120,7 +116,7 @@ export class QueryRunner {
     try {
       const request =
         override === undefined
-          ? await this.#prepare(tab, scope)
+          ? await this.#prepare(tab)
           : this.#allBound(tab, override.params)
             ? override
             : null;
@@ -162,13 +158,13 @@ export class QueryRunner {
    * What Run or Explain sends: the text, caret and values as they are at this moment. Null after
    * telling the person what is missing.
    */
-  async #prepare(tab: QueryTab, scope: "statement" | "script"): Promise<RunRequest | null> {
+  async #prepare(tab: QueryTab): Promise<RunRequest | null> {
     // Read before anything is awaited, so typing on does not change what was asked for.
     const { sql: text, params: values, caret } = tab;
     const numbered = this.#host.connection(tab.connectionId)?.dialect === "postgres";
     const statementsOf = (sql: string): Promise<readonly LocatedStatement[]> =>
       sql.trim() === "" ? Promise.resolve([]) : tab.editor.statementsOf(sql);
-    const chosen = await chooseStatement(text, caret, scope, statementsOf);
+    const chosen = await chooseStatement(text, caret, statementsOf);
     if (chosen?.unclearValues && !numbered) {
       tab.runError = {
         code: "INVALID_REQUEST",
@@ -261,7 +257,7 @@ export class QueryRunner {
   async runVersionAgain(tab: QueryTab, version: number): Promise<void> {
     const found = tab.versions.find((v) => v.version === version);
     if (!found) return;
-    await this.run(tab, "statement", { sql: found.sql, params: found.params });
+    await this.run(tab, { sql: found.sql, params: found.params });
   }
 
   /* ---------- results ---------- */
@@ -291,6 +287,15 @@ export class QueryRunner {
     void loadStoredResult(this.#client, version.result, result, loading.begin());
   }
 
+  /** The whole text of a value that the rows only show the start of. */
+  async fullValue(result: ResultSet, row: number, column: number): Promise<string> {
+    const { resultId, columns } = result;
+    const columnId = columns[column]?.id;
+    if (!resultId || columnId === undefined) throw new Error("Run the query again to read it.");
+    const response = await this.#client.request({ kind: "getCellValue", resultId, row, columnId });
+    return response.value;
+  }
+
   /** Stops the page fetches of a tab that leaves the screen. */
   stopLoading(tab: QueryTab): void {
     for (const run of tab.results.values()) {
@@ -307,7 +312,7 @@ export class QueryRunner {
     };
     tab.explain = asked;
     try {
-      const request = await this.#prepare(tab, "statement");
+      const request = await this.#prepare(tab);
       if (!request) {
         answer({ status: "idle" });
         return;

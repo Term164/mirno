@@ -7,14 +7,22 @@
     Key,
     Link2,
     RefreshCw,
-    SquarePen,
+    Search,
+    Table2,
     TableProperties,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
-  import { buildTree, firstSchemaId, treeKey, type TreeNode } from "../lib/explorer/tree";
+  import {
+    buildTree,
+    filterTables,
+    firstSchemaId,
+    openWith,
+    treeKey,
+    type TreeNode,
+  } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
   import { openPreview } from "../lib/preview-tab";
   import { tableKey } from "../lib/sql";
@@ -37,7 +45,10 @@
       void app.connections.loadCatalog(connection.id);
   });
 
-  const nodes = $derived(buildTree(catalog, open));
+  let filter = $state("");
+  const shownOpen = $derived(openWith(catalog, open, filter));
+  const nodes = $derived(buildTree(catalog, shownOpen, filter));
+  const found = $derived(filterTables(catalog, filter).length);
 
   $effect(() => {
     // Open the first schema once the catalog arrives.
@@ -53,7 +64,7 @@
   }
 
   function onKey(event: KeyboardEvent, index: number): void {
-    const action = treeKey(nodes, index, event.key, open);
+    const action = treeKey(nodes, index, event.key, shownOpen);
     if (action.kind === "none") return;
     event.preventDefault();
     switch (action.kind) {
@@ -74,16 +85,17 @@
     }
   }
 
+  /** A table shows its rows. Anything else that has children opens or closes. */
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
-      void app.queries.openSchema(connection.id, tableKey(node.table));
+      void openPreview(app, connection, node.table);
     } else if (node.expandable) {
       toggle(node.id);
     }
   }
 
-  async function query(table: CatalogTable): Promise<void> {
-    if (connection) await openPreview(app, connection, table);
+  function structure(table: CatalogTable): void {
+    if (connection) app.queries.openSchema(connection.id, tableKey(table));
   }
 </script>
 
@@ -188,6 +200,25 @@
           ? " · refreshing"
           : ""}
       </p>
+      <label class="find">
+        <Search size={14} aria-hidden="true" />
+        <input
+          type="search"
+          class="find-input"
+          placeholder="Filter tables and columns"
+          aria-label="Filter tables and columns"
+          bind:value={filter}
+          onkeydown={(e) => {
+            if (e.key === "Escape" && filter !== "") {
+              e.stopPropagation();
+              filter = "";
+            }
+          }}
+        />
+      </label>
+      {#if filter.trim() !== "" && found === 0}
+        <p class="empty" role="status">No table or column has this in its name.</p>
+      {/if}
       <div role="tree" aria-label="Schema of {connection?.name}" class="tree">
         {#each nodes as node, index (node.id)}
           <div
@@ -196,27 +227,41 @@
             role="treeitem"
             aria-level={node.level}
             aria-selected={focused === node.id}
-            aria-expanded={node.expandable ? open.has(node.id) : undefined}
+            aria-expanded={node.expandable ? shownOpen.has(node.id) : undefined}
             tabindex={focused === node.id || (focused === null && index === 0) ? 0 : -1}
             style:padding-left="{(node.level - 1) * 14 + 4}px"
-            title={node.table?.comment ? inert(node.table.comment) : undefined}
+            title={node.table
+              ? node.table.comment
+                ? `${inert(node.table.name)}. ${inert(node.table.comment)}`
+                : inert(node.table.name)
+              : undefined}
             onfocus={() => (focused = node.id)}
             onkeydown={(e) => onKey(e, index)}
             onclick={() => {
               focused = node.id;
               activate(node);
             }}
-            ondblclick={() =>
-              node.table &&
-              connection &&
-              void app.queries.openSchema(connection.id, tableKey(node.table))}
           >
-            <span class="twisty" aria-hidden="true">
-              {#if node.expandable}{#if open.has(node.id)}<ChevronDown
+            {#if node.expandable}
+              <!-- The row itself takes the keys. This is the same action for a pointer. -->
+              <span
+                class="twisty"
+                role="presentation"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  focused = node.id;
+                  toggle(node.id);
+                }}
+              >
+                {#if shownOpen.has(node.id)}<ChevronDown
                     size={14}
-                  />{:else}<ChevronRight size={14} />{/if}{/if}
-            </span>
-            {#if node.kind === "table"}<TableProperties
+                    aria-hidden="true"
+                  />{:else}<ChevronRight size={14} aria-hidden="true" />{/if}
+              </span>
+            {:else}
+              <span class="twisty" aria-hidden="true"></span>
+            {/if}
+            {#if node.kind === "table"}<Table2
                 size={14}
                 aria-hidden="true"
               />{:else if node.kind === "column" && node.badges.includes("key")}<Key
@@ -229,16 +274,16 @@
             {#if node.table}
               <button
                 type="button"
-                class="query"
+                class="structure"
                 tabindex="-1"
-                aria-label="New query on {inert(node.table.name)}"
-                title="New query on {inert(node.table.name)}"
+                aria-label="Structure of {inert(node.table.name)}"
+                title="Structure of {inert(node.table.name)}"
                 onclick={(e) => {
                   e.stopPropagation();
-                  void query(node.table as CatalogTable);
+                  structure(node.table as CatalogTable);
                 }}
               >
-                <SquarePen size={14} aria-hidden="true" />
+                <TableProperties size={14} aria-hidden="true" />
               </button>
             {/if}
           </div>
@@ -311,14 +356,29 @@
   }
   .twisty {
     display: inline-flex;
-    width: 14px;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    align-self: stretch;
     color: var(--mirno-muted);
   }
+  .twisty[role="presentation"]:hover {
+    color: var(--mirno-ink);
+  }
+  .node :global(svg) {
+    flex: none;
+  }
+  /* The name gives way first, so the row count next to it stays whole. */
   .label {
+    flex: 0 1 auto;
+    min-width: 3ch;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .detail {
+    flex: 0 1000 auto;
+    min-width: 0;
     margin-left: auto;
     padding-left: 8px;
     color: var(--mirno-muted);
@@ -326,6 +386,37 @@
     font-size: var(--mirno-text-meta);
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .node[aria-level="2"] .detail {
+    flex: none;
+  }
+  .find {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: var(--mirno-row-height);
+    margin-bottom: 8px;
+    padding: 0 8px;
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-surface);
+    color: var(--mirno-muted);
+  }
+  .find:focus-within {
+    outline: 2px solid var(--mirno-accent);
+    outline-offset: 1px;
+  }
+  .find-input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: none;
+    color: var(--mirno-ink);
+    font: inherit;
+  }
+  .find-input::placeholder {
+    color: var(--mirno-muted);
   }
   .badge {
     padding: 0 4px;
@@ -335,8 +426,9 @@
     font-size: 11px;
     line-height: 14px;
   }
-  .query {
+  .structure {
     display: none;
+    flex: none;
     width: var(--mirno-hit);
     height: var(--mirno-hit);
     align-items: center;
@@ -346,11 +438,11 @@
     background: none;
     color: var(--mirno-muted);
   }
-  .node:hover .query,
-  .node:focus-within .query {
+  .node:hover .structure,
+  .node:focus-within .structure {
     display: inline-flex;
   }
-  .query:hover {
+  .structure:hover {
     color: var(--mirno-ink);
     background: var(--mirno-active);
   }

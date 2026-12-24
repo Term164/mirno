@@ -33,6 +33,15 @@ describe("target grammar", () => {
     );
   });
 
+  it("says when the detail is the day of a dump and not what is allowed", () => {
+    const dump = { environment: "productionDump", permission: "readOnly" } as const;
+    expect(presentTarget({ ...dump, snapshotAt: "2026-12-18T02:00:00Z" }).snapshot).toBe(true);
+    expect(presentTarget(dump).snapshot).toBe(false);
+    expect(presentTarget({ environment: "production", permission: "readOnly" }).snapshot).toBe(
+      false,
+    );
+  });
+
   it("keeps environment and permission as separate fields", () => {
     const p = presentTarget({ environment: "production", permission: "reviewChanges" });
     expect(p.environment).toBe("Production");

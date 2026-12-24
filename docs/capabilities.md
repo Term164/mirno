@@ -16,7 +16,8 @@ What Mirno can do on each database, which versions were tested, and the limits t
 | Test a change on a dump first           | Yes                               | Yes                                              | Yes                                               |
 | Encrypted connection                    | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
 
-- **Reading** always means one statement that cannot change anything. A person's own query is held to that as well.
+- **Reading** always means one statement that cannot change anything. A person's own query is held to that as well. A tab can hold several statements, and **Run** takes the one under the cursor or the selection.
+- **A first look at a table** from the Explorer is such a read: all columns, at most 100 rows.
 - **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
 - **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).
 - Mirno changes data only on the server versions it was tested on. On any other version it reads, and the connection says why it does not change anything. A way back that was made before an upgrade of the server cannot be used after it, until the new version is tested too.

@@ -132,7 +132,7 @@ describe("tabs and projects", () => {
     const first = app.projectId!;
     const tab = (await app.queries.newQueryTab({ sql: "SELECT * FROM activity_samples" }))!;
     gate(transport, "updateDraft").fail(lost);
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     tab.setSql("SELECT 'never stored'");
     await app.selectProject(other.id);
     expect(app.tabs.tabs).toHaveLength(0);
@@ -199,7 +199,7 @@ describe("tabs and projects", () => {
       if (event.kind === "query") queries.push(event.event.queryId);
     });
     const tab = app.tabs.activeQuery!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     await until(() => tab.activeResult?.status === "ready");
     expect(tab.activeResult?.rows.loadedCount).toBeGreaterThan(0);
     // Nothing follows the run any more: asking for it starts an empty one.
@@ -220,7 +220,7 @@ describe("tabs and projects", () => {
     const stops = gate(transport, "cancelQuery");
     runs.close();
     const tab = await slowTab(app);
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     await until(() => runs.seen.length === 1);
     await app.queries.closeTab(tab.id);
     await runs.release();
@@ -234,7 +234,7 @@ describe("tabs and projects", () => {
     const stops = gate(transport, "cancelQuery");
     runs.close();
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     await until(() => runs.seen.length === 1);
     // The service has answered and the query has ended. Its events are on their way to the window.
     await until(() =>
@@ -251,7 +251,7 @@ describe("tabs and projects", () => {
     const { app, transport } = await open("fresh");
     const runs = gate(transport, "runArtifact");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     expect(tab.busy).toBe(true);
     await app.runner.cancel(tab);
     await run;

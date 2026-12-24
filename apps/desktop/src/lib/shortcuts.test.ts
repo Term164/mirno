@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { defaults } from "@mirno/contracts";
-import { displayShortcut, matchesShortcut, parseShortcut, shortcut } from "./shortcuts";
+import {
+  asksToClose,
+  displayShortcut,
+  isMac,
+  matchesShortcut,
+  parseShortcut,
+  shortcut,
+} from "./shortcuts";
 
 type Init = Partial<Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "altKey">> & {
   key: string;
@@ -24,6 +31,14 @@ describe("shortcuts", () => {
     expect(matchesShortcut(key({ key: "k", ctrlKey: true }), "Mod-k", true)).toBe(false);
     expect(matchesShortcut(key({ key: "k", ctrlKey: true }), "Mod-k", false)).toBe(true);
     expect(matchesShortcut(key({ key: "k", metaKey: true }), "Mod-k", false)).toBe(false);
+  });
+
+  it("closes a window without tabs by Escape and by what closes a tab", () => {
+    expect(asksToClose(key({ key: "Escape" }))).toBe(true);
+    const held = { key: "w", metaKey: isMac, ctrlKey: !isMac };
+    expect(asksToClose(key(held))).toBe(true);
+    expect(asksToClose(key({ ...held, shiftKey: true }))).toBe(false);
+    expect(asksToClose(key({ key: "w" }))).toBe(false);
   });
 
   it("does not match when an extra modifier is held", () => {
