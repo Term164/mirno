@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   cutOff,
   faintEdges,
+  faintHints,
   hiddenFocus,
   lostRows,
   overflow,
@@ -26,6 +27,16 @@ describe("the checks see", () => {
       <button style="border: 1px solid rgb(0 0 0 / 20%); background: #fff">Half</button>
       <button style="border: 1px solid #6c7e7c; background: #fff">Edge</button>`);
     expect(faintEdges().map((line) => /"(.*)"/.exec(line)![1])).toEqual(["Rule", "Half"]);
+  });
+
+  it("the hint of an empty field that hardly shows", () => {
+    show(`<style>.faint::placeholder { color: #999 } .half::placeholder { color: #000; opacity: 0.4 }
+        .clear::placeholder { color: #555; opacity: 1 } input { background: #fff }</style>
+      <input class="faint" aria-label="Faint" placeholder="Hint">
+      <input class="half" aria-label="Half" placeholder="Hint">
+      <input class="faint" aria-label="Filled" placeholder="Hint" value="Text">
+      <input class="clear" aria-label="Clear" placeholder="Hint">`);
+    expect(faintHints().map((line) => /"(.*)"/.exec(line)![1])).toEqual(["Faint", "Half"]);
   });
 
   it("a control that does not show the focus", async () => {

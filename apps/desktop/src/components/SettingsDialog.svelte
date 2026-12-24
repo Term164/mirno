@@ -57,7 +57,7 @@
       {/each}
     </nav>
 
-    <!-- A section without a control, such as the shortcuts, is still scrolled with the keyboard. -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (a section without a control, such as the shortcuts, is still scrolled with the keyboard) -->
     <div
       class="panel"
       role="region"

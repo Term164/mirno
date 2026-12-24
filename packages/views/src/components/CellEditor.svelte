@@ -160,9 +160,7 @@
     overflow-wrap: anywhere;
   }
   textarea::placeholder {
-    color: var(--mirno-muted);
     font-style: italic;
-    opacity: 1;
   }
   textarea:focus-visible,
   button:focus-visible {

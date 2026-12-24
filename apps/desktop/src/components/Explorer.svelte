@@ -415,9 +415,6 @@
     color: var(--mirno-ink);
     font: inherit;
   }
-  .find-input::placeholder {
-    color: var(--mirno-muted);
-  }
   .badge {
     padding: 0 4px;
     border: 1px solid var(--mirno-edge);

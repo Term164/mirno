@@ -23,11 +23,6 @@
     height: var(--mirno-row-height);
   }
 
-  .m-input::placeholder {
-    color: var(--mirno-muted);
-    opacity: 1;
-  }
-
   .m-input[aria-invalid="true"] {
     border-color: var(--mirno-production);
   }

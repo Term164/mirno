@@ -17,6 +17,9 @@ const MENU = "[data-bits-floating-content-wrapper]";
 /** WCAG 1.4.11, and the design language for "meaningful control boundaries". */
 const EDGE_CONTRAST = 3;
 
+/** WCAG 1.4.3, for the hint in an empty field. */
+const TEXT_CONTRAST = 4.5;
+
 const CONTROLS = "button, input, select, textarea, summary, a[href], [tabindex='0']";
 
 const nameOf = (element: Element): string => {
@@ -102,6 +105,19 @@ export function faintEdges(): string[] {
     if (!drawn) return [];
     const best = Math.max(contrast(over(edge, around), around), contrast(behind(element), around));
     return best < EDGE_CONTRAST ? [`edge ${best.toFixed(2)}:1: ${nameOf(element)}`] : [];
+  });
+}
+
+/** Empty fields whose hint hardly shows. axe does not look at hints. */
+export function faintHints(): string[] {
+  return reachable().flatMap((element) => {
+    if (!element.matches(":placeholder-shown")) return [];
+    const hint = getComputedStyle(element, "::placeholder");
+    const [red, green, blue, alpha] = rgba(hint.color);
+    const ground = behind(element);
+    const drawn = over([red, green, blue, alpha * parseFloat(hint.opacity)], ground);
+    const found = contrast(drawn, ground);
+    return found < TEXT_CONTRAST ? [`hint ${found.toFixed(2)}:1: ${nameOf(element)}`] : [];
   });
 }
 
@@ -213,6 +229,7 @@ export function checkScenes(scenes: Scenes, { width, height, theme, palette }: S
     expect([
       ...(await standardProblems()),
       ...faintEdges(),
+      ...faintHints(),
       ...overflow(),
       ...cutOff(),
       ...lostRows(),
