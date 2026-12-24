@@ -46,15 +46,15 @@ describe("runBlock", () => {
     );
   });
 
-  it("gives the reason a capability is off", () => {
+  it("lets a person read with an account that agents may not use", () => {
     const connection: Connection = {
       ...ready(),
       capabilities: {
         ...ready().capabilities,
-        safeReads: { kind: "disabled", reason: "Reads cannot be limited on this server." },
+        safeReads: { kind: "disabled", reason: "This account can change data." },
       },
     };
-    expect(reason(target({ connection }))).toBe("Reads cannot be limited on this server.");
+    expect(runBlock(target({ connection }))).toBeNull();
   });
 
   it("says when the service cannot be reached", () => {
@@ -82,19 +82,7 @@ describe("runBlock", () => {
     expect(failed).toMatchObject({ code: "CONNECTION_FAILED", nextAction: "reconnect" });
   });
 
-  it("gives a disabled capability and a removed connection their own code and no button", () => {
-    const connection: Connection = {
-      ...ready(),
-      capabilities: {
-        ...ready().capabilities,
-        safeReads: { kind: "disabled", reason: "Reads cannot be limited on this server." },
-      },
-    };
-    const off = runBlock(target({ connection }));
-    expect(off).toEqual({
-      message: "Reads cannot be limited on this server.",
-      code: "CAPABILITY_DISABLED",
-    });
+  it("gives a removed connection its own code and no button", () => {
     const gone = runBlock(
       target({ connection: null, removed: { name: "Staging", dialect: "sqlite" } }),
     );

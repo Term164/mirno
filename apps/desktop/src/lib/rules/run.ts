@@ -15,7 +15,11 @@ export interface RunBlock {
   nextAction?: NextAction;
 }
 
-/** What stops a query from running right now, or null when it can run. */
+/**
+ * What stops a person's query from running right now, or null when it can run. An account that can
+ * do more than read is no reason: agents are refused then, and a person's query runs in a
+ * transaction that cannot write.
+ */
 export function runBlock({ connection, removed, linkUp }: RunTarget): RunBlock | null {
   if (!linkUp) return { message: "The service is not reachable.", code: "DISCONNECTED" };
   if (!connection && removed) {
@@ -40,9 +44,6 @@ export function runBlock({ connection, removed, linkUp }: RunTarget): RunBlock |
       code: "CONNECTION_FAILED",
       nextAction: "reconnect",
     };
-  }
-  if (connection.capabilities.safeReads.kind === "disabled") {
-    return { message: connection.capabilities.safeReads.reason, code: "CAPABILITY_DISABLED" };
   }
   return null;
 }

@@ -400,7 +400,7 @@ async fn setup_flow(dialect: Dialect) {
         "Admin",
         rig.server_draft(&server.host, server.port, DATABASE, &server.admin.user, &ca),
     );
-    let report = rig.check(admin_draft, &server.admin.password).await;
+    let report = rig.check(admin_draft.clone(), &server.admin.password).await;
     assert_eq!(
         report.outcome,
         CheckOutcome::Connected,
@@ -411,6 +411,12 @@ async fn setup_flow(dialect: Dialect) {
         AgentAccess::Refused { reasons } => assert!(!reasons.is_empty()),
         other => panic!("{other:?}"),
     }
+    // A person can still read with it, and still cannot write.
+    let connection = rig.save(admin_draft, &server.admin.password).await;
+    let read = "select id from accounts order by id limit 3";
+    assert_eq!(rig.run(&connection.id, read).await.unwrap(), 3);
+    let write = "update accounts set status = status where id = 104";
+    assert!(rig.run(&connection.id, write).await.is_err());
 
     // A wrong password is a login problem.
     let report = rig
@@ -574,6 +580,10 @@ fn script_of(script: &AccessScript) -> String {
     }
 }
 
+/// Held while rights change. PostgreSQL refuses two grants on one table at the same time, and the
+/// tests of this file share their tables.
+static RIGHTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// Runs a script the way an administrator would, for an account with another name.
 async fn run_script(
     admin: &mut Admin,
@@ -583,6 +593,7 @@ async fn run_script(
     password: &str,
 ) {
     assert!(script.contains(planned), "{script}");
+    let _turn = RIGHTS.lock().await;
     for statement in filled(script, dialect, password)
         .replace(planned, account)
         .lines()
@@ -608,6 +619,7 @@ fn filled(script: &str, dialect: Dialect, password: &str) -> String {
 }
 
 async fn drop_account(admin: &mut Admin, dialect: Dialect, name: &str) {
+    let _turn = RIGHTS.lock().await;
     let result = if dialect == Dialect::Postgres {
         admin
             .execute(&format!(
@@ -651,6 +663,7 @@ async fn script_flow(dialect: Dialect) {
         format!("CREATE USER '{name}'@'%' IDENTIFIED BY '{bootstrap}'")
     };
     let outcome = std::panic::AssertUnwindSafe(async {
+        let turn = RIGHTS.lock().await;
         admin.execute(&create).await.unwrap();
         if dialect == Dialect::Mysql {
             admin
@@ -658,6 +671,7 @@ async fn script_flow(dialect: Dialect) {
                 .await
                 .unwrap();
         }
+        drop(turn);
         let mut draft = rig.draft(
             "Script",
             rig.server_draft(&server.host, server.port, DATABASE, &name, &servers.ca_file),
