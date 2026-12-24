@@ -45,6 +45,7 @@ export type Response =
   | { kind: "deleteThread" }
   | { kind: "listArtifacts"; artifacts: Array<Artifact> }
   | { kind: "getArtifact"; artifact: Artifact }
+  | { kind: "openArtifact"; artifact: Artifact }
   | { kind: "createArtifact"; artifact: Artifact }
   | { kind: "updateDraft"; artifact: Artifact }
   | { kind: "setChart"; artifact: Artifact }

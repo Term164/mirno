@@ -331,6 +331,10 @@ How it works is in [Changing data](changes.md).
   Why: A strip that scrolls hides tabs, and a result that arrives in the background must be found without scrolling. (2026-12-24)
 - A question goes to the connection of the tab in front, for a change as for a query. The default for new tabs counts only when the tab names none.
   Why: With a change on Production in front, the pane named another database than the window did. Reading is still asked for per connection. (2026-12-24)
+- Showing a closed tab again is a request of its own, `openArtifact`. Reading a tab changes nothing.
+  Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
+- Deleting a thread leaves its open tabs open.
+  Why: They stayed on the screen but could not run, and were gone after a restart, with any SQL written in them. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 

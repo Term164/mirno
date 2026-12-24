@@ -10,13 +10,18 @@ export const artifactHandlers = {
   listArtifacts: (service, request) => ({
     kind: "listArtifacts",
     artifacts: [...service.artifacts.values()].filter(
-      (a) => a.target.projectId === request.projectId,
+      (a) => a.target.projectId === request.projectId && !service.closedArtifacts.has(a.id),
     ),
   }),
   getArtifact: (service, request) => ({
     kind: "getArtifact",
     artifact: service.artifactOf(request.artifactId),
   }),
+  openArtifact: (service, request) => {
+    const artifact = service.artifactOf(request.artifactId);
+    service.closedArtifacts.delete(artifact.id);
+    return { kind: "openArtifact", artifact };
+  },
   createArtifact: (service, request) => ({
     kind: "createArtifact",
     artifact: service.createArtifact(
@@ -61,10 +66,18 @@ export const artifactHandlers = {
     );
     return { kind: "copyArtifact", artifact: copy };
   },
-  closeArtifact: () => ({ kind: "closeArtifact" }),
+  closeArtifact: (service, request) => {
+    service.closedArtifacts.add(service.artifactOf(request.artifactId).id);
+    return { kind: "closeArtifact" };
+  },
   analyzeSql: (_service, request) => ({ kind: "analyzeSql", statements: analyze(request.sql) }),
   runArtifact: async (service, request) => {
     const artifact = service.artifactOf(request.artifactId);
+    if (service.closedArtifacts.has(artifact.id))
+      throw new Failure({
+        code: "CONFLICT",
+        message: "This tab is closed. Reopen it to run it.",
+      });
     const { queryId, version } = await service.queries.runQuery(
       artifact,
       request.sql,

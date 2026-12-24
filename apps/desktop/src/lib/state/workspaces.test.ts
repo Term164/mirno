@@ -17,6 +17,35 @@ describe("tabs and projects", () => {
     void transport;
   });
 
+  it("runs a tab that was closed and opened again from a message", async () => {
+    const { app } = await open("fresh");
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    await app.queries.closeTab(tab.id);
+    await app.queries.focusArtifact(tab.artifactId, null);
+    const again = app.tabs.activeQuery!;
+    await app.runner.run(again);
+    expect(again.runError).toBeNull();
+    expect(again.versions).toHaveLength(1);
+  });
+
+  it("runs a tab that came back with its thread", async () => {
+    const { app } = await open("fresh");
+    // A thread from before, which this window has not shown yet.
+    const { thread } = await app.client.request({
+      kind: "createThread",
+      projectId: app.projectId!,
+      title: "Before",
+    });
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1", threadId: thread.id }))!;
+    await app.queries.closeTab(tab.id);
+    await app.threads.conversations.open(thread.id);
+    const again = app.tabs.find(tab.id);
+    if (again?.kind !== "query") throw new Error("the tab did not come back");
+    await app.runner.run(again);
+    expect(again.runError).toBeNull();
+    expect(again.versions).toHaveLength(1);
+  });
+
   it("shows a tab another program asked for, in its own project", async () => {
     const { app, transport } = await open("fresh");
     const first = app.projectId!;
@@ -113,7 +142,7 @@ describe("tabs and projects", () => {
     )!;
     for (const tab of app.tabs.queryTabs()) await app.queries.closeTab(tab.id);
     app.threads.conversations.conversations.delete(thread.id);
-    const artifacts = gate(transport, "getArtifact");
+    const artifacts = gate(transport, "openArtifact");
     artifacts.close();
     const opening = app.threads.conversations.open(thread.id);
     await until(() => artifacts.seen.length === 1);

@@ -389,7 +389,7 @@ const TOOL_CALLS: &str = "describe_table explain_query list_targets open_workspa
 /// The review window asks for an approval. None of these gives one.
 const REVIEW_REQUESTS: &str = "loadReview preview askApproval testOnDump";
 const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog listThreads \
-    createThread getThread updateThread deleteThread listArtifacts getArtifact \
+    createThread getThread updateThread deleteThread listArtifacts getArtifact openArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage getCellValue explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \

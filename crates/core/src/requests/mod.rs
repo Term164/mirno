@@ -130,6 +130,9 @@ impl Service {
             Request::GetArtifact { artifact_id } => Response::GetArtifact {
                 artifact: self.load_artifact(&artifact_id).await?,
             },
+            Request::OpenArtifact { artifact_id } => Response::OpenArtifact {
+                artifact: self.open_artifact(&artifact_id).await?,
+            },
             Request::CreateArtifact {
                 connection_id,
                 thread_id,

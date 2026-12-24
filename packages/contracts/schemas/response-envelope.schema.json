@@ -307,6 +307,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "openArtifact"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "createArtifact"
             },
             "artifact": {

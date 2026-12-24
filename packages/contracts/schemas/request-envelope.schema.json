@@ -258,6 +258,24 @@
           ]
         },
         {
+          "description": "Reads an artifact to show it in a tab. One that was closed counts as open again.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openArtifact"
+            },
+            "artifactId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifactId"
+          ]
+        },
+        {
           "description": "Pins the connection's current revision for the life of the artifact.",
           "type": "object",
           "properties": {

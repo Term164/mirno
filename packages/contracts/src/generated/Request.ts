@@ -33,6 +33,7 @@ export type Request =
   | { kind: "deleteThread"; threadId: ThreadId }
   | { kind: "listArtifacts"; projectId: ProjectId }
   | { kind: "getArtifact"; artifactId: ArtifactId }
+  | { kind: "openArtifact"; artifactId: ArtifactId }
   | {
       kind: "createArtifact";
       connectionId: ConnectionId;

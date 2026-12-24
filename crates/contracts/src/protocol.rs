@@ -39,6 +39,8 @@ contract! {
 
         ListArtifacts { project_id: ProjectId },
         GetArtifact { artifact_id: ArtifactId },
+        /// Reads an artifact to show it in a tab. One that was closed counts as open again.
+        OpenArtifact { artifact_id: ArtifactId },
         /// Pins the connection's current revision for the life of the artifact.
         CreateArtifact { connection_id: ConnectionId, thread_id: Option<ThreadId>, title: String, sql: String, params: Vec<QueryParam> },
         UpdateDraft { artifact_id: ArtifactId, title: Option<String>, sql: String, params: Vec<QueryParam> },
@@ -150,6 +152,7 @@ contract! {
 
         ListArtifacts { artifacts: Vec<Artifact> },
         GetArtifact { artifact: Artifact },
+        OpenArtifact { artifact: Artifact },
         CreateArtifact { artifact: Artifact },
         UpdateDraft { artifact: Artifact },
         SetChart { artifact: Artifact },
