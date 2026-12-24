@@ -35,6 +35,11 @@ pub(super) const MAX_LOCKED_RELATIONS: usize = 5_000;
 
 /// Oldest server version, as `server_version_num`.
 pub(super) const MIN_SERVER_VERSION: i32 = 140_000;
+
+/// The major versions changes were tested on. No other one is written to. Add one only after the
+/// server tests passed on it.
+pub(super) const CHANGE_VERSIONS: [i32; 1] = [18];
+pub(super) const CHANGE_VERSION_UNTESTED: &str = "Changing data was only tested on PostgreSQL 18. This server runs another version, so Mirno only reads here.";
 /// Name the driver gives itself on the server. It carries no user or host.
 pub(super) const APPLICATION_NAME: &str = "mirno";
 

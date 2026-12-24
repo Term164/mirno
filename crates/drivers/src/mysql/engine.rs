@@ -6,9 +6,11 @@ pub(crate) const SQL_MODE: &str = "ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZER
 /// The oldest server this driver was written for. The lock list functions and `EXPLAIN
 /// FORMAT=TREE` arrive in 8.0.16. Enforcement was checked on 8.4 only.
 pub(crate) const MIN_VERSION: (u32, u32, u32) = (8, 0, 16);
-/// The oldest server that changes work on. Named columns of a derived table and `CAST(... AS
-/// FLOAT)` and `CAST(... AS DOUBLE)` arrive by 8.0.19.
-pub(crate) const MIN_CHANGE_VERSION: (u32, u32, u32) = (8, 0, 19);
+/// The release lines changes were tested on, as major and minor version. No other one is written
+/// to. Add a line only after the server tests passed on it. A line before 8.0.19 cannot work: named
+/// columns of a derived table and `CAST(... AS FLOAT)` and `CAST(... AS DOUBLE)` arrive by then.
+pub(crate) const CHANGE_VERSIONS: [(u32, u32); 1] = [(8, 4)];
+pub(crate) const CHANGE_VERSION_UNTESTED: &str = "Changing data was only tested on MySQL 8.4. This server runs another version, so Mirno only reads here.";
 /// How many rows of a change are read with one statement. More saves time on a slow line, and
 /// makes the text of the statement longer.
 pub(crate) const ROWS_PER_QUESTION: usize = 20;

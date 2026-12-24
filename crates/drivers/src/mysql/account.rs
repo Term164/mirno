@@ -94,11 +94,17 @@ pub(crate) async fn inspect(
     })
 }
 
+/// Whether changes were tested on this version. One that cannot be read was not.
+fn changes_tested(version: &str) -> bool {
+    parse_version(version)
+        .is_some_and(|(major, minor, _)| engine::CHANGE_VERSIONS.contains(&(major, minor)))
+}
+
 /// Why no change can be applied on this server, whatever the account. An answer that does not come
 /// is a reason as well.
 pub(crate) async fn cannot_change(conn: &mut Conn, version: &str) -> Option<&'static str> {
-    if parse_version(version).unwrap_or_default() < engine::MIN_CHANGE_VERSION {
-        return Some("Changes need MySQL 8.0.19 or later.");
+    if !changes_tested(version) {
+        return Some(engine::CHANGE_VERSION_UNTESTED);
     }
     let asked: Result<Option<Row>, _> = conn
         .query_first(
@@ -483,6 +489,24 @@ mod tests {
         assert_eq!(parse_version(""), None);
         assert!((8, 0, 15) < engine::MIN_VERSION);
         assert!((8, 0, 16) >= engine::MIN_VERSION);
+    }
+
+    #[test]
+    fn data_is_only_changed_on_a_tested_version() {
+        for tested in ["8.4.0", "8.4.13", "8.4.6-0ubuntu1"] {
+            assert!(changes_tested(tested), "{tested}");
+        }
+        for other in [
+            "8.0.16",
+            "8.0.43",
+            "8.3.0",
+            "9.0.1",
+            "9.4.0",
+            "8.0.mysql_aurora.3.05.2",
+            "",
+        ] {
+            assert!(!changes_tested(other), "{other}");
+        }
     }
 
     #[test]

@@ -142,10 +142,17 @@ pub(super) struct SignedIn {
     is_utf8: bool,
 }
 
+/// Whether changes were tested on this version, given as `server_version_num`.
+fn changes_tested(version: i32) -> bool {
+    limits::CHANGE_VERSIONS.contains(&(version / 10_000))
+}
+
 impl SignedIn {
     /// Why no change can be applied on this database, whatever the account.
     pub(super) fn cannot_change(&self) -> Option<&'static str> {
-        if !self.is_utf8 {
+        if !changes_tested(self.version) {
+            Some(limits::CHANGE_VERSION_UNTESTED)
+        } else if !self.is_utf8 {
             Some("This database does not store text as UTF8, so Mirno does not change its data.")
         } else if crate::fingerprint::is_standby(&self.identity.fingerprint) {
             Some("This server is a standby copy, which cannot be written.")
@@ -626,5 +633,20 @@ impl Session for PgSession {
             change::compare(env, client, &set, value_max_bytes).await
         })
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_is_only_changed_on_a_tested_version() {
+        for tested in [180_000, 180_001, 180_012] {
+            assert!(changes_tested(tested), "{tested}");
+        }
+        for other in [140_000, 150_010, 170_006, 190_000, 0] {
+            assert!(!changes_tested(other), "{other}");
+        }
     }
 }
