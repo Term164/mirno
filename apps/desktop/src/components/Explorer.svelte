@@ -4,12 +4,20 @@
     Check,
     ChevronDown,
     ChevronRight,
+    CornerUpLeft,
+    Hash,
     Key,
     Link2,
+    ListTree,
     RefreshCw,
     Search,
+    ShieldCheck,
+    SquareFunction,
     Table2,
     TableProperties,
+    Tag,
+    Waypoints,
+    Zap,
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
@@ -17,15 +25,17 @@
   import { useCommands } from "../lib/commands/commands.svelte";
   import {
     buildTree,
-    filterTables,
+    filterCatalog,
     firstSchemaId,
+    foundCount,
     openWith,
+    tableId,
     treeKey,
+    type NodeKind,
     type TreeNode,
   } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
   import { openPreview } from "../lib/preview-tab";
-  import { tableKey } from "../lib/sql";
   import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
 
@@ -48,7 +58,7 @@
   let filter = $state("");
   const shownOpen = $derived(openWith(catalog, open, filter));
   const nodes = $derived(buildTree(catalog, shownOpen, filter));
-  const found = $derived(filterTables(catalog, filter).length);
+  const found = $derived(foundCount(filterCatalog(catalog, filter)));
 
   $effect(() => {
     // Open the first schema once the catalog arrives.
@@ -85,17 +95,45 @@
     }
   }
 
-  /** A table shows its rows. Anything else that has children opens or closes. */
+  /** What stands in front of a name. A column has none, unless it is part of the key. */
+  const ICONS: Partial<Record<NodeKind, typeof Table2>> = {
+    table: Table2,
+    index: ListTree,
+    fk: Link2,
+    incoming: CornerUpLeft,
+    check: ShieldCheck,
+    trigger: Zap,
+    routine: SquareFunction,
+    type: Tag,
+    sequence: Hash,
+  };
+  const iconOf = (node: TreeNode) =>
+    node.kind === "column" && node.badges.includes("key") ? Key : ICONS[node.kind];
+
+  /** Read out for the kinds that only an icon tells apart. */
+  const KIND_WORDS: Partial<Record<NodeKind, string>> = {
+    index: "Index",
+    fk: "Foreign key",
+    incoming: "Referenced by",
+  };
+
+  /** A table shows its rows. What has children opens or closes. The rest is told in Structure. */
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
       void openPreview(app, connection, node.table);
     } else if (node.expandable) {
       toggle(node.id);
+    } else if (node.opens && connection) {
+      app.queries.openSchema(connection.id, node.opens);
     }
   }
 
   function structure(table: CatalogTable): void {
-    if (connection) app.queries.openSchema(connection.id, tableKey(table));
+    if (connection) app.queries.openSchema(connection.id, tableId(table));
+  }
+
+  function map(tables: readonly CatalogTable[]): void {
+    if (connection) app.queries.openMap(connection.id, tables);
   }
 </script>
 
@@ -182,6 +220,13 @@
             : ""}
         </span>
       {/if}
+      {#if catalog && catalog.tables.length > 0}
+        <IconButton
+          icon={Waypoints}
+          label="Show how the tables of {connection?.name ?? 'this connection'} connect"
+          onclick={() => map([])}
+        />
+      {/if}
       <IconButton
         icon={RefreshCw}
         label="Refresh the index for {connection?.name ?? 'this connection'}"
@@ -205,8 +250,8 @@
         <input
           type="search"
           class="find-input"
-          placeholder="Filter tables and columns"
-          aria-label="Filter tables and columns"
+          placeholder="Filter by name"
+          aria-label="Filter by name"
           bind:value={filter}
           onkeydown={(e) => {
             if (e.key === "Escape" && filter !== "") {
@@ -217,7 +262,7 @@
         />
       </label>
       {#if filter.trim() !== "" && found === 0}
-        <p class="empty" role="status">No table or column has this in its name.</p>
+        <p class="empty" role="status">Nothing in this database has that in its name.</p>
       {/if}
       <div role="tree" aria-label="Schema of {connection?.name}" class="tree">
         {#each nodes as node, index (node.id)}
@@ -261,17 +306,28 @@
             {:else}
               <span class="twisty" aria-hidden="true"></span>
             {/if}
-            {#if node.kind === "table"}<Table2
-                size={14}
-                aria-hidden="true"
-              />{:else if node.kind === "column" && node.badges.includes("key")}<Key
-                size={14}
-                aria-hidden="true"
-              />{:else if node.kind === "fk"}<Link2 size={14} aria-hidden="true" />{/if}
+            {const Icon = $derived(iconOf(node))}
+            {#if Icon}<Icon size={14} aria-hidden="true" />{/if}
+            {#if KIND_WORDS[node.kind]}<span class="mirno-sr-only">
+                {KIND_WORDS[node.kind]}:
+              </span>{/if}
             <span class="label">{inert(node.label)}</span>
             {#each node.badges as badge (badge)}<span class="badge">{badge}</span>{/each}
             <span class="detail">{inert(node.detail)}</span>
             {#if node.table}
+              <button
+                type="button"
+                class="structure"
+                tabindex="-1"
+                aria-label="Map of {inert(node.table.name)}"
+                title="Map of {inert(node.table.name)}"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  map([node.table as CatalogTable]);
+                }}
+              >
+                <Waypoints size={14} aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 class="structure"
@@ -289,6 +345,9 @@
           </div>
         {/each}
       </div>
+      {#if catalog.objects.incomplete && filter.trim() === ""}
+        <p class="incomplete">{catalog.objects.incomplete}</p>
+      {/if}
     {/if}
   {/if}
 </div>
@@ -343,6 +402,13 @@
   .empty {
     padding: 16px 8px;
     color: var(--mirno-muted);
+  }
+  .incomplete {
+    margin: 8px 0 0;
+    padding: 0 8px 8px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
   }
   .node {
     display: flex;

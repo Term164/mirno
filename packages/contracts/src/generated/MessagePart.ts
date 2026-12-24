@@ -2,7 +2,9 @@
 import type { AccessDecision } from "./AccessDecision";
 import type { AccessRequest } from "./AccessRequest";
 import type { ArtifactId } from "./ArtifactId";
+import type { ConnectionId } from "./ConnectionId";
 import type { ProposalId } from "./ProposalId";
+import type { TableRef } from "./TableRef";
 import type { ToolActivity } from "./ToolActivity";
 
 export type MessagePart =
@@ -11,5 +13,6 @@ export type MessagePart =
   | { kind: "tool"; activity: ToolActivity }
   | { kind: "artifact"; artifactId: ArtifactId; version: number | null; title: string }
   | { kind: "proposal"; proposalId: ProposalId; title: string }
+  | { kind: "map"; connectionId: ConnectionId; asked: Array<TableRef>; tables: Array<TableRef> }
   | { kind: "access"; request: AccessRequest; decision: AccessDecision }
   | { kind: "notice"; text: string };

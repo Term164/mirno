@@ -25,7 +25,9 @@ export type ScenarioStep =
   /** A tool call that shows as running and then as succeeded. */
   | { kind: "tool"; call: ToolSpec }
   /** A query that is run as an artifact. Its result is shown in the message. */
-  | { kind: "query"; call: ToolSpec; title: string; sql: string };
+  | { kind: "query"; call: ToolSpec; title: string; sql: string }
+  /** A map of the tables. Without tables that were asked for it is about all of them. */
+  | { kind: "map"; call: ToolSpec; asked: TableRef[]; tables: TableRef[] };
 
 export interface Scenario {
   id: string;
@@ -63,6 +65,33 @@ export const signupsScenario: Scenario = {
   ],
 };
 
+const core = (name: string): TableRef => ({ schema: "core", name });
+
+export const relationshipsScenario: Scenario = {
+  id: "relationships",
+  trigger: /connects?\b|relationship/i,
+  steps: [
+    {
+      kind: "requireAccess",
+      reason: "To show how tables connect.",
+      actions: ["readMetadata"],
+      tables: [core("accounts")],
+      refusedText: "I cannot read {connection} without access. Allow it, or ask me to use Local.",
+    },
+    {
+      kind: "map",
+      call: {
+        tool: "show_relationships",
+        summary: "Showed how 3 tables connect",
+        detail: "accounts",
+      },
+      asked: [core("accounts")],
+      tables: [core("accounts"), core("events"), core("memberships")],
+    },
+    { kind: "say", text: "events and memberships both point at accounts." },
+  ],
+};
+
 /** Used when no scenario's trigger matches the prompt. */
 export const fallbackScenario: Scenario = {
   id: "fallback",
@@ -75,7 +104,7 @@ export const fallbackScenario: Scenario = {
   ],
 };
 
-export const scenarios: readonly Scenario[] = [signupsScenario];
+export const scenarios: readonly Scenario[] = [relationshipsScenario, signupsScenario];
 
 export function scenarioFor(prompt: string, list: readonly Scenario[] = scenarios): Scenario {
   return list.find((s) => s.trigger.test(prompt)) ?? fallbackScenario;

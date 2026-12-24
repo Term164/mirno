@@ -380,6 +380,19 @@ impl mirno_drivers::Session for SpySession {
     ) -> Result<Vec<CatalogTable>, mirno_drivers::DriverError> {
         self.inner.catalog(timeout).await
     }
+    async fn objects(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> Result<mirno_contracts::DatabaseObjects, mirno_drivers::DriverError> {
+        self.inner.objects(timeout).await
+    }
+    async fn definition(
+        &mut self,
+        object: mirno_contracts::DefinedObject,
+        timeout: std::time::Duration,
+    ) -> Result<Option<String>, mirno_drivers::DriverError> {
+        self.inner.definition(object, timeout).await
+    }
     async fn explain(
         &mut self,
         request: mirno_drivers::ExplainRequest,

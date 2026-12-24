@@ -3,7 +3,8 @@
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, Capability, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Cell,
-    ColumnType, ErrorCode, ExplainNode, RelationKind, ResultColumn, TruncationReason,
+    ColumnType, DatabaseObjects, DefinedObject, ErrorCode, ExplainNode, RelationKind, ResultColumn,
+    TruncationReason,
 };
 use mirno_core::Connector;
 use mirno_drivers::{
@@ -43,6 +44,8 @@ pub struct FakeDb {
     pub catalog: Mutex<Vec<CatalogTable>>,
     /// Reading the table definitions fails with this.
     pub catalog_failure: Mutex<Option<DriverError>>,
+    pub objects: Mutex<DatabaseObjects>,
+    pub definitions: Mutex<Vec<(DefinedObject, String)>>,
     pub executed: Mutex<Vec<String>>,
     /// How many statements have started. `wait_executed` waits on it.
     started: watch::Sender<usize>,
@@ -69,6 +72,8 @@ impl FakeDb {
             })),
             catalog: Mutex::new(default_catalog()),
             catalog_failure: Mutex::new(None),
+            objects: Mutex::default(),
+            definitions: Mutex::default(),
             executed: Mutex::new(Vec::new()),
             started: watch::channel(0).0,
             log: Mutex::new(Vec::new()),
@@ -126,6 +131,7 @@ pub fn default_catalog() -> Vec<CatalogTable> {
         indexes: Vec::<CatalogIndex>::new(),
         foreign_keys: Vec::<CatalogForeignKey>::new(),
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: Some(10),
         comment: None,
     };
@@ -344,6 +350,20 @@ impl Session for FakeSession {
             Some(error) => Err(error),
             None => Ok(self.db.catalog.lock().unwrap().clone()),
         }
+    }
+    async fn objects(&mut self, _timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        Ok(self.db.objects.lock().unwrap().clone())
+    }
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        _timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        let definitions = self.db.definitions.lock().unwrap();
+        Ok(definitions
+            .iter()
+            .find(|(known, _)| *known == object)
+            .map(|(_, sql)| sql.clone()))
     }
     async fn explain(
         &mut self,

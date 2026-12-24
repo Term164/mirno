@@ -1055,6 +1055,38 @@
           ]
         },
         {
+          "description": "A map of how tables connect. `asked` is where it starts, and is among `tables`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "map"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "asked": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "asked",
+            "tables"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -1133,6 +1165,22 @@
         "denied",
         "failed",
         "cancelled"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
       ]
     },
     "AccessRequest": {
@@ -1265,22 +1313,6 @@
         "runQuery",
         "shareWithProvider",
         "showInHost"
-      ]
-    },
-    "TableRef": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "name"
       ]
     },
     "AccessDecision": {

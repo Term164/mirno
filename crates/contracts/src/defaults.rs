@@ -215,6 +215,12 @@ pub struct Limits {
     pub agent_summary_max_chars: usize,
     /// Most tables one schema search returns to an agent.
     pub search_result_tables: usize,
+    /// Most function names one schema search returns to an agent.
+    pub search_result_routines: usize,
+    /// Most tables one map of relationships shows.
+    pub map_tables_max: usize,
+    /// How much of the code of one view, function or trigger is shown.
+    pub definition_max_bytes: usize,
     /// Results whose rows are gone but which can still say so.
     pub result_handles_max: usize,
     /// How much of the first prompt becomes the thread title.

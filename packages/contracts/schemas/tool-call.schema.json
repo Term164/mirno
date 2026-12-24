@@ -91,6 +91,41 @@
       "additionalProperties": false
     },
     {
+      "description": "Show the person how tables connect through their foreign keys, as a map. Name the tables to start from; the tables next to them are added. Without a name it shows all tables you may see. You get the connections as text.",
+      "type": "object",
+      "properties": {
+        "tool": {
+          "type": "string",
+          "const": "show_relationships"
+        },
+        "arguments": {
+          "type": "object",
+          "properties": {
+            "connectionId": {
+              "type": "string"
+            },
+            "tables": {
+              "description": "Schema and name as `search_schema` gives them.",
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              },
+              "default": []
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "connectionId"
+          ]
+        }
+      },
+      "required": [
+        "tool",
+        "arguments"
+      ],
+      "additionalProperties": false
+    },
+    {
       "description": "Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.",
       "type": "object",
       "properties": {
@@ -286,6 +321,22 @@
     }
   ],
   "$defs": {
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
     "QueryParam": {
       "description": "A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: \"null\"}`.",
       "type": "object",

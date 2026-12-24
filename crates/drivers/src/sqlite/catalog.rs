@@ -5,9 +5,10 @@
 use super::ddl;
 use crate::cells::bounded_choices;
 use mirno_contracts::{
-    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect, RelationKind,
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, DefinedObject,
+    Dialect, RelationKind,
 };
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::{HashMap, HashSet};
 
 /// The schema name SQLite uses for the main database.
@@ -74,9 +75,11 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             .map(|sql| ddl::extract(sql, object.kind == RelationKind::View))
             .unwrap_or_default();
         let mut columns = columns_of(db, &object, &comments.columns)?;
-        if object.kind == RelationKind::Table {
-            add_choices(&mut columns, object.sql.as_deref().unwrap_or_default());
-        }
+        let checks = if object.kind == RelationKind::Table {
+            read_checks(&mut columns, object.sql.as_deref().unwrap_or_default())
+        } else {
+            Vec::new()
+        };
         let (indexes, foreign_keys) = if object.kind == RelationKind::Table {
             (indexes(db, &object.name)?, foreign_keys(db, &object.name)?)
         } else {
@@ -91,25 +94,54 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             columns,
             indexes,
             foreign_keys,
+            checks,
             comment: comments.table,
         });
     }
     Ok(tables)
 }
 
-/// Most tables have no CHECK, so their definition is not parsed.
-fn add_choices(columns: &mut [CatalogColumn], create: &str) {
+/// The CHECK conditions of a table, and the lists of values among them for the columns. Most tables
+/// have none, so their definition is not parsed.
+fn read_checks(columns: &mut [CatalogColumn], create: &str) -> Vec<CatalogCheck> {
     if !create.to_ascii_lowercase().contains("check") {
-        return;
+        return Vec::new();
     }
-    for found in mirno_policy::choices_of_table(Dialect::Sqlite, create) {
-        let column = columns
-            .iter_mut()
-            .find(|column| column.name.eq_ignore_ascii_case(&found.column));
-        if let Some(column) = column.filter(|column| column.choices.is_empty()) {
-            column.choices = bounded_choices(found.values);
+    let mut checks = Vec::new();
+    for check in mirno_policy::checks_of_table(Dialect::Sqlite, create) {
+        if let Some(found) = check.choices {
+            let column = columns
+                .iter_mut()
+                .find(|column| column.name.eq_ignore_ascii_case(&found.column));
+            if let Some(column) = column.filter(|column| column.choices.is_empty()) {
+                column.choices = bounded_choices(found.values);
+            }
         }
+        checks.push(CatalogCheck {
+            name: check.name,
+            condition: check.condition,
+        });
     }
+    checks
+}
+
+/// The statement that made a view or a trigger. SQLite keeps no functions in the file.
+pub(crate) fn definition(
+    db: &Connection,
+    object: &DefinedObject,
+) -> rusqlite::Result<Option<String>> {
+    let (kind, name) = match object {
+        DefinedObject::View { name, .. } => ("view", name),
+        DefinedObject::Trigger { name, .. } => ("trigger", name),
+        DefinedObject::Routine { .. } => return Ok(None),
+    };
+    db.query_row(
+        "SELECT sql FROM sqlite_schema WHERE type = ?1 AND name = ?2",
+        params![kind, name],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .map(Option::flatten)
 }
 
 /// The columns of a table or view. A virtual table whose module cannot say is listed without

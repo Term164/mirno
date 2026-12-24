@@ -1,4 +1,12 @@
-import type { Catalog, Connection, ConnectionId, ProjectId, ServiceError } from "@mirno/contracts";
+import type {
+  Catalog,
+  Connection,
+  ConnectionId,
+  DefinedObject,
+  ObjectDefinition,
+  ProjectId,
+  ServiceError,
+} from "@mirno/contracts";
 import { ENVIRONMENT_RANK, toServiceError } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import type { StateHost } from "./host";
@@ -115,6 +123,16 @@ export class ConnectionsState {
         error: toServiceError(error),
       });
     }
+  }
+
+  /** Reads the code of one view, function or trigger. It is not kept. */
+  async definition(connectionId: ConnectionId, object: DefinedObject): Promise<ObjectDefinition> {
+    const response = await this.#host.client.request({
+      kind: "getDefinition",
+      connectionId,
+      object,
+    });
+    return response.definition;
   }
 
   #forget(connectionId: ConnectionId): void {

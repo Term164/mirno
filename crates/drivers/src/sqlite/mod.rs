@@ -28,7 +28,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use control::{Control, StuckGauge};
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
+use mirno_contracts::{
+    Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
+};
 use std::{
     path::Path,
     sync::{
@@ -236,6 +238,25 @@ impl Session for SqliteSession {
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError> {
         self.submit(Some(timeout), |id, reply| Job::Catalog {
             id,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    /// A SQLite file holds tables, views, indexes and triggers, and nothing else.
+    async fn objects(&mut self, _timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        Ok(DatabaseObjects::default())
+    }
+
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        self.submit(Some(timeout), |id, reply| Job::Definition {
+            id,
+            object,
             timeout,
             reply,
         })

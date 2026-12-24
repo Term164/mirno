@@ -37,6 +37,7 @@ const catalogOf = (indexedAt: string): Catalog => ({
   },
   indexedAt,
   tables: [],
+  objects: { routines: [], types: [], sequences: [], incomplete: null },
 });
 const connection = (): Connection => lumenConnections()[0]!;
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));

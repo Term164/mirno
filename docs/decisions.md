@@ -81,8 +81,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
-- A change that a person just asked for opens its review at once. Its tab says where it stands and shows no second preview, and the review window closes after a change was saved.
-  Why: The same rows stood in the tab, in the review window and in the system dialog. The brief asks for the last two: a separate review and a native confirmation. (2026-12-24)
+- A change that a person just asked for opens its review at once. Its tab says where it stands, and the review window closes after a change was saved.
+  Why: The brief asks for a separate review and a native confirmation, not for a third question in the tab. (2026-12-24)
+- The tab of a change shows the old and new values first, for the first rows. The SQL is folded away, and copies are in a menu. Before the first preview nobody has read the old values, so the tab shows the SQL instead.
+  Why: What changes is the one thing a person wants to know there. This replaces a tab without any values, which left only SQL and seven buttons. (2026-12-24)
 
 ## Database drivers
 
@@ -307,6 +309,14 @@ How it works is in [Changing data](changes.md).
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
 - One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
   Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
+- The Explorer lists functions, types and sequences in groups below the tables, and only where the database has them. The code of a view, a function or a trigger is read when a person opens it, and is not kept.
+  Why: Code can be long and can hold secrets. Mirno shows it and never runs it from there. (2026-12-24)
+- An agent sees the names and arguments of functions, never their code, and no check rules.
+  Why: Both can contain values. What an agent needs to write a query is the definition of a table. (2026-12-24)
+- The relationship map has its own small layout instead of a graph library. A table stands left of the ones it points at, and tables without a foreign key stand below. At most 60 are drawn, and those with the most connections stay.
+  Why: Foreign keys of real schemas are mostly layers. A library would cost more than the rest of the window for a better drawing of the few that are not. (2026-12-24)
+- A map is drawn only from foreign keys. The list beside it says the same in words.
+  Why: A guess from column names would look like a fact. (2026-12-24)
 - A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. So does a result opened from a conversation, with its parameters below that line. A tab a person writes in still shows SQL and result together.
   Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows, and someone who opens an answer wants the answer. This departs from "Show SQL and results together by default" in section 03 of the design language, for these two cases. (2026-12-24)
 - The window starts as a conversation, with one question field in it. The tabs of SQL and data come to the middle when somebody opens one, and the conversation moves to a column beside them. **Show only the conversation** and **Tabs** go back and forth.

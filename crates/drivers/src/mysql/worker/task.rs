@@ -5,7 +5,7 @@ use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, Resolved, SessionRole, net::LocalRoute,
 };
-use mirno_contracts::CatalogTable;
+use mirno_contracts::{CatalogTable, DatabaseObjects, DefinedObject};
 use mysql_async::Conn;
 use std::{
     sync::{Arc, atomic::AtomicBool},
@@ -49,6 +49,19 @@ pub(in crate::mysql) enum Job {
         flags: Arc<JobFlags>,
         timeout: Duration,
         reply: oneshot::Sender<Result<Vec<CatalogTable>, DriverError>>,
+    },
+    Objects {
+        id: u64,
+        flags: Arc<JobFlags>,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<DatabaseObjects, DriverError>>,
+    },
+    Definition {
+        id: u64,
+        flags: Arc<JobFlags>,
+        object: DefinedObject,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<Option<String>, DriverError>>,
     },
     Explain {
         id: u64,
@@ -185,6 +198,31 @@ impl Worker {
                 let call = Call::new(id, flags, timeout);
                 self.serve(call, reply, async |worker, conn, ctx| {
                     worker.catalog(conn, ctx, timeout).await
+                })
+                .await;
+            }
+            Job::Objects {
+                id,
+                flags,
+                timeout,
+                reply,
+            } => {
+                let call = Call::new(id, flags, timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.objects(conn, ctx, timeout).await
+                })
+                .await;
+            }
+            Job::Definition {
+                id,
+                flags,
+                object,
+                timeout,
+                reply,
+            } => {
+                let call = Call::new(id, flags, timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.definition(conn, ctx, &object, timeout).await
                 })
                 .await;
             }

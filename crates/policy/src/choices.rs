@@ -5,16 +5,16 @@
 
 use mirno_contracts::Dialect;
 use sqlparser::ast::{
-    Array, BinaryOperator, ColumnOption, Expr, Ident, InTarget, Statement, TableConstraint,
-    UnaryOperator, Value,
+    Array, BinaryOperator, ColumnOption, CreateTable, Expr, Ident, InTarget, Statement,
+    TableConstraint, UnaryOperator, Value,
 };
 use sqlparser::parser::Parser;
 
-use crate::ColumnChoices;
 use crate::dialect::DialectRules;
 use crate::limits::MAX_NESTING;
 use crate::names::ident_name;
 use crate::prepare::{on_worker, parse_single, refuse_unreliable_text, tokenize};
+use crate::{ColumnChoices, TableCheck};
 
 /// Takes off what says nothing about the value: parentheses, casts and character sets.
 fn bare(mut expr: &Expr) -> &Expr {
@@ -116,8 +116,33 @@ pub(crate) fn of_condition(dialect: Dialect, condition: &str) -> Option<ColumnCh
     .flatten()
 }
 
-/// See [`crate::choices_of_table`].
-pub(crate) fn of_table(dialect: Dialect, create: &str) -> Vec<ColumnChoices> {
+/// The conditions that a CREATE TABLE puts on its rows and that the engine enforces.
+fn conditions(create: &CreateTable) -> impl Iterator<Item = (Option<&Ident>, &Expr)> {
+    let of_columns = create
+        .columns
+        .iter()
+        .flat_map(|column| &column.options)
+        .filter_map(|option| match &option.option {
+            ColumnOption::Check(check) => {
+                Some((check.name.as_ref().or(option.name.as_ref()), check))
+            }
+            _ => None,
+        });
+    let of_table = create.constraints.iter().filter_map(|constraint| {
+        if let TableConstraint::Check(check) = constraint {
+            Some((check.name.as_ref(), check))
+        } else {
+            None
+        }
+    });
+    of_columns
+        .chain(of_table)
+        .filter(|(_, check)| check.enforced != Some(false))
+        .map(|(name, check)| (name, check.expr.as_ref()))
+}
+
+/// See [`crate::checks_of_table`].
+pub(crate) fn checks_of_table(dialect: Dialect, create: &str) -> Vec<TableCheck> {
     on_worker(|| {
         if !is_reliable(dialect, create) {
             return Vec::new();
@@ -125,25 +150,12 @@ pub(crate) fn of_table(dialect: Dialect, create: &str) -> Vec<ColumnChoices> {
         let Ok(Statement::CreateTable(table)) = parse_single(dialect, create) else {
             return Vec::new();
         };
-        let of_columns = table
-            .columns
-            .iter()
-            .flat_map(|column| &column.options)
-            .filter_map(|option| match &option.option {
-                ColumnOption::Check(check) => Some(check),
-                _ => None,
-            });
-        let of_table = table.constraints.iter().filter_map(|constraint| {
-            if let TableConstraint::Check(check) = constraint {
-                Some(check)
-            } else {
-                None
-            }
-        });
-        of_columns
-            .chain(of_table)
-            .filter(|check| check.enforced != Some(false))
-            .filter_map(|check| choices(dialect, &check.expr))
+        conditions(&table)
+            .map(|(name, condition)| TableCheck {
+                name: name.map(|name| name.value.clone()),
+                condition: condition.to_string(),
+                choices: choices(dialect, condition),
+            })
             .collect()
     })
     .unwrap_or_default()
@@ -219,15 +231,26 @@ mod tests {
     fn a_table_says_it_beside_the_column_or_at_its_end() {
         let table = "CREATE TABLE t (\n  id INTEGER PRIMARY KEY, -- key\n  a TEXT NOT NULL CHECK (a IN ('x', 'y')),\n  \
              [b c] INT DEFAULT 1 CHECK (length(a) < 9),\n  CONSTRAINT known CHECK ([b c] IN (1, 2)))";
-        let found: Vec<_> = of_table(Sqlite, table)
+        let found: Vec<_> = checks_of_table(Sqlite, table)
             .into_iter()
-            .map(|found| (found.column, found.values))
+            .map(|check| {
+                let lists = check.choices.map(|found| (found.column, found.values));
+                (check.name, check.condition, lists)
+            })
             .collect();
         assert_eq!(
-            found.into_iter().map(Some).collect::<Vec<_>>(),
-            [some("a", &["x", "y"]), some("b c", &["1", "2"])]
+            found,
+            [
+                (None, "a IN ('x', 'y')".to_owned(), some("a", &["x", "y"])),
+                (None, "length(a) < 9".to_owned(), None),
+                (
+                    Some("known".to_owned()),
+                    "[b c] IN (1, 2)".to_owned(),
+                    some("b c", &["1", "2"])
+                ),
+            ]
         );
-        assert!(of_table(Sqlite, "CREATE TABLE t AS SELECT 1").is_empty());
-        assert!(of_table(Sqlite, "not a table (").is_empty());
+        assert!(checks_of_table(Sqlite, "CREATE TABLE t AS SELECT 1").is_empty());
+        assert!(checks_of_table(Sqlite, "not a table (").is_empty());
     }
 }

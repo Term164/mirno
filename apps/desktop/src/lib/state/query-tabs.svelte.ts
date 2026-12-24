@@ -6,14 +6,16 @@ import {
   type Connection,
   type ConnectionId,
   type SavedQuery,
+  type TableRef,
   type ThreadId,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { EditorDocument } from "./editor.svelte";
 import type { StateHost, StillWanted } from "./host";
 import { canBeAsked } from "../rules/provider";
+import { tableKey } from "../sql";
 import type { QueryRunner } from "./query-runner.svelte";
-import { QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
+import { MapTab, QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
 
 type QueryTabsHost = Pick<
@@ -208,9 +210,25 @@ export class QueryTabs {
     });
   }
 
-  openSchema(connectionId: ConnectionId, table: string | null = null): void {
+  /** Opens the Structure tab, on one entry when its id is given. */
+  openSchema(connectionId: ConnectionId, selected: string | null = null): void {
     const tab = this.#host.workspace.tabs.open(new SchemaTab(connectionId));
-    if (table) tab.selectedTable = table;
+    if (selected) tab.selected = selected;
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /**
+   * Opens the map of a connection on these tables. Without `shown` it holds them and the ones next
+   * to them, and without any table all of the database.
+   */
+  openMap(
+    connectionId: ConnectionId,
+    asked: readonly TableRef[],
+    shown: readonly TableRef[] | null = null,
+  ): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    tab.asked = asked.map(tableKey);
+    tab.shown = shown?.map(tableKey) ?? null;
     void this.#host.connections.loadCatalog(connectionId);
   }
 

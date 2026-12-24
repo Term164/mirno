@@ -10,6 +10,7 @@ pub enum ScenarioKind {
     SignupGain,
     SignupSeries,
     DisableTestAccounts,
+    Relationships,
     SlowCount,
     FailingQuery,
 }
@@ -71,6 +72,14 @@ pub struct DisableText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelationshipsText {
+    pub table: String,
+    pub answer: String,
+    pub none: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SlowText {
     pub lead: String,
     pub query_title: String,
@@ -107,6 +116,7 @@ pub struct ActionText {
     pub describe_activity: String,
     pub run_query: String,
     pub show_result: String,
+    pub show_relationships: String,
     pub propose_change: String,
     pub list_targets: String,
 }
@@ -118,6 +128,7 @@ pub struct Text {
     pub signup_gain: SignupGainText,
     pub signup_series: SignupSeriesText,
     pub disable_test_accounts: DisableText,
+    pub relationships: RelationshipsText,
     pub slow_count: SlowText,
     pub failing_query: FailingText,
     pub fallback: FallbackText,

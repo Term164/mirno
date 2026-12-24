@@ -118,6 +118,11 @@ export class SimulatedAgent {
       state.emit({ kind: "agent", event: { kind: "tool", ...base, change: number, activity } });
     };
 
+    const show = (part: MessagePart): void => {
+      const number = change(() => parts.push(part));
+      state.emit({ kind: "agent", event: { kind: "part", ...base, change: number, part } });
+    };
+
     const play = async (step: ScenarioStep): Promise<Outcome | null> => {
       switch (step.kind) {
         case "say":
@@ -162,6 +167,15 @@ export class SimulatedAgent {
           showTool(step.call, callId, "succeeded");
           return null;
         }
+        case "map": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          await sleep(state.options.agentDelayMs);
+          showTool(step.call, callId, "succeeded");
+          const { asked, tables } = step;
+          show({ kind: "map", connectionId: connection.id, asked, tables });
+          return null;
+        }
         case "query": {
           const callId = state.id("call");
           showTool(step.call, callId, "running");
@@ -176,14 +190,12 @@ export class SimulatedAgent {
           }
           await this.#queries.untilEnded(ran.queryId);
           showTool(step.call, callId, "succeeded");
-          const part: MessagePart = {
+          show({
             kind: "artifact",
             artifactId: artifact.id,
             version: ran.version,
             title: step.title,
-          };
-          const number = change(() => parts.push(part));
-          state.emit({ kind: "agent", event: { kind: "part", ...base, change: number, part } });
+          });
           Object.assign(values, firstRow(artifact.id, ran.version, state));
           return null;
         }

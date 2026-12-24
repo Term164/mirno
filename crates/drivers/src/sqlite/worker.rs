@@ -14,7 +14,7 @@ use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, DriverEvent, ExplainRequest, Plan, QueryStats,
     ReadQuery, ReadScope, Resolved, ServerIdentity,
 };
-use mirno_contracts::{CatalogTable, ErrorCode};
+use mirno_contracts::{CatalogTable, DefinedObject, ErrorCode};
 use rusqlite::{Connection, OpenFlags};
 use std::{
     path::{Path, PathBuf},
@@ -40,6 +40,12 @@ pub(crate) enum Job {
         id: u64,
         timeout: Duration,
         reply: oneshot::Sender<Result<Vec<CatalogTable>, DriverError>>,
+    },
+    Definition {
+        id: u64,
+        object: DefinedObject,
+        timeout: Duration,
+        reply: oneshot::Sender<Result<Option<String>, DriverError>>,
     },
     Explain {
         id: u64,
@@ -180,6 +186,17 @@ impl Worker {
                         continue;
                     }
                     let _ = reply.send(self.ctx.catalog(&mut self.db, id, timeout));
+                }
+                Job::Definition {
+                    id,
+                    object,
+                    timeout,
+                    reply,
+                } => {
+                    if reply.is_closed() {
+                        continue;
+                    }
+                    let _ = reply.send(self.ctx.definition(&mut self.db, id, &object, timeout));
                 }
                 Job::Explain { id, request, reply } => {
                     if reply.is_closed() {
@@ -326,6 +343,18 @@ impl Ctx {
     ) -> Result<Vec<CatalogTable>, DriverError> {
         self.supervised(db, id, Instant::now() + timeout, None, None, |db| {
             catalog::load(db).map_err(|error| self.map_error(&error))
+        })
+    }
+
+    fn definition(
+        &self,
+        db: &mut Connection,
+        id: u64,
+        object: &DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        self.supervised(db, id, Instant::now() + timeout, None, None, |db| {
+            catalog::definition(db, object).map_err(|error| self.map_error(&error))
         })
     }
 

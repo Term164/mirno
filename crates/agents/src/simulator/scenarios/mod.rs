@@ -4,6 +4,7 @@ mod dates;
 mod disable;
 mod fallback;
 mod probes;
+mod relationships;
 mod signup_gain;
 mod signup_series;
 
@@ -20,6 +21,7 @@ pub async fn run(turn: &mut Turn<'_>, kind: Option<ScenarioKind>) -> Result<(), 
         Some(ScenarioKind::SignupGain) => signup_gain::run(turn).await,
         Some(ScenarioKind::SignupSeries) => signup_series::run(turn).await,
         Some(ScenarioKind::DisableTestAccounts) => disable::run(turn).await,
+        Some(ScenarioKind::Relationships) => relationships::run(turn).await,
         Some(ScenarioKind::SlowCount) => probes::slow_count(turn).await,
         Some(ScenarioKind::FailingQuery) => probes::failing_query(turn).await,
         None => fallback::run(turn).await,

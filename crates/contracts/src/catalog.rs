@@ -30,10 +30,17 @@ contract! {
 }
 
 contract! {
-    /// `virtual` covers relations backed by a module, whose real sources cannot be traced.
+    /// A condition that every row has to meet.
+    #[derive(Eq)]
+    pub struct CatalogCheck { pub name: Option<String>, pub condition: String }
+}
+
+contract! {
+    /// Only the rows of a `table` are its own and can be changed. A materialized view, a foreign
+    /// table and a `virtual` one, which a module provides, hide where their rows come from.
     #[derive(Eq, Copy)]
     #[serde(rename_all = "camelCase")]
-    pub enum RelationKind { Table, View, Virtual }
+    pub enum RelationKind { Table, View, MaterializedView, ForeignTable, Virtual }
 }
 
 contract! {
@@ -46,6 +53,8 @@ contract! {
         pub indexes: Vec<CatalogIndex>,
         pub foreign_keys: Vec<CatalogForeignKey>,
         pub triggers: Vec<String>,
+        #[serde(default)]
+        pub checks: Vec<CatalogCheck>,
         #[ts(type = "number | null")]
         pub approximate_rows: Option<u64>,
         /// Untrusted text from the database. Display as inert data only.
@@ -65,10 +74,90 @@ impl CatalogTable {
 }
 
 contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum RoutineKind { Function, Procedure, Aggregate }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct CatalogRoutine {
+        pub schema: String,
+        pub name: String,
+        pub kind: RoutineKind,
+        /// As the database writes them. Two functions of one name differ only here.
+        pub arguments: String,
+        pub returns: Option<String>,
+        pub language: Option<String>,
+        /// Untrusted text from the database. Display as inert data only.
+        pub comment: Option<String>,
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum TypeShape {
+        /// `complete` is false when it has more members than are listed.
+        Enum { values: Vec<String>, complete: bool },
+        Domain { base: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct CatalogType { pub schema: String, pub name: String, pub shape: TypeShape }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct CatalogSequence {
+        pub schema: String,
+        pub name: String,
+        /// The column it numbers, as `table.column`.
+        pub owner: Option<String>,
+    }
+}
+
+contract! {
+    /// What a database defines besides its tables.
+    #[derive(Eq, Default)]
+    pub struct DatabaseObjects {
+        pub routines: Vec<CatalogRoutine>,
+        pub types: Vec<CatalogType>,
+        pub sequences: Vec<CatalogSequence>,
+        /// Why something may be missing from these lists. A sentence for people.
+        pub incomplete: Option<String>,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Catalog {
         pub target: Target,
         pub indexed_at: String,
         pub tables: Vec<CatalogTable>,
+        pub objects: DatabaseObjects,
+    }
+}
+
+contract! {
+    /// Something whose definition a person can read.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum DefinedObject {
+        View { schema: String, name: String },
+        Routine { schema: String, name: String, routine: RoutineKind, arguments: String },
+        Trigger { schema: String, table: String, name: String },
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct ObjectDefinition {
+        /// Untrusted text from the database. None when it did not give it to this account.
+        pub sql: Option<String>,
+        /// The rest was left out, because it is very long.
+        pub truncated: bool,
     }
 }

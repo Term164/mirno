@@ -211,6 +211,31 @@ impl Service {
         Ok(out)
     }
 
+    /// Whether the actor may read the definitions of the whole database. A grant that names tables
+    /// says nothing about what else the database holds.
+    pub(crate) async fn sees_every_definition(
+        &self,
+        actor: &Actor,
+        rt: &Arc<ConnRuntime>,
+    ) -> Result<bool, ServiceError> {
+        if matches!(actor, Actor::Person) {
+            return Ok(true);
+        }
+        let mut grants = self.connection_grants(rt).await?;
+        grants.retain(|grant| grant.tables.is_empty());
+        let wanted = Wanted {
+            actor,
+            rt,
+            actions: &self.required_actions(actor, &[GrantAction::ReadMetadata]),
+            tables: &[],
+            columns: &[],
+        };
+        Ok(matches!(
+            self.evaluate(wanted, &grants)?,
+            Coverage::Covered(_)
+        ))
+    }
+
     /// Every grant that allowed work must still be live, unexpired and for the current revision.
     pub(crate) async fn grants_still_live(
         &self,

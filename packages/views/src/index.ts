@@ -8,6 +8,7 @@ export { default as ResultChart } from "./components/ResultChart.svelte";
 export { default as SqlView } from "./components/SqlView.svelte";
 export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
+export { default as ChangedValues } from "./components/ChangedValues.svelte";
 export { default as RowChanges } from "./components/RowChanges.svelte";
 export { default as ReceiptCard } from "./components/ReceiptCard.svelte";
 

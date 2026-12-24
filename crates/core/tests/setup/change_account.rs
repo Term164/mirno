@@ -261,6 +261,7 @@ async fn reads_a_restricted_column_elsewhere(h: &Harness, db: &FakeDb) -> Propos
             indexes: vec![],
             foreign_keys: vec![],
             triggers: vec![],
+            checks: Vec::new(),
             approximate_rows: None,
             comment: None,
         })

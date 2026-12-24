@@ -35,6 +35,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   disconnect: "step",
   setDefaultConnection: "step",
   getCatalog: "step",
+  getDefinition: "step",
   listThreads: "step",
   createThread: "step",
   getThread: "step",
@@ -205,6 +206,23 @@ export const STEPS: Step[] = [
   {
     name: "refresh the catalog",
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: true }),
+  },
+  {
+    name: "read the code of a view",
+    request: () => ({
+      kind: "getDefinition",
+      connectionId: LOCAL,
+      object: { kind: "view", schema: "main", name: "signup_comparison" },
+    }),
+  },
+  {
+    name: "read the code of a view that does not exist",
+    request: () => ({
+      kind: "getDefinition",
+      connectionId: LOCAL,
+      object: { kind: "view", schema: "main", name: "missing_view" },
+    }),
+    exact: (r) => (r.kind === "getDefinition" ? r.definition : undefined),
   },
   {
     name: "list threads",

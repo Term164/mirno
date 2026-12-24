@@ -16,6 +16,7 @@ mod explain;
 mod inspect;
 mod limits;
 mod link;
+mod objects;
 mod params;
 mod run;
 mod session;

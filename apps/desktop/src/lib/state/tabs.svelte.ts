@@ -295,7 +295,8 @@ export class SchemaTab implements TabBase {
   readonly artifactId = null;
   readonly id: string;
   readonly connectionId: ConnectionId;
-  selectedTable = $state<string | null>(null);
+  /** The id of the table, function, type or sequence in front, as the Explorer names it. */
+  selected = $state<string | null>(null);
 
   constructor(connectionId: ConnectionId) {
     this.id = `schema:${connectionId}`;
@@ -304,6 +305,49 @@ export class SchemaTab implements TabBase {
 
   label(lookup: TabLookup): string {
     return `Schema · ${lookup.connection(this.connectionId)?.name ?? ""}`;
+  }
+
+  connectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  promptConnectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
+  connectionRemoved(gone: Connection): TabFate {
+    return gone.id === this.connectionId ? "close" : "unaffected";
+  }
+
+  async requestClose(): Promise<CloseOutcome> {
+    return "closed";
+  }
+}
+
+/**
+ * A map of how tables connect. It keeps names only and is drawn from the index, so it shows the
+ * tables as they were read last.
+ */
+export class MapTab implements TabBase {
+  readonly kind = "map" as const;
+  readonly typeLabel = "Map";
+  readonly renamable = false as const;
+  readonly busy = false;
+  readonly artifactId = null;
+  readonly id: string;
+  readonly connectionId: ConnectionId;
+  /** The tables it is about, by their key. None for all of the database. */
+  asked = $state.raw<readonly string[]>([]);
+  /** The tables on it. Null until someone chose: then it is `asked` and the ones next to them. */
+  shown = $state.raw<readonly string[] | null>(null);
+
+  constructor(connectionId: ConnectionId) {
+    this.id = `map:${connectionId}`;
+    this.connectionId = connectionId;
+  }
+
+  label(lookup: TabLookup): string {
+    return `Map · ${lookup.connection(this.connectionId)?.name ?? ""}`;
   }
 
   connectionOf(): ConnectionId {
@@ -363,7 +407,7 @@ export class ProposalTab implements TabBase {
   }
 }
 
-export type Tab = QueryTab | SchemaTab | ProposalTab;
+export type Tab = QueryTab | SchemaTab | MapTab | ProposalTab;
 
 /** Open tabs and which one is in front. None is while the conversation has the window. */
 export class TabSet {

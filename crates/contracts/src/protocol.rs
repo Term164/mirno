@@ -1,10 +1,10 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
-    CellEdit, ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan,
-    ExportFormat, Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId,
-    Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId,
-    ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft,
-    Thread, ThreadId, ThreadSummary, ViewTicket, contract,
+    CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect, ErrorCode,
+    ExplainPlan, ExportFormat, Grant, GrantId, Message, ObjectDefinition, PairedClient, Project,
+    ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId,
+    ResultEditing, ResultId, ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError,
+    StatementSpan, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, ViewTicket, contract,
 };
 
 contract! {
@@ -30,6 +30,8 @@ contract! {
         Disconnect { connection_id: ConnectionId },
         SetDefaultConnection { project_id: ProjectId, connection_id: ConnectionId },
         GetCatalog { connection_id: ConnectionId, refresh: bool },
+        /// Reads how a view, a function or a trigger is defined. Nothing of it runs.
+        GetDefinition { connection_id: ConnectionId, object: DefinedObject },
 
         ListThreads { project_id: ProjectId, search: Option<String> },
         CreateThread { project_id: ProjectId, title: Option<String> },
@@ -145,6 +147,7 @@ contract! {
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },
         GetCatalog { catalog: Catalog },
+        GetDefinition { definition: ObjectDefinition },
 
         ListThreads { threads: Vec<ThreadSummary> },
         CreateThread { thread: ThreadSummary },
@@ -285,6 +288,13 @@ contract! {
         SearchSchema { connection_id: ConnectionId, query: String },
         /// Read one table's columns, keys and indexes. Use it before you write SQL for a table.
         DescribeTable { connection_id: ConnectionId, schema: Option<String>, table: String },
+        /// Show the person how tables connect through their foreign keys, as a map. Name the tables to start from; the tables next to them are added. Without a name it shows all tables you may see. You get the connections as text.
+        ShowRelationships {
+            connection_id: ConnectionId,
+            /// Schema and name as `search_schema` gives them.
+            #[serde(default)]
+            tables: Vec<TableRef>,
+        },
         /// Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.
         RunReadQuery {
             connection_id: ConnectionId,
@@ -323,6 +333,7 @@ impl ToolCall {
             Self::ListTargets {} => "list_targets",
             Self::SearchSchema { .. } => "search_schema",
             Self::DescribeTable { .. } => "describe_table",
+            Self::ShowRelationships { .. } => "show_relationships",
             Self::RunReadQuery { .. } => "run_read_query",
             Self::ExplainQuery { .. } => "explain_query",
             Self::ShowResult { .. } => "show_result",
@@ -339,6 +350,7 @@ impl ToolCall {
             Self::ListTargets {}
             | Self::SearchSchema { .. }
             | Self::DescribeTable { .. }
+            | Self::ShowRelationships { .. }
             | Self::RunReadQuery { .. }
             | Self::ExplainQuery { .. } => true,
             Self::ShowResult { .. } | Self::OpenWorkspace { .. } | Self::ProposeChange { .. } => {

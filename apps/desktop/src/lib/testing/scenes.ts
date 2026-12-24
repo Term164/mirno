@@ -92,6 +92,34 @@ async function openAnswer(): Promise<void> {
   await shows("section[aria-label^='Result: '] [role='img']");
 }
 
+const onPostgres = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: { ...seed, connections: seed.connections.map((c) => ({ ...c, dialect: "postgres" })) },
+});
+
+async function openExplorer(change?: (from: Fixture) => Fixture): Promise<void> {
+  await openWindow("fresh", change);
+  await showProjectPane();
+  await press("tab", "Explorer");
+  await shows("[role='tree'] [aria-level='2']");
+}
+
+/** Presses a button that the row of `accounts` shows only under the pointer. */
+async function pressInRow(name: string): Promise<void> {
+  await page
+    .getByRole("treeitem", { name: /^accounts/ })
+    .first()
+    .hover();
+  await press("button", name);
+}
+
+/** Opens a row of the Explorer with its arrow, which opens nothing else. */
+async function openRow(name: RegExp): Promise<void> {
+  const row = page.getByRole("treeitem", { name }).first().element();
+  row.querySelector<HTMLElement>(".twisty")!.click();
+  await until(() => row.getAttribute("aria-expanded") === "true");
+}
+
 const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
   open,
   seed: {
@@ -180,6 +208,39 @@ export const WINDOW_SCENES: Scenes = {
       .first()
       .dblClick();
     await shows("[role='grid'] [role='gridcell']");
+  },
+  "the Explorer of a PostgreSQL database": async () => {
+    await openExplorer(onPostgres);
+    for (const name of [/^Functions/, /^Types/, /^accounts/]) await openRow(name);
+  },
+  "the structure of a table": async () => {
+    await openExplorer();
+    await pressInRow("Structure of accounts");
+    await shows("section[aria-label='Definition'] table");
+  },
+  "the code of a function": async () => {
+    await openExplorer(onPostgres);
+    await openRow(/^Functions/);
+    await press("treeitem", /^signups_between/);
+    await shows("section[aria-label='Definition'] .code");
+  },
+  "a map of one table": async () => {
+    await openExplorer();
+    await pressInRow("Map of accounts");
+    await shows(".map .box");
+  },
+  "a map of all tables": async () => {
+    await openExplorer();
+    await press("button", "Show how the tables of Local connect");
+    await shows(".map .box");
+  },
+  "a map in the conversation": async () => {
+    await openWindow("fresh");
+    await page
+      .getByRole("textbox", { name: "Message the agent" })
+      .fill("Show how the accounts table connects to the others.");
+    await press("button", "Send");
+    await shows("section[aria-label^='Map: '] .box");
   },
   "a first question": async () => {
     await openWindow("fresh");

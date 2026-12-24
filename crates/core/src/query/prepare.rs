@@ -232,6 +232,7 @@ mod tests {
             indexes: vec![],
             foreign_keys: vec![],
             triggers: vec![],
+            checks: Vec::new(),
             approximate_rows: None,
             comment: None,
         }

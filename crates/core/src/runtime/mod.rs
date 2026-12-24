@@ -14,7 +14,7 @@ use crate::{
 };
 use mirno_contracts::{
     ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
-    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, Target,
+    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef, Target,
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
@@ -215,6 +215,24 @@ impl ConnRuntime {
             mirno_contracts::Dialect::Postgres => a == b,
             _ => a.eq_ignore_ascii_case(b),
         }
+    }
+
+    /// The table that a name an agent wrote means: without a schema it is one of the default schema.
+    /// A name that is not known stays as it is.
+    pub(crate) fn known_as(&self, named: &TableRef, tables: &[TableRef]) -> TableRef {
+        let schema = if named.schema.is_empty() {
+            self.default_schema()
+        } else {
+            named.schema.clone()
+        };
+        tables
+            .iter()
+            .find(|t| self.same_name(&t.schema, &schema) && self.same_name(&t.name, &named.name))
+            .cloned()
+            .unwrap_or_else(|| TableRef {
+                schema,
+                name: named.name.clone(),
+            })
     }
 
     pub(crate) fn target(&self) -> Target {

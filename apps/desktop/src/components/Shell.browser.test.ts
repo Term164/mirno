@@ -266,6 +266,34 @@ describe("the list of changes", () => {
   });
 });
 
+describe("the tab of a change", () => {
+  const more = page.getByRole("button", { name: "More for this change" });
+
+  it("shows old and new values first, and the SQL on request", async () => {
+    const screen = await mountWindow("preview");
+    await expect.element(screen.getByRole("heading", { name: "3 rows in accounts" })).toBeVisible();
+    const values = screen.getByRole("list", { name: "Old and new values" });
+    await expect.element(values.getByText("active", { exact: true }).first()).toBeVisible();
+    await expect.element(values.getByText("inactive", { exact: true }).first()).toBeVisible();
+    const sql = screen.getByRole("textbox", { name: "Proposed SQL, not run" });
+    await expect.element(sql).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Proposed SQL" }).click();
+    await expect.element(sql).toBeVisible();
+    await more.click();
+    await expect.element(page.getByRole("menuitem", { name: /^Copy to Sandbox/ })).toBeVisible();
+  });
+
+  it("shows the SQL of a draft, whose old values nobody has read yet", async () => {
+    const screen = await mountWindow("preview", (seed) => {
+      for (const proposal of seed.proposals!) proposal.state = { kind: "draft" };
+    });
+    await expect
+      .element(screen.getByRole("textbox", { name: "Proposed SQL, not run" }))
+      .toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Review change" })).toBeVisible();
+  });
+});
+
 describe("the project menu", () => {
   it("shows the arrow of Edit a connection, whatever the thread list styles", async () => {
     const screen = await mountWindow();
@@ -322,9 +350,57 @@ describe("the Explorer", () => {
     const { screen, tree } = await openExplorer();
     await expect.poll(() => firstTable(tree)).not.toBeNull();
     const name = firstTable(tree).querySelector(".label")!.textContent!;
-    firstTable(tree).querySelector<HTMLElement>("button.structure")!.click();
+    firstTable(tree).querySelector<HTMLElement>("[aria-label^='Structure of']")!.click();
+    const definition = screen.getByRole("region", { name: "Definition" });
+    await expect.element(definition.getByRole("heading", { name, level: 2 })).toBeVisible();
+    await expect.element(definition.getByRole("button", { name: "Show rows" })).toBeVisible();
+  });
+
+  it("shows in Structure what points at a table, its checks, and code only when asked", async () => {
+    const { screen, tree } = await openExplorer();
+    await tree.getByRole("treeitem", { name: /^accounts/ }).hover();
+    await tree.getByRole("button", { name: "Structure of accounts" }).click();
+    const definition = screen.getByRole("region", { name: "Definition" });
+    await expect.element(definition.getByText("Referenced by")).toBeVisible();
+    await expect.element(definition.getByText("status IN ('active', 'inactive')")).toBeVisible();
+    const list = screen.getByRole("complementary", { name: "What the database holds" });
+    await list.getByRole("button", { name: "audited_settings" }).click();
+    const code = definition.getByRole("textbox", { name: "Code of audited_settings_audit" });
+    await expect.element(definition.getByText("Triggers", { exact: true })).toBeVisible();
+    await expect.element(code).not.toBeInTheDocument();
+    await definition.getByRole("button", { name: "audited_settings_audit" }).click();
+    await expect.element(code).toBeVisible();
+    await list.getByRole("button", { name: "signup_comparison" }).click();
     await expect
-      .element(screen.getByRole("button", { name: `Show rows of ${name}` }))
+      .element(definition.getByRole("textbox", { name: "Code of signup_comparison" }))
+      .toBeVisible();
+  });
+
+  it("draws how a table connects, grows it, and says the same in a list", async () => {
+    const { screen, tree } = await openExplorer();
+    await tree.getByRole("treeitem", { name: /^events/ }).hover();
+    await tree.getByRole("button", { name: "Map of events" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "events and 1 connected table" }))
+      .toBeVisible();
+    const map = screen.getByRole("group", { name: /^Map of 2 tables with 1 foreign key/ });
+    await expect.element(map).toBeVisible();
+    await map.getByRole("button", { name: "Add 1 more connected to accounts" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "events and 2 connected tables" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "As a list" }).click();
+    await expect
+      .element(screen.getByRole("row", { name: "memberships account_id accounts id" }))
+      .toBeVisible();
+    await screen.getByRole("button", { name: "As a list" }).click();
+    await screen.getByRole("button", { name: "Show all tables" }).click();
+    await expect.element(screen.getByRole("heading", { name: "All 8 tables" })).toBeVisible();
+    // A table on the map leads to its structure.
+    await screen.getByRole("button", { name: "ledger_entries", exact: true }).click();
+    const definition = screen.getByRole("region", { name: "Definition" });
+    await expect
+      .element(definition.getByRole("heading", { name: "ledger_entries", level: 2 }))
       .toBeVisible();
   });
 
@@ -333,14 +409,16 @@ describe("the Explorer", () => {
     await expect.poll(() => firstTable(tree)).not.toBeNull();
     const all = tree.element().querySelectorAll('[aria-level="2"]').length;
     const name = firstTable(tree).querySelector(".label")!.textContent!;
-    const field = rail.getByRole("searchbox", { name: "Filter tables and columns" });
+    const field = rail.getByRole("searchbox", { name: "Filter by name" });
     await field.fill(name);
     await expect
       .poll(() => tree.element().querySelectorAll('[aria-level="2"]').length)
       .toBeLessThanOrEqual(all);
     await expect.element(tree.getByText(name, { exact: true }).first()).toBeVisible();
     await field.fill("no such name anywhere");
-    await expect.element(rail.getByText("No table or column has this in its name.")).toBeVisible();
+    await expect
+      .element(rail.getByText("Nothing in this database has that in its name."))
+      .toBeVisible();
   });
 });
 

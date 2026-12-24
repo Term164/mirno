@@ -7,8 +7,8 @@ use crate::{
     util::{Guard, internal, same_ignoring_case, stamp},
 };
 use mirno_contracts::{
-    Catalog, CatalogTable, ConnectionStatus, ErrorCode, NextAction, RelationKind, ServiceError,
-    TableRef,
+    Catalog, CatalogTable, ConnectionStatus, DatabaseObjects, DefinedObject, ErrorCode, NextAction,
+    ObjectDefinition, RelationKind, ServiceError, TableRef,
 };
 use mirno_drivers::{Session, SessionRole};
 use std::{sync::Arc, time::Duration};
@@ -75,19 +75,27 @@ impl Service {
         .map_err(|error| internal("catalog task", &error))?
     }
 
+    /// The session that was kept, when it still reaches the same database, or a new one.
+    async fn metadata_session(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        slot: &mut Option<Box<dyn Session>>,
+    ) -> Result<Box<dyn Session>, ServiceError> {
+        if let Some(mut session) = slot.take()
+            && session.verify_identity().await.is_ok()
+        {
+            return Ok(session);
+        }
+        self.open_db_session(rt, SessionRole::Metadata).await
+    }
+
     /// Asks the metadata session for its server version and the table definitions.
     async fn read_definitions(
         &self,
         rt: &Arc<ConnRuntime>,
         slot: &mut Option<Box<dyn Session>>,
     ) -> Result<(String, Catalog), ServiceError> {
-        let mut session = match slot.take() {
-            Some(mut session) => match session.verify_identity().await {
-                Ok(()) => session,
-                Err(_) => self.open_db_session(rt, SessionRole::Metadata).await?,
-            },
-            None => self.open_db_session(rt, SessionRole::Metadata).await?,
-        };
+        let mut session = self.metadata_session(rt, slot).await?;
         rt.state.guard().status = ConnectionStatus::Indexing;
         self.publish_connection(rt).await;
         let version = session.identity().server_version.clone();
@@ -106,9 +114,54 @@ impl Service {
             target: rt.target(),
             indexed_at: stamp(self.clock.now()),
             tables: self.mark_restricted(rt, tables),
+            objects: Self::read_objects(session.as_mut(), timeout).await,
         };
         *slot = Some(session);
         Ok((version, catalog))
+    }
+
+    /// Tables are what a query needs, so they stay usable when the other lists cannot be read.
+    async fn read_objects(session: &mut dyn Session, timeout: Duration) -> DatabaseObjects {
+        let why = match tokio::time::timeout(timeout, session.objects(timeout)).await {
+            Ok(Ok(objects)) => return objects,
+            Ok(Err(error)) => error.message,
+            Err(_) => "The database took too long to answer.".to_owned(),
+        };
+        DatabaseObjects {
+            incomplete: Some(format!(
+                "Functions, types and sequences could not be read. {why}"
+            )),
+            ..DatabaseObjects::default()
+        }
+    }
+
+    /// Reads the code of one object on the metadata session.
+    pub(crate) async fn definition(
+        &self,
+        rt: &Arc<ConnRuntime>,
+        object: DefinedObject,
+    ) -> Result<ObjectDefinition, ServiceError> {
+        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let mut slot = rt.metadata.lock().await;
+        let mut session = self.metadata_session(rt, &mut slot).await?;
+        let sql = tokio::time::timeout(timeout, session.definition(object, timeout))
+            .await
+            .map_err(|_| {
+                ServiceError::new(ErrorCode::TimedOut, "Reading the definition took too long.")
+                    .with_action(NextAction::Retry)
+            })?
+            .map_err(ServiceError::from)?;
+        *slot = Some(session);
+        drop(slot);
+        let most = self.limits.definition_max_bytes;
+        let truncated = sql.as_ref().is_some_and(|sql| sql.len() > most);
+        Ok(ObjectDefinition {
+            sql: sql.map(|mut sql| {
+                sql.truncate(sql.floor_char_boundary(most));
+                sql
+            }),
+            truncated,
+        })
     }
 
     fn mark_restricted(

@@ -6,6 +6,7 @@
   import type { UiMessage, UiPart } from "../lib/state/conversation.svelte";
   import AccessCard from "./AccessCard.svelte";
   import AgentText from "./AgentText.svelte";
+  import MapPreview from "./MapPreview.svelte";
   import ResultPreview from "./ResultPreview.svelte";
   import ToolActivityView from "./ToolActivity.svelte";
 
@@ -54,6 +55,8 @@
         <AgentText text={group.part.text} />
       {:else if group.part.kind === "artifact"}
         <ResultPreview part={group.part} />
+      {:else if group.part.kind === "map"}
+        <MapPreview part={group.part} />
       {:else if group.part.kind === "proposal"}
         {const part = $derived(group.part)}
         <button type="button" class="link" onclick={() => void app.proposals.open(part.proposalId)}>

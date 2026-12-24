@@ -23,6 +23,7 @@ mod grants;
 mod live_tests;
 mod locks;
 mod names;
+mod objects;
 mod plan;
 mod rows;
 mod transport;
@@ -41,7 +42,9 @@ use crate::{
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
+use mirno_contracts::{
+    Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
+};
 use mysql_async::{Conn, prelude::Queryable};
 use std::{
     sync::{Arc, atomic::Ordering},
@@ -322,6 +325,31 @@ impl Session for MysqlSession {
         self.submit(|id, flags, reply| Job::Catalog {
             id,
             flags,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        self.submit(|id, flags, reply| Job::Objects {
+            id,
+            flags,
+            timeout,
+            reply,
+        })
+        .await
+    }
+
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        self.submit(|id, flags, reply| Job::Definition {
+            id,
+            flags,
+            object,
             timeout,
             reply,
         })

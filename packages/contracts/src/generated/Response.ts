@@ -7,6 +7,7 @@ import type { ContentStorage } from "./ContentStorage";
 import type { ExplainPlan } from "./ExplainPlan";
 import type { Grant } from "./Grant";
 import type { Message } from "./Message";
+import type { ObjectDefinition } from "./ObjectDefinition";
 import type { PairedClient } from "./PairedClient";
 import type { Project } from "./Project";
 import type { Proposal } from "./Proposal";
@@ -39,6 +40,7 @@ export type Response =
   | { kind: "disconnect"; connection: Connection }
   | { kind: "setDefaultConnection"; project: Project }
   | { kind: "getCatalog"; catalog: Catalog }
+  | { kind: "getDefinition"; definition: ObjectDefinition }
   | { kind: "listThreads"; threads: Array<ThreadSummary> }
   | { kind: "createThread"; thread: ThreadSummary }
   | { kind: "getThread"; thread: Thread }

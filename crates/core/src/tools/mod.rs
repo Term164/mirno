@@ -3,6 +3,7 @@
 mod artifacts;
 mod proposals;
 mod queries;
+mod relationships;
 mod schema;
 mod views;
 
@@ -50,6 +51,7 @@ fn verb(call: &ToolCall) -> &'static str {
         ToolCall::ListTargets {} => "list targets",
         ToolCall::SearchSchema { .. } => "search table definitions",
         ToolCall::DescribeTable { .. } => "read a table definition",
+        ToolCall::ShowRelationships { .. } => "show how tables connect",
         ToolCall::RunReadQuery { .. } => "run a query",
         ToolCall::ExplainQuery { .. } => "explain a query",
         ToolCall::ShowResult { .. } => "show a result",
@@ -154,6 +156,13 @@ impl Service {
                 table,
             } => {
                 self.describe_table(actor, &connection_id, schema.as_deref(), &table)
+                    .await
+            }
+            ToolCall::ShowRelationships {
+                connection_id,
+                tables,
+            } => {
+                self.show_relationships(actor, turn, &connection_id, &tables)
                     .await
             }
             ToolCall::RunReadQuery {

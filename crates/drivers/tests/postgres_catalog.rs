@@ -9,7 +9,9 @@
 mod common;
 mod pg_support;
 
-use mirno_contracts::{CatalogTable, Cell, ErrorCode, RelationKind, TableRef};
+use mirno_contracts::{
+    CatalogTable, Cell, DefinedObject, ErrorCode, RelationKind, RoutineKind, TableRef, TypeShape,
+};
 use mirno_drivers::{ReadScope, SessionRole};
 use pg_support::*;
 use std::time::Duration;
@@ -166,8 +168,11 @@ async fn every_relation_kind_is_described_without_counting_rows() {
     assert_eq!(table(&tables, "child").kind, RelationKind::Table);
     assert_eq!(table(&tables, "events").kind, RelationKind::Table);
     assert_eq!(table(&tables, "child_view").kind, RelationKind::View);
-    assert_eq!(table(&tables, "child_mat").kind, RelationKind::Virtual);
-    assert_eq!(table(&tables, "csv").kind, RelationKind::Virtual);
+    assert_eq!(
+        table(&tables, "child_mat").kind,
+        RelationKind::MaterializedView
+    );
+    assert_eq!(table(&tables, "csv").kind, RelationKind::ForeignTable);
     let child = table(&tables, "child");
     assert_eq!(child.approximate_rows, Some(50_000));
     assert_eq!(
@@ -362,4 +367,129 @@ async fn explain_plans_without_running_anything() {
         .expect("count")
         .get(0);
     assert_eq!(rows, 50_000);
+}
+
+const OBJECTS: &str = "CREATE SCHEMA app;
+CREATE EXTENSION file_fdw;
+CREATE TYPE app.mood AS ENUM ('fine', 'best');
+CREATE DOMAIN app.short AS varchar(8) CHECK (length(VALUE) > 1);
+CREATE SEQUENCE app.loose;
+CREATE TABLE app.jobs (id serial PRIMARY KEY, a integer, b integer,
+  CONSTRAINT ordered CHECK (a < b), CHECK (a > 0) NOT VALID);
+CREATE FUNCTION app.add(a integer, b integer) RETURNS integer LANGUAGE sql AS 'SELECT a + b';
+CREATE FUNCTION app.add(a text, b text) RETURNS text LANGUAGE sql AS 'SELECT a || b';
+COMMENT ON FUNCTION app.add(integer, integer) IS 'Adds.';
+CREATE PROCEDURE app.tidy() LANGUAGE sql AS 'DELETE FROM app.jobs';
+CREATE AGGREGATE app.total(integer) (SFUNC = int4pl, STYPE = integer, INITCOND = '0');
+CREATE FUNCTION app.touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE TRIGGER jobs_touch BEFORE INSERT ON app.jobs FOR EACH ROW EXECUTE FUNCTION app.touch();
+CREATE VIEW app.busy AS SELECT id FROM app.jobs WHERE a > 1;
+GRANT USAGE ON SCHEMA app TO {reader};
+GRANT SELECT ON ALL TABLES IN SCHEMA app TO {reader};
+";
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn functions_types_and_sequences_are_listed_and_their_code_is_read_on_request() {
+    let db = TestDb::new(OBJECTS).await;
+    let mut session = db.open("app", SessionRole::Console).await.expect("connect");
+    let objects = session.objects(TIMEOUT).await.expect("objects");
+    let routines: Vec<_> = objects
+        .routines
+        .iter()
+        .map(|r| (r.name.as_str(), r.kind, r.arguments.as_str()))
+        .collect();
+    assert_eq!(
+        routines,
+        [
+            ("add", RoutineKind::Function, "a integer, b integer"),
+            ("add", RoutineKind::Function, "a text, b text"),
+            ("tidy", RoutineKind::Procedure, ""),
+            ("total", RoutineKind::Aggregate, "integer"),
+            ("touch", RoutineKind::Function, ""),
+        ],
+        "what an extension brought along is left out"
+    );
+    assert_eq!(objects.routines[0].returns.as_deref(), Some("integer"));
+    assert_eq!(objects.routines[0].comment.as_deref(), Some("Adds."));
+    assert_eq!(objects.routines[2].returns, None);
+    let shapes: Vec<_> = objects
+        .types
+        .iter()
+        .map(|t| (t.name.as_str(), t.shape.clone()))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            (
+                "mood",
+                TypeShape::Enum {
+                    values: vec!["fine".into(), "best".into()],
+                    complete: true
+                }
+            ),
+            (
+                "short",
+                TypeShape::Domain {
+                    base: "character varying(8)".into()
+                }
+            ),
+        ]
+    );
+    let sequences: Vec<_> = objects
+        .sequences
+        .iter()
+        .map(|s| (s.name.as_str(), s.owner.as_deref()))
+        .collect();
+    assert_eq!(
+        sequences,
+        [("jobs_id_seq", Some("jobs.id")), ("loose", None)]
+    );
+    assert_eq!(objects.incomplete, None);
+
+    let tables = session.catalog(TIMEOUT).await.expect("catalog");
+    let checks: Vec<_> = table(&tables, "jobs")
+        .checks
+        .iter()
+        .map(|c| (c.name.as_deref().unwrap_or_default(), c.condition.as_str()))
+        .collect();
+    assert!(checks.contains(&("ordered", "(a < b)")), "{checks:?}");
+
+    let app = || "app".to_owned();
+    let routine = |name: &str, arguments: &str| DefinedObject::Routine {
+        schema: app(),
+        name: name.into(),
+        routine: RoutineKind::Function,
+        arguments: arguments.into(),
+    };
+    for (object, expected) in [
+        (routine("add", "a text, b text"), Some("a || b")),
+        (routine("add", "a integer, b integer"), Some("a + b")),
+        (routine("total", "integer"), None),
+        (routine("gone'; SELECT 1", ""), None),
+        (
+            DefinedObject::View {
+                schema: app(),
+                name: "busy".into(),
+            },
+            Some("jobs"),
+        ),
+        (
+            DefinedObject::Trigger {
+                schema: app(),
+                table: "jobs".into(),
+                name: "jobs_touch".into(),
+            },
+            Some("EXECUTE FUNCTION"),
+        ),
+    ] {
+        let found = session
+            .definition(object.clone(), TIMEOUT)
+            .await
+            .expect("definition");
+        match expected {
+            Some(part) => assert!(found.is_some_and(|sql| sql.contains(part)), "{object:?}"),
+            None => assert_eq!(found, None, "{object:?}"),
+        }
+    }
 }

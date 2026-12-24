@@ -10,7 +10,8 @@ use super::engine;
 use super::rows::{ask, opt_text, opt_uint, text};
 use crate::cells::bounded_choices;
 use mirno_contracts::{
-    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect, RelationKind,
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect,
+    RelationKind,
 };
 use mysql_async::{Conn, Error, Row};
 use std::collections::BTreeMap;
@@ -26,7 +27,7 @@ const FOREIGN_KEYS: &str = "SELECT TABLE_NAME, CONSTRAINT_NAME, COLUMN_NAME, REF
     ORDER BY TABLE_NAME, CONSTRAINT_NAME, ORDINAL_POSITION";
 const TRIGGERS: &str = "SELECT EVENT_OBJECT_TABLE, TRIGGER_NAME \
     FROM information_schema.TRIGGERS WHERE EVENT_OBJECT_SCHEMA = ? ORDER BY EVENT_OBJECT_TABLE, ACTION_ORDER";
-const CHECKS: &str = "SELECT t.TABLE_NAME, c.CHECK_CLAUSE \
+const CHECKS: &str = "SELECT t.TABLE_NAME, c.CHECK_CLAUSE, t.CONSTRAINT_NAME \
     FROM information_schema.TABLE_CONSTRAINTS t JOIN information_schema.CHECK_CONSTRAINTS c \
       ON c.CONSTRAINT_SCHEMA = t.CONSTRAINT_SCHEMA AND c.CONSTRAINT_NAME = t.CONSTRAINT_NAME \
     WHERE t.TABLE_SCHEMA = ? AND t.CONSTRAINT_TYPE = 'CHECK' AND t.ENFORCED = 'YES' \
@@ -102,6 +103,15 @@ pub(crate) async fn load(
     }
     add_foreign_keys(&mut tables, &key_rows, database);
     add_choices(&mut tables, &check_rows);
+    for row in &check_rows {
+        if let Some(entry) = tables.get_mut(&text(row, 0)) {
+            let clause = text(row, 1);
+            entry.checks.push(CatalogCheck {
+                name: Some(text(row, 2)),
+                condition: plain_condition(&clause).unwrap_or(clause),
+            });
+        }
+    }
     for row in &trigger_rows {
         if let Some(entry) = tables.get_mut(&text(row, 0)) {
             entry.triggers.push(text(row, 1));
@@ -131,6 +141,7 @@ fn table_entries(rows: &[Row], database: &str) -> BTreeMap<String, CatalogTable>
                 indexes: Vec::new(),
                 foreign_keys: Vec::new(),
                 triggers: Vec::new(),
+                checks: Vec::new(),
                 approximate_rows: if view { None } else { opt_uint(row, 2) },
                 comment,
             },

@@ -2,8 +2,9 @@ import type { Catalog, CatalogTable } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import {
   buildTree,
-  filterTables,
+  filterCatalog,
   firstSchemaId,
+  foundCount,
   openWith,
   schemaId,
   tableId,
@@ -36,14 +37,18 @@ function table(schema: string, name: string, extra: Partial<CatalogTable> = {}):
     ],
     indexes: [{ name: "users_pkey", columns: ["id"], unique: true }],
     foreignKeys: [{ columns: ["org_id"], referencedTable: "orgs", referencedColumns: ["id"] }],
+    checks: [],
+    triggers: [],
     ...extra,
   } as CatalogTable;
 }
 
 const users = table("public", "users");
+const none = { routines: [], types: [], sequences: [], incomplete: null };
 const catalog = {
   tables: [users, table("public", "view_1", { kind: "view" }), table("audit", "log")],
-} as Catalog;
+  objects: none,
+} as unknown as Catalog;
 
 describe("buildTree", () => {
   it("is empty without a catalog", () => {
@@ -78,13 +83,84 @@ describe("buildTree", () => {
   });
 });
 
+describe("what is not a table", () => {
+  const orgs = table("public", "orgs", {
+    foreignKeys: [],
+    checks: [{ name: null, condition: "id > 0" }],
+    triggers: ["orgs_audit"],
+  });
+  const touch = (args: string) => ({
+    schema: "public",
+    name: "touch",
+    kind: "function",
+    arguments: args,
+    returns: "void",
+    language: "sql",
+    comment: null,
+  });
+  const full = {
+    tables: [users, orgs],
+    objects: {
+      ...none,
+      routines: [touch("bigint"), touch("text"), { ...touch(""), schema: "jobs", name: "nightly" }],
+      types: [
+        {
+          schema: "public",
+          name: "mood",
+          shape: { kind: "enum", values: ["ok", "sad"], complete: true },
+        },
+      ],
+    },
+  } as unknown as Catalog;
+
+  it("stands in groups below the tables, in schemas that may have no table", () => {
+    const open = new Set([schemaId("public"), `${schemaId("public")}/Functions`]);
+    expect(buildTree(full, open).map((n) => [n.level, n.label])).toEqual([
+      [1, "public"],
+      [2, "users"],
+      [2, "orgs"],
+      [2, "Functions"],
+      [3, "touch(bigint)"],
+      [3, "touch(text)"],
+      [2, "Types"],
+      [1, "jobs"],
+    ]);
+  });
+
+  it("gives every row its own id, also functions of one name", () => {
+    const all = openWith(full, new Set([tableId(users), tableId(orgs)]), "o");
+    const ids = buildTree(full, new Set([...all, schemaId("public")])).map((n) => n.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("says in a table what points at it, its checks and its triggers", () => {
+    const nodes = buildTree(full, new Set([schemaId("public"), tableId(orgs)]));
+    const rows = nodes.filter((n) => ["incoming", "check", "trigger"].includes(n.kind));
+    expect(rows.map((n) => [n.kind, n.label, n.opens])).toEqual([
+      ["incoming", "users → id", tableId(users)],
+      ["check", "id > 0", tableId(orgs)],
+      ["trigger", "orgs_audit", tableId(orgs)],
+    ]);
+  });
+
+  it("is found by its name, inside an open group", () => {
+    const labels = buildTree(full, openWith(full, new Set(), "night"), "night").map((n) => n.label);
+    expect(labels).toEqual(["jobs", "Functions", "nightly()"]);
+    expect(filterCatalog(full, "audit").tables).toEqual([orgs]);
+  });
+});
+
 describe("the filter", () => {
   it("keeps tables by their name or by the name of a column, whatever the case", () => {
-    expect(filterTables(catalog, "  LOG ").map((t) => t.name)).toEqual(["log"]);
-    expect(filterTables(catalog, "email").map((t) => t.name)).toEqual(["users", "view_1", "log"]);
-    expect(filterTables(catalog, "")).toHaveLength(3);
-    expect(filterTables(catalog, "nothing")).toEqual([]);
-    expect(filterTables(null, "a")).toEqual([]);
+    expect(filterCatalog(catalog, "  LOG ").tables.map((t) => t.name)).toEqual(["log"]);
+    expect(filterCatalog(catalog, "email").tables.map((t) => t.name)).toEqual([
+      "users",
+      "view_1",
+      "log",
+    ]);
+    expect(filterCatalog(catalog, "").tables).toHaveLength(3);
+    expect(foundCount(filterCatalog(catalog, "nothing"))).toBe(0);
+    expect(foundCount(filterCatalog(null, "a"))).toBe(0);
   });
 
   it("opens the schemas of what it found and lists nothing else", () => {
@@ -103,7 +179,7 @@ describe("firstSchemaId", () => {
   it("names the schema of the first table", () => {
     expect(firstSchemaId(catalog)).toBe("s:public");
     expect(firstSchemaId(null)).toBeNull();
-    expect(firstSchemaId({ tables: [] } as unknown as Catalog)).toBeNull();
+    expect(firstSchemaId({ tables: [], objects: none } as unknown as Catalog)).toBeNull();
   });
 });
 

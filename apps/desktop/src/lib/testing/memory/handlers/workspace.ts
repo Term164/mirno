@@ -1,5 +1,5 @@
 import type { Connection } from "@mirno/contracts";
-import { lumenCatalog } from "../../lumen";
+import { definitionOf, lumenCatalog } from "../../lumen";
 import { Failure } from "../failure";
 import type { Handlers } from "./types";
 
@@ -50,7 +50,15 @@ export const workspaceHandlers = {
       catalog: lumenCatalog(
         service.targetOf(connection),
         new Date(Date.now() - INDEXED_AGO_MS).toISOString(),
+        connection.dialect,
       ),
+    };
+  },
+  getDefinition: (service, request) => {
+    service.connectionOf(request.connectionId);
+    return {
+      kind: "getDefinition",
+      definition: { sql: definitionOf(request.object), truncated: false },
     };
   },
   listProviders: (service) => ({ kind: "listProviders", providers: service.providers }),

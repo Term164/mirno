@@ -4,19 +4,27 @@ What Mirno can do on each database, which versions were tested, and the limits t
 
 ## On each database
 
-| Capability                              | SQLite                            | PostgreSQL                                       | MySQL                                             |
-| --------------------------------------- | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
-| Browse tables, keys and indexes         | Yes                               | Yes, one schema for each connection              | Yes. Triggers are not shown to a reader           |
-| Run a read, and stop it                 | Yes                               | Yes                                              | Yes                                               |
-| Plan of a statement, without running it | `EXPLAIN QUERY PLAN`              | `EXPLAIN`, never `ANALYZE`                       | `EXPLAIN`, never `ANALYZE`                        |
-| Reads by agents and programs            | Yes, held by the engine itself    | With an account that can only read               | With an account that can only read                |
-| Restricted columns                      | Yes, also behind a view           | When the account cannot read them                | When the account cannot read them                 |
-| Change rows after a review              | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
-| Undo a change for seven days            | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
-| Test a change on a dump first           | Yes                               | Yes                                              | Yes                                               |
-| Encrypted connection                    | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
+| Capability                                       | SQLite                            | PostgreSQL                                       | MySQL                                             |
+| ------------------------------------------------ | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| Browse tables, views, keys, indexes, check rules | Yes                               | Yes, one schema for each connection              | Yes                                               |
+| Browse triggers                                  | Yes                               | Yes                                              | With an account that has rights on them           |
+| Browse functions and procedures                  | SQLite keeps none                 | Yes                                              | With an account that has rights on them           |
+| Browse types and sequences                       | SQLite has none                   | Enum types, domains and sequences                | Enum columns are shown at the column              |
+| Read the code of a view                          | Yes                               | Yes                                              | With the right `SHOW VIEW`                        |
+| Map of the foreign keys                          | Yes                               | Yes                                              | Yes                                               |
+| Run a read, and stop it                          | Yes                               | Yes                                              | Yes                                               |
+| Plan of a statement, without running it          | `EXPLAIN QUERY PLAN`              | `EXPLAIN`, never `ANALYZE`                       | `EXPLAIN`, never `ANALYZE`                        |
+| Reads by agents and programs                     | Yes, held by the engine itself    | With an account that can only read               | With an account that can only read                |
+| Restricted columns                               | Yes, also behind a view           | When the account cannot read them                | When the account cannot read them                 |
+| Change rows after a review                       | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
+| Undo a change for seven days                     | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
+| Test a change on a dump first                    | Yes                               | Yes                                              | Yes                                               |
+| Encrypted connection                             | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
 
 - **Reading** always means one statement that cannot change anything. A person's own query is held to that as well. A tab can hold several statements, and **Run** takes the one under the cursor or the selection.
+- **A MySQL account that can only read** usually has no rights on functions and triggers. MySQL then hides them, and the Explorer says that some may be missing.
+- **The code** of a view, a function or a trigger can be read and copied. Mirno does not run a function from the Explorer. An agent sees the names of functions, not their code.
+- **The map** shows foreign keys, and nothing where a database has none. It holds at most 60 tables.
 - **A first look at a table** from the Explorer is such a read: all columns, at most 100 rows.
 - **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
 - **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).

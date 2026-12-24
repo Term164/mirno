@@ -1,5 +1,6 @@
 use crate::{
-    AccessRequest, ArtifactId, MessageId, ProjectId, ProposalId, Target, ThreadId, TurnId, contract,
+    AccessRequest, ArtifactId, ConnectionId, MessageId, ProjectId, ProposalId, TableRef, Target,
+    ThreadId, TurnId, contract,
 };
 
 contract! {
@@ -53,6 +54,8 @@ contract! {
         Tool { activity: ToolActivity },
         Artifact { artifact_id: ArtifactId, version: Option<u32>, title: String },
         Proposal { proposal_id: ProposalId, title: String },
+        /// A map of how tables connect. `asked` is where it starts, and is among `tables`.
+        Map { connection_id: ConnectionId, asked: Vec<TableRef>, tables: Vec<TableRef> },
         Access { request: AccessRequest, decision: AccessDecision },
         Notice { text: String },
     }

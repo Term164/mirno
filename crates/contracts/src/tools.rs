@@ -32,6 +32,10 @@ fn one_of_each() -> Vec<ToolCall> {
             schema: None,
             table: String::new(),
         },
+        ToolCall::ShowRelationships {
+            connection_id: connection_id.clone(),
+            tables: Vec::new(),
+        },
         ToolCall::RunReadQuery {
             connection_id: connection_id.clone(),
             sql: sql.clone(),
@@ -166,6 +170,7 @@ mod tests {
                 "list_targets",
                 "search_schema",
                 "describe_table",
+                "show_relationships",
                 "run_read_query",
                 "explain_query",
                 "show_result",

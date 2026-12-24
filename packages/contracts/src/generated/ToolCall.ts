@@ -4,6 +4,7 @@ import type { ChartSpec } from "./ChartSpec";
 import type { ConnectionId } from "./ConnectionId";
 import type { QueryParam } from "./QueryParam";
 import type { ResultId } from "./ResultId";
+import type { TableRef } from "./TableRef";
 
 /**
  * Tools offered to agents and MCP clients. There is no approve, commit, credential or grant tool.
@@ -14,6 +15,16 @@ export type ToolCall =
   | {
       tool: "describe_table";
       arguments: { connectionId: ConnectionId; schema: string | null; table: string };
+    }
+  | {
+      tool: "show_relationships";
+      arguments: {
+        connectionId: ConnectionId;
+        /**
+         * Schema and name as `search_schema` gives them.
+         */
+        tables: Array<TableRef>;
+      };
     }
   | {
       tool: "run_read_query";

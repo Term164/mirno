@@ -52,6 +52,174 @@ async fn a_schema_search_says_when_it_does_not_show_everything() {
     assert!(!few.contains("Showing"), "{few}");
 }
 
+fn give_functions(h: &Harness, connection: &str) {
+    h.db(connection).objects.lock().unwrap().routines = ["record_change", "SENTINEL_fn"]
+        .map(|name| CatalogRoutine {
+            schema: "main".into(),
+            name: name.into(),
+            kind: RoutineKind::Function,
+            arguments: "SENTINEL_argument text".into(),
+            returns: Some("trigger".into()),
+            language: Some("plpgsql".into()),
+            comment: Some("SENTINEL_comment".into()),
+        })
+        .to_vec();
+    for table in h.db(connection).catalog.lock().unwrap().iter_mut() {
+        table.checks.push(CatalogCheck {
+            name: None,
+            condition: "recovery_code <> 'SENTINEL_check'".into(),
+        });
+    }
+}
+
+#[tokio::test]
+async fn an_agent_reads_the_names_of_functions_and_nothing_else_of_them() {
+    let h = Harness::new().await;
+    give_functions(&h, LOCAL);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let search = |query: &str| {
+        host.call(ToolCall::SearchSchema {
+            connection_id: LOCAL.into(),
+            query: query.into(),
+        })
+    };
+    let all = search("").await.unwrap().text;
+    assert!(all.contains("record_change"), "{all}");
+    for hidden in ["SENTINEL_argument", "SENTINEL_comment", "SENTINEL_check"] {
+        assert!(!all.contains(hidden), "{all}");
+    }
+    let some = search("record").await.unwrap().text;
+    assert!(some.contains("record_change") && !some.contains("SENTINEL"));
+}
+
+#[tokio::test]
+async fn a_table_limited_grant_does_not_name_functions() {
+    let mut h = Harness::new().await;
+    give_functions(&h, PROD);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, describe(PROD, "events"));
+    allow(&mut h, &[]).await;
+    let described = call.await.unwrap().unwrap();
+    assert!(!described.text.contains("SENTINEL"), "{}", described.text);
+    let found = host
+        .call(ToolCall::SearchSchema {
+            connection_id: PROD.into(),
+            query: "".into(),
+        })
+        .await
+        .unwrap();
+    assert!(found.text.contains("events"));
+    assert!(!found.text.contains("record_change"), "{}", found.text);
+}
+
+#[tokio::test]
+async fn a_person_reads_a_definition_and_hears_when_there_is_none() {
+    let h = Harness::new().await;
+    let view = DefinedObject::View {
+        schema: "main".into(),
+        name: "v_accounts".into(),
+    };
+    let long = "é".repeat(defaults().limits.definition_max_bytes);
+    *h.db(LOCAL).definitions.lock().unwrap() = vec![(view.clone(), long)];
+    let read = async |object: DefinedObject| {
+        let request = Request::GetDefinition {
+            connection_id: LOCAL.into(),
+            object,
+        };
+        match h.req(request).await.unwrap() {
+            Response::GetDefinition { definition } => definition,
+            other => panic!("{other:?}"),
+        }
+    };
+    let found = read(view).await;
+    assert!(found.truncated, "a very long one is cut");
+    assert!(found.sql.unwrap().len() <= defaults().limits.definition_max_bytes);
+    let gone = read(DefinedObject::Trigger {
+        schema: "main".into(),
+        table: "events".into(),
+        name: "gone".into(),
+    })
+    .await;
+    assert_eq!((gone.sql, gone.truncated), (None, false));
+}
+
+fn map_of(connection: &str, tables: &[&str]) -> ToolCall {
+    ToolCall::ShowRelationships {
+        connection_id: connection.into(),
+        tables: tables
+            .iter()
+            .map(|name| TableRef {
+                schema: String::new(),
+                name: (*name).to_owned(),
+            })
+            .collect(),
+    }
+}
+
+/// The sample definitions have no foreign key of their own.
+fn connect_events(h: &Harness, connection: &str) {
+    for table in h.db(connection).catalog.lock().unwrap().iter_mut() {
+        if table.name == "events" {
+            table.foreign_keys = vec![CatalogForeignKey {
+                columns: vec!["account_id".into()],
+                referenced_table: "accounts".into(),
+                referenced_columns: vec!["id".into()],
+            }];
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_map_starts_at_a_table_and_holds_the_ones_next_to_it() {
+    let h = Harness::new().await;
+    connect_events(&h, LOCAL);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let found = host.call(map_of(LOCAL, &["accounts"])).await.unwrap();
+    assert!(
+        found.text.contains(
+            "\"main\".\"events\" (\"account_id\") references \"main\".\"accounts\" (\"id\")"
+        ),
+        "{}",
+        found.text
+    );
+    let Some(ToolView::Tables { tables, .. }) = found.view else {
+        panic!()
+    };
+    let mut names: Vec<_> = tables.iter().map(|t| t.name.as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["accounts", "events"]);
+
+    let error = host
+        .call(map_of(LOCAL, &["no_such_table"]))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn a_map_leaves_out_what_the_grant_does_not_cover() {
+    let mut h = Harness::new().await;
+    connect_events(&h, PROD);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = {
+        let host = h.service.tool_host(h.agent_actor(&thread));
+        tokio::spawn(async move { host.call(map_of(PROD, &["events"])).await })
+    };
+    let grant = allow(&mut h, &[]).await;
+    assert_eq!(grant.tables.len(), 1);
+    let found = call.await.unwrap().unwrap();
+    assert!(!found.text.contains("accounts"), "{}", found.text);
+    assert!(found.text.contains("No foreign key"), "{}", found.text);
+
+    // Without a name it is the same tables, and nobody is asked again.
+    let all = host.call(map_of(PROD, &[])).await.unwrap();
+    assert!(!all.text.contains("accounts"), "{}", all.text);
+}
+
 async fn deny(h: &mut Harness) {
     let request = next_access_request(&mut h.rx).await;
     h.req(Request::ResolveAccess {
@@ -343,6 +511,7 @@ async fn virtual_tables_are_refused_for_agents_but_not_people() {
         indexes: vec![],
         foreign_keys: vec![],
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: None,
         comment: None,
     });

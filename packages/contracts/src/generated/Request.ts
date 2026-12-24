@@ -5,6 +5,7 @@ import type { CellEdit } from "./CellEdit";
 import type { ChartSpec } from "./ChartSpec";
 import type { ClientId } from "./ClientId";
 import type { ConnectionId } from "./ConnectionId";
+import type { DefinedObject } from "./DefinedObject";
 import type { Dialect } from "./Dialect";
 import type { ExportFormat } from "./ExportFormat";
 import type { GrantId } from "./GrantId";
@@ -27,6 +28,7 @@ export type Request =
   | { kind: "disconnect"; connectionId: ConnectionId }
   | { kind: "setDefaultConnection"; projectId: ProjectId; connectionId: ConnectionId }
   | { kind: "getCatalog"; connectionId: ConnectionId; refresh: boolean }
+  | { kind: "getDefinition"; connectionId: ConnectionId; object: DefinedObject }
   | { kind: "listThreads"; projectId: ProjectId; search: string | null }
   | { kind: "createThread"; projectId: ProjectId; title: string | null }
   | { kind: "getThread"; threadId: ThreadId }

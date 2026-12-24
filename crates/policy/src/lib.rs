@@ -137,10 +137,19 @@ pub fn choices_of_condition(dialect: Dialect, condition: &str) -> Option<ColumnC
     choices::of_condition(dialect, condition)
 }
 
-/// Reads every such condition out of a `CREATE TABLE`. Empty when the text cannot be read.
+/// One CHECK of a table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TableCheck {
+    pub name: Option<String>,
+    pub condition: String,
+    /// The values it lists, when it is nothing but such a list.
+    pub choices: Option<ColumnChoices>,
+}
+
+/// Reads the enforced conditions out of a `CREATE TABLE`. Empty when the text cannot be read.
 #[must_use]
-pub fn choices_of_table(dialect: Dialect, create: &str) -> Vec<ColumnChoices> {
-    choices::of_table(dialect, create)
+pub fn checks_of_table(dialect: Dialect, create: &str) -> Vec<TableCheck> {
+    choices::checks_of_table(dialect, create)
 }
 
 /// A name as an identifier that means exactly this name.

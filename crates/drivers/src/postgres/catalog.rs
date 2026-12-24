@@ -4,9 +4,8 @@
 //! transaction so they describe one moment. Only non-system schemas are read. Partitions are left
 //! out: they are listed through the partitioned table they belong to.
 //!
-//! Materialized views and foreign tables are `Virtual`. Their contents are not derived from other
-//! tables at query time, so what they expose cannot be traced, which is what `Virtual` means to
-//! the caller: it refuses them whenever a column is restricted.
+//! What a materialized view or a foreign table shows is not derived from other tables at query
+//! time, so it cannot be traced. The caller refuses them whenever a column is restricted.
 
 use super::{
     error::{Failed, unexpected},
@@ -14,10 +13,14 @@ use super::{
 };
 use crate::{cells::bounded_choices, limits::MAX_COLUMN_CHOICES};
 use mirno_contracts::{
-    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect, RelationKind,
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect,
+    RelationKind,
 };
 use std::collections::HashMap;
 use tokio_postgres::{Row, Transaction, types::ToSql};
+
+/// A schema `n` that does not belong to the server.
+pub(super) const NOT_SYSTEM: &str = "n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'";
 
 /// Ordinary relations outside the system schemas, as seen from `c` and `n`.
 const SCOPE: &str = "c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition \
@@ -96,15 +99,18 @@ fn foreign_keys() -> String {
     )
 }
 
-/// CHECK conditions on one column. A condition that is not enforced says nothing about it.
+/// CHECK conditions, with the column where a condition is about only one. A condition that is not
+/// enforced says nothing.
 fn checks() -> String {
     format!(
-        "SELECT k.conrelid::int8, a.attname::text, pg_catalog.pg_get_expr(k.conbin, k.conrelid)
+        "SELECT k.conrelid::int8, a.attname::text, pg_catalog.pg_get_expr(k.conbin, k.conrelid),
+                k.conname::text
          FROM pg_catalog.pg_constraint k
          JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-         JOIN pg_catalog.pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-         WHERE k.contype = 'c' AND pg_catalog.cardinality(k.conkey) = 1
+         LEFT JOIN pg_catalog.pg_attribute a
+           ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1] AND pg_catalog.cardinality(k.conkey) = 1
+         WHERE k.contype = 'c'
            AND pg_catalog.pg_get_constraintdef(k.oid) !~ 'NOT ENFORCED$' AND {SCOPE}
          ORDER BY k.conrelid, k.conname
          LIMIT $1"
@@ -126,12 +132,16 @@ fn triggers() -> String {
 fn kind(letter: &str) -> RelationKind {
     match letter {
         "v" => RelationKind::View,
-        "m" | "f" => RelationKind::Virtual,
+        "m" => RelationKind::MaterializedView,
+        "f" => RelationKind::ForeignTable,
         _ => RelationKind::Table,
     }
 }
 
-fn get<'a, T: tokio_postgres::types::FromSql<'a>>(row: &'a Row, at: usize) -> Result<T, Failed> {
+pub(super) fn get<'a, T: tokio_postgres::types::FromSql<'a>>(
+    row: &'a Row,
+    at: usize,
+) -> Result<T, Failed> {
     row.try_get(at).map_err(|_| Failed::Driver(unexpected()))
 }
 
@@ -143,6 +153,13 @@ struct Fetched {
     keys: Vec<Row>,
     checks: Vec<Row>,
     triggers: Vec<Row>,
+}
+
+pub(super) fn too_many() -> Failed {
+    Failed::Driver(crate::DriverError::new(
+        mirno_contracts::ErrorCode::DatabaseError,
+        "This database has more tables or columns than Mirno reads at once.",
+    ))
 }
 
 /// Asks the server for all six lists at once. A list that is longer than a limit is an error,
@@ -173,10 +190,7 @@ async fn fetch(tx: &Transaction<'_>) -> Result<Fetched, Failed> {
             .iter()
             .any(|rows| rows.len() > limits::MAX_CATALOG_ROWS)
     {
-        return Err(Failed::Driver(crate::DriverError::new(
-            mirno_contracts::ErrorCode::DatabaseError,
-            "This database has more tables or columns than Mirno reads at once.",
-        )));
+        return Err(too_many());
     }
     Ok(Fetched {
         relations,
@@ -215,7 +229,9 @@ fn add_choices(
 ) -> Result<(), Failed> {
     for row in checks {
         let relation: i64 = get(row, 0)?;
-        let name: String = get(row, 1)?;
+        let Some(name) = get::<Option<String>>(row, 1)? else {
+            continue;
+        };
         let condition: Option<String> = get(row, 2)?;
         let found =
             condition.and_then(|text| mirno_policy::choices_of_condition(Dialect::Postgres, &text));
@@ -230,6 +246,19 @@ fn add_choices(
         }
     }
     Ok(())
+}
+
+fn checks_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<CatalogCheck>>, Failed> {
+    let mut map: HashMap<i64, Vec<CatalogCheck>> = HashMap::new();
+    for row in rows {
+        if let Some(condition) = get(row, 2)? {
+            map.entry(get(row, 0)?).or_default().push(CatalogCheck {
+                name: get(row, 3)?,
+                condition,
+            });
+        }
+    }
+    Ok(map)
 }
 
 fn indexes_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<CatalogIndex>>, Failed> {
@@ -285,6 +314,7 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
     let fetched = fetch(tx).await?;
     let mut column_map = columns_by_relation(&fetched.columns)?;
     add_choices(&mut column_map, &fetched.checks)?;
+    let mut check_map = checks_by_relation(&fetched.checks)?;
     let mut index_map = indexes_by_relation(&fetched.indexes)?;
     let mut trigger_map = triggers_by_relation(&fetched.triggers)?;
     let mut key_map = keys_by_relation(&fetched.keys, &fetched.relations)?;
@@ -308,6 +338,7 @@ pub(super) async fn load(tx: &Transaction<'_>) -> Result<Vec<CatalogTable>, Fail
                 Vec::new()
             },
             triggers: trigger_map.remove(&oid).unwrap_or_default(),
+            checks: check_map.remove(&oid).unwrap_or_default(),
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,

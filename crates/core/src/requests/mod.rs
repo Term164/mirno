@@ -46,6 +46,15 @@ impl Service {
                 let catalog = self.catalog(&rt, refresh).await?;
                 Response::GetCatalog { catalog }
             }
+            Request::GetDefinition {
+                connection_id,
+                object,
+            } => {
+                let rt = self.runtime(&connection_id)?;
+                Response::GetDefinition {
+                    definition: self.definition(&rt, object).await?,
+                }
+            }
             Request::OpenSetup {
                 project_id,
                 connection_id,

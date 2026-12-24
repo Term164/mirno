@@ -1,15 +1,20 @@
 <script lang="ts">
-  import type { ReceiptId } from "@mirno/contracts";
+  import { ChevronDown, ChevronRight, Clock, Copy, Ellipsis } from "@lucide/svelte";
+  import { defaults, type ReceiptId } from "@mirno/contracts";
   import {
+    ChangedValues,
     ReceiptCard,
     RowChanges,
     SqlView,
     StateNotice,
     TargetBadge,
     formatUtc,
+    inert,
+    pluralRows,
     receiptCopy,
     type NoticeAction,
   } from "@mirno/views";
+  import { DropdownMenu } from "bits-ui";
   import { CopyFeedback } from "../lib/clipboard.svelte";
   import { actorLabel } from "../lib/rules/grants";
   import { dumpsFor, testsOf } from "../lib/rules/dump-tests";
@@ -27,6 +32,7 @@
     removedNotice,
     type ReceiptAction,
     receiptOf,
+    waitsForReview,
   } from "../lib/rules/proposal-state";
   import { stateAt } from "../lib/rules/preview";
   import { copyTargets, meantFor } from "../lib/rules/proposal-view";
@@ -44,14 +50,20 @@
 
   const proposal = $derived(app.proposals.list.find((p) => p.id === tab.proposalId) ?? null);
   const connection = $derived(app.connection(proposal?.target.connectionId));
-  const state = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
+  const current = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
   const receipt = $derived(proposal ? receiptOf(proposal, app.proposals.receipts) : null);
   const notice = $derived(
-    connection ? proposalNotice(state, connection.name, !!proposal?.reverts) : null,
+    connection ? proposalNotice(current, connection.name, !!proposal?.reverts) : null,
   );
   const removed = $derived(removedNotice(receipt !== null));
   const off = $derived(connection ? changesOff(connection) : null);
   const copied = new CopyFeedback();
+  /** The rows of the change, for as long as its preview is kept. */
+  const plan = $derived(current?.kind === "previewed" ? current.plan : null);
+  /** Without its rows, only the SQL says what the change does. */
+  let sqlChosen = $state<boolean | null>(null);
+  const sqlShown = $derived(sqlChosen ?? plan === null);
+  const byPerson = $derived(proposal?.actor.kind === "person");
 
   const run: Record<ReceiptAction, (id: ReceiptId) => Promise<void>> = {
     revert: (id) => app.proposals.revert(id),
@@ -93,200 +105,269 @@
 </script>
 
 <div class="proposal">
-  {#if !proposal}
-    <StateNotice
-      tone="neutral"
-      title="This proposal is not available"
-      body="It may belong to another project or has been removed."
-    />
-  {:else}
-    <header>
-      <h2>{proposal.title}</h2>
-      {#if proposal.intent}<p class="intent">{proposal.intent}</p>{/if}
-      <p class="meta">
-        Proposed by {actorLabel(proposal.actor, providerName)} on {connection?.name ??
-          "a removed connection"} · {formatUtc(proposal.createdAt)}
-      </p>
-    </header>
+  <div class="page">
+    {#if !proposal}
+      <StateNotice
+        tone="neutral"
+        title="This proposal is not available"
+        body="It may belong to another project or has been removed."
+      />
+    {:else}
+      <!-- The name of the change is the title of the window, so it is not repeated here. -->
+      <header>
+        {#if plan}<h2>{pluralRows(plan.rows.length)} in {inert(plan.table.name)}</h2>{/if}
+        {#if proposal.intent && !byPerson}<p>{proposal.intent}</p>{/if}
+        <p class="meta">
+          Proposed by {actorLabel(proposal.actor, providerName)} · {formatUtc(proposal.createdAt)}
+        </p>
+      </header>
 
-    {#if testOf}
-      <div class="row">
-        <span class="hint">
-          This is a test for {meant ?? "another change"}. It does not approve that change.
-        </span>
-        <button
-          type="button"
-          class="m-btn"
-          onclick={() => void app.proposals.open(testOf.proposalId)}
-        >
-          Open the change
-        </button>
-      </div>
-    {/if}
+      {#if testOf}
+        <div class="row">
+          <span class="hint">
+            This is a test for {meant ?? "another change"}. It does not approve that change.
+          </span>
+          <button
+            type="button"
+            class="m-btn"
+            onclick={() => void app.proposals.open(testOf.proposalId)}
+          >
+            Open the change
+          </button>
+        </div>
+      {/if}
 
-    {#if !connection}
-      <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
-      {#if receipt}
+      {#if plan}<ChangedValues rows={plan.rows} max={defaults.changeTab.rowsListed} />{/if}
+
+      {#if !connection}
+        <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
+        {#if receipt}
+          <StateNotice
+            {...receiptCopy(receipt, receipt.target.database)}
+            live="status"
+            actions={[...receiptButtons, ...quietReceiptButtons]}
+          />
+        {/if}
+      {:else if receipt}
+        <ReceiptCard
+          {receipt}
+          environment={connection.environment}
+          permission={connection.permission}
+          connectionName={connection.name}
+          snapshotAt={connection.snapshotAt ?? null}
+          actions={receiptButtons}
+          quietActions={quietReceiptButtons}
+        />
+      {:else if notice && current && waitsForReview(current)}
+        <div class="waits" role="status">
+          <Clock size={16} aria-hidden="true" />
+          <div>
+            <p class="title">{notice.title}</p>
+            {#if !plan}<p class="hint">{notice.body}</p>{/if}
+          </div>
+        </div>
+      {:else if notice}
         <StateNotice
-          {...receiptCopy(receipt, receipt.target.database)}
-          live="status"
-          actions={[...receiptButtons, ...quietReceiptButtons]}
+          tone={notice.tone}
+          title={notice.title}
+          body={notice.body}
+          live={notice.live}
         />
       {/if}
-    {:else if receipt}
-      <ReceiptCard
-        {receipt}
-        environment={connection.environment}
-        permission={connection.permission}
-        connectionName={connection.name}
-        snapshotAt={connection.snapshotAt ?? null}
-        actions={receiptButtons}
-        quietActions={quietReceiptButtons}
-      />
-    {:else if notice}
-      <StateNotice tone={notice.tone} title={notice.title} body={notice.body} live={notice.live} />
-    {/if}
 
-    {#if state?.kind === "conflict"}
-      <RowChanges rows={state.rows} words={conflictWords(proposal)} label="Rows that differ" />
-    {/if}
+      {#if current?.kind === "conflict"}
+        <RowChanges rows={current.rows} words={conflictWords(proposal)} label="Rows that differ" />
+      {/if}
 
-    {#if connection && state && isReviewable(state)}
-      {#if off}
+      {#if off && current && isReviewable(current)}
         <StateNotice tone="review" compact title="Mirno cannot apply this change" body={off} />
       {/if}
+
       <div class="row">
-        {#if !off}
-          <button
-            type="button"
-            class="m-btn primary"
-            onclick={() => void app.proposals.openReview(proposal.id)}
-          >
-            Review change
-          </button>
+        {#if connection && current && isReviewable(current)}
+          {#if !off}
+            <button
+              type="button"
+              class="m-btn primary"
+              onclick={() => void app.proposals.openReview(proposal.id)}
+            >
+              Review change
+            </button>
+          {/if}
+          {#each dumps as dump (dump.id)}
+            <button
+              type="button"
+              class="m-btn"
+              title="A test is reviewed and applied on the dump. {connection.name} stays as it is."
+              disabled={app.proposals.drafting}
+              onclick={() => void app.proposals.testOnDump(proposal.id, dump.id)}
+            >
+              Test on {dump.name}
+            </button>
+          {/each}
+          {#if canDiscard(current)}
+            <button
+              type="button"
+              class="m-btn"
+              onclick={() => void app.proposals.discard(proposal.id)}
+            >
+              Discard
+            </button>
+          {/if}
         {/if}
-        {#if canDiscard(state)}
-          <button
-            type="button"
-            class="m-btn"
-            onclick={() => void app.proposals.discard(proposal.id)}
-          >
-            Discard
-          </button>
+        {#if copies.length > 0}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger class="m-btn more" aria-label="More for this change">
+              <Ellipsis size={16} aria-hidden="true" />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                class="mirno-menu"
+                align="end"
+                sideOffset={4}
+                collisionPadding={8}
+              >
+                <DropdownMenu.Group>
+                  <DropdownMenu.GroupHeading class="mirno-menu-heading">
+                    Copy as a new draft. Nothing runs.
+                  </DropdownMenu.GroupHeading>
+                  {#each copies as other (other.id)}
+                    <DropdownMenu.Item
+                      class="mirno-menu-item"
+                      onSelect={() => void app.proposals.copy(proposal.id, other.id)}
+                    >
+                      Copy to {other.name}
+                      <TargetBadge
+                        environment={other.environment}
+                        permission={other.permission}
+                        snapshotAt={other.snapshotAt ?? null}
+                      />
+                    </DropdownMenu.Item>
+                  {/each}
+                </DropdownMenu.Group>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         {/if}
       </div>
-    {/if}
 
-    {#if proposal.proposedSql}
-      <div class="row">
-        <h3>{receipt ? "SQL" : "Proposed SQL"}</h3>
-        <button
-          type="button"
-          class="m-btn"
-          onclick={() => void copied.copy(proposal.proposedSql, true, "SQL copied")}
-        >
-          {copied.copied ? "Copied" : "Copy SQL"}
-        </button>
-        {#if copied.refused}<span class="hint">The clipboard is not available.</span>{/if}
-      </div>
-      <SqlView
-        sql={proposal.proposedSql}
-        dialect={connection?.dialect ?? null}
-        label={receipt ? "SQL of this change" : "Proposed SQL, not run"}
-      />
-    {/if}
+      {#if tests.length > 0}
+        <div class="row">
+          <h3>Tests</h3>
+          {#each tests as test (test.id)}
+            <button type="button" class="m-btn" onclick={() => void app.proposals.open(test.id)}>
+              {app.connection(test.target.connectionId)?.name ?? "Connection removed"} · {changeStatus(
+                test.state,
+                receiptOf(test, app.proposals.receipts),
+              )}
+            </button>
+          {/each}
+        </div>
+      {/if}
 
-    {#if tests.length > 0}
-      <h3>Tests</h3>
-      <div class="row">
-        {#each tests as test (test.id)}
-          <button type="button" class="m-btn" onclick={() => void app.proposals.open(test.id)}>
-            {app.connection(test.target.connectionId)?.name ?? "Connection removed"} · {changeStatus(
-              test.state,
-              receiptOf(test, app.proposals.receipts),
-            )}
-          </button>
-        {/each}
-      </div>
-    {/if}
-
-    {#if connection && dumps.length > 0}
-      <div class="copy">
-        {#each dumps as dump (dump.id)}
-          <button
-            type="button"
-            class="m-btn"
-            disabled={app.proposals.drafting}
-            onclick={() => void app.proposals.testOnDump(proposal.id, dump.id)}
-          >
-            Test on {dump.name}
-            <TargetBadge
-              environment={dump.environment}
-              permission={dump.permission}
-              snapshotAt={dump.snapshotAt ?? null}
+      {#if proposal.proposedSql}
+        <section class="sql" aria-label={receipt ? "SQL" : "Proposed SQL"}>
+          <div class="sql-head">
+            <button
+              type="button"
+              class="m-btn quiet"
+              aria-expanded={sqlShown}
+              onclick={() => (sqlChosen = !sqlShown)}
+            >
+              {#if sqlShown}<ChevronDown size={14} aria-hidden="true" />{:else}<ChevronRight
+                  size={14}
+                  aria-hidden="true"
+                />{/if}
+              {receipt ? "SQL" : "Proposed SQL"}
+            </button>
+            {#if copied.refused}<span class="hint">The clipboard is not available.</span>{/if}
+            <button
+              type="button"
+              class="m-btn quiet"
+              onclick={() => void copied.copy(proposal.proposedSql, true, "SQL copied")}
+            >
+              <Copy size={14} aria-hidden="true" />
+              {copied.copied ? "Copied" : "Copy SQL"}
+            </button>
+          </div>
+          {#if sqlShown}
+            <SqlView
+              sql={proposal.proposedSql}
+              dialect={connection?.dialect ?? null}
+              label={receipt ? "SQL of this change" : "Proposed SQL, not run"}
             />
-          </button>
-        {/each}
-        <span class="hint">
-          A test is reviewed and applied on the dump. {connection.name} stays as it is.
-        </span>
-      </div>
+          {/if}
+        </section>
+      {/if}
     {/if}
-
-    {#if copies.length > 0}
-      <div class="copy">
-        {#each copies as other (other.id)}
-          <button
-            type="button"
-            class="m-btn"
-            onclick={() => void app.proposals.copy(proposal.id, other.id)}
-          >
-            Copy to {other.name}
-            <TargetBadge
-              environment={other.environment}
-              permission={other.permission}
-              snapshotAt={other.snapshotAt ?? null}
-            />
-          </button>
-        {/each}
-        <span class="hint">A copy is a new draft. Nothing runs.</span>
-      </div>
-    {/if}
-  {/if}
+  </div>
 </div>
 
 <style>
   .proposal {
     height: 100%;
     overflow: auto;
-    padding: 16px 20px;
+  }
+  .page {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
-    overflow-wrap: anywhere;
-    gap: 12px;
     align-content: start;
-    max-width: 880px;
+    gap: 20px;
+    max-width: 640px;
+    margin: 0 auto;
+    padding: 40px 24px;
+    overflow-wrap: anywhere;
   }
   h2 {
+    margin-bottom: 4px;
     font-size: var(--mirno-text-heading);
     line-height: var(--mirno-leading-heading);
   }
   h3 {
-    font-size: var(--mirno-text-chat);
-  }
-  .intent {
-    margin-top: 4px;
+    font-size: var(--mirno-text-ui);
   }
   .meta,
   .hint {
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }
-  .row,
-  .copy {
+  .meta {
+    margin-top: 4px;
+  }
+  .waits {
+    display: flex;
+    gap: 8px;
+  }
+  .waits :global(svg) {
+    flex: none;
+    margin-top: 2px;
+    color: var(--mirno-review);
+  }
+  .title {
+    font-weight: 600;
+  }
+  .row {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
+  }
+  .row:empty {
+    display: none;
+  }
+  .row :global(.more) {
+    margin-left: auto;
+  }
+  .sql {
+    padding-top: 12px;
+    border-top: 1px solid var(--mirno-rule);
+  }
+  .sql-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 -12px;
   }
 </style>

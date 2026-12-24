@@ -115,6 +115,28 @@
           ]
         },
         {
+          "description": "Reads how a view, a function or a trigger is defined. Nothing of it runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getDefinition"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "object": {
+              "$ref": "#/$defs/DefinedObject"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "object"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -1223,6 +1245,94 @@
             "kind"
           ]
         }
+      ]
+    },
+    "DefinedObject": {
+      "description": "Something whose definition a person can read.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "view"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "schema",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "routine"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "routine": {
+              "$ref": "#/$defs/RoutineKind"
+            },
+            "arguments": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "schema",
+            "name",
+            "routine",
+            "arguments"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "trigger"
+            },
+            "schema": {
+              "type": "string"
+            },
+            "table": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "schema",
+            "table",
+            "name"
+          ]
+        }
+      ]
+    },
+    "RoutineKind": {
+      "type": "string",
+      "enum": [
+        "function",
+        "procedure",
+        "aggregate"
       ]
     },
     "QueryParam": {

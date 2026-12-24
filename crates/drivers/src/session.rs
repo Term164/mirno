@@ -4,8 +4,8 @@ use crate::{
 };
 use async_trait::async_trait;
 use mirno_contracts::{
-    Capabilities, Capability, CatalogTable, Cell, ExplainNode, QueryParam, ResultColumn, TableRef,
-    TruncationReason,
+    Capabilities, Capability, CatalogTable, Cell, DatabaseObjects, DefinedObject, ExplainNode,
+    QueryParam, ResultColumn, TableRef, TruncationReason,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -199,6 +199,15 @@ pub trait Session: Send {
         sink: mpsc::Sender<DriverEvent>,
     ) -> Result<QueryStats, DriverError>;
     async fn catalog(&mut self, timeout: Duration) -> Result<Vec<CatalogTable>, DriverError>;
+    /// Lists what the database defines besides tables and views.
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError>;
+    /// The code of a view, a routine or a trigger as the engine gives it. `None` when it gives none
+    /// to this account. Nothing of it runs.
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError>;
     /// Plans the statement. Never executes it.
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError>;
     /// Finds the rows a change would touch, with their old and new values. Reads only.

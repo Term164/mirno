@@ -13,6 +13,10 @@
       "prompts": ["Disable the three test accounts."]
     },
     {
+      "id": "relationships",
+      "prompts": ["Show how the accounts table connects to the others."]
+    },
+    {
       "id": "slowCount",
       "prompts": ["Run a slow count over activity samples"]
     },
@@ -64,6 +68,11 @@
       "none": "I found no active test accounts. I drafted no change. Nothing has changed.",
       "partial": "I could read only {read} of {total} rows. I drafted no change. Nothing has changed."
     },
+    "relationships": {
+      "table": "accounts",
+      "answer": "{tables} {verb} at {table} through a foreign key.",
+      "none": "No foreign key points at {table}."
+    },
     "slowCount": {
       "lead": "Counting matching pairs of activity samples. This takes a while.",
       "queryTitle": "Slow count over activity samples",
@@ -94,6 +103,7 @@
       "describeActivity": "read the activity samples table definition",
       "runQuery": "run that query",
       "showResult": "show the result",
+      "showRelationships": "read how the tables connect",
       "proposeChange": "draft that change",
       "listTargets": "list the targets"
     }

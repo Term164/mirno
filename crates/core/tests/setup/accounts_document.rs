@@ -17,6 +17,7 @@ fn tables(schema: &str) -> Vec<CatalogTable> {
         indexes: vec![],
         foreign_keys: vec![],
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: None,
         comment: None,
     };

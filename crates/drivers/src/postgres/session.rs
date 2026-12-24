@@ -13,7 +13,9 @@ use crate::{
     ServerIdentity, Session, SessionRole, StatementNames, session_capabilities,
 };
 use async_trait::async_trait;
-use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
+use mirno_contracts::{
+    Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
+};
 use std::{
     sync::{Arc, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
@@ -585,6 +587,35 @@ impl Session for PgSession {
             kind: Kind::Own,
         };
         self.operate(job, run::catalog).await
+    }
+
+    async fn objects(&mut self, timeout: Duration) -> Result<DatabaseObjects, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, run::objects).await
+    }
+
+    async fn definition(
+        &mut self,
+        object: DefinedObject,
+        timeout: Duration,
+    ) -> Result<Option<String>, DriverError> {
+        let scope = ReadScope::default();
+        let job = Job {
+            scope: &scope,
+            timeout,
+            sink: None,
+            kind: Kind::Own,
+        };
+        self.operate(job, async |env, client| {
+            run::definition(env, client, &object).await
+        })
+        .await
     }
 
     async fn explain(&mut self, request: ExplainRequest) -> Result<Plan, DriverError> {

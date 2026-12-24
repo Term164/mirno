@@ -19,6 +19,7 @@ fn catalog_table(name: &str, kind: RelationKind, columns: &[(&str, bool)]) -> Ca
         indexes: vec![],
         foreign_keys: vec![],
         triggers: vec![],
+        checks: Vec::new(),
         approximate_rows: None,
         comment: None,
     }

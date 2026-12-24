@@ -1,0 +1,262 @@
+<script lang="ts">
+  import { Key, Link2, Plus } from "@lucide/svelte";
+  import { inert } from "@mirno/views";
+  import { defaults } from "@mirno/contracts";
+  import type { MapLayout } from "../../lib/map/layout";
+
+  interface Props {
+    layout: MapLayout;
+    scale: number;
+    /** The tables it is about. They stand out. */
+    asked: readonly string[];
+    /** How many tables next to one are not on the map. */
+    hidden?: (key: string) => number;
+    /** Without these it is a picture that nothing can be done in. */
+    onOpen?: (key: string) => void;
+    onGrow?: (key: string) => void;
+  }
+
+  let { layout, scale, asked, hidden, onOpen, onGrow }: Props = $props();
+
+  const { headerPx, rowPx } = defaults.map;
+  const arrow = $props.id();
+  /** The table under the pointer or with the focus. Its lines stand out. */
+  let lit = $state<string | null>(null);
+  const near = $derived(
+    lit === null
+      ? null
+      : new Set([
+          lit,
+          ...layout.lines
+            .filter((l) => l.from === lit || l.to === lit)
+            .flatMap((l) => [l.from, l.to]),
+        ]),
+  );
+</script>
+
+<div class="space" style:width="{layout.width * scale}px" style:height="{layout.height * scale}px">
+  <div
+    class="canvas"
+    style:width="{layout.width}px"
+    style:height="{layout.height}px"
+    style:transform="scale({scale})"
+  >
+    <svg width={layout.width} height={layout.height} aria-hidden="true">
+      <defs>
+        {#each ["quiet", "loud"] as tone (tone)}
+          <marker
+            id="{arrow}-{tone}"
+            class={tone}
+            viewBox="0 0 8 8"
+            refX="7"
+            refY="4"
+            markerWidth="8"
+            markerHeight="8"
+            markerUnits="userSpaceOnUse"
+            orient="auto"
+          >
+            <path d="M0 0L8 4L0 8Z" />
+          </marker>
+        {/each}
+      </defs>
+      {#each layout.lines as line (line.id)}
+        {const loud = $derived(lit !== null && (line.from === lit || line.to === lit))}
+        <path
+          class={["line", loud && "loud"]}
+          d={line.path}
+          marker-end="url(#{arrow}-{loud ? 'loud' : 'quiet'})"
+        />
+      {/each}
+    </svg>
+    {#each layout.boxes as box (box.key)}
+      {const left = $derived(hidden?.(box.key) ?? 0)}
+      <div
+        class={[
+          "box",
+          asked.includes(box.key) && "asked",
+          near !== null && !near.has(box.key) && "far",
+        ]}
+        role="group"
+        aria-label={inert(box.table.name)}
+        style:left="{box.x}px"
+        style:top="{box.y}px"
+        style:width="{box.width}px"
+        style:height="{box.height}px"
+        onpointerenter={() => (lit = box.key)}
+        onpointerleave={() => (lit = null)}
+        onfocusin={() => (lit = box.key)}
+        onfocusout={() => (lit = null)}
+      >
+        <div class="head" style:height="{headerPx}px">
+          {#if onOpen}
+            <button
+              type="button"
+              class="name"
+              title="Structure of {inert(box.table.name)}"
+              onclick={() => onOpen(box.key)}
+            >
+              {inert(box.table.name)}
+            </button>
+          {:else}
+            <span class="name">{inert(box.table.name)}</span>
+          {/if}
+          {#if onGrow && left > 0}
+            <button
+              type="button"
+              class="grow"
+              aria-label="Add {left} more connected to {inert(box.table.name)}"
+              title="Add {left} more connected to {inert(box.table.name)}"
+              onclick={() => onGrow(box.key)}
+            >
+              <Plus size={12} aria-hidden="true" />{left}
+            </button>
+          {/if}
+        </div>
+        {#each box.rows as row (row.name)}
+          <div class="row" style:height="{rowPx}px">
+            {#if row.primary}<Key size={12} aria-label="Primary key" />{:else if row.foreign}<Link2
+                size={12}
+                aria-label="Foreign key"
+              />{:else}<span class="blank"></span>{/if}
+            <span class="column">{inert(row.name)}</span>
+            <span class="type">{inert(row.type)}</span>
+          </div>
+        {/each}
+        {#if box.more > 0}
+          <p class="more" style:height="{rowPx}px">
+            {box.more} more {box.more === 1 ? "column" : "columns"}
+          </p>
+        {/if}
+      </div>
+    {/each}
+  </div>
+</div>
+
+<style>
+  .space {
+    position: relative;
+    margin: auto;
+  }
+  .canvas {
+    position: absolute;
+    top: 0;
+    left: 0;
+    transform-origin: 0 0;
+  }
+  svg {
+    position: absolute;
+    inset: 0;
+  }
+  .line {
+    fill: none;
+    stroke: var(--mirno-edge);
+    stroke-width: 1.5;
+  }
+  .line.loud {
+    stroke: var(--mirno-accent);
+    stroke-width: 2;
+  }
+  marker.quiet {
+    fill: var(--mirno-edge);
+  }
+  marker.loud {
+    fill: var(--mirno-accent);
+  }
+  .box {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-card);
+    background: var(--mirno-surface);
+    color: var(--mirno-ink);
+    font-size: var(--mirno-text-meta);
+    line-height: 16px;
+  }
+  .box.asked {
+    outline: 1px solid var(--mirno-accent);
+    border-color: var(--mirno-accent);
+  }
+  .box.far {
+    border-color: var(--mirno-rule);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px 0 12px;
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: var(--mirno-text-ui);
+    font-weight: 600;
+    line-height: 24px;
+    overflow: hidden;
+    text-align: left;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button.name:hover {
+    color: var(--mirno-accent);
+    text-decoration: underline;
+  }
+  .grow {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 1px;
+    min-width: 28px;
+    height: 24px;
+    padding: 0 6px;
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+  }
+  .grow:hover {
+    background: var(--mirno-hover);
+    color: var(--mirno-ink);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 12px;
+    font-family: var(--mirno-font-mono);
+  }
+  .row :global(svg),
+  .blank {
+    position: static;
+    flex: none;
+    width: 12px;
+    color: var(--mirno-muted);
+  }
+  .column {
+    flex: 0 1 auto;
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .type {
+    flex: 0 100 auto;
+    min-width: 0;
+    margin-left: auto;
+    color: var(--mirno-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    margin: 0;
+    padding: 0 12px 0 30px;
+    color: var(--mirno-muted);
+  }
+</style>

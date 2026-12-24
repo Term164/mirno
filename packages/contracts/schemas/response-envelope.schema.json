@@ -186,6 +186,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "getDefinition"
+            },
+            "definition": {
+              "$ref": "#/$defs/ObjectDefinition"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "definition"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "listThreads"
             },
             "threads": {
@@ -1929,13 +1946,17 @@
           "items": {
             "$ref": "#/$defs/CatalogTable"
           }
+        },
+        "objects": {
+          "$ref": "#/$defs/DatabaseObjects"
         }
       },
       "additionalProperties": false,
       "required": [
         "target",
         "indexedAt",
-        "tables"
+        "tables",
+        "objects"
       ]
     },
     "CatalogTable": {
@@ -1974,6 +1995,13 @@
             "type": "string"
           }
         },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogCheck"
+          },
+          "default": []
+        },
         "approximateRows": {
           "type": [
             "integer",
@@ -2002,11 +2030,13 @@
       ]
     },
     "RelationKind": {
-      "description": "`virtual` covers relations backed by a module, whose real sources cannot be traced.",
+      "description": "Only the rows of a `table` are its own and can be changed. A materialized view, a foreign\ntable and a `virtual` one, which a module provides, hide where their rows come from.",
       "type": "string",
       "enum": [
         "table",
         "view",
+        "materializedView",
+        "foreignTable",
         "virtual"
       ]
     },
@@ -2109,6 +2139,223 @@
         "columns",
         "referencedTable",
         "referencedColumns"
+      ]
+    },
+    "CatalogCheck": {
+      "description": "A condition that every row has to meet.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "condition": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "condition"
+      ]
+    },
+    "DatabaseObjects": {
+      "description": "What a database defines besides its tables.",
+      "type": "object",
+      "properties": {
+        "routines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogRoutine"
+          }
+        },
+        "types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogType"
+          }
+        },
+        "sequences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CatalogSequence"
+          }
+        },
+        "incomplete": {
+          "description": "Why something may be missing from these lists. A sentence for people.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "routines",
+        "types",
+        "sequences"
+      ]
+    },
+    "CatalogRoutine": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/RoutineKind"
+        },
+        "arguments": {
+          "description": "As the database writes them. Two functions of one name differ only here.",
+          "type": "string"
+        },
+        "returns": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "comment": {
+          "description": "Untrusted text from the database. Display as inert data only.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name",
+        "kind",
+        "arguments"
+      ]
+    },
+    "RoutineKind": {
+      "type": "string",
+      "enum": [
+        "function",
+        "procedure",
+        "aggregate"
+      ]
+    },
+    "CatalogType": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shape": {
+          "$ref": "#/$defs/TypeShape"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name",
+        "shape"
+      ]
+    },
+    "TypeShape": {
+      "oneOf": [
+        {
+          "description": "`complete` is false when it has more members than are listed.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "enum"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "complete": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "values",
+            "complete"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "domain"
+            },
+            "base": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "base"
+          ]
+        }
+      ]
+    },
+    "CatalogSequence": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "description": "The column it numbers, as `table.column`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
+    "ObjectDefinition": {
+      "type": "object",
+      "properties": {
+        "sql": {
+          "description": "Untrusted text from the database. None when it did not give it to this account.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "description": "The rest was left out, because it is very long.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "truncated"
       ]
     },
     "ThreadSummary": {
@@ -2334,6 +2581,38 @@
             "kind",
             "proposalId",
             "title"
+          ]
+        },
+        {
+          "description": "A map of how tables connect. `asked` is where it starts, and is among `tables`.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "map"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "asked": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            },
+            "tables": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/TableRef"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "asked",
+            "tables"
           ]
         },
         {
