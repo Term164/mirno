@@ -395,7 +395,9 @@ impl Service {
             environment,
             denied_columns: denied.clone(),
         };
-        let pressed = self.pressed(self.confirmation.confirm_access(question)).await;
+        let pressed = self
+            .pressed(self.confirmation.confirm_access(question))
+            .await;
         let confirmed = pressed == Some(true);
 
         let Some(answer) = prompt.end() else {
