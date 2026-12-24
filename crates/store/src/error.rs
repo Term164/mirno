@@ -4,8 +4,11 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("The metadata file could not be opened: {0}")]
     Io(#[from] std::io::Error),
-    #[error("A stored record could not be decoded: {0}")]
+    #[error("A record could not be written down: {0}")]
     Json(#[from] serde_json::Error),
+    /// Says nothing more: the reader's own message could quote what the record holds.
+    #[error("A stored record is not in a form this build can read.")]
+    Unreadable,
     #[error(
         "The metadata file was written by a newer Mirno (schema {found}, this build understands {supported}). Update Mirno or choose another data folder."
     )]

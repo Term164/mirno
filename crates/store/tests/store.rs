@@ -470,7 +470,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
+        "ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -529,7 +529,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();
@@ -717,10 +717,10 @@ fn receipt(id: &str) -> Receipt {
     }
 }
 
-fn recovery(expires_at: &str) -> Recovery {
+fn recovery(expires_at: &str) -> Recovery<String> {
     Recovery {
         expires_at: expires_at.into(),
-        content: SecretText::new("old and new values"),
+        content: "old and new values".into(),
     }
 }
 
@@ -740,16 +740,15 @@ fn a_way_back_is_kept_with_its_receipt_and_deleted_apart_from_it() {
         .unwrap();
     store
         .with(|db| {
-            let kept = db.get_recovery(&"rcp_1".into())?.unwrap();
-            assert_eq!(kept.content.expose(), "old and new values");
-            assert!(!format!("{kept:?}").contains("old and new"));
+            let kept = db.get_recovery::<String>(&"rcp_1".into())?.unwrap();
+            assert_eq!(kept.content, "old and new values");
             assert_eq!(
                 db.expired_recoveries("2026-01-08T00:00:00.000Z")?,
                 ["rcp_1".into()]
             );
             assert!(db.delete_recovery(&"rcp_1".into())?);
             assert!(!db.delete_recovery(&"rcp_1".into())?);
-            assert!(db.get_recovery(&"rcp_1".into())?.is_none());
+            assert!(db.get_recovery::<String>(&"rcp_1".into())?.is_none());
             assert_eq!(db.list_receipts(&"prj_a".into())?.len(), 2);
             assert_eq!(db.all_receipts()?.len(), 2);
             Ok(())

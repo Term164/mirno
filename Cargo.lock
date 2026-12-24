@@ -2946,11 +2946,13 @@ dependencies = [
  "keyring",
  "mirno-contracts",
  "rusqlite",
+ "schemars 1.2.3",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

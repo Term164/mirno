@@ -1,0 +1,875 @@
+{
+  "proposal": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": ["string", "null"]
+      },
+      "actor": {
+        "$ref": "#/$defs/Actor"
+      },
+      "target": {
+        "$ref": "#/$defs/Target"
+      },
+      "title": {
+        "type": "string"
+      },
+      "intent": {
+        "type": "string"
+      },
+      "proposedSql": {
+        "type": "string"
+      },
+      "reverts": {
+        "type": ["string", "null"]
+      },
+      "testOf": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TestOf"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "state": {
+        "$ref": "#/$defs/ProposalState"
+      },
+      "createdAt": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "required": ["id", "actor", "target", "title", "intent", "proposedSql", "state", "createdAt"],
+    "$defs": {
+      "Actor": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "person"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "agent"
+              },
+              "providerId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "providerId", "threadId"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "externalClient"
+              },
+              "clientId": {
+                "$ref": "#/$defs/ClientId"
+              },
+              "sessionId": {
+                "$ref": "#/$defs/ClientSessionId"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "clientId", "sessionId", "name"]
+          }
+        ]
+      },
+      "ClientId": {
+        "type": "string"
+      },
+      "ClientSessionId": {
+        "type": "string"
+      },
+      "Target": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["projectId", "connectionId", "revision", "database"]
+      },
+      "TestOf": {
+        "type": "object",
+        "properties": {
+          "proposalId": {
+            "type": "string"
+          },
+          "snapshotAt": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["proposalId"]
+      },
+      "ProposalState": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "draft"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "previewed"
+              },
+              "previewId": {
+                "$ref": "#/$defs/PreviewId"
+              },
+              "plan": {
+                "$ref": "#/$defs/ChangePlan"
+              },
+              "recovery": {
+                "$ref": "#/$defs/RecoveryCoverage"
+              },
+              "server": {
+                "type": "string"
+              },
+              "previewedAt": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "previewId",
+              "plan",
+              "recovery",
+              "server",
+              "previewedAt",
+              "expiresAt"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "expired"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "ineligible"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "reason"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "discarded"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "executing"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "committed"
+              },
+              "receiptId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "receiptId"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "conflict"
+              },
+              "summary": {
+                "type": "string"
+              },
+              "rows": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/RowChange"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "summary", "rows"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "failed"
+              },
+              "error": {
+                "$ref": "#/$defs/ServiceError"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "error"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "outcomeUnknown"
+              },
+              "receiptId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "receiptId"]
+          }
+        ]
+      },
+      "PreviewId": {
+        "type": "string"
+      },
+      "ChangePlan": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "$ref": "#/$defs/TableRef"
+          },
+          "keyColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "changedColumns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RowChange"
+            }
+          },
+          "sql": {
+            "type": "string"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": ["table", "keyColumns", "changedColumns", "rows", "sql", "warnings"]
+      },
+      "TableRef": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["schema", "name"]
+      },
+      "RowChange": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NamedCell"
+            }
+          },
+          "before": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NamedCell"
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/NamedCell"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": ["key", "before", "after"]
+      },
+      "NamedCell": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/$defs/Cell"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["column", "value"]
+      },
+      "Cell": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "null"
+              }
+            },
+            "required": ["t"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "bool"
+              },
+              "v": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "int"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "decimal"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "float"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "text"
+              },
+              "v": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean",
+                "default": false
+              },
+              "bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v", "bytes"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "json"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "date"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "time"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "timestamp"
+              },
+              "v": {
+                "type": "string"
+              },
+              "zoned": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v", "zoned"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "uuid"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "bytes"
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "size"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "unsupported"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "type"]
+          }
+        ]
+      },
+      "RecoveryCoverage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "revert"
+              },
+              "retentionDays": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "retentionDays"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "none"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "reason"]
+          }
+        ]
+      },
+      "ServiceError": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "$ref": "#/$defs/ErrorCode"
+          },
+          "message": {
+            "type": "string"
+          },
+          "nextAction": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/NextAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["code", "message"]
+      },
+      "ErrorCode": {
+        "oneOf": [
+          {
+            "type": "string",
+            "enum": [
+              "UNSUPPORTED_PROTOCOL",
+              "INVALID_REQUEST",
+              "NOT_FOUND",
+              "APP_NOT_RUNNING",
+              "NOT_PAIRED",
+              "PERMISSION_DENIED",
+              "GRANT_REQUIRED",
+              "GRANT_EXPIRED",
+              "DISCONNECTED",
+              "CONNECTION_FAILED",
+              "SQL_NOT_UNDERSTOOD",
+              "SQL_NOT_READ_ONLY",
+              "SQL_MULTIPLE_STATEMENTS",
+              "SQL_FUNCTION_NOT_APPROVED",
+              "MISSING_BINDING",
+              "DATABASE_ERROR",
+              "TIMED_OUT",
+              "CANCELLED",
+              "RESULT_EXPIRED",
+              "CONSUMER_STALLED",
+              "BUSY",
+              "CAPABILITY_DISABLED",
+              "PREVIEW_EXPIRED",
+              "OUTCOME_UNKNOWN",
+              "PROVIDER_UNAVAILABLE",
+              "SECURE_STORAGE_UNAVAILABLE",
+              "INTERNAL"
+            ]
+          },
+          {
+            "type": "string",
+            "const": "TARGET_CHANGED"
+          },
+          {
+            "type": "string",
+            "const": "IDENTITY_MISMATCH"
+          },
+          {
+            "type": "string",
+            "const": "CONFLICT"
+          },
+          {
+            "type": "string",
+            "const": "NAME_TAKEN"
+          },
+          {
+            "type": "string",
+            "const": "PASSWORD_NEEDED"
+          },
+          {
+            "type": "string",
+            "const": "PASSPHRASE_NEEDED"
+          },
+          {
+            "type": "string",
+            "const": "CHANGE_PASSWORD_NEEDED"
+          }
+        ]
+      },
+      "NextAction": {
+        "type": "string",
+        "enum": [
+          "retry",
+          "reconnect",
+          "runAgain",
+          "editSql",
+          "fillBindings",
+          "requestAccess",
+          "copyToCurrentRevision",
+          "openConnectionSettings",
+          "openProviderSetup",
+          "refreshPreview",
+          "compareChanges",
+          "checkOutcome",
+          "viewReason"
+        ]
+      }
+    }
+  },
+  "receipt": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "proposalId": {
+        "type": "string"
+      },
+      "target": {
+        "$ref": "#/$defs/Target"
+      },
+      "title": {
+        "type": "string"
+      },
+      "rows": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "state": {
+        "$ref": "#/$defs/ReceiptState"
+      },
+      "committedAt": {
+        "type": ["string", "null"]
+      },
+      "recovery": {
+        "$ref": "#/$defs/RecoveryCoverage"
+      },
+      "recoveryExpiresAt": {
+        "type": ["string", "null"]
+      },
+      "reverts": {
+        "type": ["string", "null"]
+      },
+      "revertedBy": {
+        "type": ["string", "null"]
+      },
+      "evidence": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OutcomeEvidence"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "additionalProperties": false,
+    "required": ["id", "proposalId", "target", "title", "rows", "state", "recovery"],
+    "$defs": {
+      "Target": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["projectId", "connectionId", "revision", "database"]
+      },
+      "ReceiptState": {
+        "type": "string",
+        "enum": ["pending", "committed", "notCommitted", "unknown"]
+      },
+      "RecoveryCoverage": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "revert"
+              },
+              "retentionDays": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "retentionDays"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "none"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "reason"]
+          }
+        ]
+      },
+      "OutcomeEvidence": {
+        "type": "object",
+        "properties": {
+          "checkedAt": {
+            "type": "string"
+          },
+          "newValues": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "oldValues": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "other": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "additionalProperties": false,
+        "required": ["checkedAt", "newValues", "oldValues", "other"]
+      }
+    }
+  }
+}

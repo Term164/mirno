@@ -1,9 +1,9 @@
 //! Proposed changes.
 
-use super::{Db, json, unjson};
+use super::{CHANGE_FORMAT, Db, format, json};
 use crate::StoreError;
 use mirno_contracts::{ProjectId, Proposal, ProposalId, ProposalState};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 
 /// What became of a proposal somebody wanted to change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,11 +16,13 @@ pub enum Moved {
 impl Db<'_> {
     pub fn insert_proposal(&self, proposal: &Proposal) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO proposals (id, project_id, created_at, json) VALUES (?1, ?2, ?3, mirno_seal('proposals.json', ?1, ?4))",
+            "INSERT INTO proposals (id, project_id, created_at, format, json)
+             VALUES (?1, ?2, ?3, ?4, mirno_seal('proposals.json', ?1, ?5))",
             params![
                 proposal.id.as_str(),
                 proposal.target.project_id.as_str(),
                 proposal.created_at,
+                CHANGE_FORMAT,
                 json(proposal)?
             ],
         )?;
@@ -29,7 +31,8 @@ impl Db<'_> {
 
     /// The only way to change a proposal. `next` sees the state as it is stored and answers with
     /// the one that follows, or `None` when it may not change. Nothing can change the proposal in
-    /// between, so of two callers that want to act on the same one, only one can. `None` when it does not exist.
+    /// between, so of two callers that want to act on the same one, only one can.
+    /// `None` when it does not exist or cannot be read.
     pub fn move_proposal(
         &self,
         id: &ProposalId,
@@ -44,7 +47,7 @@ impl Db<'_> {
         id: &ProposalId,
         next: impl FnOnce(&ProposalState) -> Option<ProposalState>,
     ) -> Result<Option<Moved>, StoreError> {
-        let Some(mut proposal) = self.get_proposal(id)? else {
+        let Some(mut proposal) = format::if_readable(self.get_proposal(id))? else {
             return Ok(None);
         };
         let Some(state) = next(&proposal.state) else {
@@ -52,40 +55,40 @@ impl Db<'_> {
         };
         proposal.state = state;
         self.conn.execute(
-            "UPDATE proposals SET json = mirno_seal('proposals.json', ?1, ?2) WHERE id = ?1",
-            params![id.as_str(), json(&proposal)?],
+            "UPDATE proposals SET format = ?2, json = mirno_seal('proposals.json', ?1, ?3)
+             WHERE id = ?1",
+            params![id.as_str(), CHANGE_FORMAT, json(&proposal)?],
         )?;
         Ok(Some(Moved::Done(proposal)))
     }
 
     pub fn get_proposal(&self, id: &ProposalId) -> Result<Option<Proposal>, StoreError> {
-        let text = self
-            .conn
-            .query_row(
-                "SELECT mirno_open('proposals.json', id, json) FROM proposals WHERE id = ?1",
-                [id.as_str()],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()?;
-        text.as_deref().map(unjson).transpose()
+        self.query_one(
+            "SELECT format, mirno_open('proposals.json', id, json) AS json FROM proposals
+             WHERE id = ?1",
+            [id.as_str()],
+            format::read,
+        )
     }
 
+    /// Newest first, as far as they can be read.
     pub fn list_proposals(&self, project: &ProjectId) -> Result<Vec<Proposal>, StoreError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT mirno_open('proposals.json', id, json) FROM proposals WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
-        )?;
-        let rows = stmt
-            .query_map([project.as_str()], |r| r.get::<_, String>(0))?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.iter().map(|t| unjson(t)).collect()
+        self.query_readable(
+            "proposal",
+            "SELECT format, mirno_open('proposals.json', id, json) AS json FROM proposals
+             WHERE project_id = ?1 ORDER BY created_at DESC, id DESC",
+            [project.as_str()],
+            format::read,
+        )
     }
 
-    /// The proposals of every project.
+    /// The proposals of every project, as far as they can be read.
     pub fn all_proposals(&self) -> Result<Vec<Proposal>, StoreError> {
-        self.query(
-            "SELECT mirno_open('proposals.json', id, json) AS json FROM proposals",
+        self.query_readable(
+            "proposal",
+            "SELECT format, mirno_open('proposals.json', id, json) AS json FROM proposals",
             [],
-            |row| unjson(&row.get::<_, String>("json")?),
+            format::read,
         )
     }
 }

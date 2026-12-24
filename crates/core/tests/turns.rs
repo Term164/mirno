@@ -190,12 +190,7 @@ async fn only_one_turn_per_thread_and_stop_ends_the_provider_and_its_queries() {
         "{audit:?}"
     );
     // A new turn can start afterwards.
-    *h.provider.script.lock().unwrap() = idle_script();
-    prompt(&h, &thread, LOCAL, "again").await.unwrap();
-    assert_eq!(
-        wait_turn_finished(&mut h.rx).await.0,
-        TurnOutcome::Completed
-    );
+    told(&mut h, &thread, "again", "Yes.", None).await;
 }
 
 #[tokio::test]
@@ -648,6 +643,26 @@ async fn what_an_agent_says_before_a_tool_call_stays_before_it() {
 }
 
 #[tokio::test]
+async fn an_agent_that_ends_without_a_word_has_not_answered() {
+    let mut h = Harness::new().await;
+    *h.provider.script.lock().unwrap() = script(|_, _, events, _| {
+        Box::pin(async move {
+            events.send(ProviderEvent::Text("\n".into())).await.unwrap();
+            Ok(TurnOutcome::Completed)
+        })
+    });
+    let thread = h.thread().await;
+    prompt(&h, &thread, LOCAL, "go").await.unwrap();
+    let (outcome, error) = wait_turn_finished(&mut h.rx).await;
+    assert_eq!(outcome, TurnOutcome::Failed);
+    let told = MessagePart::Notice {
+        text: error.unwrap().message,
+    };
+    let stored = thread_of(&h, &thread).await;
+    assert_eq!(stored.messages[1].parts.last(), Some(&told));
+}
+
+#[tokio::test]
 async fn a_provider_that_hung_up_can_still_finish_its_tool_call() {
     let mut h = Harness::new().await;
     *h.provider.script.lock().unwrap() = script(|_, tools, events, _| {
@@ -764,6 +779,7 @@ async fn told_by(
     answer: &str,
     sql: Option<&str>,
 ) -> mirno_agents::Prompt {
+    let is_silent = answer.is_empty() && sql.is_none();
     let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
     let (keep, answer, sql) = (seen.clone(), answer.to_owned(), sql.map(str::to_owned));
     *h.provider.script.lock().unwrap() = script(move |prompt, tools, events, _| {
@@ -787,10 +803,12 @@ async fn told_by(
     prompt_with(h, thread, LOCAL, provider, question, summary)
         .await
         .unwrap();
-    assert_eq!(
-        wait_turn_finished(&mut h.rx).await.0,
+    let ended = if is_silent {
+        TurnOutcome::Failed
+    } else {
         TurnOutcome::Completed
-    );
+    };
+    assert_eq!(wait_turn_finished(&mut h.rx).await.0, ended);
     seen.lock().unwrap().take().unwrap()
 }
 

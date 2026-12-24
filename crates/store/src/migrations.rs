@@ -186,6 +186,12 @@ CREATE INDEX recoveries_expiry ON recoveries(expires_at);
     r#"
 ALTER TABLE user_connections ADD COLUMN change_password_home TEXT NOT NULL DEFAULT 'none';
 "#,
+    // The form of the JSON in each row. Everything from before this column has the first one.
+    r#"
+ALTER TABLE proposals ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE receipts ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE recoveries ADD COLUMN format INTEGER NOT NULL DEFAULT 1;
+"#,
 ];
 
 /// The newest schema this build understands.

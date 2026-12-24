@@ -1,6 +1,10 @@
 //! Finding out what a proposal means right now, and fixing it for the review.
 
-use super::{Preview, words};
+use super::{
+    Preview,
+    states::{Step, after, may},
+    words,
+};
 use crate::{
     Service,
     audit::{Audit, AuditKind, Outcome},
@@ -17,23 +21,6 @@ use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, Sessi
 use mirno_policy::ChangeStatement;
 use mirno_store::Moved;
 use std::{sync::Arc, time::Instant};
-
-/// Whether the rows of a proposal may be looked up. One that was or may have been applied is the
-/// record of that. The ones that ended without a change can be tried again.
-pub(super) fn can_be_previewed(state: &ProposalState) -> bool {
-    match state {
-        ProposalState::Draft
-        | ProposalState::Previewed { .. }
-        | ProposalState::Expired
-        | ProposalState::Ineligible { .. }
-        | ProposalState::Conflict { .. }
-        | ProposalState::Failed { .. } => true,
-        ProposalState::Discarded
-        | ProposalState::Executing
-        | ProposalState::Committed { .. }
-        | ProposalState::OutcomeUnknown { .. } => false,
-    }
-}
 
 pub(super) fn acted_on() -> ServiceError {
     ServiceError::new(
@@ -98,7 +85,7 @@ impl Service {
         let _work = self.begin_work()?;
         let started = Instant::now();
         let proposal = self.proposal(id).await?;
-        if !can_be_previewed(&proposal.state) {
+        if !may(&proposal.state, Step::LookUp) {
             return Err(acted_on());
         }
         self.expire(id).await?;
@@ -126,7 +113,7 @@ impl Service {
             .db(move |db| {
                 db.move_proposal(&key, |state| {
                     let wanted =
-                        can_be_previewed(state) && service.changes.is_looking(&key, &current);
+                        may(state, Step::LookUp) && service.changes.is_looking(&key, &current);
                     wanted.then_some(next)
                 })
             })
@@ -134,7 +121,7 @@ impl Service {
             .ok_or_else(|| not_found("proposal"))?;
         let proposal = match moved {
             Moved::Done(proposal) => proposal,
-            Moved::Refused(proposal) if can_be_previewed(&proposal.state) => return Ok(proposal),
+            Moved::Refused(proposal) if may(&proposal.state, Step::LookUp) => return Ok(proposal),
             Moved::Refused(_) => return Err(acted_on()),
         };
         let rows = preview.as_ref().map(|p| p.set.rows.len());
@@ -167,8 +154,7 @@ impl Service {
         let moved = self
             .db(move |db| {
                 db.move_proposal(&key, |state| {
-                    matches!(state, ProposalState::Previewed { .. })
-                        .then_some(ProposalState::Expired)
+                    after(state, Step::Expire, || ProposalState::Expired)
                 })
             })
             .await?;

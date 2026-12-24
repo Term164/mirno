@@ -4,22 +4,26 @@
 //! Each step is one durable transaction, so the receipt, the way back, the proposal and the
 //! receipt of the change it takes back always tell the same story.
 
-use super::Preview;
+use super::{
+    Preview,
+    states::{Step, after, is_open},
+};
 use crate::{
     Service,
     runtime::ConnRuntime,
-    util::{internal, stamp, store_error},
+    util::{stamp, store_error},
 };
 use chrono::Duration as Span;
 use mirno_contracts::{
     ErrorCode, Proposal, ProposalId, ProposalState, Receipt, ReceiptId, ReceiptState,
-    RecoveryCoverage, SecretText, ServiceError,
+    RecoveryCoverage, ServiceError,
 };
 use mirno_drivers::ChangeSet;
 use mirno_store::{Db, Moved, Recovery, StoreError};
 use serde::{Deserialize, Serialize};
 
-/// Everything a revert or a check of the outcome needs. Kept sealed.
+/// Everything a revert or a check of the outcome needs. Kept sealed. Its form in the file is
+/// pinned by a test below, together with [`mirno_store::CHANGE_FORMAT`].
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct WayBack {
@@ -93,7 +97,7 @@ pub(super) fn close(
 ) -> Result<Option<Closed>, StoreError> {
     let mut was_open = false;
     let changed = db.change_receipt(id, |receipt| {
-        was_open = matches!(receipt.state, ReceiptState::Pending | ReceiptState::Unknown);
+        was_open = is_open(receipt.state);
         if !was_open {
             return false;
         }
@@ -130,11 +134,7 @@ pub(super) fn close(
         },
     };
     let moved = db.move_proposal_within(&receipt.proposal_id, |state| {
-        matches!(
-            state,
-            ProposalState::Executing | ProposalState::OutcomeUnknown { .. }
-        )
-        .then_some(next)
+        after(state, Step::Close, || next)
     })?;
     let proposal = match moved {
         Some(Moved::Done(proposal)) => Some(proposal),
@@ -184,14 +184,12 @@ impl Service {
             reverted_by: None,
             evidence: None,
         };
-        let content = serde_json::to_string(&WayBack {
-            database: preview.identity.fingerprint.clone(),
-            set: preview.set.clone(),
-        })
-        .map_err(|error| internal("way back", &error))?;
         let recovery = Recovery {
             expires_at,
-            content: SecretText::new(content),
+            content: WayBack {
+                database: preview.identity.fingerprint.clone(),
+                set: preview.set.clone(),
+            },
         };
         let id = receipt.id.clone();
         self.db(move |db| {
@@ -241,7 +239,7 @@ impl Service {
             .store
             .call_patiently(self.record_patience(), move |db| {
                 db.move_proposal(&key, |state| {
-                    matches!(state, ProposalState::Executing).then(|| next.clone())
+                    after(state, Step::EndUnapplied, || next.clone())
                 })
             })
             .await
@@ -255,16 +253,11 @@ impl Service {
     /// The old and new values of a change, while they are kept.
     pub(super) async fn way_back(&self, id: &ReceiptId) -> Result<Option<WayBack>, ServiceError> {
         let key = id.clone();
-        let Some(recovery) = self.db(move |db| db.get_recovery(&key)).await? else {
-            return Ok(None);
-        };
-        if recovery.expires_at <= stamp(self.clock.now()) {
-            return Ok(None);
-        }
-        serde_json::from_str(recovery.content.expose())
-            .map(Some)
-            // The message of the parser could quote a value.
-            .map_err(|_| internal("way back", &"a kept change could not be read"))
+        let recovery = self.db(move |db| db.get_recovery::<WayBack>(&key)).await?;
+        let now = stamp(self.clock.now());
+        Ok(recovery
+            .filter(|recovery| recovery.expires_at > now)
+            .map(|recovery| recovery.content))
     }
 
     pub(super) async fn receipt(&self, id: &ReceiptId) -> Result<Receipt, ServiceError> {
@@ -272,5 +265,50 @@ impl Service {
         self.db(move |db| db.get_receipt(&key))
             .await?
             .ok_or_else(|| crate::util::not_found("receipt"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "tests")]
+    use super::WayBack;
+
+    /// As files of people hold it. When this fails, those files cannot be read any more: give the
+    /// new form the next number in `mirno-store` instead of editing the text.
+    #[test]
+    fn a_way_back_from_an_earlier_version_can_be_read() {
+        assert_eq!(mirno_store::CHANGE_FORMAT, 1);
+        let typed: Vec<String> = [
+            "bool",
+            "int",
+            "decimal",
+            "float",
+            "text",
+            "json",
+            "date",
+            "time",
+            "timestamp",
+            "uuid",
+            "bytes",
+            "unknown",
+        ]
+        .map(|kind| format!(r#"{{"t":"typed","v":{{"kind":"{kind}","text":"x"}}}}"#))
+        .into();
+        let kept = [
+            r#"{"database":"f","set":{"table":{"schema":"main","name":"people"},"#,
+            r#""keyColumns":["id"],"changedColumns":["a","b"],"rows":[{"#,
+            r#""key":[{"t":"integer","v":7}],"#,
+            r#""before":[{"t":"null"},{"t":"real","v":4609434218613702656}],"#,
+            &format!(r#""after":[{{"t":"text","v":"x"}},{}],"#, typed.join(",")),
+            r#""digestBefore":"d1","digestAfter":"d2"}],"#,
+            r#""sql":"UPDATE people SET a = ? WHERE id = ?","definition":"d3","#,
+            r#""comparedColumns":["id","a"]}}"#,
+        ]
+        .concat();
+        let read: WayBack = serde_json::from_str(&kept).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), kept);
+        let without = kept.replace(r#","comparedColumns":["id","a"]"#, "");
+        let read: WayBack = serde_json::from_str(&without).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), without);
     }
 }

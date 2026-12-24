@@ -11,7 +11,7 @@ mod records;
 mod secrets;
 
 pub use content::{ContentKey, is_sealed};
-pub use db::{Db, Moved, Recovery, scrub_params};
+pub use db::{CHANGE_FORMAT, Db, Moved, Recovery, scrub_params};
 pub use error::StoreError;
 pub use migrations::SCHEMA_VERSION;
 pub use records::{

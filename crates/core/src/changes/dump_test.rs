@@ -5,7 +5,8 @@
 //! approves that one: starting a test even ends its preview.
 
 use super::{
-    preview::{acted_on, can_be_previewed},
+    preview::acted_on,
+    states::{Step, may, may_be_saved},
     words,
 };
 use crate::{
@@ -33,7 +34,7 @@ fn require_testable(change: &Proposal, rt: &ConnRuntime) -> Result<(), ServiceEr
             "Only a change for production can be tested on a dump.",
         ));
     }
-    if !can_be_previewed(&change.state) {
+    if !may(&change.state, Step::LookUp) {
         return Err(acted_on());
     }
     Ok(())
@@ -189,7 +190,7 @@ impl Service {
                 continue;
             }
             let receipt = self.receipt_of(&proposal).await?;
-            let was_applied = |receipt: &Receipt| receipt.state != ReceiptState::NotCommitted;
+            let was_applied = |receipt: &Receipt| may_be_saved(receipt.state);
             if receipt.as_ref().is_some_and(was_applied) {
                 answered.insert(proposal.target.connection_id.clone());
             }

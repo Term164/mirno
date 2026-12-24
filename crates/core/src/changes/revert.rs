@@ -1,6 +1,9 @@
 //! The way back from a change, while it is kept.
 
-use super::journal::delete_way_back;
+use super::{
+    journal::delete_way_back,
+    states::{Step, may},
+};
 use crate::{
     ForgetPrompt, Service,
     audit::Outcome,
@@ -17,20 +20,6 @@ pub(super) struct Place {
     pub project_name: String,
     pub connection_name: String,
     pub environment: Environment,
-}
-
-/// Whether a person can go on with this proposal instead of a new one.
-fn is_open(state: &ProposalState) -> bool {
-    matches!(
-        state,
-        ProposalState::Draft
-            | ProposalState::Previewed { .. }
-            | ProposalState::Expired
-            | ProposalState::Ineligible { .. }
-            | ProposalState::Conflict { .. }
-            | ProposalState::Failed { .. }
-            | ProposalState::Executing
-    )
 }
 
 fn refused(message: impl Into<String>) -> ServiceError {
@@ -72,7 +61,7 @@ impl Service {
             Ok(proposals.into_iter().find(|proposal| {
                 proposal.target.connection_id == target.connection_id
                     && proposal.target.revision == target.revision
-                    && is_open(&proposal.state)
+                    && may(&proposal.state, Step::GoOn)
                     && is_same(proposal)
             }))
         })

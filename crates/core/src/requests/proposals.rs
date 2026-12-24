@@ -1,6 +1,6 @@
 use crate::{
     Service,
-    changes::after_discard,
+    changes::{Step, after},
     util::{invalid, not_found, stamp},
 };
 use mirno_contracts::{ConnectionId, ErrorCode, Proposal, ProposalId, ProposalState, ServiceError};
@@ -17,7 +17,11 @@ impl Service {
     pub(crate) async fn discard_proposal(&self, id: &ProposalId) -> Result<Proposal, ServiceError> {
         let wanted = id.clone();
         match self
-            .db(move |db| db.move_proposal(&wanted, after_discard))
+            .db(move |db| {
+                db.move_proposal(&wanted, |state| {
+                    after(state, Step::Discard, || ProposalState::Discarded)
+                })
+            })
             .await?
             .ok_or_else(|| not_found("proposal"))?
         {

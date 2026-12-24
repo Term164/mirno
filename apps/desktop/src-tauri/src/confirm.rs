@@ -35,11 +35,15 @@ use mirno_core::{
     SettlePrompt, TrustedConfirmation,
 };
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-use tauri::{AppHandle, Manager, Runtime};
-use tokio::sync::oneshot;
+use std::sync::Arc;
+use tauri::{AppHandle, Manager, Runtime, WindowEvent};
+use tokio::sync::{Mutex, Notify, oneshot};
 
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW, sanitize::single_line};
 
+/// Shown when the button that agrees was pressed after Mirno stopped waiting for it.
+const LATE_TITLE: &str = "This question was over";
+const LATE_MESSAGE: &str = "It was open for too long, so your answer was not used. Nothing was changed. Start again if you still want it.";
 const TITLE: &str = "Allow agent access?";
 const ALLOW_LABEL: &str = "Allow";
 const REMOVAL_TITLE: &str = "Remove connection?";
@@ -85,19 +89,44 @@ fn consent_for(raw: &MessageDialogResult, allow: &str) -> bool {
     matches!(raw, MessageDialogResult::Custom(label) if label == allow)
 }
 
+/// Passes the answer on. True when somebody agreed and nobody waits for it any more.
+fn came_too_late(answer: oneshot::Sender<bool>, agreed: bool) -> bool {
+    answer.send(agreed) == Err(true)
+}
+
+/// What the person pressed, or a refusal when the window under the dialog is gone. Holds the
+/// thread it runs on until then.
+fn wait_for(
+    dialog: impl Future<Output = MessageDialogResult>,
+    window_gone: &Notify,
+) -> MessageDialogResult {
+    tauri::async_runtime::block_on(async {
+        tokio::select! {
+            raw = dialog => raw,
+            () = window_gone.notified() => MessageDialogResult::Cancel,
+        }
+    })
+}
+
 pub struct NativeConfirmation<R: Runtime> {
     app: AppHandle<R>,
+    /// Held while a dialog is on the screen, also when nobody waits for its answer any more. A
+    /// second one on top of it could be answered by mistake.
+    on_screen: Arc<Mutex<()>>,
 }
 
 impl<R: Runtime> NativeConfirmation<R> {
     pub fn new(app: AppHandle<R>) -> Self {
-        Self { app }
+        Self {
+            app,
+            on_screen: Arc::default(),
+        }
     }
 }
 
 impl<R: Runtime> NativeConfirmation<R> {
     /// Shows a native dialog over the first of `windows` that is open. True only when `allow` was
-    /// pressed.
+    /// pressed. Waits until an earlier dialog is closed.
     async fn ask(
         &self,
         windows: &[&str],
@@ -106,6 +135,7 @@ impl<R: Runtime> NativeConfirmation<R> {
         allow: impl Into<String>,
     ) -> bool {
         let (title, allow) = (title.into(), allow.into());
+        let on_screen = Arc::clone(&self.on_screen).lock_owned().await;
         let Some(window) = windows
             .iter()
             .find_map(|label| self.app.get_webview_window(label))
@@ -117,7 +147,15 @@ impl<R: Runtime> NativeConfirmation<R> {
         // The system shows the dialog and the answer arrives through the channel, so no async
         // worker waits on it. rfd builds the dialog on the main thread (needed on macOS); the
         // wait for its result happens on a thread of its own.
+        let app = self.app.clone();
         let scheduled = self.app.run_on_main_thread(move || {
+            let gone = Arc::new(Notify::new());
+            let going = Arc::clone(&gone);
+            window.on_window_event(move |event| {
+                if matches!(event, WindowEvent::Destroyed) {
+                    going.notify_one();
+                }
+            });
             let dialog = AsyncMessageDialog::new()
                 .set_title(title)
                 .set_description(message)
@@ -126,8 +164,23 @@ impl<R: Runtime> NativeConfirmation<R> {
                 .set_parent(&window)
                 .show();
             std::thread::spawn(move || {
-                let raw = tauri::async_runtime::block_on(dialog);
-                let _ = answer.send(consent_for(&raw, &allow));
+                let agreed = consent_for(&wait_for(dialog, &gone), &allow);
+                if !came_too_late(answer, agreed) {
+                    return;
+                }
+                let _ = app.run_on_main_thread(move || {
+                    let notice = AsyncMessageDialog::new()
+                        .set_title(LATE_TITLE)
+                        .set_description(LATE_MESSAGE)
+                        .set_level(MessageLevel::Info)
+                        .set_buttons(MessageButtons::Ok)
+                        .set_parent(&window)
+                        .show();
+                    std::thread::spawn(move || {
+                        wait_for(notice, &gone);
+                        drop(on_screen);
+                    });
+                });
             });
         });
         if scheduled.is_err() {
@@ -500,6 +553,26 @@ mod tests {
 
     fn custom(label: &str) -> MessageDialogResult {
         MessageDialogResult::Custom(label.to_owned())
+    }
+
+    #[test]
+    fn only_a_late_agreement_needs_an_answer() {
+        for agreed in [true, false] {
+            let (answer, mut answered) = oneshot::channel();
+            assert!(!came_too_late(answer, agreed));
+            assert_eq!(answered.try_recv(), Ok(agreed));
+            let (answer, answered) = oneshot::channel();
+            drop(answered);
+            assert_eq!(came_too_late(answer, agreed), agreed);
+        }
+    }
+
+    #[test]
+    fn a_dialog_whose_window_is_gone_is_a_refusal() {
+        let gone = Notify::new();
+        gone.notify_one();
+        let raw = wait_for(std::future::pending(), &gone);
+        assert!(!consent(&raw));
     }
 
     #[test]
