@@ -325,6 +325,12 @@ How it works is in [Changing data](changes.md).
   Why: Following the system keeps working with any theme. (2026-12-24)
 - A theme is copied as JSON, not saved as a file.
   Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
+- The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.
+  Why: The inspector opens under the grid and hid the value it shows. A row that a person scrolled away from must not jump back. (2026-12-24)
+- The tab strip ends with a list of all open tabs. Its button says "new" when a tab that is out of view has a result nobody has looked at.
+  Why: A strip that scrolls hides tabs, and a result that arrives in the background must be found without scrolling. (2026-12-24)
+- A question goes to the connection of the tab in front, for a change as for a query. The default for new tabs counts only when the tab names none.
+  Why: With a change on Production in front, the pane named another database than the window did. Reading is still asked for per connection. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 
