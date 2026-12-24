@@ -20,7 +20,8 @@ const RUNS = 10;
 const STARTS = 5;
 /** Without an answer for this long, the window has everything it asked for. */
 const QUIET_MS = 700;
-const SETTLED_MS = 8_000;
+/** The web engine gives back what the start needed in the first 20 seconds. */
+const SETTLED_MS = 25_000;
 /** Long enough for a person to answer the question of the Keychain. */
 const START_LIMIT_MS = 60_000;
 const SCROLL_SECONDS = 8;
