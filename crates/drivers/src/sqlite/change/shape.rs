@@ -3,7 +3,7 @@
 use super::super::catalog::SCHEMA;
 use super::quoted;
 use crate::{
-    change::{hex, server::Unfit},
+    change::{common::Unfit, hex},
     messages::change as say,
 };
 use mirno_contracts::TableRef;
@@ -92,14 +92,14 @@ impl Shape {
             )
             .optional()?;
         let Some((name, kind, strict)) = found else {
-            return unfit("The table was not found in this database.");
+            return unfit(say::NOT_FOUND);
         };
         if name.to_ascii_lowercase().starts_with("sqlite_") {
-            return unfit("Tables that belong to SQLite itself cannot be changed here.");
+            return unfit(say::system_table("SQLite"));
         }
         match kind.as_str() {
             "table" => {}
-            "view" => return unfit(format!("{name} is a view. Change the table behind it.")),
+            "view" => return unfit(say::is_a_view(&name)),
             _ => {
                 return unfit(format!(
                     "{name} is a virtual table. What a change of it does cannot be checked."
@@ -112,9 +112,7 @@ impl Shape {
             |row| row.get(0),
         )?;
         if triggers > 0 {
-            return unfit(format!(
-                "{name} has a trigger. What it does to other data could not be undone."
-            ));
+            return unfit(say::has_trigger(&name));
         }
         let mut columns = Vec::new();
         let mut keys: Vec<(i64, usize)> = Vec::new();
@@ -125,9 +123,7 @@ impl Shape {
             let (column, declared): (String, String) = (row.get(0)?, row.get(1)?);
             let (key, hidden): (i64, i64) = (row.get(2)?, row.get(3)?);
             if hidden != 0 {
-                return unfit(format!(
-                    "{name} has a generated column, which would change along with the others."
-                ));
+                return unfit(say::has_generated_column(&name));
             }
             if key > 0 {
                 keys.push((key, columns.len()));
@@ -170,7 +166,7 @@ impl Shape {
                 .iter()
                 .position(|column| column.name.eq_ignore_ascii_case(name))
             else {
-                return unfit("The change sets a column that the table does not have.");
+                return unfit(say::NO_SUCH_COLUMN);
             };
             let column = &self.columns[position].name;
             if self.keys.contains(&position) {
@@ -303,5 +299,36 @@ mod tests {
             );
         }
         assert_eq!(Affinity::of("ANY", true), Affinity::Blob);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod load_tests {
+    use super::*;
+
+    /// The statement and the definition are kept with the way back of a change, so they are fixed.
+    #[test]
+    fn the_statement_and_the_definition_of_a_change_keep_their_bytes() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE \"us\"\"ers\" (id INTEGER PRIMARY KEY, name TEXT, note TEXT)",
+        )
+        .unwrap();
+        let wanted = TableRef {
+            schema: String::new(),
+            name: "us\"ers".to_owned(),
+        };
+        let shape = Shape::load(&db, &wanted).unwrap().unwrap();
+        assert_eq!(
+            shape.definition,
+            "3f6b0dec687d8ab742ef4b6687f0c182121707fe7b89c2ca9b8e0a3815fc59b7"
+        );
+        let names: Vec<String> = ["note", "name"].map(str::to_owned).into();
+        let chosen = shape.changeable(&db, &names).unwrap().unwrap();
+        assert_eq!(
+            shape.update_row(&chosen),
+            r#"UPDATE "main"."us""ers" SET "note" = ?1, "name" = ?2 WHERE "id" = ?3"#
+        );
     }
 }

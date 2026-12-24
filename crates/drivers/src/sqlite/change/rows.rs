@@ -1,7 +1,10 @@
 //! Whole rows, read by key, and what stands for them.
 
 use super::shape::{Affinity, Shape};
-use crate::{ChangeSet, RowDigest, RowNow, RowState, StoredValue};
+use crate::{
+    ChangeSet, RowDigest, RowNow, StoredValue,
+    change::common::{replaced, row_now},
+};
 use mirno_contracts::{Cell, ColumnType};
 use rusqlite::{
     Connection, Statement, params_from_iter,
@@ -62,12 +65,7 @@ impl Row {
 
     /// The digest of this row with other values in some of its columns.
     pub(super) fn digest_with(&self, positions: &[usize], values: &[Value]) -> RowDigest {
-        digest(self.0.iter().enumerate().map(|(at, old)| {
-            positions
-                .iter()
-                .position(|&position| position == at)
-                .map_or(old, |index| &values[index])
-        }))
+        digest(replaced(&self.0, positions, values))
     }
 }
 
@@ -132,29 +130,18 @@ impl<'db> RowReader<'db> {
         set.rows
             .iter()
             .map(|wanted| {
-                let Found::One(row) = self.read(&wanted.key)? else {
-                    return Ok(RowNow {
-                        state: RowState::Other,
-                        values: None,
-                    });
+                let found = match self.read(&wanted.key)? {
+                    Found::One(row) => {
+                        let values = row
+                            .picked(changed)
+                            .into_iter()
+                            .map(|value| shown(value, text_max_bytes))
+                            .collect();
+                        Some((row.digest(), values))
+                    }
+                    Found::Gone | Found::Several => None,
                 };
-                let digest = row.digest();
-                let state = if digest == wanted.digest_before {
-                    RowState::Before
-                } else if digest == wanted.digest_after {
-                    RowState::After
-                } else {
-                    RowState::Other
-                };
-                let values = row
-                    .picked(changed)
-                    .into_iter()
-                    .map(|value| shown(value, text_max_bytes))
-                    .collect();
-                Ok(RowNow {
-                    state,
-                    values: Some(values),
-                })
+                Ok(row_now(wanted, found))
             })
             .collect()
     }
@@ -233,6 +220,27 @@ mod tests {
         ]);
         let new = [Value::Text("x".to_owned()), Value::Integer(9)];
         assert_eq!(row.digest_with(&[2, 0], &new), changed.digest());
+    }
+
+    /// Digests are kept with the way back of a change, so their bytes are fixed.
+    #[test]
+    fn digests_keep_their_bytes() {
+        let row = Row(vec![
+            Value::Null,
+            Value::Integer(7),
+            Value::Real(1.5),
+            Value::Text("abc".to_owned()),
+            Value::Blob(vec![0, 255]),
+        ]);
+        assert_eq!(
+            row.digest().0,
+            "f29af64789cafa12fbfadc6bb6f0e60ec9040e432d773f5203496f82f9d1827b"
+        );
+        let new = [Value::Text("x".to_owned()), Value::Integer(-1)];
+        assert_eq!(
+            row.digest_with(&[3, 0], &new).0,
+            "ddcf7390bc5c05c9e546051a7482ca8d1b9b58bc797d2d18dc4e839425a6c22b"
+        );
     }
 
     #[test]

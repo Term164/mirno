@@ -26,11 +26,7 @@ pub(crate) struct Server {
 impl Server {
     /// Tells this database on this server from every other one.
     pub fn fingerprint(&self) -> String {
-        format!(
-            "mysql:{}:{}",
-            self.uuid,
-            self.names.canonical(&self.database)
-        )
+        crate::fingerprint::mysql(&self.uuid, &self.names.canonical(&self.database))
     }
 }
 

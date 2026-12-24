@@ -6,7 +6,7 @@
 
 use crate::{
     DriverError, FailureCategory,
-    change::server::{cannot_write, took_too_long},
+    change::common::{cannot_write, took_too_long},
     messages::{self, change as say},
     stop,
 };
@@ -130,16 +130,13 @@ pub(crate) fn is_rolled_back(error: &Error) -> bool {
 /// Why a change was not written. Never repeats the server's text, which can quote values.
 pub(crate) fn write_error(error: &Error) -> DriverError {
     let Error::Server(failure) = error else {
-        return cannot_write(
-            "The connection to the server was lost before the change was finished. It was undone.",
-        );
+        return cannot_write(say::CONNECTION_LOST);
     };
     match failure.code {
         code if codes::TIMED_OUT.contains(&code) || code == codes::INTERRUPTED => took_too_long(),
-        code if codes::ACCESS_DENIED.contains(&code) => DriverError::new(
-            ErrorCode::PermissionDenied,
-            "The account for changes is not allowed to read or change that.",
-        ),
+        code if codes::ACCESS_DENIED.contains(&code) => {
+            DriverError::new(ErrorCode::PermissionDenied, say::ACCOUNT_REFUSED)
+        }
         code if codes::DUPLICATE.contains(&code) => cannot_write(say::BREAKS_UNIQUE),
         codes::CHECK_FAILED => cannot_write(say::BREAKS_CHECK),
         code if codes::VALUE_MISSING.contains(&code) => cannot_write(say::BREAKS_NOT_NULL),
@@ -147,25 +144,17 @@ pub(crate) fn write_error(error: &Error) -> DriverError {
         code if codes::STILL_REFERRED_TO.contains(&code) => {
             cannot_write("Another table still refers to an old value (FOREIGN KEY).")
         }
-        code if codes::LOCK_WAIT.contains(&code) => {
-            cannot_write("Another session is using these rows or this table. Try again.")
-        }
-        codes::DEADLOCK | codes::GROUP_REFUSED => {
-            cannot_write("The server stopped the change because of a conflict. Try again.")
-        }
+        code if codes::LOCK_WAIT.contains(&code) => cannot_write(say::IN_USE),
+        codes::DEADLOCK | codes::GROUP_REFUSED => cannot_write(say::CONFLICT),
         code if codes::READ_ONLY.contains(&code) || code == codes::READ_ONLY_MODE => {
-            cannot_write("The server only allows reading right now.")
+            cannot_write(say::READ_ONLY_NOW)
         }
-        code if codes::DISK_FULL.contains(&code) => {
-            cannot_write("The server ran out of disk space.")
-        }
+        code if codes::DISK_FULL.contains(&code) => cannot_write(say::SERVER_DISK_FULL),
         codes::RAISED => cannot_write("A trigger of the table refused the change."),
         code if codes::NOT_CONVERTIBLE.contains(&code) || codes::OUT_OF_RANGE.contains(&code) => {
-            cannot_write("A new value is not of the type the column takes.")
+            cannot_write(say::NOT_OF_TYPE)
         }
-        code => cannot_write(format!(
-            "The database could not apply the change. Code {code}."
-        )),
+        code => cannot_write(say::not_applied_with(code)),
     }
 }
 

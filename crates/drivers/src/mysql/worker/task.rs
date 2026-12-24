@@ -1,4 +1,4 @@
-use super::{Delivery, Shared};
+use super::{Ctx, Delivery, Shared};
 use crate::limits;
 use crate::mysql::{Established, names::Names};
 use crate::{
@@ -117,25 +117,38 @@ impl Worker {
         self.shared.close_control().await;
     }
 
+    /// Every job is run the same way, in the same order: it gets the connection, does its work,
+    /// ends its transaction and gives the connection back, and only then is the caller answered.
+    async fn serve<T>(
+        &mut self,
+        call: Call,
+        reply: oneshot::Sender<Result<T, DriverError>>,
+        work: impl AsyncFnOnce(&Self, &mut Conn, &Ctx) -> Result<T, DriverError>,
+    ) {
+        let Call {
+            id,
+            flags,
+            timeout,
+            sink,
+        } = call;
+        let result = match self.start(id, &flags, timeout, sink).await {
+            Err(error) => Err(error),
+            Ok((mut conn, ctx)) => {
+                let outcome = work(self, &mut conn, &ctx).await;
+                self.finish(conn, &ctx, outcome).await
+            }
+        };
+        let _ = reply.send(result);
+    }
+
     pub(super) async fn handle(&mut self, job: Job) {
         match job {
             Job::Verify { id, flags, reply } => {
-                let result = match self
-                    .start(
-                        id,
-                        &flags,
-                        Duration::from_millis(limits::CHECK_TIMEOUT_MS),
-                        None,
-                    )
-                    .await
-                {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self.preflight(&mut conn, &ctx).await.map(|_| ());
-                        self.finish(conn, &ctx, outcome).await
-                    }
-                };
-                let _ = reply.send(result);
+                let call = Call::new(id, flags, Duration::from_millis(limits::CHECK_TIMEOUT_MS));
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.preflight(conn, ctx).await.map(|_| ())
+                })
+                .await;
             }
             Job::Query {
                 id,
@@ -144,28 +157,20 @@ impl Worker {
                 sink,
                 reply,
             } => {
-                let result = match self
-                    .start(id, &flags, query.timeout, Some(sink.clone()))
-                    .await
-                {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self
-                            .query(
-                                &mut conn,
-                                &ctx,
-                                Delivery {
-                                    query: &query,
-                                    sink: &sink,
-                                },
-                            )
-                            .await;
-                        self.finish(conn, &ctx, outcome).await
-                    }
+                let call = Call {
+                    sink: Some(sink.clone()),
+                    ..Call::new(id, flags, query.timeout)
                 };
-                // Release the channel before answering, so a reader sees it close.
-                drop(sink);
-                let _ = reply.send(result);
+                // The work owns the channel and lets go of it when it is done, so a reader sees
+                // it close before the answer.
+                self.serve(call, reply, async move |worker, conn, ctx| {
+                    let delivery = Delivery {
+                        query: &query,
+                        sink: &sink,
+                    };
+                    worker.query(conn, ctx, delivery).await
+                })
+                .await;
             }
             Job::Catalog {
                 id,
@@ -173,14 +178,11 @@ impl Worker {
                 timeout,
                 reply,
             } => {
-                let result = match self.start(id, &flags, timeout, None).await {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self.catalog(&mut conn, &ctx, timeout).await;
-                        self.finish(conn, &ctx, outcome).await
-                    }
-                };
-                let _ = reply.send(result);
+                let call = Call::new(id, flags, timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.catalog(conn, ctx, timeout).await
+                })
+                .await;
             }
             Job::Explain {
                 id,
@@ -188,14 +190,11 @@ impl Worker {
                 request,
                 reply,
             } => {
-                let result = match self.start(id, &flags, request.timeout, None).await {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self.explain(&mut conn, &ctx, &request).await;
-                        self.finish(conn, &ctx, outcome).await
-                    }
-                };
-                let _ = reply.send(result);
+                let call = Call::new(id, flags, request.timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.explain(conn, ctx, &request).await
+                })
+                .await;
             }
             Job::ResolveChange {
                 id,
@@ -203,14 +202,11 @@ impl Worker {
                 request,
                 reply,
             } => {
-                let result = match self.start(id, &flags, request.timeout, None).await {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self.resolve_change(&mut conn, &ctx, &request).await;
-                        self.finish(conn, &ctx, outcome).await
-                    }
-                };
-                let _ = reply.send(result);
+                let call = Call::new(id, flags, request.timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker.resolve_change(conn, ctx, &request).await
+                })
+                .await;
             }
             Job::CompareChange {
                 id,
@@ -220,17 +216,34 @@ impl Worker {
                 timeout,
                 reply,
             } => {
-                let result = match self.start(id, &flags, timeout, None).await {
-                    Err(error) => Err(error),
-                    Ok((mut conn, ctx)) => {
-                        let outcome = self
-                            .compare_change(&mut conn, &ctx, &set, value_max_bytes, timeout)
-                            .await;
-                        self.finish(conn, &ctx, outcome).await
-                    }
-                };
-                let _ = reply.send(result);
+                let call = Call::new(id, flags, timeout);
+                self.serve(call, reply, async |worker, conn, ctx| {
+                    worker
+                        .compare_change(conn, ctx, &set, value_max_bytes, timeout)
+                        .await
+                })
+                .await;
             }
+        }
+    }
+}
+
+/// What a job says about its own life.
+struct Call {
+    id: u64,
+    flags: Arc<JobFlags>,
+    timeout: Duration,
+    /// Where its rows go, when it has any.
+    sink: Option<mpsc::Sender<DriverEvent>>,
+}
+
+impl Call {
+    fn new(id: u64, flags: Arc<JobFlags>, timeout: Duration) -> Self {
+        Self {
+            id,
+            flags,
+            timeout,
+            sink: None,
         }
     }
 }

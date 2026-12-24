@@ -1,28 +1,29 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 //! Reviewed changes on MySQL: what a preview says, what the writer does with an account of its
-//! own, and what is left after a conflict, a refusal or a connection that went away.
+//! own, and what is left after a conflict, a refusal or a connection that went away. What it
+//! shares with PostgreSQL is in `change_scenarios`.
 
+mod change_scenarios;
 mod common;
 mod my_support;
 
-use common::proxy::{Line, Proxy};
+use change_scenarios::{DEACTIVATE, Engine, cells};
+use common::proxy::Proxy;
 use mirno_contracts::{Cell, Dialect, ErrorCode, TableRef};
 use mirno_drivers::{
-    ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, DeniedColumn, DriverError,
-    Endpoint, NotApplied, ReadScope, Resolved, RowState, ServerIdentity, Session, SessionRole,
-    WriteLimits, check_writer, open_writer,
+    ChangeRequest, CommitOutcome, Credentials, DeniedColumn, Endpoint, NotApplied, Resolved,
+    RowState, Session, SessionRole, WriteLimits,
 };
 use mirno_fixtures::Login;
 use my_support::{Scratch, credentials, endpoint_for, servers};
-use mysql_async::prelude::Queryable;
-use std::time::{Duration, Instant};
+use mysql_async::{Conn, prelude::Queryable};
+use std::time::Duration;
 
 const LIMITS: WriteLimits = WriteLimits {
     lock: Duration::from_secs(1),
     write: Duration::from_secs(5),
     commit: Duration::from_secs(5),
 };
-const VALUE_MAX: usize = 100;
 
 const SCHEMA: &str = "
 CREATE TABLE accounts (
@@ -110,12 +111,42 @@ const TABLES: [&str; 16] = [
     "many",
 ];
 
+fn request(text: &str) -> ChangeRequest {
+    change_scenarios::request(Dialect::Mysql, text)
+}
+
 struct Db {
     base: Scratch,
     writer: Login,
 }
 
 impl Db {
+    async fn give(&self, login: &Login, right: &str) {
+        self.base
+            .grant(&format!("GRANT {right} TO '{}'@'%'", login.user))
+            .await;
+    }
+
+    async fn take(&self, login: &Login, right: &str) {
+        self.base
+            .grant(&format!("REVOKE {right} FROM '{}'@'%'", login.user))
+            .await;
+    }
+}
+
+impl Engine for Db {
+    type Dump = Vec<Vec<Option<String>>>;
+    /// A connection with a transaction that holds the row.
+    type Held = Conn;
+
+    const DIALECT: Dialect = Dialect::Mysql;
+    const LIMITS: WriteLimits = LIMITS;
+    const STOPPED_ANSWERING_WITHIN: Duration = Duration::from_secs(12);
+    const LIST_INACTIVE: &'static str =
+        "SELECT GROUP_CONCAT(id ORDER BY id) FROM accounts WHERE status = 'inactive'";
+    const RESTORE_ROW_118: &'static str =
+        "UPDATE accounts SET status = 'active', picture = NULL, note = 'it''s' WHERE id = 118";
+
     async fn new() -> Self {
         let mut base = Scratch::bare().await;
         base.admin_script(SCHEMA).await;
@@ -140,16 +171,24 @@ impl Db {
         this
     }
 
-    async fn give(&self, login: &Login, right: &str) {
-        self.base
-            .grant(&format!("GRANT {right} TO '{}'@'%'", login.user))
-            .await;
+    fn writer_login(&self) -> &Login {
+        &self.writer
     }
 
-    async fn take(&self, login: &Login, right: &str) {
-        self.base
-            .grant(&format!("REVOKE {right} FROM '{}'@'%'", login.user))
-            .await;
+    async fn reader(&self) -> Box<dyn Session> {
+        self.base.open(SessionRole::Console).await.unwrap()
+    }
+
+    fn endpoint(&self, login: &Login, port: Option<u16>) -> Endpoint {
+        let mut server = endpoint_for(&servers(), &self.base.database, &login.user);
+        if let Some(port) = port {
+            server.port = port;
+        }
+        Endpoint::Mysql(server)
+    }
+
+    fn credentials(&self, login: &Login) -> Credentials {
+        credentials(login)
     }
 
     async fn sql(&self, text: &str) {
@@ -166,166 +205,243 @@ impl Db {
             .await
     }
 
-    async fn reader(&self) -> Box<dyn Session> {
-        self.base.open(SessionRole::Console).await.unwrap()
-    }
-
-    async fn identity(&self) -> ServerIdentity {
-        self.reader().await.identity().clone()
-    }
-
-    async fn resolve(&self, text: &str) -> Result<Resolved, DriverError> {
-        self.reader().await.resolve_change(request(text)).await
-    }
-
-    async fn ready(&self, text: &str) -> ChangeSet {
-        self.ready_with_notes(text).await.0
-    }
-
-    async fn ready_with_notes(&self, text: &str) -> (ChangeSet, Vec<String>) {
-        match self.resolve(text).await {
-            Ok(Resolved::Ready { set, notes, .. }) => (set, notes),
-            Ok(Resolved::Refused { reason }) => panic!("{text}: {reason}"),
-            Err(error) => panic!("{text}: {error:?}"),
-        }
-    }
-
-    async fn reason(&self, text: &str) -> String {
-        if let Err(error) = mirno_policy::read_change(Dialect::Mysql, text) {
-            return error.message;
-        }
-        match self.resolve(text).await {
-            Ok(Resolved::Refused { reason }) => reason,
-            Ok(Resolved::Ready { set, .. }) => panic!("{text} was accepted: {:?}", set.rows),
-            Err(error) => error.message,
-        }
-    }
-
-    fn endpoint(&self, login: &Login) -> Endpoint {
-        Endpoint::Mysql(endpoint_for(&servers(), &self.base.database, &login.user))
-    }
-
-    async fn open_as(
-        &self,
-        login: &Login,
-        set: &ChangeSet,
-        limits: WriteLimits,
-    ) -> Result<Box<dyn ChangeWriter>, DriverError> {
-        open_writer(
-            &self.endpoint(login),
-            &credentials(login),
-            &self.identity().await,
-            set.clone(),
-            limits,
-        )
-        .await
-    }
-
-    async fn writer(&self, set: &ChangeSet) -> Box<dyn ChangeWriter> {
-        self.open_as(&self.writer, set, LIMITS).await.unwrap()
-    }
-
-    async fn check(&self, login: &Login) -> Result<(), DriverError> {
-        check_writer(
-            &self.endpoint(login),
-            &credentials(login),
-            &self.identity().await,
-        )
-        .await
-    }
-
-    async fn write(&self, set: &ChangeSet) -> CommitOutcome {
-        let mut writer = self.writer(set).await;
-        if let Err(why) = writer.apply().await {
-            panic!("{}: {why:?}", set.sql);
-        }
-        writer.commit().await
-    }
-
-    /// Why the writer did not write `set`.
-    async fn failure(&self, set: &ChangeSet) -> String {
-        match self.writer(set).await.apply().await {
-            Err(NotApplied::Failed(error)) => error.message,
-            other => panic!("{}: {other:?}", set.sql),
-        }
-    }
-
-    async fn compare(&self, set: &ChangeSet) -> Compared {
-        self.reader()
-            .await
-            .compare_change(set.clone(), VALUE_MAX, Duration::from_secs(5))
-            .await
-            .unwrap()
-    }
-
-    async fn states(&self, set: &ChangeSet) -> Vec<RowState> {
-        match self.compare(set).await {
-            Compared::Rows(rows) => rows.iter().map(|row| row.state).collect(),
-            Compared::TableChanged => panic!("the table changed"),
-        }
-    }
-}
-
-fn request(text: &str) -> ChangeRequest {
-    ChangeRequest {
-        statement: mirno_policy::read_change(Dialect::Mysql, text).unwrap(),
-        scope: ReadScope::default(),
-        rows_max: 100,
-        value_max_bytes: VALUE_MAX,
-        timeout: Duration::from_secs(5),
-    }
-}
-
-fn cells(values: &[mirno_drivers::StoredValue]) -> Vec<Cell> {
-    values
-        .iter()
-        .map(mirno_drivers::StoredValue::cell)
-        .collect()
-}
-
-const DEACTIVATE: &str = "UPDATE accounts SET status = 'inactive' WHERE seats < 8";
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_change_is_fixed_written_and_taken_back() {
-    let db = Db::new().await;
-    let before = db.dump("accounts").await;
-    let Resolved::Ready {
-        set,
-        unchanged,
-        notes,
-    } = db.resolve(DEACTIVATE).await.unwrap()
-    else {
-        panic!("refused")
-    };
-    assert_eq!((set.rows.len(), unchanged, notes.len()), (2, 1, 0));
-    assert_eq!(set.key_columns, ["id"]);
-    assert_eq!(set.changed_columns, ["status"]);
-    assert_eq!(cells(&set.rows[0].key), [Cell::int(104)]);
-    assert_eq!(cells(&set.rows[0].before), [Cell::text("active")]);
-    assert_eq!(cells(&set.rows[0].after), [Cell::text("inactive")]);
-    assert_eq!(
-        set.sql,
+    fn deactivate_sql(&self) -> String {
         format!(
             "UPDATE `{}`.`accounts` SET `status` = ? WHERE `id` = ?",
-            db.base.database
+            self.base.database
         )
-    );
-    assert_eq!(db.dump("accounts").await, before);
+    }
 
-    assert_eq!(db.write(&set).await, CommitOutcome::Committed);
-    assert_eq!(db.states(&set).await, [RowState::After; 2]);
-    assert_eq!(
-        db.value("SELECT GROUP_CONCAT(id ORDER BY id) FROM accounts WHERE status = 'inactive'")
+    async fn proxy(&self) -> Proxy {
+        let servers = servers();
+        Proxy::start(&servers.mysql.host, servers.mysql.port).await
+    }
+
+    fn conflicting_edits() -> &'static [(&'static str, RowState)] {
+        &[
+            // Someone else already gave the row the new value.
+            (
+                "UPDATE accounts SET status = 'inactive' WHERE id = 118",
+                RowState::After,
+            ),
+            // Another column of the row, and one that is only ever compared.
+            (
+                "UPDATE accounts SET picture = x'01' WHERE id = 118",
+                RowState::Other,
+            ),
+            // Only the case differs, which the collation does not see.
+            (
+                "UPDATE accounts SET note = 'IT''S' WHERE id = 118",
+                RowState::Other,
+            ),
+            (
+                "DELETE FROM members;; DELETE FROM accounts WHERE id = 118",
+                RowState::Other,
+            ),
+        ]
+    }
+
+    fn alterations() -> &'static [(&'static str, &'static str)] {
+        &[
+            (
+                "ALTER TABLE accounts MODIFY seats bigint",
+                "ALTER TABLE accounts MODIFY seats int",
+            ),
+            // A rename is not possible under a check that names the column.
+            (
+                "ALTER TABLE accounts DROP CHECK known;; ALTER TABLE accounts CHANGE status state varchar(10) NOT NULL",
+                "ALTER TABLE accounts CHANGE state status varchar(10) NOT NULL",
+            ),
+            (
+                "ALTER TABLE accounts RENAME TO people",
+                "ALTER TABLE people RENAME TO accounts",
+            ),
+            // Nobody would notice a trigger that sets the new column.
+            (
+                "ALTER TABLE accounts ADD COLUMN extra int INVISIBLE",
+                "ALTER TABLE accounts DROP COLUMN extra",
+            ),
+        ]
+    }
+
+    fn refused_changes() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("UPDATE keyless SET a = 2", "no primary key"),
+            ("UPDATE floaty SET v = 2", "does not name a row for certain"),
+            (
+                "UPDATE binary_key SET v = 2",
+                "does not name a row for certain",
+            ),
+            ("UPDATE computed SET v = 1", "generated column"),
+            ("UPDATE active SET note = 'y'", "is a view"),
+            ("UPDATE loose SET v = 2", "not kept by InnoDB"),
+            ("UPDATE hidden_key SET v = 2", "may not see id"),
+            ("UPDATE accounts SET id = 1", "part of the primary key"),
+            (
+                "UPDATE accounts SET name = 'x' WHERE id = 104",
+                "members refers to name",
+            ),
+            ("UPDATE accounts SET picture = NULL", "cannot show in full"),
+            (
+                "UPDATE partly SET v = 2",
+                "the account that reads may not read all of partly",
+            ),
+            (
+                "UPDATE partly SET secret = 2",
+                "the account that reads may not read all of partly",
+            ),
+            ("UPDATE accounts SET missing = 1", "does not have"),
+            ("UPDATE nowhere SET v = 1", "was not found"),
+            ("UPDATE audit SET what = 'x'", "was not found"),
+            ("UPDATE mysql.user SET user = 'x'", "cannot be read"),
+            (
+                "UPDATE accounts SET status = 'active' WHERE id = 1",
+                "No row matches",
+            ),
+            (
+                "UPDATE accounts SET status = 'inactive' WHERE id = 300",
+                "already",
+            ),
+            ("UPDATE many SET v = 0", "more than 100 rows"),
+        ]
+    }
+
+    fn refused_values() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("UPDATE kinds SET vc = 'abcdef'", "cannot hold"),
+            ("UPDATE kinds SET ch = 'abcde'", "cannot hold"),
+            ("UPDATE kinds SET l1 = 'č'", "cannot hold"),
+            ("UPDATE kinds SET u3 = '😀'", "cannot hold"),
+            ("UPDATE kinds SET n = 12345678901", "guess"),
+            ("UPDATE kinds SET nu = -1", "cannot hold"),
+            ("UPDATE kinds SET i1 = 128", "cannot hold"),
+            ("UPDATE kinds SET i2 = -1", "cannot hold"),
+            ("UPDATE kinds SET i2 = 'a'", "guess"),
+            ("UPDATE kinds SET i2 = '12abc'", "guess"),
+            ("UPDATE kinds SET bits = 4096", "cannot hold"),
+            ("UPDATE kinds SET y = 1900", "cannot hold"),
+            ("UPDATE kinds SET e = 'gold'", "cannot hold"),
+            ("UPDATE kinds SET d = '2026-02-30'", "guess"),
+            ("UPDATE kinds SET d = 'soon'", "guess"),
+            ("UPDATE kinds SET ts = '1969-01-01 00:00:00'", "cannot hold"),
+            ("UPDATE kinds SET j = '{'", "not valid JSON"),
+            ("UPDATE kinds SET i8 = 1 / 0", "guess"),
+            ("UPDATE kinds SET st = 'b'", "cannot show in full"),
+            ("UPDATE kinds SET bin = x'01'", "cannot show in full"),
+            (
+                "UPDATE accounts SET status = NULL WHERE id = 104",
+                "NOT NULL",
+            ),
+            ("UPDATE accounts SET note = 'y' WHERE name = 5", "guess"),
+        ]
+    }
+
+    async fn prepare_rules(&self) {
+        self.sql("ALTER TABLE accounts ADD UNIQUE (seats)").await;
+    }
+
+    fn rule_breaks() -> &'static [(&'static str, &'static str, Option<&'static str>)] {
+        &[
+            (
+                "UPDATE accounts SET status = 'gone' WHERE id = 104",
+                "CHECK",
+                None,
+            ),
+            (
+                "UPDATE members SET boss = 999 WHERE team = 2",
+                "FOREIGN KEY",
+                None,
+            ),
+            (
+                "UPDATE accounts SET seats = 8 WHERE id = 104",
+                "UNIQUE",
+                Some("8"),
+            ),
+        ]
+    }
+
+    async fn hold_a_row(&self) -> Conn {
+        let mut other = self.base.admin().await;
+        other.query_drop("START TRANSACTION").await.unwrap();
+        other
+            .query_drop("UPDATE accounts SET note = 'z' WHERE id = 104")
             .await
-            .unwrap(),
-        "104,118,300"
-    );
-    assert_eq!(db.write(&set.inverse()).await, CommitOutcome::Committed);
-    assert_eq!(db.dump("accounts").await, before);
-    // The value of a column that the reading account may not see is not in what is kept.
-    assert!(!serde_json::to_string(&set).unwrap().contains("SENTINEL"));
+            .unwrap();
+        other
+    }
+
+    async fn let_go(mut held: Conn) {
+        held.query_drop("COMMIT").await.unwrap();
+    }
+
+    async fn others_are_kept_out(&self) {
+        let mut other = self.base.admin().await;
+        other
+            .query_drop("SET SESSION lock_wait_timeout = 1, innodb_lock_wait_timeout = 1")
+            .await
+            .unwrap();
+        for blocked in [
+            "UPDATE accounts SET note = 'z' WHERE id = 104",
+            "ALTER TABLE accounts ADD late int",
+            "CREATE TRIGGER late BEFORE UPDATE ON accounts FOR EACH ROW SET NEW.note = 'late'",
+            "CREATE TABLE late (a varchar(40), FOREIGN KEY (a) REFERENCES accounts (name))",
+        ] {
+            let Err(mysql_async::Error::Server(error)) = other.query_drop(blocked).await else {
+                panic!("{blocked} was not blocked");
+            };
+            assert_eq!(error.code, 1205, "{blocked}");
+        }
+        // Other rows of the same table are free.
+        other
+            .query_drop("UPDATE accounts SET note = 'z' WHERE id = 203")
+            .await
+            .unwrap();
+    }
+
+    async fn end_writers(&self) {
+        let ids = self
+            .base
+            .admin_text(&format!(
+                "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '{}'",
+                self.writer.user
+            ))
+            .await;
+        assert_eq!(ids.len(), 1);
+        self.sql(&format!("KILL {}", ids[0][0].as_deref().unwrap()))
+            .await;
+    }
+
+    /// The server had ended the connection, but Mirno only learns it from the unanswered commit.
+    fn after_lost_connection(outcome: &CommitOutcome) {
+        assert!(!matches!(outcome, CommitOutcome::Committed));
+    }
+
+    async fn rows_are_free(&self) {
+        self.sql(
+            "SET SESSION innodb_lock_wait_timeout = 3;; UPDATE accounts SET note = NULL WHERE id = 104",
+        )
+        .await;
+    }
 }
+
+scenarios!(Db:
+    a_change_is_fixed_written_and_taken_back,
+    values_a_column_would_not_take_are_refused_before_a_review,
+    tables_whose_changes_reach_further_are_refused,
+    a_row_that_changed_since_the_review_stops_everything,
+    a_table_that_was_altered_since_the_review_is_left_alone,
+    nobody_can_write_the_rows_or_alter_the_table_between_the_check_and_the_commit,
+    a_writer_waits_for_another_one_and_then_sees_what_it_left,
+    of_two_approvals_of_the_same_rows_one_wins,
+    a_change_is_undone_when_nobody_commits_it,
+    a_connection_that_ends_before_the_commit_leaves_nothing,
+    values_that_break_a_rule_are_undone_with_the_reason,
+    a_writer_of_another_database_is_refused,
+    a_commit_whose_answer_is_lost_is_not_known_to_have_happened,
+    an_answer_that_comes_late_is_still_heard,
+    a_server_that_stops_answering_does_not_hold_the_caller,
+    a_statement_that_was_changed_after_the_review_is_not_run,
+);
 
 #[tokio::test]
 #[ignore = "needs a server"]
@@ -399,102 +515,11 @@ async fn every_covered_type_goes_there_and_back_unchanged() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn values_a_column_would_not_take_are_refused_before_a_review() {
-    let db = Db::new().await;
-    let long = format!("extra = '{}'", "x".repeat(VALUE_MAX + 1));
-    let wide = format!("extra = '{}'", "č".repeat(60));
-    for (assignment, part) in [
-        ("vc = 'abcdef'", "cannot hold"),
-        ("ch = 'abcde'", "cannot hold"),
-        ("l1 = 'č'", "cannot hold"),
-        ("u3 = '😀'", "cannot hold"),
-        ("n = 12345678901", "guess"),
-        ("nu = -1", "cannot hold"),
-        ("i1 = 128", "cannot hold"),
-        ("i2 = -1", "cannot hold"),
-        ("i2 = 'a'", "guess"),
-        ("i2 = '12abc'", "guess"),
-        ("bits = 4096", "cannot hold"),
-        ("y = 1900", "cannot hold"),
-        ("e = 'gold'", "cannot hold"),
-        ("d = '2026-02-30'", "guess"),
-        ("d = 'soon'", "guess"),
-        ("ts = '1969-01-01 00:00:00'", "cannot hold"),
-        ("j = '{'", "not valid JSON"),
-        ("i8 = 1 / 0", "guess"),
-        ("st = 'b'", "cannot show in full"),
-        ("bin = x'01'", "cannot show in full"),
-        (&long, "longer than 100 bytes"),
-        (&wide, "longer than 100 bytes"),
-    ] {
-        let reason = db.reason(&format!("UPDATE kinds SET {assignment}")).await;
-        assert!(reason.contains(part), "{assignment}: {reason}");
-    }
-    let reason = db
-        .reason("UPDATE accounts SET status = NULL WHERE id = 104")
-        .await;
-    assert!(reason.contains("NOT NULL"), "{reason}");
-    let reason = db
-        .reason("UPDATE accounts SET note = 'y' WHERE name = 5")
-        .await;
-    assert!(reason.contains("guess"), "{reason}");
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
 async fn a_value_that_is_another_one_at_each_use_is_fixed_by_the_preview() {
     let db = Db::new().await;
     let set = db.ready("UPDATE accounts SET score = RAND()").await;
     assert_eq!(db.write(&set).await, CommitOutcome::Committed);
     assert_eq!(db.states(&set).await, [RowState::After; 4]);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn tables_whose_changes_reach_further_are_refused() {
-    let db = Db::new().await;
-    for (sql, part) in [
-        ("UPDATE keyless SET a = 2", "no primary key"),
-        ("UPDATE floaty SET v = 2", "does not name a row for certain"),
-        (
-            "UPDATE binary_key SET v = 2",
-            "does not name a row for certain",
-        ),
-        ("UPDATE computed SET v = 1", "generated column"),
-        ("UPDATE active SET note = 'y'", "is a view"),
-        ("UPDATE loose SET v = 2", "not kept by InnoDB"),
-        ("UPDATE hidden_key SET v = 2", "may not see id"),
-        ("UPDATE accounts SET id = 1", "part of the primary key"),
-        (
-            "UPDATE accounts SET name = 'x' WHERE id = 104",
-            "members refers to name",
-        ),
-        ("UPDATE accounts SET picture = NULL", "cannot show in full"),
-        (
-            "UPDATE partly SET v = 2",
-            "the account that reads may not read all of partly",
-        ),
-        (
-            "UPDATE partly SET secret = 2",
-            "the account that reads may not read all of partly",
-        ),
-        ("UPDATE accounts SET missing = 1", "does not have"),
-        ("UPDATE nowhere SET v = 1", "was not found"),
-        ("UPDATE audit SET what = 'x'", "was not found"),
-        ("UPDATE mysql.user SET user = 'x'", "cannot be read"),
-        (
-            "UPDATE accounts SET status = 'active' WHERE id = 1",
-            "No row matches",
-        ),
-        (
-            "UPDATE accounts SET status = 'inactive' WHERE id = 300",
-            "already",
-        ),
-        ("UPDATE many SET v = 0", "more than 100 rows"),
-    ] {
-        let reason = db.reason(sql).await;
-        assert!(reason.contains(part), "{sql}: {reason}");
-    }
 }
 
 #[tokio::test]
@@ -665,246 +690,6 @@ async fn a_foreign_key_that_the_reader_cannot_see_stops_the_change() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn a_row_that_changed_since_the_review_stops_everything() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    for (edit, now) in [
-        // Someone else already gave the row the new value.
-        (
-            "UPDATE accounts SET status = 'inactive' WHERE id = 118",
-            RowState::After,
-        ),
-        // Another column of the row, and one that is only ever compared.
-        (
-            "UPDATE accounts SET picture = x'01' WHERE id = 118",
-            RowState::Other,
-        ),
-        // Only the case differs, which the collation does not see.
-        (
-            "UPDATE accounts SET note = 'IT''S' WHERE id = 118",
-            RowState::Other,
-        ),
-        (
-            "DELETE FROM members;; DELETE FROM accounts WHERE id = 118",
-            RowState::Other,
-        ),
-    ] {
-        db.sql(edit).await;
-        let left = db.dump("accounts").await;
-        let mut writer = db.writer(&set).await;
-        let Err(NotApplied::Conflict(rows)) = writer.apply().await else {
-            panic!("{edit} went unnoticed");
-        };
-        assert_eq!(rows[0].state, RowState::Before, "{edit}");
-        assert_eq!(rows[1].state, now, "{edit}");
-        assert_eq!(rows[1].values.is_none(), edit.starts_with("DELETE"));
-        assert!(matches!(
-            writer.commit().await,
-            CommitOutcome::NotCommitted(_)
-        ));
-        assert_eq!(db.dump("accounts").await, left);
-        db.sql(
-            "UPDATE accounts SET status = 'active', picture = NULL, note = 'it''s' WHERE id = 118",
-        )
-        .await;
-    }
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_table_that_was_altered_since_the_review_is_left_alone() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    for (alter, undo) in [
-        (
-            "ALTER TABLE accounts MODIFY seats bigint",
-            "ALTER TABLE accounts MODIFY seats int",
-        ),
-        (
-            "ALTER TABLE accounts CHANGE status state varchar(10) NOT NULL",
-            "ALTER TABLE accounts CHANGE state status varchar(10) NOT NULL",
-        ),
-        (
-            "ALTER TABLE accounts RENAME TO people",
-            "ALTER TABLE people RENAME TO accounts",
-        ),
-        // Nobody would notice a trigger that sets the new column.
-        (
-            "ALTER TABLE accounts ADD COLUMN extra int INVISIBLE",
-            "ALTER TABLE accounts DROP COLUMN extra",
-        ),
-    ] {
-        // A rename is not possible under a check that names the column.
-        if alter.contains("CHANGE") {
-            db.sql("ALTER TABLE accounts DROP CHECK known").await;
-        }
-        db.sql(alter).await;
-        let outcome = db.writer(&set).await.apply().await;
-        assert_eq!(outcome, Err(NotApplied::TableChanged), "{alter}");
-        assert_eq!(db.compare(&set).await, Compared::TableChanged, "{alter}");
-        db.sql(undo).await;
-    }
-    assert_eq!(db.write(&set).await, CommitOutcome::Committed);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn nobody_can_write_the_rows_or_alter_the_table_between_the_check_and_the_commit() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let mut writer = db.writer(&set).await;
-    writer.apply().await.unwrap();
-    let mut other = db.base.admin().await;
-    other
-        .query_drop("SET SESSION lock_wait_timeout = 1, innodb_lock_wait_timeout = 1")
-        .await
-        .unwrap();
-    for blocked in [
-        "UPDATE accounts SET note = 'z' WHERE id = 104",
-        "ALTER TABLE accounts ADD late int",
-        "CREATE TRIGGER late BEFORE UPDATE ON accounts FOR EACH ROW SET NEW.note = 'late'",
-        "CREATE TABLE late (a varchar(40), FOREIGN KEY (a) REFERENCES accounts (name))",
-    ] {
-        let Err(mysql_async::Error::Server(error)) = other.query_drop(blocked).await else {
-            panic!("{blocked} was not blocked");
-        };
-        assert_eq!(error.code, 1205, "{blocked}");
-    }
-    // Other rows of the same table are free.
-    other
-        .query_drop("UPDATE accounts SET note = 'z' WHERE id = 203")
-        .await
-        .unwrap();
-    assert_eq!(writer.commit().await, CommitOutcome::Committed);
-    assert_eq!(db.states(&set).await, [RowState::After; 2]);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_writer_waits_for_another_one_and_then_sees_what_it_left() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let mut other = db.base.admin().await;
-    other.query_drop("START TRANSACTION").await.unwrap();
-    other
-        .query_drop("UPDATE accounts SET note = 'z' WHERE id = 104")
-        .await
-        .unwrap();
-    let started = Instant::now();
-    let why = db.failure(&set).await;
-    assert!(why.contains("Another session"), "{why}");
-    assert!(started.elapsed() < Duration::from_secs(4));
-
-    let patient = WriteLimits {
-        lock: Duration::from_secs(4),
-        ..LIMITS
-    };
-    let mut writer = db.open_as(&db.writer, &set, patient).await.unwrap();
-    let (outcome, ()) = tokio::join!(writer.apply(), async {
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        other.query_drop("COMMIT").await.unwrap();
-    });
-    assert!(
-        matches!(outcome, Err(NotApplied::Conflict(_))),
-        "{outcome:?}"
-    );
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn of_two_approvals_of_the_same_rows_one_wins() {
-    let db = Db::new().await;
-    let one = db.ready(DEACTIVATE).await;
-    let two = db
-        .ready("UPDATE accounts SET note = 'two' WHERE id = 104")
-        .await;
-    let patient = WriteLimits {
-        lock: Duration::from_secs(4),
-        ..LIMITS
-    };
-    let mut writers = [
-        db.open_as(&db.writer, &one, patient).await.unwrap(),
-        db.open_as(&db.writer, &two, patient).await.unwrap(),
-    ];
-    let [first, second] = &mut writers;
-    let both = async |writer: &mut Box<dyn ChangeWriter>| match writer.apply().await {
-        Ok(()) => writer.commit().await == CommitOutcome::Committed,
-        Err(NotApplied::Conflict(_)) => false,
-        Err(other) => panic!("{other:?}"),
-    };
-    let (a, b) = tokio::join!(both(first), both(second));
-    assert!(a ^ b, "{a} {b}");
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_change_is_undone_when_nobody_commits_it() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let mut writer = db.writer(&set).await;
-    writer.apply().await.unwrap();
-    drop(writer);
-    assert_eq!(db.states(&set).await, [RowState::Before; 2]);
-    // The locks went with it.
-    db.sql(
-        "SET SESSION innodb_lock_wait_timeout = 3;; UPDATE accounts SET note = NULL WHERE id = 104",
-    )
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_connection_that_ends_before_the_commit_leaves_nothing() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let mut writer = db.writer(&set).await;
-    writer.apply().await.unwrap();
-    let ids = db
-        .base
-        .admin_text(&format!(
-            "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = '{}'",
-            db.writer.user
-        ))
-        .await;
-    assert_eq!(ids.len(), 1);
-    db.sql(&format!("KILL {}", ids[0][0].as_deref().unwrap()))
-        .await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    // The server had ended the connection, but Mirno only learns it from the unanswered commit.
-    assert!(!matches!(writer.commit().await, CommitOutcome::Committed));
-    assert_eq!(db.states(&set).await, [RowState::Before; 2]);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn values_that_break_a_rule_are_undone_with_the_reason() {
-    let db = Db::new().await;
-    for (sql, part) in [
-        (
-            "UPDATE accounts SET status = 'gone' WHERE id = 104",
-            "CHECK",
-        ),
-        (
-            "UPDATE members SET boss = 999 WHERE team = 2",
-            "FOREIGN KEY",
-        ),
-    ] {
-        let set = db.ready(sql).await;
-        let why = db.failure(&set).await;
-        assert!(why.contains(part), "{why}");
-        assert_eq!(db.states(&set).await, [RowState::Before]);
-    }
-    db.sql("ALTER TABLE accounts ADD UNIQUE (seats)").await;
-    let set = db
-        .ready("UPDATE accounts SET seats = 8 WHERE id = 104")
-        .await;
-    let why = db.failure(&set).await;
-    assert!(why.contains("UNIQUE"), "{why}");
-    assert!(!why.contains('8'), "{why}");
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
 async fn an_account_that_can_do_more_than_change_rows_is_refused() {
     let mut db = Db::new().await;
     db.check(&db.writer).await.unwrap();
@@ -957,24 +742,6 @@ async fn an_account_that_can_do_more_than_change_rows_is_refused() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
-async fn a_writer_of_another_database_is_refused() {
-    let (one, other) = (Db::new().await, Db::new().await);
-    let set = one.ready(DEACTIVATE).await;
-    let error = open_writer(
-        &other.endpoint(&other.writer),
-        &credentials(&other.writer),
-        &one.identity().await,
-        set,
-        LIMITS,
-    )
-    .await
-    .err()
-    .unwrap();
-    assert_eq!(error.code, ErrorCode::IdentityMismatch);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
 async fn an_account_that_sees_only_some_columns_changes_nothing() {
     let mut db = Db::new().await;
     let refusal = "the account for changes may not read all of";
@@ -1011,104 +778,4 @@ async fn an_account_that_sees_only_some_columns_changes_nothing() {
     let mut writer = db.open_as(&narrow, &set, LIMITS).await.unwrap();
     writer.apply().await.unwrap();
     assert_eq!(writer.commit().await, CommitOutcome::Committed);
-}
-
-impl Db {
-    async fn writer_through(
-        &self,
-        proxy: &Proxy,
-        set: &ChangeSet,
-        limits: WriteLimits,
-    ) -> Box<dyn ChangeWriter> {
-        let mut server = endpoint_for(&servers(), &self.base.database, &self.writer.user);
-        server.port = proxy.port;
-        open_writer(
-            &Endpoint::Mysql(server),
-            &credentials(&self.writer),
-            &self.identity().await,
-            set.clone(),
-            limits,
-        )
-        .await
-        .unwrap()
-    }
-
-    async fn wait_until_written(&self, set: &ChangeSet) {
-        for _ in 0..100 {
-            if self.states(set).await[0] == RowState::After {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("the change never arrived");
-    }
-}
-
-async fn proxy() -> Proxy {
-    let servers = servers();
-    Proxy::start(&servers.mysql.host, servers.mysql.port).await
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_commit_whose_answer_is_lost_is_not_known_to_have_happened() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let proxy = proxy().await;
-    let mut writer = db.writer_through(&proxy, &set, LIMITS).await;
-    writer.apply().await.unwrap();
-    proxy.line.send(Line::Held).unwrap();
-    let (outcome, ()) = tokio::join!(writer.commit(), async {
-        db.wait_until_written(&set).await;
-        proxy.line.send(Line::Cut).unwrap();
-    });
-    assert_eq!(outcome, CommitOutcome::Unknown);
-    assert_eq!(db.states(&set).await, [RowState::After; 2]);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn an_answer_that_comes_late_is_still_heard() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let proxy = proxy().await;
-    let limits = WriteLimits {
-        commit: Duration::from_millis(200),
-        ..LIMITS
-    };
-    let mut writer = db.writer_through(&proxy, &set, limits).await;
-    writer.apply().await.unwrap();
-    proxy.line.send(Line::Held).unwrap();
-    assert_eq!(writer.commit().await, CommitOutcome::Unanswered);
-    let (outcome, ()) = tokio::join!(writer.last_answer(), async {
-        db.wait_until_written(&set).await;
-        proxy.line.send(Line::Open).unwrap();
-    });
-    assert_eq!(outcome, CommitOutcome::Committed);
-}
-
-#[tokio::test]
-#[ignore = "needs a server"]
-async fn a_server_that_stops_answering_does_not_hold_the_caller() {
-    let db = Db::new().await;
-    let set = db.ready(DEACTIVATE).await;
-    let proxy = proxy().await;
-    let limits = WriteLimits {
-        write: Duration::from_millis(500),
-        ..LIMITS
-    };
-    let mut writer = db.writer_through(&proxy, &set, limits).await;
-    proxy.line.send(Line::Held).unwrap();
-    let started = Instant::now();
-    assert!(matches!(writer.apply().await, Err(NotApplied::Failed(_))));
-    assert!(
-        started.elapsed() < Duration::from_secs(12),
-        "{:?}",
-        started.elapsed()
-    );
-    assert!(matches!(
-        writer.commit().await,
-        CommitOutcome::NotCommitted(_)
-    ));
-    assert_eq!(db.states(&set).await, [RowState::Before; 2]);
 }

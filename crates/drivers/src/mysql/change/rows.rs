@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
-    change::server::{Marks, Matched, Standing, Unfit, keys_of, row_now},
+    change::common::{Marks, Matched, RowLock, Standing, Unfit, keys_of, row_now},
     messages::{change as say, label},
     mysql::{
         engine,
@@ -30,8 +30,7 @@ pub(in crate::mysql) struct RowReader<'a> {
     pub chosen: &'a Chosen,
     pub compared: &'a [String],
     pub bytes_max: usize,
-    /// A row that was read stays as it is until the transaction ends.
-    pub lock: bool,
+    pub lock: RowLock,
 }
 
 impl RowReader<'_> {
@@ -173,9 +172,7 @@ pub(in crate::mysql) fn read_matched(
         match column.value(opt_text(row, at).as_deref(), bytes_max) {
             Ok(value) if value != StoredValue::Null => key.push(value),
             _ => {
-                return Err(Unfit(
-                    "A row has a key that cannot be shown in full.".to_owned(),
-                ));
+                return Err(Unfit(say::KEY_NOT_SHOWN.to_owned()));
             }
         }
         at += 1;

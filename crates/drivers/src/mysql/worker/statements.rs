@@ -1,4 +1,4 @@
-use super::{Admitted, Check, Collected, Ctx, Delivery, Worker};
+use super::{Admitted, Check, Checks, Collected, Ctx, Delivery, Statistics, Worker};
 use crate::mysql::{
     catalog::{self, Listed},
     errors::Phase,
@@ -17,7 +17,8 @@ impl Worker {
         ctx: &Ctx,
         timeout: Duration,
     ) -> Result<Vec<CatalogTable>, DriverError> {
-        self.begin(conn, ctx, timeout, true, false).await?;
+        self.begin(conn, ctx, timeout, Statistics::Fresh, Checks::Skipped)
+            .await?;
         let listed = self
             .step(ctx, Phase::Run, catalog::load(conn, &self.database))
             .await?;
@@ -47,8 +48,10 @@ impl Worker {
             names: _,
         } = request;
         let timeout = *timeout;
-        let checked = self.needs_check(scope);
-        let baseline = self.begin(conn, ctx, timeout, false, checked).await?;
+        let checks = self.checks_for(scope);
+        let baseline = self
+            .begin(conn, ctx, timeout, Statistics::Cached, checks)
+            .await?;
         // The statement itself must prepare on its own and return rows. This keeps anything that
         // is not a read, and anything that only parses after the EXPLAIN prefix, out.
         let own = self.prepare(conn, ctx, sql, scope).await?;
@@ -133,8 +136,10 @@ impl Worker {
         delivery: Delivery<'_>,
     ) -> Result<QueryStats, DriverError> {
         let query = delivery.query;
-        let checked = self.needs_check(&query.scope);
-        let baseline = self.begin(conn, ctx, query.timeout, false, checked).await?;
+        let checks = self.checks_for(&query.scope);
+        let baseline = self
+            .begin(conn, ctx, query.timeout, Statistics::Cached, checks)
+            .await?;
         let statement = self
             .prepare(conn, ctx, query.sql.as_str(), &query.scope)
             .await?;

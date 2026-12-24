@@ -29,23 +29,13 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
-/// The server's identity as one text, the backend's process id and the database name. Only
+/// The server's identity as one text (see [`crate::fingerprint`]), the backend's process id and the database name. Only
 /// functions are called, so the transaction takes no lock on a catalog.
-pub(super) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||) s.system_identifier::text OPERATOR(pg_catalog.||) ':' \
+pub(crate) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||) s.system_identifier::text OPERATOR(pg_catalog.||) ':' \
      OPERATOR(pg_catalog.||) a.datid::int8::text OPERATOR(pg_catalog.||) ':' \
      OPERATOR(pg_catalog.||) CASE WHEN pg_catalog.pg_is_in_recovery() THEN 'standby' ELSE 'primary' END, \
      pg_catalog.pg_backend_pid(), pg_catalog.current_database()::text \
      FROM pg_catalog.pg_control_system() s, pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid()) a";
-
-/// How the fingerprint of a server that only replays another one ends.
-pub(super) const STANDBY: &str = ":standby";
-
-/// The part of a fingerprint that stands for the data. A server and one that replays it have the
-/// same data, and only the end says which of the two answered.
-pub(crate) fn data_of(fingerprint: &str) -> Option<&str> {
-    let named = fingerprint.strip_prefix("postgres:")?;
-    named.rsplit_once(':').map(|(data, _role)| data)
-}
 
 /// A name as an identifier.
 pub(super) fn quote_ident(name: &str) -> String {
@@ -134,15 +124,24 @@ impl Check {
     }
 }
 
+/// What the statements of a read-only transaction see.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Reads {
+    /// What was committed when each statement started.
+    Latest,
+    /// What was committed when the first statement started, for all of them.
+    Snapshot,
+}
+
 impl Env<'_> {
     /// Starts the read-only transaction and applies the session rules.
     pub(super) async fn open<'c>(
         &self,
         client: &'c mut Client,
-        snapshot: bool,
+        reads: Reads,
     ) -> Result<Transaction<'c>, DriverError> {
         let mut builder = client.build_transaction().read_only(true);
-        if snapshot {
+        if reads == Reads::Snapshot {
             builder = builder.isolation_level(IsolationLevel::RepeatableRead);
         }
         let tx = self.sup.run(builder.start()).await?;
@@ -237,17 +236,17 @@ async fn prepare(env: &Env<'_>, tx: &Transaction<'_>, sql: &str) -> Result<State
 /// of its own doing so. When only catalogs were refused and the statement uses such a type, the
 /// types are cached by now and the whole sequence is tried once more without that noise.
 ///
-/// With `snapshot`, everything `work` reads later comes from the state the statement saw.
+/// With [`Reads::Snapshot`], everything `work` reads later comes from the state the statement saw.
 pub(super) async fn checked<T>(
     env: &Env<'_>,
     client: &mut Client,
-    snapshot: bool,
+    reads: Reads,
     sql: &str,
     given: &[QueryParam],
     work: impl AsyncFnOnce(&Transaction<'_>, &Statement, &[params::TextParam]) -> Result<T, DriverError>,
 ) -> Result<T, DriverError> {
     for attempt in 0..2 {
-        let tx = env.open(client, snapshot).await?;
+        let tx = env.open(client, reads).await?;
         let statement = prepare(env, &tx, sql).await?;
         let bound = params::bind(statement.params().len(), given)?;
         match env.check().await {
@@ -271,7 +270,7 @@ pub(super) async fn query(
     checked(
         env,
         client,
-        false,
+        Reads::Latest,
         &query.sql,
         &query.params,
         async |tx, statement, bound| stream(env, tx, statement, bound, query, started).await,
@@ -488,32 +487,39 @@ pub(super) async fn explain(
     sql: &str,
     given: &[QueryParam],
 ) -> Result<Plan, DriverError> {
-    checked(env, client, false, sql, given, async |tx, inner, bound| {
-        let wrapped = env
-            .sup
-            .run(tx.prepare_typed(&format!("EXPLAIN (FORMAT JSON) {sql}"), inner.params()))
-            .await?;
-        env.confirm_scope().await?;
-        let refs: Vec<&(dyn ToSql + Sync)> =
-            bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
-        let portal = env.sup.run(tx.bind(&wrapped, &refs)).await?;
-        env.confirm_scope().await?;
-        let rows = env.sup.run(tx.query_portal(&portal, 2)).await?;
-        env.confirm_scope().await?;
-        let [row] = rows.as_slice() else {
-            return Err(unexpected());
-        };
-        let Raw(Some(raw)) = row.try_get(0).map_err(|_| unexpected())? else {
-            return Err(unexpected());
-        };
-        let json: &[u8] = match wrapped.columns().first().map(|c| c.type_().clone()) {
-            Some(Type::JSONB) => raw.get(1..).ok_or_else(unexpected)?,
-            Some(Type::JSON) => raw,
-            _ => return Err(unexpected()),
-        };
-        let text = std::str::from_utf8(json).map_err(|_| unexpected())?;
-        explain::parse(text).ok_or_else(unexpected)
-    })
+    checked(
+        env,
+        client,
+        Reads::Latest,
+        sql,
+        given,
+        async |tx, inner, bound| {
+            let wrapped = env
+                .sup
+                .run(tx.prepare_typed(&format!("EXPLAIN (FORMAT JSON) {sql}"), inner.params()))
+                .await?;
+            env.confirm_scope().await?;
+            let refs: Vec<&(dyn ToSql + Sync)> =
+                bound.iter().map(|p| p as &(dyn ToSql + Sync)).collect();
+            let portal = env.sup.run(tx.bind(&wrapped, &refs)).await?;
+            env.confirm_scope().await?;
+            let rows = env.sup.run(tx.query_portal(&portal, 2)).await?;
+            env.confirm_scope().await?;
+            let [row] = rows.as_slice() else {
+                return Err(unexpected());
+            };
+            let Raw(Some(raw)) = row.try_get(0).map_err(|_| unexpected())? else {
+                return Err(unexpected());
+            };
+            let json: &[u8] = match wrapped.columns().first().map(|c| c.type_().clone()) {
+                Some(Type::JSONB) => raw.get(1..).ok_or_else(unexpected)?,
+                Some(Type::JSON) => raw,
+                _ => return Err(unexpected()),
+            };
+            let text = std::str::from_utf8(json).map_err(|_| unexpected())?;
+            explain::parse(text).ok_or_else(unexpected)
+        },
+    )
     .await
 }
 
@@ -521,7 +527,7 @@ pub(super) async fn catalog(
     env: &Env<'_>,
     client: &mut Client,
 ) -> Result<Vec<CatalogTable>, DriverError> {
-    let tx = env.open(client, true).await?;
+    let tx = env.open(client, Reads::Snapshot).await?;
     env.sup.run(catalog::load(&tx)).await
 }
 
@@ -587,7 +593,7 @@ mod server_tests {
             timeout: Duration::from_secs(10),
         };
         let wrong = env(pid + 1)
-            .open(&mut client, false)
+            .open(&mut client, Reads::Latest)
             .await
             .err()
             .expect("refused");
@@ -595,7 +601,10 @@ mod server_tests {
         assert!(wrong.session_lost);
         drop(wrong);
         let right = env(pid);
-        let tx = right.open(&mut client, false).await.expect("same backend");
+        let tx = right
+            .open(&mut client, Reads::Latest)
+            .await
+            .expect("same backend");
         drop(tx);
         task.handle.abort();
     }

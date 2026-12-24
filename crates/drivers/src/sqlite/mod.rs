@@ -28,7 +28,6 @@ use crate::{
 };
 use async_trait::async_trait;
 use control::{Control, StuckGauge};
-pub(crate) use identity::file_of;
 use mirno_contracts::{Capabilities, Capability, CatalogTable, ErrorCode};
 use std::{
     path::Path,

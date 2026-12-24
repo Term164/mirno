@@ -1,9 +1,12 @@
 //! What a change means, and how rows stand to it later. Both only read.
 
-use super::{Check, Ctx, Worker};
+use super::{Check, Checks, Ctx, Statistics, Worker};
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, ReadScope, Resolved,
-    change::server::{Matched, Unfit, changed_rows, count_fits, positions},
+    change::common::{
+        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    },
+    messages::change as say,
     messages::label,
     mysql::{
         account::quote,
@@ -16,12 +19,6 @@ use mirno_contracts::ErrorCode;
 use mirno_policy::ChangeStatement;
 use mysql_async::{Conn, Row, prelude::Queryable};
 use std::time::Duration;
-
-fn refused(reason: impl Into<String>) -> Result<Resolved, DriverError> {
-    Ok(Resolved::Refused {
-        reason: reason.into(),
-    })
-}
 
 /// The server guesses in a SELECT where it refuses in an UPDATE, and says so with a warning.
 const GUESSED: &str = "A value in this change does not have the type it is used as, so the server would have to guess. Write each value in the type of its column.";
@@ -105,10 +102,17 @@ impl Worker {
     ) -> Result<Resolved, DriverError> {
         // In a transaction of its own, so that its locks are not taken for those of the caller's
         // text.
-        self.begin(conn, ctx, request.timeout, false, false).await?;
+        self.begin(
+            conn,
+            ctx,
+            request.timeout,
+            Statistics::Cached,
+            Checks::Skipped,
+        )
+        .await?;
         let first = match self.subject(conn, ctx, request).await? {
             Ok(subject) => subject,
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         };
         self.step(ctx, Phase::Run, conn.query_drop("ROLLBACK"))
             .await?;
@@ -123,15 +127,15 @@ impl Worker {
             u64::from(request.rows_max) + 1,
             request.value_max_bytes,
         );
-        let checked = self.needs_check(&request.scope);
+        let checks = self.checks_for(&request.scope);
         let baseline = self
-            .begin(conn, ctx, request.timeout, false, checked)
+            .begin(conn, ctx, request.timeout, Statistics::Cached, checks)
             .await?;
         let statement = self.prepare(conn, ctx, &sql, &request.scope).await?;
         let check = Check::of(&request.scope, baseline.as_ref());
         let (rows, warnings) = self.collect(conn, ctx, statement, &sql, &[], check).await?;
         if warnings > 0 {
-            return refused(GUESSED);
+            return Ok(Resolved::refused(GUESSED));
         }
         // Everything after this comes from the state of the database that these rows are of.
         let compared = first.shape.readable_names();
@@ -145,7 +149,7 @@ impl Worker {
             _ => {
                 return Err(DriverError::new(
                     ErrorCode::Conflict,
-                    "The table was altered while Mirno read it. Try again.",
+                    say::ALTERED_WHILE_READ,
                 ));
             }
         };
@@ -171,45 +175,33 @@ impl Worker {
             });
         let matched = match matched {
             Ok(matched) => matched,
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         };
         let compared = shape.readable_names();
         let changed_columns = shape.chosen_names(chosen);
-        let unknown = || {
-            DriverError::new(
-                ErrorCode::Internal,
-                "The columns of this change could not be told apart.",
-            )
-        };
-        let at = positions(&changed_columns, &compared).ok_or_else(unknown)?;
-        let definition = shape.definition(&compared).ok_or_else(unknown)?;
+        let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
+        let definition = shape
+            .definition(&compared)
+            .ok_or_else(columns_not_told_apart)?;
         let reader = RowReader {
             shape,
             chosen,
             compared: &compared,
             bytes_max,
-            lock: false,
+            lock: RowLock::Free,
         };
         let found = self
             .step(ctx, Phase::Run, reader.standing(conn, &matched))
             .await?;
-        let (changed, unchanged) = match changed_rows(matched, found, &at, asked) {
-            Ok(changed) => changed,
-            Err(Unfit(reason)) => return refused(reason),
+        let facts = Facts {
+            sql: shape.update_row(chosen),
+            key_columns: shape.key_names(),
+            changed_columns,
+            definition,
+            table: shape.table.clone(),
+            compared_columns: compared,
         };
-        Ok(Resolved::Ready {
-            set: ChangeSet {
-                sql: shape.update_row(chosen),
-                key_columns: shape.key_names(),
-                changed_columns,
-                definition,
-                table: shape.table.clone(),
-                rows: changed,
-                compared_columns: compared,
-            },
-            unchanged,
-            notes: subject.notes(),
-        })
+        Ok(facts.settle(matched, found, &at, asked, subject.notes()))
     }
 
     /// Says how the rows of a change are now.
@@ -221,7 +213,8 @@ impl Worker {
         bytes_max: usize,
         timeout: Duration,
     ) -> Result<Compared, DriverError> {
-        self.begin(conn, ctx, timeout, false, false).await?;
+        self.begin(conn, ctx, timeout, Statistics::Cached, Checks::Skipped)
+            .await?;
         let shape = self
             .step(
                 ctx,
@@ -246,7 +239,7 @@ impl Worker {
             chosen: &chosen,
             compared: &set.compared_columns,
             bytes_max,
-            lock: false,
+            lock: RowLock::Free,
         };
         self.step(ctx, Phase::Run, reader.compare(conn, set))
             .await

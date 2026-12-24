@@ -536,6 +536,17 @@ async fn a_change_is_applied_once() {
     assert_eq!(dump(&db.path, "accounts"), after);
 }
 
+/// A statement that was changed after the review is not run, whatever it would do.
+#[tokio::test]
+async fn a_statement_that_was_changed_after_the_review_is_not_run() {
+    let db = db();
+    let before = dump(&db.path, "accounts");
+    let mut set = ready(&db.path, DISABLE).await;
+    set.sql.push_str(" OR 1 = 1");
+    assert_eq!(write(&db.path, &set).await, Err(NotApplied::TableChanged));
+    assert_eq!(dump(&db.path, "accounts"), before);
+}
+
 #[tokio::test]
 async fn a_file_somebody_else_is_writing_to_is_waited_for_and_then_given_up() {
     let db = db();

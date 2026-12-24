@@ -17,7 +17,7 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, DriverError, NotApplied, RowState, ServerIdentity,
     WriteLimits,
-    change::server::{cannot_write, ended_early, not_as_reviewed, took_too_long},
+    change::common::{Confirmed, cannot_write, ended_early, not_as_reviewed, took_too_long},
     messages::change as say,
 };
 use async_trait::async_trait;
@@ -181,7 +181,7 @@ fn open_file(
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let not_writable = || cannot_write("The database file cannot be written.");
+    let not_writable = || cannot_write(say::FILE_NOT_WRITABLE);
     let mut db = Connection::open_with_flags(uri::uri(&place.canonical, Access::ReadWrite), flags)
         .map_err(|_| not_writable())?;
     let unprotected =
@@ -294,9 +294,10 @@ impl Worker {
         let Ok(changed) = shape.changeable(db, &set.changed_columns).map_err(engine)? else {
             return Err(NotApplied::TableChanged);
         };
-        if shape.definition != set.definition || shape.update_row(&changed) != set.sql {
+        if shape.definition != set.definition {
             return Err(NotApplied::TableChanged);
         }
+        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &shape.update_row(&changed))?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
         let before = reader
             .compare(set, changed.positions(), usize::MAX)
@@ -304,7 +305,7 @@ impl Worker {
         if before.iter().any(|row| row.state != RowState::Before) {
             return Err(NotApplied::Conflict(before));
         }
-        self.update(&changed).map_err(|error| match error {
+        self.update(&changed, &sql).map_err(|error| match error {
             Some(error) => engine(error),
             None => not_as_reviewed().into(),
         })?;
@@ -320,10 +321,14 @@ impl Worker {
 
     /// `None` when the database changed another number of rows than it was told to. A foreign key
     /// that reaches further would show here.
-    fn update(&self, changed: &Chosen) -> Result<(), Option<rusqlite::Error>> {
+    fn update(
+        &self,
+        changed: &Chosen,
+        sql: &Confirmed<&str>,
+    ) -> Result<(), Option<rusqlite::Error>> {
         debug_assert_eq!(changed.positions().len(), self.set.changed_columns.len());
         let before = self.db.total_changes();
-        let mut statement = self.db.prepare(&self.set.sql).map_err(Some)?;
+        let mut statement = self.db.prepare(sql.get()).map_err(Some)?;
         for row in &self.set.rows {
             let written = statement
                 .execute(params_from_iter(
@@ -374,7 +379,7 @@ impl Worker {
 /// Never repeats the engine's text, which can quote values.
 fn write_error(error: &rusqlite::Error) -> DriverError {
     let rusqlite::Error::SqliteFailure(failure, message) = error else {
-        return cannot_write("The database could not apply the change.");
+        return cannot_write(say::NOT_APPLIED);
     };
     match failure.code {
         Sq::OperationInterrupted => took_too_long(),
@@ -385,13 +390,11 @@ fn write_error(error: &rusqlite::Error) -> DriverError {
             rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
             | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => say::BREAKS_UNIQUE,
             rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => say::BREAKS_FOREIGN_KEY,
-            rusqlite::ffi::SQLITE_CONSTRAINT_DATATYPE => {
-                "A new value is not of the type the column takes."
-            }
+            rusqlite::ffi::SQLITE_CONSTRAINT_DATATYPE => say::NOT_OF_TYPE,
             _ => "A new value breaks a rule of the table.",
         }),
-        Sq::ReadOnly | Sq::PermissionDenied => cannot_write("The database file cannot be written."),
-        Sq::DiskFull => cannot_write("The disk is full."),
+        Sq::ReadOnly | Sq::PermissionDenied => cannot_write(say::FILE_NOT_WRITABLE),
+        Sq::DiskFull => cannot_write(say::FILE_DISK_FULL),
         Sq::AuthorizationForStatementDenied => {
             cannot_write("The change would reach further than what was reviewed.")
         }

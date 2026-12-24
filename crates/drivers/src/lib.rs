@@ -7,6 +7,7 @@ mod cells;
 mod change;
 mod endpoint;
 mod error;
+mod fingerprint;
 mod limits;
 mod messages;
 mod mysql;

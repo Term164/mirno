@@ -8,8 +8,8 @@ use crate::{
     ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
     change::{
+        common::{Mark, Marks, RowLock, Standing, Unfit, keys_of, row_now},
         hex,
-        server::{Mark, Marks, Standing, Unfit, keys_of, row_now},
     },
     messages::change as say,
 };
@@ -99,17 +99,16 @@ pub(super) struct RowReader<'a, C> {
 }
 
 impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
-    /// With `lock`, a row that was read stays as it is until the transaction ends.
     pub(super) async fn new(
         client: &'a C,
         shape: &Shape,
         chosen: &Chosen,
         compared: &[String],
         bytes_max: usize,
-        lock: bool,
+        lock: RowLock,
     ) -> Result<Self, tokio_postgres::Error> {
         let mut sql = shape.select_row(chosen, compared, bytes_max);
-        if lock {
+        if lock == RowLock::Held {
             sql.push_str(" FOR UPDATE");
         }
         Ok(Self {
@@ -177,6 +176,31 @@ impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mark_is_the_sha256_of_the_text_the_server_writes() {
+        let marks = [
+            StoredValue::Null,
+            StoredValue::Text("abc".to_owned()),
+            StoredValue::Integer(42),
+            StoredValue::Real(1.5f64.to_bits()),
+            StoredValue::Typed {
+                kind: ColumnType::Uuid,
+                text: "abc".to_owned(),
+            },
+        ];
+        let marks: Vec<Mark> = marks.iter().map(mark_of).collect();
+        assert_eq!(
+            marks,
+            [
+                None,
+                Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned()),
+                Some("73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049".to_owned()),
+                Some("9f29a130438b81170b92a42650f9a94291ecad60bd47af2a3886e75f7f728725".to_owned()),
+                Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned())
+            ]
+        );
+    }
 
     #[test]
     fn a_text_that_cannot_be_shown_in_full_is_no_value() {

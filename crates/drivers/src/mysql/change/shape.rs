@@ -2,7 +2,7 @@
 
 use super::column::{COLUMNS_SQL, Column};
 use crate::{
-    change::server::{Definition, Unfit},
+    change::common::{Definition, RowLock, Unfit},
     messages::{change as say, label},
     mysql::{
         account::quote,
@@ -81,7 +81,7 @@ impl Shape {
         names: Names,
     ) -> Fit<Self> {
         if is_system_schema(&wanted.schema) {
-            return unfit("Tables that belong to the server itself cannot be changed here.");
+            return unfit(say::system_table("the server"));
         }
         if !wanted.schema.is_empty() && !names.same(&wanted.schema, database) {
             return unfit("Only tables in the database of this connection can be changed.");
@@ -89,7 +89,7 @@ impl Shape {
         let place = || (database.to_owned(), wanted.name.clone());
         let found = ask(conn, TABLE_SQL, place()).await?;
         let Some(relation) = found.first() else {
-            return unfit("The table was not found in this database.");
+            return unfit(say::NOT_FOUND);
         };
         let table = TableRef {
             schema: database.to_owned(),
@@ -97,7 +97,7 @@ impl Shape {
         };
         let shown = label(&table.name);
         if text(relation, 1) != "BASE TABLE" {
-            return unfit(format!("{shown} is a view. Change the table behind it."));
+            return unfit(say::is_a_view(&shown));
         }
         if !text(relation, 2).eq_ignore_ascii_case(ENGINE) {
             return unfit(format!(
@@ -110,9 +110,7 @@ impl Shape {
             .map(Column::read)
             .collect();
         if columns.iter().any(|column| column.generated) {
-            return unfit(format!(
-                "{shown} has a generated column, which would change along with the others."
-            ));
+            return unfit(say::has_generated_column(&shown));
         }
         let key = ask(conn, KEY_SQL, place()).await?;
         if key.is_empty() {
@@ -128,9 +126,7 @@ impl Shape {
                 None => return unfit(say::hidden_from_reader(&label(&name))),
                 Some(at) if columns[at].can_be_key() => keys.push(at),
                 Some(_) => {
-                    return unfit(format!(
-                        "The primary key of {shown} has a type that does not name a row for certain."
-                    ));
+                    return unfit(say::key_type_unfit(&shown));
                 }
             }
         }
@@ -190,10 +186,7 @@ impl Shape {
         let mut chosen = Vec::with_capacity(names.len());
         for name in names {
             let Some(at) = position(&self.columns, name) else {
-                return Err(Unfit(
-                    "The change sets a column that the table does not have, or that the account that reads may not see."
-                        .to_owned(),
-                ));
+                return Err(Unfit(say::NO_SUCH_VISIBLE_COLUMN.to_owned()));
             };
             let column = &self.columns[at];
             let shown = label(&column.name);
@@ -352,7 +345,7 @@ impl Shape {
         compared: &[String],
         bytes_max: usize,
         count: usize,
-        lock: bool,
+        lock: RowLock,
     ) -> String {
         let texts = self.chosen(chosen).flat_map(|column| {
             let held = quote(&column.name);
@@ -370,7 +363,11 @@ impl Shape {
             "FROM {} WHERE {}{}",
             quoted(&self.table),
             self.key_condition(),
-            if lock { " FOR UPDATE" } else { "" }
+            if lock == RowLock::Held {
+                " FOR UPDATE"
+            } else {
+                ""
+            }
         );
         (0..count)
             .map(|at| format!("(SELECT {at}, {wanted} {source})"))
@@ -411,4 +408,44 @@ fn position(columns: &[Column], name: &str) -> Option<usize> {
 /// whole, and a longer one is seen to be longer.
 fn bounded(text: &str, bytes_max: usize) -> String {
     format!("LEFT({text}, {})", bytes_max.saturating_add(1))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+
+    fn column(name: &str) -> Column {
+        Column::described_as(name, &[&format!("{name} varchar(20)"), "utf8mb4"])
+    }
+
+    fn shape() -> Shape {
+        Shape {
+            table: TableRef {
+                schema: "app".to_owned(),
+                name: "us`ers".to_owned(),
+            },
+            names: Names::from_variable(0).unwrap(),
+            columns: vec![column("id"), column("name"), column("note")],
+            whole: true,
+            keys: vec![0],
+            references: Vec::new(),
+        }
+    }
+
+    /// The statement and the definition are kept with the way back of a change, so they are fixed.
+    #[test]
+    fn the_statement_and_the_definition_of_a_change_keep_their_bytes() {
+        let shape = shape();
+        assert_eq!(
+            shape.update_row(&Chosen(vec![2, 1])),
+            "UPDATE `app`.`us``ers` SET `note` = ?, `name` = ? WHERE `id` = ?"
+        );
+        let compared: Vec<String> = ["id", "name", "note"].map(str::to_owned).into();
+        assert_eq!(
+            shape.definition(&compared).unwrap(),
+            "733a60c2cb4550351df213d522a8bb82c3c78fc9ad3627788563ffa2f86a9f67"
+        );
+        assert_eq!(shape.definition(&compared[..2]), None);
+    }
 }
