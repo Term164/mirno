@@ -218,6 +218,7 @@
           environment={connection.environment}
           permission={connection.permission}
           connectionName={connection.name}
+          snapshotAt={connection.snapshotAt ?? null}
         />
         <p class="muted">The receipt stays with the change in Mirno.</p>
       {:else if review.busy === "preview"}

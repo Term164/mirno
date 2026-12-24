@@ -17,14 +17,19 @@
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
 
   // The tab in use stays in view when there are more tabs than fit: all of it, with its close
-  // button, and not only the name.
+  // button, and not only the name. Also after the window or a pane changed its width.
   $effect(() => {
     const id = app.tabs.activeId;
-    if (id)
+    if (!id) return;
+    const show = (): void =>
       document
         .getElementById(`tab-${id}`)
         ?.closest(".tab")
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    show();
+    const watcher = new ResizeObserver(show);
+    watcher.observe(strip);
+    return () => watcher.disconnect();
   });
 
   function onKey(event: KeyboardEvent, index: number): void {
@@ -148,6 +153,8 @@
     min-width: 0;
     overflow-x: auto;
     overflow-y: hidden;
+    /* The tab in front is always scrolled into view. A bar here would make the strip taller. */
+    scrollbar-width: none;
     flex: 1;
     align-self: stretch;
     align-items: stretch;

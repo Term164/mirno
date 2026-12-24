@@ -211,13 +211,16 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* Takes no room until it is wanted, so a title is cut only where the pane ends. */
   .item :global(.thread-actions) {
+    position: absolute;
+    top: 0;
+    right: 0;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: var(--mirno-row-height);
     height: var(--mirno-row-height);
-    flex: none;
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;
@@ -228,6 +231,11 @@
   .item:focus-within :global(.thread-actions),
   .item :global(.thread-actions[data-state="open"]) {
     opacity: 1;
+  }
+  .item:hover .title,
+  .item:focus-within .title,
+  .item:has(:global(.thread-actions[data-state="open"])) .title {
+    padding-right: var(--mirno-row-height);
   }
   .item :global(.thread-actions:hover) {
     color: var(--mirno-ink);

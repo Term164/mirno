@@ -16,9 +16,19 @@
   const catalog = $derived(loaded?.catalog ?? null);
 
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
+  /** The agent by the name the person chose it by, when the window knows it. */
+  const agent = $derived.by(() => {
+    const { actor } = request;
+    if (actor.kind !== "agent") return null;
+    const known = app.providers.list.find((provider) => provider.id === actor.providerId);
+    return known?.name ?? request.providerName ?? null;
+  });
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
 
-  const columns = $derived(hideableColumns(catalog, request.tables));
+  const allColumns = $derived(hideableColumns(catalog, request.tables));
+  /** What the person can still decide, and what is hidden whatever they decide. */
+  const columns = $derived(allColumns.filter((column) => !column.restricted));
+  const alwaysHidden = $derived(allColumns.filter((column) => column.restricted));
 
   let denied = $state(new Set<string>());
   const pending = $derived(card.decision === "pending");
@@ -34,7 +44,7 @@
 <section class="card" aria-label="Access request" data-decision={card.decision}>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
-    <h2>{program ?? "An agent"} is asking for access</h2>
+    <h2>{program ?? agent ?? "An agent"} is asking for access</h2>
   </header>
   <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
@@ -88,6 +98,14 @@
     </dd>
   </dl>
 
+  {#if pending && alwaysHidden.length > 0}
+    <p class="always">
+      Always hidden from agents and programs:
+      {#each alwaysHidden as column, i (column.name)}{i > 0 ? ", " : ""}<code>
+          {inert(column.name)}
+        </code>{/each}.
+    </p>
+  {/if}
   {#if pending && columns.length > 0}
     <fieldset class="deny" disabled={card.confirming}>
       <legend>Keep these columns hidden</legend>
@@ -232,8 +250,13 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
-    max-height: 96px;
+    max-height: 168px;
     overflow: auto;
+  }
+  .always {
+    margin: 0;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
   }
   .cols label {
     display: inline-flex;

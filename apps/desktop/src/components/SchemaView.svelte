@@ -116,7 +116,7 @@
                 {column.primaryKeyPosition !== null ? `primary ${column.primaryKeyPosition}` : ""}
               </td>
               <td>
-                {#if column.restricted}<strong>Restricted: values are masked.</strong>
+                {#if column.restricted}<strong>Restricted: hidden from agents and programs.</strong>
                 {/if}
                 {#if column.generated}Generated.
                 {/if}

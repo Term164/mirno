@@ -1,6 +1,7 @@
 import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
 import {
   CellEdits,
+  CellInspector,
   ChangeReviewCard,
   GeneratedRows,
   ResultGrid,
@@ -36,6 +37,24 @@ describe("TargetBadge", () => {
     render(TargetBadge, { environment: "local", permission: "reviewChanges" });
     await expect.element(page.getByText("Local")).toBeVisible();
     await expect.element(page.getByText("Review changes")).toBeVisible();
+  });
+
+  it("says only where on a record of what happened, and keeps the day of a dump", async () => {
+    const receipt = await render(TargetBadge, {
+      environment: "production",
+      permission: "readOnly",
+      whereOnly: true,
+    });
+    await expect.element(receipt.getByText("Production")).toBeVisible();
+    await expect.element(receipt.getByText("Read only")).not.toBeInTheDocument();
+    await receipt.unmount();
+    const dump = await render(TargetBadge, {
+      environment: "productionDump",
+      permission: "reviewChanges",
+      snapshotAt: "2026-12-18T02:00:00Z",
+      whereOnly: true,
+    });
+    await expect.element(dump.getByText("18 Dec snapshot")).toBeVisible();
   });
 });
 
@@ -359,6 +378,156 @@ describe("ResultGrid editing", () => {
     await userEvent.keyboard("{ArrowLeft}{Alt>}{ArrowDown}{/Alt}");
     await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight}{F2}last{Enter}");
     expect(edits.list()).toEqual([{ row: 39, col: 1, value: "last" }]);
+  });
+});
+
+describe("ResultGrid toolbar and cell menu", () => {
+  async function withClipboard<T>(work: (written: string[]) => Promise<T>): Promise<T> {
+    const written: string[] = [];
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (text: string) => void written.push(text),
+    });
+    try {
+      return await work(written);
+    } finally {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: original,
+      });
+    }
+  }
+
+  const mount = () =>
+    render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(30, make),
+      label: "Menu rows",
+    });
+
+  it("counts the rows, then what a filter kept, and keeps one height when a sort is added", async () => {
+    const screen = await mount();
+    const toolbar = screen.getByRole("group", { name: /Loaded rows/ });
+    await expect.element(toolbar.getByText("All 30 rows")).toBeVisible();
+    const height = toolbar.element().getBoundingClientRect().height;
+    await screen.getByRole("button", { name: /note/ }).click();
+    await expect.element(toolbar.getByRole("button", { name: /Clear sort/ })).toBeVisible();
+    expect(toolbar.element().getBoundingClientRect().height).toBe(height);
+    await toolbar.getByRole("searchbox").fill("row");
+    await expect.element(toolbar.getByText("10 of 30 loaded rows")).toBeVisible();
+  });
+
+  it("shows the type of each column under its name", async () => {
+    const screen = await mount();
+    const header = screen.getByRole("columnheader", { name: /note/ });
+    await expect.element(header.getByText("TEXT")).toBeVisible();
+  });
+
+  it("copies a value or a row from the menu of a cell and says so in view", async () => {
+    await withClipboard(async (written) => {
+      const screen = await mount();
+      const cell = screen.getByRole("gridcell", { name: "3", exact: true });
+      await cell.click({ button: "right" });
+      const menu = screen.getByRole("menu", { name: "Cell" });
+      await menu.getByRole("menuitem", { name: "Copy value" }).click();
+      await vi.waitFor(() => expect(written).toEqual(["3"]));
+      await expect.element(screen.getByText("Copied 1 value")).toBeVisible();
+      await expect.element(menu).not.toBeInTheDocument();
+
+      await cell.click({ button: "right" });
+      await screen.getByRole("menuitem", { name: "Copy row with headers" }).click();
+      await vi.waitFor(() => expect(written).toHaveLength(2));
+      expect(written[1]).toBe('id\tnote\n3\t"row\t2"');
+    });
+  });
+
+  it("opens the same menu with the keyboard and closes it with Escape", async () => {
+    const screen = await mount();
+    await screen.getByRole("gridcell", { name: "1", exact: true }).click();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = screen.getByRole("menu", { name: "Cell" });
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => document.activeElement?.textContent?.trim()).toBe("Copy value");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(screen.getByRole("grid").element());
+  });
+});
+
+describe("CellInspector", () => {
+  const column: ResultColumn = { id: "doc", name: "doc", type: "text", databaseType: "TEXT" };
+  const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
+  const base = { column, row: 1, onClose: () => undefined };
+
+  it("indents text that is JSON and copies it as stored", async () => {
+    const written: string[] = [];
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (value: string) => void written.push(value),
+    });
+    try {
+      const screen = await render(CellInspector, { ...base, cell: text('{"a":1,"b":[2]}') });
+      const value = screen.getByRole("textbox", { name: "Value" });
+      await expect
+        .poll(() => (value.element() as HTMLTextAreaElement).value)
+        .toContain('\n  "a": 1');
+      await screen.getByRole("button", { name: "Copy" }).click();
+      await vi.waitFor(() => expect(written).toEqual(['{"a":1,"b":[2]}']));
+      await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    } finally {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
+  it("says a preview is a preview, and offers no loading when it cannot load", async () => {
+    const screen = await render(CellInspector, { ...base, cell: text("start", true) });
+    await expect.element(screen.getByText(/Preview only/)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy preview" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Load full value" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("loads the full value, shows it and then copies all of it", async () => {
+    let release: (value: string) => void = () => undefined;
+    const loadFull = () => new Promise<string>((resolve) => (release = resolve));
+    const screen = await render(CellInspector, { ...base, cell: text("start", true), loadFull });
+    await screen.getByRole("button", { name: "Load full value" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Loading the full value" }))
+      .toBeDisabled();
+    release("start and the rest");
+    const value = screen.getByRole("textbox", { name: "Value" });
+    await expect
+      .poll(() => (value.element() as HTMLTextAreaElement).value)
+      .toBe("start and the rest");
+    await expect.element(screen.getByText(/The full value, /)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Load full value" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("says in words why the full value did not load and lets the person try again", async () => {
+    let calls = 0;
+    const loadFull = async (): Promise<string> => {
+      calls += 1;
+      if (calls === 1) throw { code: "RESULT_EXPIRED", message: "These results expired." };
+      return "whole";
+    };
+    const screen = await render(CellInspector, { ...base, cell: text("start", true), loadFull });
+    await screen.getByRole("button", { name: "Load full value" }).click();
+    await expect
+      .poll(() => screen.getByRole("alert").element().textContent)
+      .toContain("These results expired.");
+    await screen.getByRole("button", { name: "Try again" }).click();
+    const value = screen.getByRole("textbox", { name: "Value" });
+    await expect.poll(() => (value.element() as HTMLTextAreaElement).value).toBe("whole");
   });
 });
 

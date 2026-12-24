@@ -18,6 +18,11 @@ export async function openPreview(
   if (open) app.tabs.activeId = open.id;
   const tab =
     open ??
-    (await app.queries.newQueryTab({ connectionId: connection.id, sql, title: table.name }));
+    (await app.queries.newQueryTab({
+      connectionId: connection.id,
+      sql,
+      title: table.name,
+      focus: false,
+    }));
   if (tab && tab.versions.length === 0 && !tab.busy) await app.runner.run(tab);
 }

@@ -165,6 +165,8 @@ export class QueryTabs {
       sql?: string;
       title?: string;
       threadId?: ThreadId | null;
+      /** False leaves the focus where it is, for a tab opened from a list the person is still in. */
+      focus?: boolean;
     } = {},
   ): Promise<QueryTab | null> {
     const connection = options.connectionId
@@ -185,7 +187,7 @@ export class QueryTabs {
         params: [],
       });
       const tab = this.openArtifact(workspace, response.artifact, true);
-      tab.focus.request();
+      if (options.focus !== false) tab.focus.request();
       void this.#host.connections.loadCatalog(connection.id);
       return tab;
     } catch (error) {

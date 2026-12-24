@@ -15,6 +15,8 @@ export interface TargetPresentation {
   /** "Read only", "Review changes", "Restricted", or "18 Dec snapshot" for a dump. */
   detail: string;
   tone: TargetTone;
+  /** The detail is the date of a dump and not what the connection allows. */
+  snapshot: boolean;
   /** "Production · Read only". */
   text: string;
 }
@@ -92,13 +94,18 @@ export function shortUtcDate(iso: string): string | null {
 export function presentTarget(identity: TargetIdentity): TargetPresentation {
   const environment = environmentLabel(identity.environment);
   let detail = permissionLabel(identity.permission);
+  let snapshot = false;
   if (identity.environment === "productionDump" && identity.snapshotAt) {
     const date = shortUtcDate(identity.snapshotAt);
-    if (date) detail = `${date} snapshot`;
+    if (date) {
+      detail = `${date} snapshot`;
+      snapshot = true;
+    }
   }
   return {
     environment,
     detail,
+    snapshot,
     tone: environmentTone(identity.environment),
     text: `${environment} · ${detail}`,
   };

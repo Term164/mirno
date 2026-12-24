@@ -16,6 +16,12 @@ Open the address it prints. `--fresh` builds the sample data anew, so the demo s
 
 The agent is simulated. It knows a few questions and answers from the sample data. The dates in the [sample data](fixtures.md) are fixed, so the numbers below are always the same.
 
+## Look around first
+
+Open **Explorer** and click a table. Its first 100 rows open in a tab. That is a read like any other, and it runs at once. The arrow in front of a table shows its columns, keys and indexes, and the symbol at the end of its row opens its structure. The field above the list filters tables by their name or the name of a column.
+
+In the rows, a right click on a cell copies its value or its row, and **Enter** shows the whole value. **Settings**, then **Shortcuts**, lists the keys.
+
 ## 1. Four databases that look alike
 
 Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production dump and Production, each with its own data, colour, symbol and word. Choose **Production**.
@@ -27,7 +33,7 @@ Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production du
 Open the agent pane, choose **Show weekly signups by country for the last eight complete weeks.** and send it.
 
 1. The agent asks for access. The question names the database, the table and what it wants to do, and offers to keep columns hidden. Choose **Allow**.
-2. A chart opens. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero.
+2. A chart opens. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. When you are working in another tab, the result opens behind it, and its tab says **new** until you look at it.
 3. Point out the SQL and its two dates above the chart, and below it the version, the connection, the time and who asked. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
 
 ## 3. Switch, and nothing moves
@@ -51,6 +57,8 @@ Go back to the tab of Production and ask **Disable the three test accounts.** Th
 ## 6. Approve it
 
 Choose **Approve 3 updates once**. In the native app a system dialog asks once more, and only that dialog approves. The receipt says when it was saved and how long **Revert** is there.
+
+The chart from step 2 was read before this change. Its tab now says so, and offers **Run again**.
 
 ## 7. A revert that is refused
 

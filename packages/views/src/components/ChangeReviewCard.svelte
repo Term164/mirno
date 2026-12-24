@@ -4,11 +4,12 @@
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
   import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
-  import { environmentLabel, placeLabel } from "../format/target";
+  import { environmentLabel, environmentTone, placeLabel } from "../format/target";
   import type { ReviewMode } from "./review";
   import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
   import StateNotice from "./StateNotice.svelte";
+  import TargetIcon from "./TargetIcon.svelte";
 
   interface Props {
     projectName: string;
@@ -62,7 +63,11 @@
 <section class="card" aria-labelledby="review-heading" data-tone={tone} data-mode={review.mode}>
   <header class="target">
     <p class="crumbs">
-      <span class="env">{envText}</span><span aria-hidden="true">/</span><span>
+      <!-- The target reads here as it does everywhere else: its own icon and its own colour. -->
+      <span class="env" data-target-tone={environmentTone(environment)}>
+        <TargetIcon {environment} size={14} />
+        {envText}
+      </span><span aria-hidden="true">/</span><span>
         {projectName}
       </span><span aria-hidden="true">/</span>
       <span>{inert(plan.table.schema)}</span><span aria-hidden="true">/</span><span>
@@ -222,8 +227,20 @@
     color: var(--mirno-muted);
   }
   .crumbs .env {
-    color: var(--tone);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--mirno-accent);
     font-weight: 600;
+  }
+  .crumbs .env[data-target-tone="info"] {
+    color: var(--mirno-info);
+  }
+  .crumbs .env[data-target-tone="review"] {
+    color: var(--mirno-review);
+  }
+  .crumbs .env[data-target-tone="production"] {
+    color: var(--mirno-production);
   }
   h2 {
     margin: var(--mirno-space-3) 0 var(--mirno-space-1);
