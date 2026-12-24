@@ -76,7 +76,7 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
 
 - **Fix it for me** is offered when other SQL could solve the problem, not when a connection is lost or a value is missing. Whether the correction means what you meant is up to you, so its SQL stands above its rows.
-- A question about SQL is refused when the SQL is longer than 8,000 characters, or has the name of a restricted column anywhere in it.
+- A question about SQL is refused when the SQL and its parameters are longer than 8,000 characters, or have the name of a restricted column anywhere in them.
 
 ### Changing
 

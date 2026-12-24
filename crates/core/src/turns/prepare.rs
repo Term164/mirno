@@ -1,17 +1,17 @@
 //! What happens before an agent starts: both messages are stored, and attached tabs become
 //! context without their rows.
 
-use super::{Asked, NEW_THREAD_TITLE};
+use super::{Asked, NEW_THREAD_TITLE, bindings};
 use crate::{
     Service,
     runtime::ConnRuntime,
     state::TurnCtx,
-    util::{model_value, quote, stamp, title_from_prompt, untrusted},
+    util::{quote, stamp, title_from_prompt, untrusted},
 };
 use mirno_agents::{Attached, AttachedQuery};
 use mirno_contracts::{
     Actor, ArtifactId, ErrorCode, GrantAction, Message, MessageId, MessageRole, ProjectId,
-    ResultColumn, ServiceError, ThreadSummary,
+    QueryParam, ResultColumn, ServiceError, ThreadSummary,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -108,7 +108,9 @@ impl Service {
                     .filter(|c| !own.restricted.has_column_anywhere(&c.name))
                     .cloned()
                     .collect();
-                let shares = self.shares(actor, &own, &version.sql).await?;
+                let shares = self
+                    .shares(actor, &own, &version.sql, &version.params)
+                    .await?;
                 let query = shares.sql.then(|| AttachedQuery {
                     sql: version.sql.clone(),
                     params: version.params.clone(),
@@ -132,9 +134,11 @@ impl Service {
         actor: &Actor,
         own: &Arc<ConnRuntime>,
         sql: &str,
+        params: &[QueryParam],
     ) -> Result<Shares, ServiceError> {
-        let fits = sql.chars().count() <= self.limits.attached_sql_max_chars
-            && !self.names_restricted(own, sql);
+        let fits = bindings::length_with(sql, params) <= self.limits.attached_sql_max_chars
+            && !self.names_restricted(own, sql)
+            && !bindings::name_restricted(params, &own.restricted);
         if !self.actor_provider(actor).0 {
             return Ok(Shares {
                 columns: true,
@@ -176,12 +180,8 @@ fn last_result(shares: Shares, columns: &[ResultColumn], query: Option<&Attached
     if let Some(query) = query {
         about.insert("sql".to_owned(), json!(query.sql));
         if !query.params.is_empty() {
-            let bindings: Vec<Value> = query
-                .params
-                .iter()
-                .map(|p| json!({ "label": p.label, "value": p.value.as_ref().map(model_value) }))
-                .collect();
-            about.insert("bindings".to_owned(), json!(bindings));
+            let told = bindings::told(&query.params);
+            about.insert("bindings".to_owned(), json!(told));
         }
     }
     let columns: Vec<Value> = columns

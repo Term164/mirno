@@ -337,7 +337,7 @@ How it works is in [Changing data](changes.md).
   Why: The owner wants the agent to do nine tenths of the work, and the person to check and approve. (2026-12-24)
 - Such a button sends the one thing it stands beside: the statement with its values and its error, the name of the table, or the SQL of the change. The line below the button says so. It needs no grant and gives none, so whatever the agent reads after that is checked as always.
   Why: Pressing the button is the person sharing that text. The agent would otherwise ask for access to words the person has just sent it. (2026-12-24)
-- SQL that names a restricted column is not sent, and neither is an error that names one. The check is a search for the word, also in comments.
+- SQL that names a restricted column is not sent, and neither is an error, or a label or value of a parameter, that names one. The check is a search for the word, also in comments. An attached tab whose parameters name one goes along without its SQL.
   Why: A statement that does not parse cannot be judged in any other way. Refusing one too many costs less than a name that got out. (2026-12-24)
 - A corrected query runs in a tab of the agent. It comes into the person's editor only with **Run it here**, in the place of the statement that failed. If that was edited in the meantime, it goes below.
   Why: The text in the editor belongs to the person. (2026-12-24)

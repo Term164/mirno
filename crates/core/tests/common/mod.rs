@@ -337,11 +337,20 @@ impl Harness {
         artifact: &mirno_contracts::ArtifactId,
         sql: &str,
     ) -> Result<(mirno_contracts::QueryId, u32), ServiceError> {
+        self.run_with(artifact, sql, vec![]).await
+    }
+
+    pub async fn run_with(
+        &self,
+        artifact: &mirno_contracts::ArtifactId,
+        sql: &str,
+        params: Vec<mirno_contracts::QueryParam>,
+    ) -> Result<(mirno_contracts::QueryId, u32), ServiceError> {
         match self
             .req(Request::RunArtifact {
                 artifact_id: artifact.clone(),
                 sql: sql.into(),
-                params: vec![],
+                params,
             })
             .await?
         {

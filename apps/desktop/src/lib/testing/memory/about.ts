@@ -2,6 +2,7 @@ import {
   defaults,
   type Connection,
   type GrantAction,
+  type QueryParam,
   type Subject,
   type TableRef,
 } from "@mirno/contracts";
@@ -21,15 +22,25 @@ const restrictedNames = new Set(
 );
 
 /** What a person sends goes without a grant. A restricted name never goes. */
-function maySend(sql: string, ...words: string[]): void {
+function maySend(sql: string, params: readonly QueryParam[], ...words: string[]): void {
   const most = defaults.limits.attachedSqlMaxChars;
-  if ([...sql].length > most)
-    throw invalid(`This SQL is too long to send to an agent. The most is ${most} characters.`);
-  if ([sql, ...words].some((text) => wordsOf(text).some((word) => restrictedNames.has(word))))
+  const bound = params.flatMap(({ label, value }) => [
+    label,
+    value && "v" in value ? String(value.v) : "",
+  ]);
+  if ([sql, ...bound].reduce((sum, text) => sum + [...text].length, 0) > most)
+    throw invalid(
+      `This SQL is too long to send to an agent. The most is ${most} characters, with its parameters.`,
+    );
+  if (
+    [sql, ...bound, ...words].some((text) =>
+      wordsOf(text).some((word) => restrictedNames.has(word)),
+    )
+  )
     throw new Failure({
       code: "PERMISSION_DENIED",
       message:
-        "This SQL names a restricted column. Agents never hear about those, so it was not sent.",
+        "This SQL or a parameter names a restricted column. Agents never hear about those, so it was not sent.",
     });
 }
 
@@ -38,7 +49,7 @@ export function checkSubject(state: MemoryState, connection: Connection, about: 
   switch (about.kind) {
     case "statement":
       if (about.sql.trim() === "") throw invalid("There is no SQL to ask about.");
-      maySend(about.sql, about.problem ?? "");
+      maySend(about.sql, about.params, about.problem ?? "");
       return;
     case "table":
       // A closed connection still knows its tables. Only an unknown one would be looked up.
@@ -50,7 +61,7 @@ export function checkSubject(state: MemoryState, connection: Connection, about: 
       const { target, proposedSql, title, intent } = changeOf(state, about.proposalId);
       if (target.connectionId !== connection.id)
         throw invalid("That change is for another connection.");
-      maySend(proposedSql, title, intent);
+      maySend(proposedSql, [], title, intent);
     }
   }
 }

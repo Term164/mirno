@@ -341,8 +341,19 @@ async fn attach_result(
     connection: &str,
     sql: &str,
 ) -> String {
+    attach_result_with(h, seen, thread, connection, sql, vec![]).await
+}
+
+async fn attach_result_with(
+    h: &mut Harness,
+    seen: &Arc<Mutex<Vec<Vec<String>>>>,
+    thread: &ThreadId,
+    connection: &str,
+    sql: &str,
+    params: Vec<QueryParam>,
+) -> String {
     let tab = h.artifact(connection).await;
-    let (query, _) = h.run(&tab.id, sql).await.unwrap();
+    let (query, _) = h.run_with(&tab.id, sql, params).await.unwrap();
     watch_query(&mut h.rx, Some(&h.session), &query, true).await;
     send(h, thread, connection, vec![tab.id]).await.unwrap();
     seen.lock().unwrap().last().unwrap()[0].clone()
@@ -474,6 +485,64 @@ async fn sql_that_names_a_restricted_column_is_never_sent() {
             .await
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidRequest);
+    }
+}
+
+const BOUND: &str = "select id from accounts where name = ?";
+
+fn bound(label: &str, value: &str) -> Vec<QueryParam> {
+    vec![QueryParam {
+        label: label.into(),
+        param_type: ColumnType::Text,
+        value: Some(Cell::Text {
+            v: value.into(),
+            truncated: false,
+            bytes: value.len() as u64,
+        }),
+    }]
+}
+
+/// Labels and values are told to the agent too, so the same rules hold for them.
+#[tokio::test]
+async fn parameters_are_checked_like_the_sql_they_belong_to() {
+    let mut h = Harness::new().await;
+    let long = "x".repeat(defaults().limits.attached_sql_max_chars);
+    let about = |params| Subject::Statement {
+        sql: BOUND.into(),
+        params,
+        problem: None,
+    };
+    let told = ask_about(&mut h, LOCAL, about(bound("name", "Ada")))
+        .await
+        .unwrap();
+    assert!(told.contains(r#""value":"Ada""#), "{told}");
+    for (label, value, code) in [
+        ("recovery_code", "Ada", ErrorCode::PermissionDenied),
+        ("name", "a Recovery_Code", ErrorCode::PermissionDenied),
+        ("name", long.as_str(), ErrorCode::InvalidRequest),
+    ] {
+        let error = ask_about(&mut h, LOCAL, about(bound(label, value)))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, code, "{label}");
+        assert!(!error.message.contains("recovery_code"));
+    }
+
+    // An attached tab goes along without its SQL and without its parameters.
+    let seen = capture(&h);
+    let thread = h.thread().await;
+    let told = attach_result_with(&mut h, &seen, &thread, LOCAL, BOUND, bound("name", "Ada")).await;
+    assert!(told.contains(r#""value":"Ada""#), "{told}");
+    for (label, value) in [
+        ("recovery_code", "Ada"),
+        ("name", "a recovery_code"),
+        ("name", long.as_str()),
+    ] {
+        let told =
+            attach_result_with(&mut h, &seen, &thread, LOCAL, BOUND, bound(label, value)).await;
+        assert!(told.contains("Its SQL is not included."), "{label}");
+        assert!(!told.contains("bindings"), "{label}");
+        assert!(!told.to_lowercase().contains("recovery_code"), "{label}");
     }
 }
 

@@ -1,6 +1,7 @@
 //! Agent turns: one at a time per thread, with parts persisted as they arrive.
 
 mod about;
+mod bindings;
 mod budget;
 mod history;
 mod parts;

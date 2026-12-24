@@ -4,10 +4,11 @@
 //! right to rows: whatever the agent reads after that is checked as always. A restricted column is
 //! never named, not even here.
 
+use super::bindings;
 use crate::{
     Service,
     runtime::{ConnRuntime, Lookup},
-    util::{invalid, model_value, not_found, shorten, untrusted},
+    util::{invalid, not_found, shorten, untrusted},
 };
 use mirno_agents::{About, Topic};
 use mirno_contracts::{
@@ -43,17 +44,14 @@ impl Service {
         if sql.trim().is_empty() {
             return Err(invalid("There is no SQL to ask about."));
         }
-        self.may_send(rt, &sql, problem.as_deref())?;
+        self.may_send(rt, &sql, &params, problem.as_deref())?;
         let problem = problem.map(|mut text| {
             shorten(&mut text, self.limits.attached_sql_max_chars);
             text
         });
         let mut facts = json!({ "sql": sql });
         if !params.is_empty() {
-            facts["bindings"] = params
-                .iter()
-                .map(|p| json!({ "label": p.label, "value": p.value.as_ref().map(model_value) }))
-                .collect();
+            facts["bindings"] = json!(bindings::told(&params));
         }
         if let Some(problem) = &problem {
             facts["problem"] = json!(problem);
@@ -98,7 +96,7 @@ impl Service {
         }
         let sql = proposal.proposed_sql;
         let words = [proposal.title.as_str(), proposal.intent.as_str()];
-        self.may_send(rt, &sql, words)?;
+        self.may_send(rt, &sql, &[], words)?;
         let rows = match &proposal.state {
             ProposalState::Previewed { plan, .. } => Some(plan.rows.len()),
             _ => None,
@@ -117,24 +115,27 @@ impl Service {
         })
     }
 
-    /// Whether SQL, and the words that go with it, may go to an agent because a person sends them.
+    /// Whether SQL, its parameters and the words that go with it, may go to an agent because a person sends them.
     fn may_send<'a>(
         &self,
         rt: &ConnRuntime,
         sql: &'a str,
+        params: &[QueryParam],
         words: impl IntoIterator<Item = &'a str>,
     ) -> Result<(), ServiceError> {
         let most = self.limits.attached_sql_max_chars;
-        if sql.chars().count() > most {
+        if bindings::length_with(sql, params) > most {
             return Err(invalid(format!(
-                "This SQL is too long to send to an agent. The most is {most} characters."
+                "This SQL is too long to send to an agent. The most is {most} characters, with its parameters."
             )));
         }
         let mut texts = std::iter::once(sql).chain(words);
-        if texts.any(|text| rt.restricted.named_in(text)) {
+        if texts.any(|text| rt.restricted.named_in(text))
+            || bindings::name_restricted(params, &rt.restricted)
+        {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
-                "This SQL names a restricted column. Agents never hear about those, so it was not sent.",
+                "This SQL or a parameter names a restricted column. Agents never hear about those, so it was not sent.",
             ));
         }
         Ok(())

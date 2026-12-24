@@ -1,6 +1,7 @@
 import {
   defaults,
   type ChartSpec,
+  type QueryParam,
   type Request,
   type RequestKind,
   type Response,
@@ -106,7 +107,17 @@ const SETTLE_MS = 50;
 const ACCOUNTS = "SELECT * FROM accounts ORDER BY id";
 
 /** Edited cells by row and column. Both services have to write, or refuse, them the same way. */
-const statement = (sql: string): Subject => ({ kind: "statement", sql, params: [], problem: null });
+const statement = (sql: string, params: QueryParam[] = []): Subject => ({
+  kind: "statement",
+  sql,
+  params,
+  problem: null,
+});
+/** A statement with one parameter. */
+const bound = (label: string, v: string): Subject =>
+  statement("select id from accounts where status = ?", [
+    { label, type: "text", value: { t: "text", v, truncated: false, bytes: v.length } },
+  ]);
 
 const EDITS: { name: string; cells: [row: number, column: string, value: string | null][] }[] = [
   { name: "edit one cell", cells: [[0, "status", "it's off"]] },
@@ -187,6 +198,12 @@ function keep(name: string, pick: (response: Response) => string | undefined) {
 /** Questions about something on screen that may not go to an agent. */
 const aboutRefused: [name: string, about: Subject][] = [
   ["ask about SQL that names a restricted column", statement("select recovery_code from accounts")],
+  ["ask about SQL with a restricted name in a label", bound("recovery_code", "active")],
+  ["ask about SQL with a restricted name in a value", bound("status", "recovery_code")],
+  [
+    "ask about SQL with a value that is too long",
+    bound("status", "x".repeat(defaults.limits.attachedSqlMaxChars)),
+  ],
   ["ask about no SQL", statement(" ")],
   [
     "ask about SQL that is too long",
