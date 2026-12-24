@@ -5,12 +5,13 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use mirno_agents::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AgentProgram, FilePurpose, ProposalId, Provider, ProviderCapabilities, ProviderStatus,
-    ServiceError, TurnOutcome,
+    AgentProgram, FilePurpose, HelpPlace, ProposalId, Provider, ProviderCapabilities,
+    ProviderStatus, ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, Clock, ForgetPrompt, HostKeyProbe, LoweringPrompt, ObservedHostKey,
-    PairingPrompt, RemovalPrompt, SettlePrompt, SetupHost, SetupTarget, TrustedConfirmation,
+    AccessPrompt, ChangePrompt, Clock, ForgetPrompt, HelpHost, HostKeyProbe, LoweringPrompt,
+    ObservedHostKey, PairingPrompt, RemovalPrompt, SettlePrompt, SetupHost, SetupTarget,
+    TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -280,5 +281,32 @@ impl AgentProvider for ScriptProvider {
     ) -> Result<TurnOutcome, ServiceError> {
         let script = self.script.lock().unwrap().clone();
         script(prompt, tools, events, stop).await
+    }
+}
+
+/// Opens nothing and keeps what it was asked to open.
+#[derive(Default)]
+pub struct TestHelpHost {
+    pub newest: Mutex<Option<&'static str>>,
+    pub opened: Mutex<Vec<HelpPlace>>,
+}
+
+#[async_trait]
+impl HelpHost for TestHelpHost {
+    async fn system(&self) -> String {
+        "Test system 1".into()
+    }
+
+    async fn last_log_lines(&self, most: usize) -> Option<Vec<String>> {
+        Some((0..most).map(|n| format!("line {n}")).collect())
+    }
+
+    async fn open(&self, place: HelpPlace) -> Result<(), ServiceError> {
+        self.opened.lock().unwrap().push(place);
+        Ok(())
+    }
+
+    async fn newest_release(&self) -> Result<Option<semver::Version>, ServiceError> {
+        Ok(self.newest.lock().unwrap().map(|v| v.parse().unwrap()))
     }
 }

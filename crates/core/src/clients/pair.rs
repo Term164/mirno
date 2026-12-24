@@ -4,7 +4,7 @@ use super::session::Door;
 use crate::{
     PairingPrompt, Service,
     audit::{Audit, AuditKind, Outcome},
-    util::{internal, invalid, not_found, stamp, store_error},
+    util::{broken_off, internal, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
     Actor, ClientId, ClientStart, ErrorCode, PairedClient, Project, ProjectId, Response,
@@ -139,7 +139,7 @@ impl Service {
         let request_id = request_id.to_owned();
         let kept =
             tokio::spawn(async move { service.keep_client(&request_id, project.id, name).await });
-        kept.await.map_err(|error| internal("pairing", &error))?
+        kept.await.map_err(|error| broken_off("pairing", &error))?
     }
 
     async fn keep_client(

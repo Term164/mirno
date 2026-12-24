@@ -95,6 +95,8 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 - There are no installers yet, and nothing is signed.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
+- The menu bar with its Help menu is there on macOS only. Elsewhere the same is in **Settings → Help**.
+- The update check waits for the first public release. It uses no proxy.
 - The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
 - It was not tried with a screen reader. See [accessibility](accessibility.md).
 

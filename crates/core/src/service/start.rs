@@ -5,6 +5,7 @@ use crate::{
     ConnectionSeed, Service, ServiceConfig, ServiceOptions,
     changes::ChangesState,
     events::Hub,
+    help::HelpDesk,
     results::{Overhead, ResultStore},
     runtime::{ConnRuntime, UserMeta},
     setup::{SetupState, logins},
@@ -81,6 +82,7 @@ impl Service {
             connections,
             providers,
             confirmation,
+            help,
             setup,
             gateway,
         } = config;
@@ -133,6 +135,11 @@ impl Service {
             connector: options.connector,
             confirmation,
             setup: setup_state,
+            help: HelpDesk {
+                host: help,
+                help: options.help,
+                repository: options.repository,
+            },
             connections: Connections::default(),
             clients: Clients::new(gateway, options.pairing),
             changes: ChangesState::new(options.changes),

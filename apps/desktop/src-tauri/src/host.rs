@@ -88,6 +88,14 @@ impl HostControl {
         self.startup.send_replace(Startup::Failed(error));
     }
 
+    /// The service, if it runs now.
+    pub fn running(&self) -> Option<Arc<Service>> {
+        match &*self.startup.borrow() {
+            Startup::Ready(service) => Some(Arc::clone(service)),
+            _ => None,
+        }
+    }
+
     /// Stops accepting commands and returns the service, if one was running, after waiting for a
     /// start that is still in progress.
     pub async fn stop(&self) -> Option<Arc<Service>> {
@@ -317,7 +325,10 @@ async fn forward(
     channel: Channel<ServiceEvent>,
 ) {
     while let Some(event) = events.recv().await {
-        let wanted_in_front = matches!(event, ServiceEvent::ArtifactRequested { .. });
+        let wanted_in_front = matches!(
+            event,
+            ServiceEvent::ArtifactRequested { .. } | ServiceEvent::Menu { .. }
+        );
         if channel.send(event).is_err() {
             break;
         }

@@ -424,7 +424,7 @@ How it works is in [Changing data](changes.md).
 
 - The website is one page, written into its file when it is built, in `apps/site`. It uses the tokens and parts of `packages/views`, and it can be read without scripts.
   Why: A page of its own would drift from the app. Files alone can be served by any host. (2026-12-24)
-- One setting, `repository.public` in `config/site.json`, turns on every link to the repository, the commands to build Mirno and the list of documents.
+- One setting, `product.repository.public` in `config/defaults.json`, turns on every link to the repository, on the site and in the app, the update check, the commands to build Mirno and the list of documents.
   Why: The repository is private until the site goes live. Links that lead nowhere must not be shown, and must not be forgotten either. (2026-12-24)
 - The site is made for Cloudflare. The repository has the headers, and nothing that publishes it.
   Why: The owner chose the host and has the domain. Publishing is a step of its own that a person takes. (2026-12-24)
@@ -499,3 +499,13 @@ How it works is in [Changing data](changes.md).
   Why: The person was in a terminal just then. At other times the look would start programs for nothing. (2026-12-25)
 - When the chosen agent is not ready and another one is, Mirno offers the other and does not switch by itself.
   Why: Questions and rows would go to another company without a word. (2026-12-25)
+- Mirno looks for a newer version when a person asks, or at the start once they turned that on. It installs nothing.
+  Why: Mirno is described as quiet, and GitHub sees the network address of whoever asks. A program that replaces itself needs signed builds, which do not exist yet. (2026-12-25)
+- The update check asks for the head of the page of the newest release and reads the version from the address it leads to.
+  Why: It is one short question without a library for the web, and nothing from the network is shown but a version that could be read as one. (2026-12-25)
+- The log file takes lines of Mirno's own code only, whatever `MIRNO_LOG` says, and of a panic only where it happened.
+  Why: Libraries write SQL and values at their detailed levels, and the text of a panic can quote a row. The file is made to be shared. (2026-12-25)
+- A problem report is text that the person reads and copies. Mirno never sends one.
+  Why: No telemetry. What leaves the computer is what the person has seen. (2026-12-25)
+- The window names a place of help and never an address or a path. The host knows both.
+  Why: A window that could open any address could carry data out of the app. (2026-12-25)

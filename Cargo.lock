@@ -2805,6 +2805,7 @@ dependencies = [
  "mirno-policy",
  "mirno-store",
  "rusqlite",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",
@@ -2827,14 +2828,18 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "rfd",
+ "semver",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "tracing-subscriber",
+ "webpki-roots",
 ]
 
 [[package]]

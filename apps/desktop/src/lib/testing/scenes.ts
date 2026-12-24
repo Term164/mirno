@@ -217,6 +217,18 @@ export const WINDOW_SCENES: Scenes = {
   "settings: providers": inSettings("Providers"),
   "settings: programs": inSettings("Programs"),
   "settings: shortcuts": inSettings("Shortcuts"),
+  "settings: help": inSettings("Help"),
+  "settings: help with a newer version": async () => {
+    await openWindow("fresh", ({ seed, open }) => ({
+      open,
+      seed: { ...seed, newestRelease: "9.0.0" },
+    }));
+    await showProjectPane();
+    await press("button", "Settings");
+    await press("button", "Help");
+    await press("button", "Check for updates");
+    await shows("[aria-labelledby='help-updates'] .primary");
+  },
   "settings: about": inSettings("About"),
   "rail: explorer": inRail("Explorer"),
   "rail: saved": inRail("Saved"),

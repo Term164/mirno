@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { createServer, defineConfig, type Plugin, type ViteDevServer } from "vite";
+import defaults from "../../config/defaults.json" with { type: "json" };
 import settings from "../../config/site.json" with { type: "json" };
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
@@ -15,11 +16,12 @@ const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const wanted = process.env["MIRNO_SITE_REPOSITORY"];
 if (wanted !== undefined && wanted !== "public" && wanted !== "private")
   throw new Error(`MIRNO_SITE_REPOSITORY is public or private, not ${wanted}`);
+const { repository } = defaults.product;
 const site = {
   address: settings.address,
   repository: {
-    ...settings.repository,
-    public: wanted === undefined ? settings.repository.public : wanted === "public",
+    ...repository,
+    public: wanted === undefined ? repository.public : wanted === "public",
   },
 };
 const define = { __SITE__: JSON.stringify(site) };

@@ -2,7 +2,7 @@ import { FocusSignal } from "../focus.svelte";
 
 export type RailView = "threads" | "explorer" | "saved" | "changes";
 export type SettingsSection =
-  "appearance" | "access" | "providers" | "programs" | "shortcuts" | "about";
+  "appearance" | "access" | "providers" | "programs" | "shortcuts" | "help" | "about";
 
 /** Window chrome state that is not data from the service. */
 export class UiState {

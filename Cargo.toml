@@ -31,6 +31,8 @@ rusqlite = { version = "0.44.0", features = ["bundled", "hooks", "limits", "colu
 rustls = { version = "0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustix = { version = "1.1.7", features = ["process"] }
 schemars = "1.2.3"
+# The version Tauri already brings.
+semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 sha2 = "0.11.3"

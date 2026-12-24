@@ -1,17 +1,27 @@
 import type { Connection } from "@mirno/contracts";
+import { providerStatusText } from "../../../rules/provider";
 import { definitionOf, lumenCatalog } from "../../lumen";
 import { Failure } from "../failure";
+import { FIXTURE_VERSION, type MemoryState } from "../state";
 import type { Handlers } from "./types";
 
-const FIXTURE_VERSION = "0.1.0-fixture";
 const SERVER_VERSION = "SQLite 3.46";
 /** The catalog was indexed this long ago. */
 const INDEXED_AGO_MS = 120_000;
+
+function needPublicPages(service: MemoryState): void {
+  if (!service.publicPages)
+    throw new Failure({
+      code: "CAPABILITY_DISABLED",
+      message: "Mirno has no public releases yet. This works from the first one on.",
+    });
+}
 
 export const workspaceHandlers = {
   bootstrap: (service) => ({
     kind: "bootstrap",
     appVersion: FIXTURE_VERSION,
+    publicPages: service.publicPages,
     contentStorage: service.contentStorage,
     projects: service.projects,
     connections: service.connections,
@@ -63,4 +73,31 @@ export const workspaceHandlers = {
   },
   listProviders: (service) => ({ kind: "listProviders", providers: service.providers }),
   openSetup: () => ({ kind: "openSetup" }),
+  checkForUpdate: (service) => {
+    needPublicPages(service);
+    const version = service.newestRelease;
+    return {
+      kind: "checkForUpdate",
+      update:
+        version === null || version === FIXTURE_VERSION
+          ? { kind: "newest" }
+          : { kind: "available", version },
+    };
+  },
+  getProblemReport: (service) => ({
+    kind: "getProblemReport",
+    report: [
+      `Mirno ${FIXTURE_VERSION}`,
+      "System: Sample system",
+      ...service.providers.map((p) => `${p.name}: ${providerStatusText(p.status)}`),
+      "",
+      "This build keeps no log.",
+      "",
+    ].join("\n"),
+  }),
+  openHelp: (service, { place }) => {
+    if (place !== "logFile") needPublicPages(service);
+    service.opened.push(place);
+    return { kind: "openHelp" };
+  },
 } satisfies Partial<Handlers>;

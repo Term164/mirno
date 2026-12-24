@@ -50,6 +50,7 @@ impl Rig {
             connections: vec![],
             providers: vec![],
             confirmation: Arc::new(FixtureConfirmation::new(true)),
+            help: Arc::new(mirno_core::NoHelpHost),
             setup: SetupConfig::new(Arc::new(MemorySecrets::new()), Arc::new(NoSetupHost)),
             gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
         };

@@ -248,6 +248,23 @@
         "kind",
         "providers"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "menu"
+        },
+        "action": {
+          "$ref": "#/$defs/MenuAction"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "action"
+      ]
     }
   ],
   "$defs": {
@@ -3030,6 +3047,15 @@
       "required": [
         "install",
         "account"
+      ]
+    },
+    "MenuAction": {
+      "description": "What a person picked in the menu bar of the system. The window does it.",
+      "type": "string",
+      "enum": [
+        "checkForUpdate",
+        "reportProblem",
+        "showShortcuts"
       ]
     }
   }

@@ -91,6 +91,11 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   checkOutcome: "step",
   settleOutcome: "step",
   forgetRecovery: "step",
+  checkForUpdate: "step",
+  getProblemReport: "step",
+  openHelp: {
+    exempt: "The real service opens a page or a folder, which the bridge has no screen for.",
+  },
   openSetup: {
     exempt:
       "The real service opens a window of the desktop app, which the bridge has no screen for.",
@@ -828,6 +833,8 @@ export const STEPS: Step[] = [
     name: "forget the program of an unknown agent",
     request: () => ({ kind: "forgetProgram", providerId: MISSING }),
   },
+  { name: "look for a newer version", request: () => ({ kind: "checkForUpdate" }) },
+  { name: "read a problem report", request: () => ({ kind: "getProblemReport" }) },
   { name: "list paired programs", request: () => ({ kind: "listClients" }) },
   {
     name: "pair a second program with the same name",

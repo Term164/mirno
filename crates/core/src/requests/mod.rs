@@ -63,6 +63,18 @@ impl Service {
                 Response::OpenSetup
             }
 
+            // Help
+            Request::CheckForUpdate => Response::CheckForUpdate {
+                update: self.check_for_update().await?,
+            },
+            Request::GetProblemReport => Response::GetProblemReport {
+                report: self.problem_report().await,
+            },
+            Request::OpenHelp { place } => {
+                self.open_help(place).await?;
+                Response::OpenHelp
+            }
+
             // Conversations
             Request::ListThreads { project_id, search } => Response::ListThreads {
                 threads: self

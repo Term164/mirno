@@ -10,6 +10,7 @@ mod config;
 mod events;
 mod explain;
 mod export;
+mod help;
 mod publish;
 mod query;
 mod requests;
@@ -32,6 +33,7 @@ pub use config::{
     ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, ReviewedIn, ServiceConfig,
     ServiceOptions, SettlePrompt, TrustedConfirmation,
 };
+pub use help::{HelpHost, NoHelpHost};
 pub use mirno_link::Gateway;
 pub use mirno_store::{
     AuditEvent, ContentKey, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal,

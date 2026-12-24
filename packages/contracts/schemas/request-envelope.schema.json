@@ -1306,6 +1306,51 @@
           "required": [
             "kind"
           ]
+        },
+        {
+          "description": "Asks the public repository of Mirno for its newest version. Nothing else is sent, and only this request asks.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkForUpdate"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "description": "Reads what a person can share about a problem. It goes nowhere.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getProblemReport"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openHelp"
+            },
+            "place": {
+              "$ref": "#/$defs/HelpPlace"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "place"
+          ]
         }
       ]
     },
@@ -1899,6 +1944,28 @@
       "additionalProperties": false,
       "required": [
         "column"
+      ]
+    },
+    "HelpPlace": {
+      "description": "What can be opened outside the window. The host knows where each one is, so a window never\nnames an address or a path.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "guide",
+            "releases"
+          ]
+        },
+        {
+          "description": "The page for a new report. It is empty: the person pastes what they want to share.",
+          "type": "string",
+          "const": "problem"
+        },
+        {
+          "description": "The file Mirno writes about its own work, shown in its folder.",
+          "type": "string",
+          "const": "logFile"
+        }
       ]
     }
   }

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PanelLeftClose, Plus, Settings, X } from "@lucide/svelte";
+  import { CircleArrowUp, PanelLeftClose, Plus, Settings, X } from "@lucide/svelte";
   import { Wordmark, StateNotice, roving } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
@@ -114,6 +114,12 @@
   </div>
 
   <footer class="foot">
+    {#if app.help.newer}
+      <button type="button" class="settings" onclick={() => ui.openSettings("help")}>
+        <CircleArrowUp size={16} aria-hidden="true" />
+        Mirno {app.help.newer} is available
+      </button>
+    {/if}
     <button type="button" class="settings" onclick={() => void commands.get("openSettings").run()}>
       <Settings size={16} aria-hidden="true" />
       Settings

@@ -63,6 +63,17 @@ pub(crate) fn internal(context: &str, error: &dyn std::fmt::Display) -> ServiceE
     )
 }
 
+/// For a task that did not come to its end. The text of a panic can quote what it worked on, such
+/// as a row, so it is not written down.
+pub(crate) fn broken_off(context: &str, error: &tokio::task::JoinError) -> ServiceError {
+    let how = if error.is_panic() {
+        "the task panicked"
+    } else {
+        "the task was stopped"
+    };
+    internal(context, &how)
+}
+
 pub(crate) fn store_error(error: mirno_store::StoreError) -> ServiceError {
     match error {
         mirno_store::StoreError::NotFound => not_found("record"),

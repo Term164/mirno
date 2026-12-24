@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { defaults } from "@mirno/contracts";
+  import { defaults, type MenuAction } from "@mirno/contracts";
   import { Tooltip } from "bits-ui";
   import { onMount, untrack } from "svelte";
   import { provideUi, useApp } from "../context";
@@ -15,6 +15,7 @@
   import { prefs } from "../lib/prefs.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import { Commands, provideCommands } from "../lib/commands/commands.svelte";
+  import type { CommandName } from "../lib/commands/commands";
   import { UiState } from "../lib/state/ui.svelte";
   import AgentPane from "./AgentPane.svelte";
   import Center from "./Center.svelte";
@@ -73,6 +74,10 @@
       if (!layout.railDocked && ui.overlay !== "rail") toggle("rail");
     },
     openSettings: (section) => ui.openSettings(section),
+    checkForUpdate: () => app.help.check(),
+    get hasReleases() {
+      return app.help.publicPages;
+    },
     closeOverlay: () => {
       if (!ui.overlay) return false;
       ui.overlay = null;
@@ -126,6 +131,19 @@
 
   $effect(() => {
     ui.railStart = usable ? "threads" : "explorer";
+  });
+
+  /** What the menu bar of the system asks for is a command like any other. */
+  const MENU: Record<MenuAction, CommandName> = {
+    checkForUpdate: "checkForUpdate",
+    reportProblem: "reportProblem",
+    showShortcuts: "openShortcuts",
+  };
+  $effect(() => {
+    const { picked } = app.help;
+    if (picked === null) return;
+    app.help.picked = null;
+    untrack(() => void commands.get(MENU[picked]).run());
   });
 
   $effect(() => ui.conversation.consume(() => showAgent()));

@@ -1,5 +1,6 @@
 use crate::{
     Clock, SystemClock,
+    help::{HelpHost, NoHelpHost},
     setup::{DriverHostKeyProbe, HostKeyProbe, SetupConfig},
 };
 use async_trait::async_trait;
@@ -7,7 +8,7 @@ use mirno_agents::AgentProvider;
 use mirno_contracts::{
     AccessRequest, ChangeAction, ConnectionId, Dialect, Environment, OutcomeEvidence, Project,
     ProjectId, RowChange, TableRef,
-    defaults::{Changes, Grants, Limits, Pairing, Setup, defaults},
+    defaults::{Changes, Grants, Help, Limits, Pairing, Repository, Setup, defaults},
 };
 use mirno_drivers::{
     ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity, Session, SessionRole,
@@ -60,6 +61,8 @@ pub struct ServiceConfig {
     pub providers: Vec<Arc<dyn AgentProvider>>,
     /// The only path to a grant. See [`TrustedConfirmation`].
     pub confirmation: Arc<dyn TrustedConfirmation>,
+    /// What only the host knows for help: the system, the log and how to open a page.
+    pub help: Arc<dyn HelpHost>,
     /// Credential store, windows, file dialogs and the endpoints this host will talk to.
     pub setup: SetupConfig,
     /// The link other programs reach Mirno through. A host that opens none pairs with nobody.
@@ -85,6 +88,7 @@ impl ServiceConfig {
             connections: Vec::new(),
             providers: Vec::new(),
             confirmation,
+            help: Arc::new(NoHelpHost),
             setup,
             gateway: Arc::new(Gateway::closed(
                 "This build cannot be reached by other programs.",
@@ -322,6 +326,8 @@ pub struct ServiceOptions {
     pub setup: Setup,
     pub pairing: Pairing,
     pub changes: Changes,
+    pub help: Help,
+    pub repository: Repository,
     pub connector: Arc<dyn Connector>,
     /// Reads an SSH host's key for a check. See [`DriverHostKeyProbe`].
     pub host_keys: Arc<dyn HostKeyProbe>,
@@ -337,6 +343,8 @@ impl ServiceOptions {
             setup: defaults.setup,
             pairing: defaults.pairing,
             changes: defaults.changes,
+            help: defaults.help,
+            repository: defaults.product.repository,
             connector: Arc::new(DriverConnector),
             host_keys: Arc::new(DriverHostKeyProbe),
         }

@@ -6,6 +6,7 @@ import {
   type Connection,
   type ContentStorage,
   type Grant,
+  type HelpPlace,
   type Message,
   type PairedClient,
   type Project,
@@ -20,6 +21,9 @@ import {
   type ThreadSummary,
 } from "@mirno/contracts";
 import { Failure, notFound } from "./failure";
+
+/** The version this service says it has. */
+export const FIXTURE_VERSION = "0.1.0-fixture";
 
 /** Knobs that make timing deterministic in tests and visible in the gallery. */
 export interface MemoryOptions {
@@ -66,6 +70,8 @@ export interface MemorySeed {
   clients?: PairedClient[];
   /** Open questions of paired programs. */
   accessRequests?: AccessRequest[];
+  /** The version of the newest release. With one, the pages of Mirno on the web are public. */
+  newestRelease?: string;
   /** Result pages for versions that already ran. */
   results?: Record<string, Cell[][][]>;
 }
@@ -75,6 +81,10 @@ export class MemoryState {
   readonly options: MemoryOptions;
   readonly listeners = new Set<(event: ServiceEvent) => void>();
   contentStorage: ContentStorage = { kind: "kept" };
+  publicPages: boolean = defaults.product.repository.public;
+  newestRelease: string | null = null;
+  /** What was opened outside the window. */
+  readonly opened: HelpPlace[] = [];
   projects: Project[];
   connections: Connection[];
   providers: Provider[];
@@ -97,6 +107,10 @@ export class MemoryState {
 
   constructor(seed: MemorySeed, options: Partial<MemoryOptions> = {}) {
     this.options = { ...defaultMemoryOptions, ...options };
+    if (seed.newestRelease !== undefined) {
+      this.publicPages = true;
+      this.newestRelease = seed.newestRelease;
+    }
     this.projects = seed.projects;
     this.connections = seed.connections;
     this.providers = seed.providers;

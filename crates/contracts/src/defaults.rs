@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
     pub product: Product,
+    pub help: Help,
     pub limits: Limits,
     pub charts: Charts,
     pub simulator: Simulator,
@@ -67,6 +68,34 @@ pub struct Product {
     pub name: String,
     pub slug: String,
     pub development_identifier: String,
+    pub repository: Repository,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Repository {
+    pub url: String,
+    pub branch: String,
+    /// Whether everyone can open it. Until then nothing links to it, and no newer version is
+    /// looked for.
+    pub public: bool,
+}
+
+/// Where help is, and what Mirno writes down about its own work.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Help {
+    /// These follow the address of the repository.
+    pub guide_path: String,
+    pub releases_path: String,
+    /// Leads on to the page of the newest release, whose address ends in its version.
+    pub newest_release_path: String,
+    pub problem_path: String,
+    pub update_timeout_ms: u64,
+    pub log_file: String,
+    /// A longer file is set aside and a new one begins. One is kept beside the file in use.
+    pub log_max_bytes: u64,
+    /// How many of the last lines go into a problem report.
+    pub report_log_lines: usize,
 }
 
 /// Agents a person installed, which Mirno starts for an answer.

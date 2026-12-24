@@ -9,6 +9,7 @@ import type { DefinedObject } from "./DefinedObject";
 import type { Dialect } from "./Dialect";
 import type { ExportFormat } from "./ExportFormat";
 import type { GrantId } from "./GrantId";
+import type { HelpPlace } from "./HelpPlace";
 import type { NewValue } from "./NewValue";
 import type { ProjectId } from "./ProjectId";
 import type { ProposalId } from "./ProposalId";
@@ -111,4 +112,7 @@ export type Request =
   | { kind: "checkOutcome"; receiptId: ReceiptId }
   | { kind: "settleOutcome"; receiptId: ReceiptId; saved: boolean }
   | { kind: "forgetRecovery"; receiptId: ReceiptId }
-  | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null };
+  | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null }
+  | { kind: "checkForUpdate" }
+  | { kind: "getProblemReport" }
+  | { kind: "openHelp"; place: HelpPlace };

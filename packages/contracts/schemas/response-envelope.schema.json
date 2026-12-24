@@ -64,7 +64,7 @@
       "description": "Each variant answers the request with the same `kind`.",
       "oneOf": [
         {
-          "description": "`access_requests` are the open questions of paired programs. Those of an agent are in\nits conversation.",
+          "description": "`access_requests` are the open questions of paired programs. Those of an agent are in\nits conversation. `public_pages` is whether everyone can open the pages of Mirno on the web.",
           "type": "object",
           "properties": {
             "kind": {
@@ -73,6 +73,9 @@
             },
             "appVersion": {
               "type": "string"
+            },
+            "publicPages": {
+              "type": "boolean"
             },
             "contentStorage": {
               "$ref": "#/$defs/ContentStorage"
@@ -106,6 +109,7 @@
           "required": [
             "kind",
             "appVersion",
+            "publicPages",
             "contentStorage",
             "projects",
             "connections",
@@ -1127,6 +1131,53 @@
             "kind": {
               "type": "string",
               "const": "openSetup"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "checkForUpdate"
+            },
+            "update": {
+              "$ref": "#/$defs/UpdateCheck"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "update"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getProblemReport"
+            },
+            "report": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "report"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openHelp"
             }
           },
           "required": [
@@ -4496,6 +4547,41 @@
         "nullable",
         "hasDefault",
         "choices"
+      ]
+    },
+    "UpdateCheck": {
+      "oneOf": [
+        {
+          "description": "Nothing newer is there.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "newest"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "available"
+            },
+            "version": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "version"
+          ]
+        }
       ]
     }
   }

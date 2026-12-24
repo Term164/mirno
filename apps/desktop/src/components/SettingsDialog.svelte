@@ -7,6 +7,7 @@
   import AboutSection from "./settings/AboutSection.svelte";
   import AccessSection from "./settings/AccessSection.svelte";
   import AppearanceSection from "./settings/AppearanceSection.svelte";
+  import HelpSection from "./settings/HelpSection.svelte";
   import ProgramsSection from "./settings/ProgramsSection.svelte";
   import ProvidersSection from "./settings/ProvidersSection.svelte";
   import ShortcutsSection from "./settings/ShortcutsSection.svelte";
@@ -20,6 +21,7 @@
     { id: "providers", label: "Providers" },
     { id: "programs", label: "Programs" },
     { id: "shortcuts", label: "Shortcuts" },
+    { id: "help", label: "Help" },
     { id: "about", label: "About" },
   ];
 </script>
@@ -74,6 +76,8 @@
         <ProgramsSection />
       {:else if ui.settingsSection === "shortcuts"}
         <ShortcutsSection />
+      {:else if ui.settingsSection === "help"}
+        <HelpSection />
       {:else}
         <AboutSection />
       {/if}

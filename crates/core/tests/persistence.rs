@@ -308,6 +308,7 @@ async fn a_newer_schema_stops_the_service_with_a_clear_error() {
         connections: vec![],
         providers: vec![],
         confirmation: TestConfirmation::new(false),
+        help: std::sync::Arc::new(mirno_core::NoHelpHost),
         setup: mirno_core::SetupConfig::isolated(),
         gateway: std::sync::Arc::new(mirno_core::Gateway::closed("No link in this test.")),
     };

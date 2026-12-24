@@ -51,6 +51,7 @@ async fn start_with(
         connections: seeds,
         providers: vec![Arc::new(Simulator::default())],
         confirmation: confirm.clone(),
+        help: Arc::new(mirno_core::NoHelpHost),
         setup: mirno_core::SetupConfig::isolated(),
         gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
     };

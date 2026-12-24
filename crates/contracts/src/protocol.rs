@@ -1,11 +1,11 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
     CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect, ErrorCode,
-    ExplainPlan, ExportFormat, Grant, GrantId, Message, NewValue, ObjectDefinition, PairedClient,
-    Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt,
-    ReceiptId, ResultEditing, ResultId, ResultPage, SavedFile, SavedQuery, SavedQueryId,
-    ServiceError, StatementSpan, Subject, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary,
-    ViewTicket, contract,
+    ExplainPlan, ExportFormat, Grant, GrantId, HelpPlace, MenuAction, Message, NewValue,
+    ObjectDefinition, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent,
+    QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage, SavedFile,
+    SavedQuery, SavedQueryId, ServiceError, StatementSpan, Subject, SummaryDraft, TableRef, Thread,
+    ThreadId, ThreadSummary, UpdateCheck, ViewTicket, contract,
 };
 
 contract! {
@@ -126,6 +126,12 @@ contract! {
         /// Asks the host to open the trusted setup window, for a new connection or for an
         /// existing one. It does nothing else: the window carries its own requests.
         OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
+
+        /// Asks the public repository of Mirno for its newest version. Nothing else is sent, and only this request asks.
+        CheckForUpdate,
+        /// Reads what a person can share about a problem. It goes nowhere.
+        GetProblemReport,
+        OpenHelp { place: HelpPlace },
     }
 }
 
@@ -149,8 +155,8 @@ contract! {
     #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
     pub enum Response {
         /// `access_requests` are the open questions of paired programs. Those of an agent are in
-        /// its conversation.
-        Bootstrap { app_version: String, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider>, access_requests: Vec<AccessRequest> },
+        /// its conversation. `public_pages` is whether everyone can open the pages of Mirno on the web.
+        Bootstrap { app_version: String, public_pages: bool, content_storage: ContentStorage, projects: Vec<Project>, connections: Vec<Connection>, providers: Vec<Provider>, access_requests: Vec<AccessRequest> },
         Connect { connection: Connection },
         Disconnect { connection: Connection },
         SetDefaultConnection { project: Project },
@@ -220,6 +226,10 @@ contract! {
         SettleOutcome { receipt: Receipt },
         ForgetRecovery { receipt: Receipt },
         OpenSetup,
+
+        CheckForUpdate { update: UpdateCheck },
+        GetProblemReport { report: String },
+        OpenHelp,
     }
 }
 
@@ -251,6 +261,7 @@ contract! {
         ConnectionRemoved { connection_id: ConnectionId },
         /// Every provider, after Mirno looked for them again.
         Providers { providers: Vec<Provider> },
+        Menu { action: MenuAction },
     }
 }
 

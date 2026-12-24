@@ -27,7 +27,9 @@ export type CommandName =
   | "openSettings"
   | "openShortcuts"
   | "openPrograms"
-  | "openProviderSetup";
+  | "openProviderSetup"
+  | "checkForUpdate"
+  | "reportProblem";
 
 /** Where the key of a command is listened for. */
 export type KeyScope = "window" | "editor";
@@ -85,6 +87,9 @@ export interface CommandContext {
   togglePalette(): void;
   showRailView(view: RailView): void;
   openSettings(section?: SettingsSection): void;
+  checkForUpdate(): void | Promise<void>;
+  /** Whether there is a public place to look for one. */
+  readonly hasReleases: boolean;
   /** Closes a pane shown over the work. Returns whether one was open. */
   closeOverlay(): boolean;
   /** A dialog, menu or list is open and owns the Escape key. */
@@ -245,6 +250,18 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
     openPrograms: define("openPrograms", {
       label: "Pair a program",
       run: () => ctx.openSettings("programs"),
+    }),
+    checkForUpdate: define("checkForUpdate", {
+      label: "Check for updates",
+      inPalette: ctx.hasReleases,
+      run: () => {
+        ctx.openSettings("help");
+        return ctx.checkForUpdate();
+      },
+    }),
+    reportProblem: define("reportProblem", {
+      label: "Report a problem",
+      run: () => ctx.openSettings("help"),
     }),
   };
 }

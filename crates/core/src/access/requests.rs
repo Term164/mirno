@@ -5,7 +5,7 @@ use crate::{
     AccessPrompt, Service,
     runtime::ConnRuntime,
     state::{AccessAnswer, Asked, Question, Refused, TurnCtx},
-    util::{internal, invalid, not_found},
+    util::{broken_off, invalid, not_found},
 };
 use mirno_contracts::{
     AccessDecision, AccessRequest, AccessRequestId, Actor, AgentEvent, ErrorCode, Grant,
@@ -175,7 +175,7 @@ impl Service {
         });
         asked
             .await
-            .map_err(|error| internal("access question", &error))?
+            .map_err(|error| broken_off("access question", &error))?
     }
 
     async fn ask_one(

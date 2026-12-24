@@ -27,6 +27,7 @@ const KEYS = {
   /** The colours to paint with before the window's code has loaded. `theme-boot.js` reads it. */
   paint: "mirno.theme.paint",
   density: "mirno.density",
+  checkForUpdates: "mirno.checkForUpdates",
   layout: (windowKey: string) => `mirno.layout.${windowKey}`,
   provider: "mirno.provider",
   model: "mirno.model",
@@ -111,6 +112,8 @@ class Preferences {
   #systemDark = $state(false);
   #listening = false;
   density = $state<Density>("compact");
+  /** Whether Mirno looks for a newer version when it starts. Only a person turns it on. */
+  checkForUpdates = $state(false);
   layout = $state<SavedLayout>(defaultLayout());
   provider = $state<string | null>(null);
   model = $state<string | null>(null);
@@ -241,6 +244,11 @@ class Preferences {
   #storeCustom(themes: readonly Theme[]): void {
     this.customThemes = themes;
     write(KEYS.customThemes, JSON.stringify(themes.map(themeFile)));
+  }
+
+  setCheckForUpdates(on: boolean): void {
+    this.checkForUpdates = on;
+    store(KEYS.checkForUpdates, on ? "yes" : null);
   }
 
   setDensity(density: Density): void {

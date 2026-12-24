@@ -22,6 +22,7 @@ import type { StatementSpan } from "./StatementSpan";
 import type { SummaryDraft } from "./SummaryDraft";
 import type { Thread } from "./Thread";
 import type { ThreadSummary } from "./ThreadSummary";
+import type { UpdateCheck } from "./UpdateCheck";
 
 /**
  * Each variant answers the request with the same `kind`.
@@ -30,6 +31,7 @@ export type Response =
   | {
       kind: "bootstrap";
       appVersion: string;
+      publicPages: boolean;
       contentStorage: ContentStorage;
       projects: Array<Project>;
       connections: Array<Connection>;
@@ -93,4 +95,7 @@ export type Response =
   | { kind: "checkOutcome"; receipt: Receipt }
   | { kind: "settleOutcome"; receipt: Receipt }
   | { kind: "forgetRecovery"; receipt: Receipt }
-  | { kind: "openSetup" };
+  | { kind: "openSetup" }
+  | { kind: "checkForUpdate"; update: UpdateCheck }
+  | { kind: "getProblemReport"; report: string }
+  | { kind: "openHelp" };

@@ -13,6 +13,7 @@ import {
   type ServiceEvent,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
+import { prefs } from "../prefs.svelte";
 import { FocusSignal } from "../focus.svelte";
 import { TAB_BLOCKED, openSurfacePage } from "../surface-page";
 import type { ConnectionState } from "../transport";
@@ -20,6 +21,7 @@ import { AccessState } from "./access.svelte";
 import { Clock } from "./clock.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { ErrorPlace, StateHost } from "./host";
+import { HelpState } from "./help.svelte";
 import { AgentProgramsState } from "./agent-programs.svelte";
 import { ProgramsState } from "./programs.svelte";
 import { ProvidersState } from "./providers.svelte";
@@ -64,6 +66,7 @@ export class AppState implements StateHost {
   readonly programs: ProgramsState;
   readonly agentPrograms: AgentProgramsState;
   readonly proposals: ProposalsState;
+  readonly help: HelpState;
   /** What a tab asks of the window to describe itself. */
   readonly tabLookup: TabLookup = {
     connection: (id) => this.connection(id),
@@ -83,6 +86,7 @@ export class AppState implements StateHost {
     this.programs = new ProgramsState(this);
     this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));
     this.proposals = new ProposalsState(this);
+    this.help = new HelpState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
     this.threads = new ThreadsState(this);
@@ -231,6 +235,7 @@ export class AppState implements StateHost {
       this.#unsubscribe = await this.client.subscribe((event) => this.handle(event));
       const boot = await this.client.request({ kind: "bootstrap" });
       this.appVersion = boot.appVersion;
+      this.help.publicPages = boot.publicPages;
       this.contentStorage = boot.contentStorage;
       this.projects = boot.projects;
       this.connections.list = boot.connections;
@@ -241,6 +246,7 @@ export class AppState implements StateHost {
       this.access.programsAsk(boot.accessRequests);
       this.phase = "ready";
       this.clock.start();
+      if (boot.publicPages && prefs.checkForUpdates) void this.help.check({ quietly: true });
       if (projectId) await this.#load(this.workspace, { connect: true });
     } catch (error) {
       this.failure = toServiceError(error);
@@ -376,6 +382,9 @@ export class AppState implements StateHost {
         break;
       case "receipt":
         this.proposals.receiptChanged(event.receipt);
+        break;
+      case "menu":
+        this.help.picked = event.action;
         break;
       default:
         assertNever(event, "service event");

@@ -4,7 +4,7 @@ use super::ConnRuntime;
 use crate::{
     Service,
     query::CancelReason,
-    util::{Guard, internal, same_ignoring_case, stamp},
+    util::{Guard, broken_off, internal, same_ignoring_case, stamp},
 };
 use mirno_contracts::{
     Catalog, CatalogTable, ConnectionStatus, DatabaseObjects, DefinedObject, ErrorCode, NextAction,
@@ -72,7 +72,7 @@ impl Service {
             result
         })
         .await
-        .map_err(|error| internal("catalog task", &error))?
+        .map_err(|error| broken_off("catalog task", &error))?
     }
 
     /// The session that was kept, when it still reaches the same database, or a new one.

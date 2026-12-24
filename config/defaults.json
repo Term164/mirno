@@ -2,7 +2,22 @@
   "product": {
     "name": "Mirno",
     "slug": "mirno",
-    "developmentIdentifier": "local.mirno.desktop"
+    "developmentIdentifier": "local.mirno.desktop",
+    "repository": {
+      "url": "https://github.com/Term164/mirno",
+      "branch": "main",
+      "public": false
+    }
+  },
+  "help": {
+    "guidePath": "#readme",
+    "releasesPath": "/releases",
+    "newestReleasePath": "/releases/latest",
+    "problemPath": "/issues/new",
+    "updateTimeoutMs": 10000,
+    "logFile": "mirno.log",
+    "logMaxBytes": 1048576,
+    "reportLogLines": 100
   },
   "limits": {
     "agent": { "timeoutMs": 10000, "maxRows": 1000, "maxBytes": 5242880 },

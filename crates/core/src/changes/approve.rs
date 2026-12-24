@@ -8,7 +8,7 @@ use super::{
 use crate::{
     ChangePrompt, ReviewedIn, Service,
     state::Serial,
-    util::{internal, not_found},
+    util::{broken_off, not_found},
 };
 use mirno_contracts::{
     ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState, ServiceError,
@@ -91,7 +91,7 @@ impl Service {
         });
         applied
             .await
-            .map_err(|error| internal("change", &error))??;
+            .map_err(|error| broken_off("change", &error))??;
         Ok(true)
     }
 

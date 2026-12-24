@@ -3,6 +3,7 @@
 
 mod closing;
 mod confirm;
+mod help;
 mod host;
 mod logging;
 #[cfg(target_os = "macos")]
@@ -12,6 +13,7 @@ mod review;
 mod sanitize;
 mod setup;
 mod startup;
+mod updates;
 mod windows;
 
 use std::sync::Arc;
@@ -44,7 +46,10 @@ pub fn run() {
 
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build).on_menu_event(menu::on_event);
+    let builder = builder.menu(menu::build).on_menu_event({
+        let control = control.clone();
+        move |app, event| menu::on_event(app, &control, &event)
+    });
     let built = builder
         // Must be first so a second launch is detected before anything else starts.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -64,6 +69,9 @@ pub fn run() {
         .setup({
             let control = control.clone();
             move |app| {
+                if let Ok(folder) = app.path().app_log_dir() {
+                    logging::keep_in(&folder);
+                }
                 create_main_window(app)?;
                 start_service(app.handle().clone(), control.clone());
                 Ok(())

@@ -11,7 +11,7 @@ use crate::{
     audit::{Audit, AuditKind, Outcome},
     query::rows_gone,
     results::ResultMeta,
-    util::{internal, invalid, is_unsafe_char},
+    util::{broken_off, invalid, is_unsafe_char},
 };
 use formats::Rendered;
 use mirno_contracts::{Actor, ErrorCode, ExportFormat, ResultId, SavedFile, ServiceError};
@@ -101,7 +101,7 @@ impl Service {
             (rendered, written)
         })
         .await
-        .map_err(|error| internal("export", &error))?;
+        .map_err(|error| broken_off("export", &error))?;
         written.map_err(|error| not_written(&error))?;
         let truncated = meta
             .summary

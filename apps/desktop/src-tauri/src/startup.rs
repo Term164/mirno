@@ -1,7 +1,7 @@
 //! Builds the service this app runs: its data folder, the credential store, the native dialogs
 //! and, in a build that has them, the sample projects.
 
-use crate::{confirm::NativeConfirmation, setup::NativeSetupHost};
+use crate::{confirm::NativeConfirmation, help::NativeHelpHost, setup::NativeSetupHost};
 use mirno_contracts::{ErrorCode, ServiceError};
 use mirno_core::{Gateway, Service, ServiceConfig, SetupConfig};
 use mirno_store::KeyringStore;
@@ -28,6 +28,7 @@ pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceEr
         Arc::new(NativeConfirmation::new(handle.clone())),
         setup,
     );
+    config.help = Arc::new(NativeHelpHost);
     #[cfg(feature = "samples")]
     {
         config = with_samples(config).await?;
@@ -53,12 +54,12 @@ async fn with_samples(mut config: ServiceConfig) -> Result<ServiceConfig, Servic
 }
 
 /// The window gets a fixed sentence. The cause can hold paths of the home folder, so it is only
-/// written to the terminal Mirno was started from.
+/// written down in the log.
 #[cfg(feature = "samples")]
 fn start_failure(message: &str, error: &dyn std::fmt::Display) -> ServiceError {
     tracing::error!(%error, "{message}");
     ServiceError::new(
         ErrorCode::Internal,
-        format!("{message} Start Mirno from a terminal to read the cause."),
+        format!("{message} The cause is in the log file of Mirno."),
     )
 }

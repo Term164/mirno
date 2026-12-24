@@ -12,6 +12,7 @@ import { build, openBrowser, serve, site } from "../scripts/serve.mjs";
 const root = join(site, "..", "..");
 const read = (path) => readFileSync(join(root, path), "utf8");
 const settings = JSON.parse(read("config/site.json"));
+const { repository } = JSON.parse(read("config/defaults.json")).product;
 const axe = readFileSync(createRequire(import.meta.url).resolve("axe-core/axe.min.js"), "utf8");
 
 const STANDARDS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
@@ -143,7 +144,7 @@ for (const state of ["public", "private"]) {
       const files = new Set(
         execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n"),
       );
-      const { url, branch } = settings.repository;
+      const { url, branch } = repository;
       for (const path of ["/", "/no/such/page"]) {
         const { page, close } = await open(state, path);
         for (const href of await hrefs(page)) {

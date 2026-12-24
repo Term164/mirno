@@ -37,6 +37,8 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     togglePalette: note("palette"),
     showRailView: note("rail"),
     openSettings: note("settings"),
+    checkForUpdate: note("check"),
+    hasReleases: true,
     closeOverlay: () => false,
     modalOpen: () => false,
     ...overrides,

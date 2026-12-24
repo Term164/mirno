@@ -6,7 +6,7 @@ use crate::{
     query::{
         CancelReason, Prepared, Recheck, Registered, StopWhenDropped, at, role_of, wait_cancel,
     },
-    util::internal,
+    util::broken_off,
 };
 use mirno_contracts::{
     Actor, ArtifactId, ErrorCode, ExplainPlan, NextAction, QueryParam, ServiceError,
@@ -91,7 +91,7 @@ impl Service {
         });
         planned
             .await
-            .map_err(|error| internal("explain task", &error))?
+            .map_err(|error| broken_off("explain task", &error))?
     }
 
     /// Plans until it is stopped or the access behind it ends.

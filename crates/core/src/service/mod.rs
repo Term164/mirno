@@ -12,6 +12,7 @@ use crate::{
     changes::ChangesState,
     config::Connector,
     events::Hub,
+    help::HelpDesk,
     results::ResultStore,
     setup::SetupState,
     state::{
@@ -52,6 +53,7 @@ pub struct Service {
     pub(crate) connector: Arc<dyn Connector>,
     pub(crate) confirmation: Arc<dyn TrustedConfirmation>,
     pub(crate) setup: SetupState,
+    pub(crate) help: HelpDesk,
     pub(crate) hub: Hub,
     pub(crate) results: ResultStore,
     pub(crate) connections: Connections,

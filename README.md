@@ -43,7 +43,7 @@ You have the right SQL open, two connections that look alike, and your finger ab
 - **Changes you review.** An agent can only draft a change. You see each row with its old and new value, and a system dialog has the last word.
 - **A way back.** A saved change can be reverted for seven days, as long as nobody has touched those rows since.
 - **Made to look at all day.** Light and dark, the four flavours of Catppuccin, or [a theme of your own](docs/themes.md). Production stands out in every one of them.
-- **Local and quiet.** No account, no telemetry. Conversations and SQL are encrypted on your computer, and passwords stay in its credential store.
+- **Local and quiet.** No account, no telemetry. Mirno looks for a newer version only when you ask it to. Conversations and SQL are encrypted on your computer, and passwords stay in its credential store.
 
 ## Three rows. One decision.
 
