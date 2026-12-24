@@ -175,7 +175,7 @@
           />
           <ChartBuilder
             columns={result.columns}
-            initial={suggestChart(effectiveColumns)}
+            initial={suggestChart(effectiveColumns, result.rows.rowCount)}
             onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
           />
         </div>

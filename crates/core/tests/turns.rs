@@ -330,7 +330,7 @@ async fn show_result_validates_chart_columns_and_types() {
     };
     let chart = |x: &str, y: &str| ChartSpec {
         chart: ChartType::Bar,
-        x_column_id: x.into(),
+        x_column_id: Some(x.into()),
         y_column_id: y.into(),
         series_column_id: None,
         title: "T".into(),
@@ -346,6 +346,39 @@ async fn show_result_validates_chart_columns_and_types() {
             .unwrap_err();
         assert_eq!(error.code, ErrorCode::InvalidRequest);
     }
+    // Each kind of chart says what it is missing, so an agent can correct the call.
+    let kinds = [
+        (ChartType::Line, false, "x column"),
+        (ChartType::Share, true, "series column"),
+        (ChartType::Heatmap, true, "series column"),
+        (ChartType::Number, false, "one row"),
+    ];
+    for (kind, with_x, missing) in kinds {
+        let bad = ChartSpec {
+            chart: kind,
+            x_column_id: with_x.then(|| "c1".into()),
+            ..chart("c1", "c0")
+        };
+        let error = host
+            .call(ToolCall::ShowResult {
+                result_id: summary.result_id.clone(),
+                chart: Some(bad),
+            })
+            .await
+            .unwrap_err();
+        assert!(error.message.contains(missing), "{}", error.message);
+    }
+    let histogram = ChartSpec {
+        chart: ChartType::Histogram,
+        x_column_id: None,
+        ..chart("c1", "c0")
+    };
+    host.call(ToolCall::ShowResult {
+        result_id: summary.result_id.clone(),
+        chart: Some(histogram),
+    })
+    .await
+    .unwrap();
     let ok = host
         .call(ToolCall::ShowResult {
             result_id: summary.result_id.clone(),
@@ -380,7 +413,7 @@ async fn show_result_validates_chart_columns_and_types() {
 fn chart_bad() -> ChartSpec {
     ChartSpec {
         chart: ChartType::Line,
-        x_column_id: "c0".into(),
+        x_column_id: Some("c0".into()),
         y_column_id: "c1".into(),
         series_column_id: None,
         title: "T".into(),

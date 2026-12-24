@@ -1,237 +1,263 @@
 import type { EChartsCoreOption } from "echarts/core";
-import type { ChartModel } from "./model";
+import { contrast, mix, HEX } from "../theme/color";
+import type { Hex } from "../theme/model";
+import type { ChartModel, HeatmapModel, HistogramModel, NumberModel, ScatterModel } from "./model";
+import { seriesOption } from "./option-series";
+import { baseOption, emphasised, tooltipText, type ChartPalette } from "./palette";
 import { seriesStyle } from "./style";
+import { axisNumber, niceBounds } from "./ticks";
 
-function lineType(index: number): "solid" | number[] {
-  const { dash } = seriesStyle(index);
-  return dash.length > 0 ? [...dash] : "solid";
-}
+export type { ChartPalette } from "./palette";
 
-export interface ChartPalette {
-  ink: string;
-  muted: string;
-  rule: string;
-  surface: string;
-  accent: string;
-  info: string;
-  review: string;
-  fontFamily: string;
-}
+/** A single number is text, so it has no drawing. */
+export type DrawnModel = Exclude<ChartModel, NumberModel>;
 
-/**
- * What a second and a third series of bars are marked with besides their colour. The marks are
- * cut out in the colour of the ground, so they show on a light theme and on a dark one.
- */
-const patterns = (ground: string) =>
-  [
-    undefined,
-    {
-      symbol: "rect",
-      dashArrayX: [1, 0],
-      dashArrayY: [2, 4],
-      rotation: Math.PI / 4,
-      color: ground,
-    },
-    { symbol: "circle", symbolSize: 0.9, dashArrayX: [3, 4], dashArrayY: [3, 4], color: ground },
-  ] as const;
+const HEIGHT = { plot: 300, barMin: 140, barFrame: 56, bar: 34, field: 30 } as const;
 
-const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
-
-function axisNumber(value: number): string {
-  const text = numberFormat.format(value);
-  return text.startsWith("-") ? `−${text.slice(1)}` : text;
-}
-
-/**
- * The text at the end of each line. Lines that end on the same value would print on top of each
- * other, so the first of them names all of them and the others print nothing.
- */
-export function lineEndLabels(model: ChartModel, multi: boolean): Map<number, string | null> {
-  const labels = new Map<number, string | null>();
-  const leaders = new Map<string, number[]>();
-  model.series.forEach((series, index) => {
-    const last = [...series.points].reverse().find((p) => !Number.isNaN(p.value));
-    const text = last?.label ?? "";
-    if (!multi) {
-      labels.set(index, text);
-      return;
+export function chartHeight(model: DrawnModel): number {
+  switch (model.type) {
+    case "bar":
+    case "stacked":
+    case "share": {
+      if (model.overTime && model.type !== "bar") return HEIGHT.plot;
+      // Bars of several series stand below each other, parts of a whole in one bar.
+      const beside = model.type === "bar" ? Math.max(1, model.series.length * 0.7) : 1;
+      return Math.max(
+        HEIGHT.barMin,
+        HEIGHT.barFrame + model.categories.length * HEIGHT.bar * beside,
+      );
     }
-    const group = leaders.get(text) ?? [];
-    group.push(index);
-    leaders.set(text, group);
-  });
-  for (const [text, group] of leaders) {
-    const names = group.map((i) => model.series[i]?.name ?? "").join(", ");
-    group.forEach((index, n) => labels.set(index, n === 0 ? `${names} ${text}` : null));
+    case "heatmap":
+      return HEIGHT.barFrame + model.rows.length * HEIGHT.field;
+    default:
+      return HEIGHT.plot;
   }
-  return labels;
 }
 
-const TARGET_TICKS = 5;
-
-/** A step of 1, 2, 2.5 or 5 times a power of ten that gives roughly the wanted tick count. */
-function niceStep(range: number): number {
-  const rough = range / TARGET_TICKS;
-  const power = Math.pow(10, Math.floor(Math.log10(rough)));
-  const fraction = rough / power;
-  const factor =
-    fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
-  return factor * power;
+function histogramOption(model: HistogramModel, palette: ChartPalette, animate: boolean) {
+  return {
+    ...baseOption(palette, animate),
+    tooltip: {
+      ...baseOption(palette, animate).tooltip,
+      formatter: ({ dataIndex }: { dataIndex: number }) => {
+        const [label = "", count = ""] = model.table.rows[dataIndex] ?? [];
+        return tooltipText([label, `${count} ${count === "1" ? "row" : "rows"}`]);
+      },
+    },
+    grid: { left: 8, right: 16, top: 28, bottom: 8, containLabel: true },
+    xAxis: {
+      type: "category",
+      data: model.bins.map((bin) => bin.label),
+      axisLabel: { color: palette.muted, hideOverlap: true },
+      axisLine: { lineStyle: { color: palette.ink } },
+      axisTick: { show: false },
+    },
+    yAxis: {
+      type: "value",
+      minInterval: 1,
+      axisLabel: { color: palette.muted, formatter: axisNumber },
+      splitLine: { lineStyle: { color: palette.rule } },
+    },
+    series: [
+      {
+        type: "bar",
+        // The bars touch but for a thin line, because the values run on from one to the next.
+        barCategoryGap: 2,
+        itemStyle: { color: palette.accent, borderRadius: [2, 2, 0, 0] },
+        label: {
+          show: true,
+          position: "top",
+          ...emphasised(palette),
+          formatter: ({ dataIndex }: { dataIndex: number }) =>
+            model.bins[dataIndex]?.count ? (model.table.rows[dataIndex]?.[1] ?? "") : "",
+        },
+        data: model.bins.map((bin) => bin.count),
+      },
+    ],
+  };
 }
 
-/**
- * Axis ends that land on a rounded tick, so a value axis never stops at an odd number such as 19.
- * Zero is always inside the range. `padBelow` leaves room under negative bars for their labels.
- */
-export function niceBounds(min: number, max: number, padBelow = 0): { min: number; max: number } {
-  const low = Math.min(0, min);
-  const high = Math.max(0, max);
-  if (high === low) return { min: low, max: low + 1 };
-  const step = niceStep(high - low);
-  const rounded = (value: number) => Number(value.toFixed(10));
-  const floor = (value: number) => rounded(Math.floor(value / step) * step);
-  const ceil = (value: number) => rounded(Math.ceil(value / step) * step);
-  const padded = low < 0 ? low - (high - low) * padBelow : low;
-  return { min: floor(padded), max: ceil(high) };
+function scatterOption(model: ScatterModel, palette: ChartPalette, animate: boolean) {
+  const base = baseOption(palette, animate);
+  const axis = (name: string) => ({
+    type: "value",
+    // Where the dots lie to each other is the point, so an axis need not start at zero.
+    scale: true,
+    name,
+    nameLocation: "middle",
+    nameTextStyle: { color: palette.muted, fontFamily: palette.fontFamily },
+    axisLabel: { color: palette.muted, formatter: axisNumber, hideOverlap: true },
+    axisLine: { show: true, lineStyle: { color: palette.rule } },
+    splitLine: { lineStyle: { color: palette.rule } },
+  });
+  const across = axis(model.xName);
+  return {
+    ...base,
+    tooltip: {
+      ...base.tooltip,
+      formatter: (at: { seriesIndex: number; dataIndex: number }) => {
+        const group = model.groups[at.seriesIndex];
+        const point = group?.points[at.dataIndex];
+        if (!group || !point) return "";
+        return tooltipText([
+          ...(model.groups.length > 1 ? [group.name] : []),
+          `${model.xName} ${point.xLabel}`,
+          `${model.yName} ${point.yLabel}`,
+        ]);
+      },
+    },
+    grid: { left: 24, right: 24, top: 12, bottom: 28, containLabel: true },
+    xAxis: {
+      ...across,
+      nameGap: 28,
+      ...(model.overTime
+        ? { type: "time", axisLabel: { color: palette.muted, hideOverlap: true } }
+        : {}),
+    },
+    yAxis: { ...axis(model.yName), nameGap: 44 },
+    series: model.groups.map((group, index) => {
+      const { colour, marker } = seriesStyle(index);
+      return {
+        type: "scatter",
+        name: group.name,
+        symbol: marker,
+        symbolSize: 9,
+        itemStyle: {
+          color: palette[colour],
+          opacity: 0.8,
+          borderColor: palette.surface,
+          borderWidth: 1,
+        },
+        data: group.points.map((point) => [point.x, point.y]),
+      };
+    }),
+  };
 }
 
-export function chartHeight(model: ChartModel): number {
-  if (model.type === "line") return 300;
-  return Math.max(140, 56 + model.categories.length * 34 * Math.max(1, model.series.length * 0.7));
+/** The share of the full colour that the weakest field gets, so it is still a field. */
+const WEAKEST = 8;
+const PERCENT = 100;
+/** Up to here a value is printed in its field. Past it the tooltip and the table have it. */
+const PRINTED = { columns: 12, chars: 7 } as const;
+
+/** The colour of a value: one colour from weak to strong, or two that meet at zero. */
+export function heatColour(
+  model: Pick<HeatmapModel, "low" | "high">,
+  value: number,
+  palette: Pick<ChartPalette, "surface" | "accent" | "review">,
+): string {
+  const { low, high } = model;
+  const reach = Math.max(Math.abs(low), Math.abs(high));
+  const part = low < 0 ? Math.abs(value) / reach : high === low ? 1 : (value - low) / (high - low);
+  const top = (value < 0 ? palette.review : palette.accent) as Hex;
+  if (!HEX.test(top) || !HEX.test(palette.surface)) return top;
+  return mix(top, palette.surface as Hex, WEAKEST + part * (PERCENT - WEAKEST));
+}
+
+/** The contrast text needs, and the two that reach it where neither ink nor ground does. */
+const TEXT_CONTRAST = 4.5;
+const EXTREMES = ["#000000", "#ffffff"] as const;
+
+/** The colour of a value printed on a field, so that it can be read on every shade. */
+export function textOn(fill: string, palette: Pick<ChartPalette, "ink" | "surface">): string {
+  const own = [palette.ink, palette.surface];
+  if (![fill, ...own].every((colour) => HEX.test(colour))) return palette.ink;
+  const strongest = (colours: readonly string[]) =>
+    colours
+      .map((colour) => ({ colour, ratio: contrast(colour as Hex, fill as Hex) }))
+      .reduce((a, b) => (b.ratio > a.ratio ? b : a));
+  const best = strongest(own);
+  return best.ratio >= TEXT_CONTRAST ? best.colour : strongest(EXTREMES).colour;
+}
+
+function heatmapOption(model: HeatmapModel, palette: ChartPalette, animate: boolean) {
+  const base = baseOption(palette, animate);
+  const print =
+    model.columns.length <= PRINTED.columns &&
+    model.cells.every((cell) => cell.label.length <= PRINTED.chars);
+  const side = (data: string[], color: string) => ({
+    type: "category",
+    data,
+    axisLine: { show: false },
+    axisTick: { show: false },
+    splitArea: { show: false },
+    axisLabel: { color, width: 140, overflow: "truncate", hideOverlap: true },
+  });
+  return {
+    ...base,
+    tooltip: {
+      ...base.tooltip,
+      formatter: ({ dataIndex }: { dataIndex: number }) => {
+        const cell = model.cells[dataIndex];
+        if (!cell) return "";
+        return tooltipText([`${model.columns[cell.column]}, ${model.rows[cell.row]}`, cell.label]);
+      },
+    },
+    grid: { left: 8, right: 16, top: 8, bottom: 8, containLabel: true },
+    xAxis: side(model.columns, palette.muted),
+    yAxis: { ...side(model.rows, palette.ink), inverse: true },
+    series: [
+      {
+        // A drawn bar for each field. The colours are worked out here, with the text on them.
+        type: "custom",
+        renderItem: (
+          _: unknown,
+          api: {
+            value: (at: number) => number;
+            coord: (at: [number, number]) => [number, number];
+            size: (at: [number, number]) => [number, number];
+          },
+        ) => {
+          const cell = model.cells[api.value(2)];
+          if (!cell) return null;
+          const [x, y] = api.coord([cell.column, cell.row]);
+          const [width, height] = api.size([1, 1]);
+          const fill = heatColour(model, cell.value, palette);
+          return {
+            type: "rect",
+            shape: {
+              x: x - width / 2 + 1,
+              y: y - height / 2 + 1,
+              width: width - 2,
+              height: height - 2,
+              r: 2,
+            },
+            style: { fill },
+            ...(print
+              ? {
+                  textContent: {
+                    style: {
+                      text: cell.label,
+                      ...emphasised(palette),
+                      fill: textOn(fill, palette),
+                      fontSize: 12,
+                    },
+                  },
+                  textConfig: { position: "inside" },
+                }
+              : {}),
+          };
+        },
+        data: model.cells.map((cell, at) => [cell.column, cell.row, at]),
+      },
+    ],
+  };
 }
 
 /** ECharts option for a validated model. Colours come from tokens passed in, never constants. */
 export function buildOption(
-  model: ChartModel,
+  model: DrawnModel,
   palette: ChartPalette,
   animate: boolean,
 ): EChartsCoreOption {
-  const colours = (index: number) => palette[seriesStyle(index).colour];
-  const multi = model.series.length > 1;
-  const marks = patterns(palette.surface);
-  const textStyle = { color: palette.ink, fontFamily: palette.fontFamily, fontSize: 12 };
-  const animation = animate;
-  const base = {
-    animation,
-    animationDuration: 200,
-    animationDurationUpdate: 200,
-    textStyle,
-    aria: { enabled: true },
-    tooltip: {
-      trigger: "item",
-      confine: true,
-      backgroundColor: palette.surface,
-      borderColor: palette.rule,
-      textStyle: { ...textStyle, fontSize: 12 },
-    },
-  };
-
-  if (model.type === "bar") {
-    const padded = model.series.some((series) => series.points.some((point) => point.value < 0));
-    return {
-      ...base,
-      grid: { left: 8, right: 64, top: 8, bottom: 24, containLabel: true },
-      xAxis: {
-        type: "value",
-        // Room for the sign and value printed beyond a negative bar, so it never meets the names.
-        min: (v: { min: number; max: number }) => niceBounds(v.min, v.max, 0.14).min,
-        max: (v: { min: number; max: number }) => niceBounds(v.min, v.max, 0.14).max,
-        axisLabel: { color: palette.muted, formatter: axisNumber, showMinLabel: !padded },
-        splitLine: { lineStyle: { color: palette.rule } },
-      },
-      yAxis: {
-        type: "category",
-        inverse: true,
-        data: model.categories,
-        axisLine: { show: false, onZero: false },
-        axisTick: { show: false },
-        axisLabel: { color: palette.ink, width: 140, overflow: "truncate" },
-      },
-      series: model.series.map((series, index) => ({
-        type: "bar",
-        name: series.name,
-        barMaxWidth: 22,
-        itemStyle: {
-          color: colours(index),
-          borderRadius: 2,
-          ...(marks[index] ? { decal: marks[index] } : {}),
-        },
-        label: {
-          show: true,
-          color: palette.ink,
-          fontFamily: palette.fontFamily,
-          fontWeight: 600,
-          formatter: (params: { dataIndex: number }) =>
-            series.points[params.dataIndex]?.label ?? "",
-        },
-        data: series.points.map((p) =>
-          Number.isNaN(p.value)
-            ? { value: "-" }
-            : { value: p.value, label: { position: p.value < 0 ? "left" : "right" } },
-        ),
-        ...(index === 0
-          ? {
-              markLine: {
-                silent: true,
-                symbol: "none",
-                label: { show: false },
-                lineStyle: { color: palette.ink, width: 1.5, type: "solid" },
-                data: [{ xAxis: 0 }],
-              },
-            }
-          : {}),
-      })),
-    };
+  switch (model.type) {
+    case "histogram":
+      return histogramOption(model, palette, animate);
+    case "scatter":
+      return scatterOption(model, palette, animate);
+    case "heatmap":
+      return heatmapOption(model, palette, animate);
+    default:
+      return seriesOption(model, palette, animate);
   }
-
-  const endLabels = lineEndLabels(model, multi);
-
-  return {
-    ...base,
-    grid: { left: 8, right: multi ? 176 : 72, top: 24, bottom: 8, containLabel: true },
-    xAxis: {
-      type: "category",
-      data: model.categories,
-      boundaryGap: false,
-      axisLabel: { color: palette.muted, hideOverlap: true },
-      axisLine: { lineStyle: { color: palette.rule } },
-    },
-    yAxis: {
-      type: "value",
-      min: (v: { min: number; max: number }) => niceBounds(v.min, v.max).min,
-      max: (v: { min: number; max: number }) => niceBounds(v.min, v.max).max,
-      axisLabel: { color: palette.muted, formatter: axisNumber },
-      splitLine: { lineStyle: { color: palette.rule } },
-    },
-    series: model.series.map((series, index) => ({
-      type: "line",
-      name: series.name,
-      symbol: seriesStyle(index).marker,
-      symbolSize: 8,
-      connectNulls: false,
-      lineStyle: { width: 2.5, color: colours(index), type: lineType(index) },
-      itemStyle: { color: colours(index) },
-      endLabel: {
-        show: endLabels.get(index) !== null,
-        color: palette.ink,
-        fontFamily: palette.fontFamily,
-        fontWeight: 600,
-        width: 160,
-        overflow: "break",
-        formatter: () => endLabels.get(index) ?? "",
-      },
-      data: series.points.map((p) => (Number.isNaN(p.value) ? "-" : p.value)),
-      ...(index === 0
-        ? {
-            markLine: {
-              silent: true,
-              symbol: "none",
-              label: { show: false },
-              lineStyle: { color: palette.ink, width: 1.5, type: "solid" },
-              data: [{ yAxis: 0 }],
-            },
-          }
-        : {}),
-    })),
-  };
 }

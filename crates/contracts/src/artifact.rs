@@ -6,16 +6,28 @@ use crate::{
 contract! {
     #[derive(Eq, Copy)]
     #[serde(rename_all = "camelCase")]
-    pub enum ChartType { Line, Bar }
+    pub enum ChartType { Line, Area, Bar, Stacked, Share, Scatter, Histogram, Heatmap, Number }
 }
 
 contract! {
     /// Column IDs are checked against the scoped result before anything is drawn.
     #[derive(Eq)]
     pub struct ChartSpec {
+        /// `line`: a course over time. `area`: the same, filled, or parts that add up over time.
+        /// `bar`: compare categories. `stacked`: bars made of parts. `share`: the parts as shares of
+        /// 100 percent. `scatter`: how two numbers go together, one dot for each row. `histogram`:
+        /// how often values of each size occur, from the single values. `heatmap`: a shade for each
+        /// pair of two columns, such as weekday and hour. `number`: the one value of a single row.
         pub chart: ChartType,
-        pub x_column_id: String,
+        /// The horizontal axis, or what is compared. Not used by `histogram` and `number`, required
+        /// by all others.
+        #[ts(optional)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub x_column_id: Option<String>,
+        /// The numbers.
         pub y_column_id: String,
+        /// One line, part or group of dots for each value of this column. The rows of a `heatmap`.
+        /// Required by `stacked`, `share` and `heatmap`.
         #[ts(optional)]
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub series_column_id: Option<String>,

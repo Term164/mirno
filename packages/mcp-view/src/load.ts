@@ -1,10 +1,31 @@
 /** Gets a result for the view, page by page. */
 
 import type { Cell, ResultColumn, ViewTicket } from "@mirno/contracts";
-import { buildChartModel, ColumnTypeScanner, type ChartBuild } from "@mirno/views/plain";
+import {
+  buildChartModel,
+  ColumnTypeScanner,
+  type ChartBuild,
+  type ChartModel,
+  type SeriesModel,
+} from "@mirno/views/plain";
 import { parsePage, type CheckedPage, type Failure } from "./model";
 
 export type ReadPage = (ticket: ViewTicket, page: number) => Promise<unknown>;
+
+/** The charts this view draws by itself, without the library that Mirno's own window has. */
+export type ViewModel = SeriesModel | Extract<ChartModel, { type: "number" }>;
+type ViewChart = { kind: "ok"; model: ViewModel } | Extract<ChartBuild, { kind: "refused" }>;
+
+function drawable(built: ChartBuild): ViewChart {
+  if (built.kind === "refused") return built;
+  const { model } = built;
+  if (model.type === "bar" || model.type === "line" || model.type === "number")
+    return { kind: "ok", model };
+  return {
+    kind: "refused",
+    reason: "This kind of chart is only drawn in Mirno. The table has the same rows.",
+  };
+}
 
 export interface ViewResult extends Omit<CheckedPage["result"], "chart" | "columns"> {
   artifactId: string | null;
@@ -12,7 +33,7 @@ export interface ViewResult extends Omit<CheckedPage["result"], "chart" | "colum
   columns: ResultColumn[];
   /** Every row when there is a chart. Otherwise those of the first page. */
   rows: Cell[][];
-  chart: ChartBuild | null;
+  chart: ViewChart | null;
 }
 
 /**
@@ -49,10 +70,12 @@ export async function loadResult(
       rows,
       chart:
         chart &&
-        buildChartModel(chart, result.columns, rows, {
-          totalRows: result.rowCount,
-          truncated: result.truncated,
-        }),
+        drawable(
+          buildChartModel(chart, result.columns, rows, {
+            totalRows: result.rowCount,
+            truncated: result.truncated,
+          }),
+        ),
     },
   };
 }

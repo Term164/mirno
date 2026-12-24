@@ -6,6 +6,7 @@ import App from "../../App.svelte";
 import ReviewApp from "../../components/review/ReviewApp.svelte";
 import SetupApp from "../../components/setup/SetupApp.svelte";
 import { SetupClient } from "../setup/client";
+import Charts from "./Charts.svelte";
 import Components from "./Components.svelte";
 import { FIXTURE_NAMES, fixture, type Fixture, type FixtureName } from "./fixtures";
 import { createMemoryTransport } from "./memory-transport";
@@ -189,6 +190,12 @@ export const WINDOW_SCENES: Scenes = {
     await userEvent.keyboard("{Meta>}k{/Meta}{Control>}k{/Control}");
     await shows("[role='dialog']");
   },
+  "the form for a chart": async () => {
+    await openWindow("investigation");
+    await shows(".rebuild summary");
+    document.querySelector<HTMLElement>(".rebuild summary")?.click();
+    await shows("form[aria-label='Chart settings'] select");
+  },
   "result as a table": async () => {
     await openWindow("investigation");
     await press("tab", "Table");
@@ -366,6 +373,13 @@ export const SETUP_SCENES: Scenes = {
 
 export const SHARED_SCENES: Scenes = {
   "the shared views": async () => void (await render(Components, {})),
+  "every kind of chart": async () => {
+    await render(Charts, {});
+    await until(() => {
+      const plots = [...document.querySelectorAll(".plot")];
+      return plots.length > 0 && plots.every((plot) => plot.querySelector("svg path"));
+    });
+  },
 };
 
 export const ALL_SCENES: Scenes = {

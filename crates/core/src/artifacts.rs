@@ -6,8 +6,8 @@ use crate::{
     util::{invalid, not_found, stamp},
 };
 use mirno_contracts::{
-    Actor, Artifact, ArtifactId, ArtifactVersion, Cell, ChartSpec, ColumnType, MessageId,
-    QueryParam, ResultColumn, ServiceError, ThreadId,
+    Actor, Artifact, ArtifactId, ArtifactVersion, Cell, ChartSpec, ChartType, ColumnType,
+    MessageId, QueryParam, ResultSummary, ServiceError, ThreadId,
 };
 
 /// A tab that starts with a query, made for an agent or external client.
@@ -144,12 +144,31 @@ impl Service {
 /// Engines report no type for computed columns. Then the loaded rows must prove the column is numeric.
 pub(crate) fn validate_chart(
     chart: &ChartSpec,
-    columns: &[ResultColumn],
+    result: &ResultSummary,
     sample: Option<&[Vec<Cell>]>,
     max_text_chars: usize,
 ) -> Result<(), ServiceError> {
+    let columns = &result.columns;
     let find = |id: &str| columns.iter().position(|c| c.id == id);
-    if find(&chart.x_column_id).is_none() {
+    let (needs_x, needs_series) = match chart.chart {
+        ChartType::Histogram | ChartType::Number => (false, false),
+        ChartType::Stacked | ChartType::Share | ChartType::Heatmap => (true, true),
+        ChartType::Line | ChartType::Area | ChartType::Bar | ChartType::Scatter => (true, false),
+    };
+    if needs_x && chart.x_column_id.is_none() {
+        return Err(invalid("This kind of chart needs an x column."));
+    }
+    if needs_series && chart.series_column_id.is_none() {
+        return Err(invalid("This kind of chart needs a series column."));
+    }
+    if chart.chart == ChartType::Number && result.rows != 1 {
+        return Err(invalid(
+            "A single number needs a result with one row. Add up in the query.",
+        ));
+    }
+    if let Some(x) = &chart.x_column_id
+        && find(x).is_none()
+    {
         return Err(invalid("The chart's x column is not in the result."));
     }
     let y = find(&chart.y_column_id)

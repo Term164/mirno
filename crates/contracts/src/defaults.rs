@@ -8,6 +8,7 @@ use std::sync::LazyLock;
 pub struct Defaults {
     pub product: Product,
     pub limits: Limits,
+    pub charts: Charts,
     pub simulator: Simulator,
     pub agents: Agents,
     pub link: Link,
@@ -19,6 +20,17 @@ pub struct Defaults {
     pub layout: Layout,
     pub dev_server: DevServer,
     pub bridge: Bridge,
+}
+
+/// How much one chart shows. The windows hold to it, and agents are told.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Charts {
+    pub categories_max: usize,
+    pub bar_series_max: usize,
+    pub stack_series_max: usize,
+    pub line_series_max: usize,
+    pub scatter_points_max: usize,
 }
 
 /// Where the page is served from during development.

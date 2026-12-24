@@ -66,19 +66,14 @@ impl Service {
                 "show a result",
             )
             .await?;
-        if let Some(chart) = &chart {
-            let page = self.first_page(result_id);
-            let sample = page.as_ref().map(|p| p.rows.as_slice());
-            validate_chart(
-                chart,
-                &meta.columns,
-                sample,
-                self.limits.chart_text_max_chars,
-            )?;
-        }
         let summary = meta
             .summary
             .ok_or_else(|| invalid("That result has not finished yet."))?;
+        if let Some(chart) = &chart {
+            let page = self.first_page(result_id);
+            let sample = page.as_ref().map(|p| p.rows.as_slice());
+            validate_chart(chart, &summary, sample, self.limits.chart_text_max_chars)?;
+        }
         let artifact = self
             .store_chart(&artifact_id, version, chart.clone())
             .await?;

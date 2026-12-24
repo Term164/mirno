@@ -1,10 +1,10 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { inert, seriesStyle, type ChartModel } from "@mirno/views/plain";
+  import { inert, seriesStyle, type SeriesModel } from "@mirno/views/plain";
   import { axisDate, axisNumber } from "../format";
   import { HEIGHT, LEFT, layoutLines, markerPath } from "../linechart";
 
-  let { model }: { model: ChartModel } = $props();
+  let { model }: { model: SeriesModel } = $props();
 
   const LABEL_CHARS = defaults.lineChart.endLabelChars;
 

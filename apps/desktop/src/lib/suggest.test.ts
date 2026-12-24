@@ -12,11 +12,10 @@ const col = (id: string, type: ResultColumn["type"]): ResultColumn => ({
 
 describe("suggestChart", () => {
   it("draws a line over a date with one line for each text value", () => {
-    const spec = suggestChart([
-      col("week_start", "date"),
-      col("country", "text"),
-      col("signups", "int"),
-    ]);
+    const spec = suggestChart(
+      [col("week_start", "date"), col("country", "text"), col("signups", "int")],
+      24,
+    );
     expect(spec).toMatchObject({
       chart: "line",
       xColumnId: "week_start",
@@ -26,14 +25,22 @@ describe("suggestChart", () => {
   });
 
   it("draws bars for a label and a number", () => {
-    const spec = suggestChart([col("country", "text"), col("signups", "int")]);
+    const spec = suggestChart([col("country", "text"), col("signups", "int")], 3);
     expect(spec?.chart).toBe("bar");
     expect(spec?.seriesColumnId).toBeUndefined();
   });
 
-  it("gives up when there is no number or no label", () => {
-    expect(suggestChart([col("a", "text"), col("b", "text")])).toBeNull();
-    expect(suggestChart([col("a", "int")])).toBeNull();
+  it("shows one row as a number, and numbers without a label by how they spread", () => {
+    expect(suggestChart([col("total", "int")], 1)?.chart).toBe("number");
+    expect(suggestChart([col("amount", "decimal")], 40)).toMatchObject({
+      chart: "histogram",
+      yColumnId: "amount",
+    });
+  });
+
+  it("gives up when there is no number", () => {
+    expect(suggestChart([col("a", "text"), col("b", "text")], 5)).toBeNull();
+    expect(suggestChart([col("account_id", "int")], 5)).toBeNull();
   });
 });
 

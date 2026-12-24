@@ -1,7 +1,7 @@
 /** Where everything of a line chart goes. The component only draws what this returns. */
 
 import { defaults } from "@mirno/contracts";
-import { inert, type ChartModel, type SeriesMarker } from "@mirno/views/plain";
+import { inert, type SeriesModel, type SeriesMarker } from "@mirno/views/plain";
 import { axisFor, type Axis } from "./axis";
 
 const G = defaults.lineChart;
@@ -30,7 +30,7 @@ export interface LineLayout {
   endLabels: { index: number; name: string; y: number }[];
 }
 
-export function layoutLines(model: ChartModel, width: number): LineLayout {
+export function layoutLines(model: SeriesModel, width: number): LineLayout {
   const direct = width >= G.minDirectLabelWidthPx;
   const right = direct ? G.labelRoomPx : G.narrowRightPx;
   const plotW = Math.max(G.minPlotPx, width - LEFT - right);

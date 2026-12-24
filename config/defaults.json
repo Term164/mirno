@@ -265,7 +265,18 @@
     "filterDelayMs": 150,
     "noticeMs": 4000
   },
-  "charts": { "maxRows": 10000 },
+  "charts": {
+    "maxRows": 10000,
+    "categoriesMax": 30,
+    "barSeriesMax": 3,
+    "stackSeriesMax": 4,
+    "lineSeriesMax": 6,
+    "scatterSeriesMax": 3,
+    "scatterPointsMax": 2000,
+    "histogramBins": 12,
+    "heatmapColumnsMax": 31,
+    "heatmapRowsMax": 30
+  },
   "lineChart": {
     "heightPx": 220,
     "topPx": 12,

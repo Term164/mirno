@@ -3,7 +3,14 @@
  * A pure helper belongs here when nothing it imports is a component; the index re-exports this file.
  */
 
-export { buildChartModel, type ChartBuild, type ChartModel, type ChartSeries } from "./chart/model";
+export {
+  CHART_NEEDS,
+  buildChartModel,
+  type ChartBuild,
+  type ChartModel,
+  type ChartSeries,
+  type SeriesModel,
+} from "./chart/model";
 export {
   displayCell,
   formatBytes,

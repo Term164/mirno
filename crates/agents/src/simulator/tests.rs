@@ -426,7 +426,7 @@ async fn gain_chart_is_a_bar_of_absolute_change() {
     assert_eq!(result_id.as_str(), "res_1");
     let chart = chart.unwrap_or_else(|| panic!("no chart"));
     assert_eq!(chart.chart, mirno_contracts::ChartType::Bar);
-    assert_eq!(chart.x_column_id, "c0");
+    assert_eq!(chart.x_column_id.as_deref(), Some("c0"));
     assert_eq!(chart.y_column_id, "c3");
     assert_eq!(chart.series_column_id, None);
     assert!(chart.measure.contains("Absolute change"));
@@ -697,7 +697,7 @@ async fn series_asks_for_eight_weeks_and_draws_a_line_by_country() {
     });
     let chart = chart.unwrap_or_else(|| panic!("no chart"));
     assert_eq!(chart.chart, mirno_contracts::ChartType::Line);
-    assert_eq!(chart.x_column_id, "w");
+    assert_eq!(chart.x_column_id.as_deref(), Some("w"));
     assert_eq!(chart.y_column_id, "s");
     assert_eq!(chart.series_column_id.as_deref(), Some("k"));
     assert!(text.contains("26 Oct \u{2013} 20 Dec 2026"), "{text}");

@@ -1,8 +1,8 @@
-import type { ChartModel } from "@mirno/views/plain";
+import type { SeriesModel } from "@mirno/views/plain";
 import { describe, expect, it } from "vitest";
 import { layoutLines, markerPath } from "../src/linechart";
 
-function model(series: [string, (number | null)[]][], categories: string[]): ChartModel {
+function model(series: [string, (number | null)[]][], categories: string[]): SeriesModel {
   return {
     type: "line",
     title: "t",
@@ -10,6 +10,7 @@ function model(series: [string, (number | null)[]][], categories: string[]): Cha
     xName: "x",
     yName: "y",
     categories,
+    overTime: true,
     series: series.map(([name, values]) => ({
       name,
       points: values.map((value, i) => ({

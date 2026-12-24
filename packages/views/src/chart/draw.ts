@@ -1,4 +1,4 @@
-import { BarChart, LineChart } from "echarts/charts";
+import { BarChart, CustomChart, LineChart, ScatterChart } from "echarts/charts";
 import {
   AriaComponent,
   GridComponent,
@@ -14,7 +14,9 @@ import { SVGRenderer } from "echarts/renderers";
  */
 use([
   BarChart,
+  CustomChart,
   LineChart,
+  ScatterChart,
   GridComponent,
   AriaComponent,
   MarkLineComponent,

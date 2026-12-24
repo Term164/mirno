@@ -377,6 +377,12 @@ How it works is in [Changing data](changes.md).
   Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
 - Deleting a thread leaves its open tabs open.
   Why: They stayed on the screen but could not run, and were gone after a restart, with any SQL written in them. (2026-12-24)
+- There are nine kinds of chart: bars, lines, areas, stacked bars, shares of 100%, scatter, histogram, heatmap and a single number. There is no pie chart.
+  Why: The question decides the picture. Shares as bars can be compared, slices cannot. (2026-12-24)
+- A chart that would have too many categories, series or points is refused, with the limit and what to change in the query. Mirno never drops or adds up rows by itself to make a chart fit.
+  Why: A chart that hides rows without a word is wrong. Only the query says what belongs together. (2026-12-24)
+- Parts of a whole have a pattern as well as a colour, and values that do not fit inside a part are in the table and the tooltip. Negative values are never stacked.
+  Why: Colour alone does not reach everybody, and a negative part has no place in a whole. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 

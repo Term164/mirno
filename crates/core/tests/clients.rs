@@ -370,7 +370,7 @@ async fn a_view_reads_the_result_with_the_ticket_of_its_answer() {
         .collect();
     let chart = ChartSpec {
         chart: ChartType::Bar,
-        x_column_id: columns[1].clone(),
+        x_column_id: Some(columns[1].clone()),
         y_column_id: columns[0].clone(),
         series_column_id: None,
         title: "Events".into(),

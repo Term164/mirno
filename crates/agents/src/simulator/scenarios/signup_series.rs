@@ -56,7 +56,7 @@ pub(super) async fn run(turn: &mut Turn<'_>) -> Result<(), Halt> {
     let result = result_of(&out, QUERY)?;
     let chart = ChartSpec {
         chart: ChartType::Line,
-        x_column_id: column(&result, "week_start", QUERY)?.id.clone(),
+        x_column_id: Some(column(&result, "week_start", QUERY)?.id.clone()),
         y_column_id: column(&result, "signups", QUERY)?.id.clone(),
         series_column_id: Some(column(&result, "country", QUERY)?.id.clone()),
         title: text.chart_title.clone(),

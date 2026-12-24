@@ -1,8 +1,8 @@
 <script lang="ts">
-  import type { ChartModel } from "@mirno/views/plain";
+  import type { SeriesModel } from "@mirno/views/plain";
   import { inert } from "@mirno/views/plain";
 
-  let { model }: { model: ChartModel } = $props();
+  let { model }: { model: SeriesModel } = $props();
 
   const values = $derived(
     model.series.flatMap((one) => one.points.map((p) => p.value)).filter(Number.isFinite),

@@ -87,12 +87,7 @@ impl Service {
                 .ok_or_else(|| invalid("Run the query before adding a chart."))?;
             let page = self.first_page(&summary.result_id);
             let sample = page.as_ref().map(|p| p.rows.as_slice());
-            validate_chart(
-                chart,
-                &summary.columns,
-                sample,
-                self.limits.chart_text_max_chars,
-            )?;
+            validate_chart(chart, summary, sample, self.limits.chart_text_max_chars)?;
         }
         self.store_chart(id, version, chart).await
     }
