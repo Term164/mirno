@@ -21,6 +21,10 @@ describe("readConnectionUrl", () => {
       tls: "verify",
     });
     expect(password).toBe("p@ss");
+    expect(parts("postgres://reader:p@ss@db.example.test/shop")).toMatchObject({
+      values: { host: "db.example.test" },
+      password: "p@ss",
+    });
   });
 
   it("takes the port, MySQL, a schema and an address in brackets", () => {
@@ -59,6 +63,11 @@ describe("readConnectionUrl", () => {
     for (const text of [
       "postgres://reader:se#cret@db.example.test/shop",
       "postgres://reader:12/secret@db.example.test/shop",
+      "postgres://reader:p@secret/x@db.example.test/shop",
+      "postgres://reader:p@secret?x@db.example.test/shop",
+      "postgres://reader:p@secret#x@db.example.test/shop",
+      "postgres://reader:12\\secret@db.example.test/shop",
+      "postgres://reader:p@secret\\x@db.example.test/shop",
       "postgres://reader:secret@db.example.test:port/shop",
       "postgres://reader:%ZZsecret@db.example.test/shop",
       "mongodb://reader:secret@db.example.test/shop",

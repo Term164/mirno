@@ -19,6 +19,29 @@ describe("loading", () => {
   });
 });
 
+describe("a connection URL", () => {
+  it("does not take typed passwords along to another server", async () => {
+    const { state } = await open();
+    fill(state);
+    state.typeSecret("password", SECRET);
+    state.typeSecret("changePassword", SECRET);
+    expect(state.takeUrl("postgres://reader@other.example.test/shop")).toBe(true);
+    expect(state.values.host).toBe("other.example.test");
+    expect(state.secrets.inputs.password).toEqual({ change: "keep", text: "" });
+    expect(state.secrets.inputs.changePassword).toEqual({ change: "keep", text: "" });
+  });
+
+  it("changes nothing when it cannot be read", async () => {
+    const { state } = await open();
+    fill(state);
+    state.typeSecret("password", SECRET);
+    const { host } = state.values;
+    expect(state.takeUrl("postgres://reader:p@s/x@other.example.test/shop")).toBe(true);
+    expect(state.values.host).toBe(host);
+    expect(state.secrets.inputs.password.text).toBe(SECRET);
+  });
+});
+
 describe("errors", () => {
   it("keeps every input after a failed save", async () => {
     const { state } = await open({

@@ -300,6 +300,9 @@ export class SetupState {
     const { values, password } = read.parts;
     this.clearProblem("host");
     Object.assign(this.values, values);
+    // What was typed before belongs to the server before. It must not go to this one.
+    this.secrets.choose("password", "keep");
+    this.secrets.choose("changePassword", "keep");
     if (password) {
       this.secrets.choose("password", "set");
       this.secrets.type("password", password);

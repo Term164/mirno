@@ -47,8 +47,10 @@ export function readConnectionUrl(text: string): ReadUrl | null {
       "Mirno reads URLs that start with postgres:// or mysql://. Fill in the fields.",
     );
   const rest = trimmed.replace(SCHEME, "");
-  // A password with an unwritten `/`, `?` or `#` moves the `@` behind the host. That reads wrong.
-  if (/^[^@/?#]*[/?#].*@/.test(rest)) return unreadable(NOT_READ);
+  // The parser ends the host at the first of these. With an `@` after it, a part of the password
+  // would be read as the host or the database, where it can be seen. It takes `\` for a `/`.
+  if (rest.includes("\\") || /[/?#]/.test(rest.slice(0, rest.lastIndexOf("@") + 1)))
+    return unreadable(NOT_READ);
   let url: URL;
   let user: string;
   let password: string;
