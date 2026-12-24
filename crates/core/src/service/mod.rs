@@ -59,7 +59,7 @@ pub struct Service {
     pub(crate) changes: ChangesState,
     pub(crate) providers: Providers,
     /// Held while a person picks the program of an agent.
-    pub(crate) choosing_program: tokio::sync::Mutex<()>,
+    pub(crate) file_dialog: tokio::sync::Mutex<()>,
     pub(crate) queries: ActiveQueries,
     pub(crate) turns: Turns,
     pub(crate) pending_access: PendingAccess,

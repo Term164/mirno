@@ -4,8 +4,8 @@
 //! or never.
 
 use super::{
-    ChangeSet, ChangedRow, CommitOutcome, NotApplied, Resolved, RowDigest, RowNow, RowState,
-    StoredValue, hex,
+    ChangeSet, ChangedRow, ColumnMarks, CommitOutcome, NotApplied, Resolved, RowDigest, RowNow,
+    RowPrint, RowState, StoredValue, hex,
 };
 use crate::{DriverError, messages::change as say};
 use mirno_contracts::{Cell, ErrorCode, TableRef};
@@ -104,14 +104,14 @@ pub(crate) type Mark = Option<String>;
 pub(crate) struct Marks(pub Vec<Mark>);
 
 impl Marks {
-    pub fn digest(&self) -> RowDigest {
-        digest(self.0.iter())
+    pub fn print(&self) -> RowPrint {
+        print(self.0.iter())
     }
 
-    /// The digest of this row with other values in some of its columns. `at` says where each of
+    /// What stands for this row with other values in some of its columns. `at` says where each of
     /// `new` stands among the marks.
-    pub fn digest_with(&self, at: &[usize], new: &[Mark]) -> RowDigest {
-        digest(replaced(&self.0, at, new))
+    pub fn print_with(&self, at: &[usize], new: &[Mark]) -> RowPrint {
+        print(replaced(&self.0, at, new))
     }
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn replaced<'a, T>(
     row: &'a [T],
     at: &'a [usize],
     new: &'a [T],
-) -> impl Iterator<Item = &'a T> {
+) -> impl Iterator<Item = &'a T> + Clone {
     row.iter().enumerate().map(move |(position, old)| {
         at.iter()
             .position(|&changed| changed == position)
@@ -131,13 +131,17 @@ pub(crate) fn replaced<'a, T>(
 }
 
 /// A missing value and a mark never give the same bytes, because every mark has the same length.
-fn digest<'a>(marks: impl Iterator<Item = &'a Mark>) -> RowDigest {
+fn print<'a>(marks: impl Iterator<Item = &'a Mark>) -> RowPrint {
+    let marks: Vec<&str> = marks.map(|mark| mark.as_deref().unwrap_or("-")).collect();
     let mut hash = Sha256::new();
-    for mark in marks {
-        hash.update(mark.as_deref().unwrap_or("-"));
+    for mark in &marks {
+        hash.update(mark);
         hash.update([b'\n']);
     }
-    RowDigest::finish(hash)
+    RowPrint {
+        digest: RowDigest::finish(hash),
+        columns: ColumnMarks::new(marks.into_iter()),
+    }
 }
 
 /// Whether a row that was read stays as it is until the transaction ends.
@@ -189,17 +193,20 @@ pub(crate) fn changed_rows(
         let Some(row) = row else {
             return Err(Unfit(say::KEY_NOT_ONE_ROW.to_owned()));
         };
-        let digest_before = row.marks.digest();
+        let before = row.marks.print();
         let own = at.iter().zip(&new.marks).take(asked);
         let (own_at, own_marks): (Vec<usize>, Vec<Mark>) =
             own.map(|(&at, mark)| (at, mark.clone())).unzip();
-        if row.marks.digest_with(&own_at, &own_marks) == digest_before {
+        if row.marks.print_with(&own_at, &own_marks) == before {
             unchanged += 1;
             continue;
         }
+        let after = row.marks.print_with(at, &new.marks);
         changed.push(ChangedRow {
-            digest_after: row.marks.digest_with(at, &new.marks),
-            digest_before,
+            digest_before: before.digest,
+            digest_after: after.digest,
+            columns_before: before.columns,
+            columns_after: after.columns,
             before: row.before?,
             after: new.after,
             key: new.key,
@@ -209,11 +216,17 @@ pub(crate) fn changed_rows(
 }
 
 /// How a row stands to a change, with its changed columns as cells. `None` for a row that is gone.
-pub(crate) fn row_now(wanted: &ChangedRow, found: Option<(RowDigest, Vec<Cell>)>) -> RowNow {
-    let Some((digest, values)) = found else {
+/// `compared` names the columns that stand in the print.
+pub(crate) fn row_now(
+    wanted: &ChangedRow,
+    compared: &[String],
+    found: Option<(RowPrint, Vec<Cell>)>,
+) -> RowNow {
+    let Some((RowPrint { digest, columns }, values)) = found else {
         return RowNow {
             state: RowState::Other,
             values: None,
+            changed: Vec::new(),
         };
     };
     RowNow {
@@ -225,6 +238,7 @@ pub(crate) fn row_now(wanted: &ChangedRow, found: Option<(RowDigest, Vec<Cell>)>
             RowState::Other
         },
         values: Some(values),
+        changed: wanted.columns_before.changed(&columns, compared),
     }
 }
 
@@ -368,7 +382,10 @@ mod tests {
             [mark("ab"), mark("c")],
             [mark("a"), mark("bc")],
         ];
-        let digests: Vec<RowDigest> = rows.iter().map(|m| Marks(m.to_vec()).digest()).collect();
+        let digests: Vec<RowDigest> = rows
+            .iter()
+            .map(|m| Marks(m.to_vec()).print().digest)
+            .collect();
         for (at, one) in digests.iter().enumerate() {
             assert!(!digests[at + 1..].contains(one), "row {at}");
         }
@@ -379,8 +396,8 @@ mod tests {
         let before = Marks(vec![mark("1"), None, mark("3")]);
         let after = Marks(vec![mark("9"), None, None]);
         assert_eq!(
-            before.digest_with(&[2, 0], &[None, mark("9")]),
-            after.digest()
+            before.print_with(&[2, 0], &[None, mark("9")]),
+            after.print()
         );
     }
 
@@ -396,7 +413,7 @@ mod tests {
         let (rows, unchanged) = changed_rows(both, vec![row(), row()], &[1, 2], 1).unwrap();
         assert_eq!((rows.len(), unchanged), (1, 1));
         let expected = Marks(vec![mark("id"), mark("other"), mark("new time")]);
-        assert_eq!(rows[0].digest_after, expected.digest());
+        assert_eq!(rows[0].digest_after, expected.print().digest);
     }
 
     /// Digests and definitions are kept with the way back of a change, so their bytes are fixed.
@@ -421,11 +438,11 @@ mod tests {
 
         let row = Marks(vec![mark("abc"), None, mark("1")]);
         assert_eq!(
-            row.digest().0,
+            row.print().digest.0,
             "9b68038f9763874e4f076bfe505f862535236f95a6004c95e7be2ac936884264"
         );
         assert_eq!(
-            row.digest_with(&[2, 0], &[None, mark("x")]).0,
+            row.print_with(&[2, 0], &[None, mark("x")]).digest.0,
             "0769aeef256b5ac2f7cde2d3b9bfa0bcf0ebe9237f93c18743f8f8fbc7b5d528"
         );
     }
@@ -451,8 +468,10 @@ mod tests {
             key: vec![StoredValue::Integer(1)],
             before: vec![StoredValue::Null],
             after: vec![StoredValue::Text("x".to_owned())],
-            digest_before: Marks(vec![None]).digest(),
-            digest_after: Marks(vec![mark("x")]).digest(),
+            digest_before: Marks(vec![None]).print().digest,
+            digest_after: Marks(vec![mark("x")]).print().digest,
+            columns_before: ColumnMarks::default(),
+            columns_after: ColumnMarks::default(),
         };
         let Resolved::Ready { set, unchanged, .. } = facts().resolve(vec![row], 3, Vec::new())
         else {

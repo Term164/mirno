@@ -94,6 +94,7 @@ impl Found {
 pub(super) struct RowReader<'a, C> {
     client: &'a C,
     statement: Statement,
+    compared: Vec<String>,
     kinds: Vec<ColumnType>,
     bytes_max: usize,
 }
@@ -114,6 +115,7 @@ impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
         Ok(Self {
             client,
             statement: client.prepare(&sql).await?,
+            compared: compared.to_vec(),
             kinds: shape.chosen_kinds(chosen),
             bytes_max,
         })
@@ -148,7 +150,8 @@ impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
             .map(|(wanted, row)| {
                 row_now(
                     wanted,
-                    row.map(|row| (row.marks.digest(), self.shown(&row))),
+                    &self.compared,
+                    row.map(|row| (row.marks.print(), self.shown(&row))),
                 )
             })
             .collect())

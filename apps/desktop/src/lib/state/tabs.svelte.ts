@@ -54,7 +54,7 @@ export interface TabBase {
   /** The connection whose target the tab shows. */
   connectionOf(lookup: TabLookup): ConnectionId | null;
   /** The connection a prompt would read from while this tab is in front, if the tab says one. */
-  promptConnectionOf(): ConnectionId | null;
+  promptConnectionOf(lookup: TabLookup): ConnectionId | null;
   connectionRemoved(gone: Connection): TabFate;
   /** Asks the tab to close. A tab with something to save first may refuse. */
   requestClose(): Promise<CloseOutcome>;
@@ -85,6 +85,10 @@ export class QueryTab implements TabBase {
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   sqlOpen = $state(false);
+  /** The text as it was last kept in Saved, or null when this tab was not saved. */
+  savedSql = $state<string | null>(null);
+  /** Something arrived in this tab while another was in front, and it has not been looked at. */
+  unseen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
   /** Whether the tab may close, and why not. */
@@ -316,9 +320,12 @@ export class ProposalTab implements TabBase {
     return lookup.proposal(this.proposalId)?.target.connectionId ?? null;
   }
 
-  /** Looking at a change is no reason to ask about its target. */
-  promptConnectionOf(): null {
-    return null;
+  /**
+   * A question asked while a change is in front is about the database the change is for, the one
+   * the window names above the tab. A change whose connection is gone says none.
+   */
+  promptConnectionOf(lookup: TabLookup): ConnectionId | null {
+    return this.connectionOf(lookup);
   }
 
   /** The proposal stays readable. Its receipt says what it was aimed at. */
@@ -336,7 +343,18 @@ export type Tab = QueryTab | SchemaTab | ProposalTab;
 /** Open tabs and which one is in front. */
 export class TabSet {
   tabs = $state.raw<Tab[]>([]);
-  activeId = $state<string | null>(null);
+  #activeId = $state<string | null>(null);
+
+  get activeId(): string | null {
+    return this.#activeId;
+  }
+
+  /** The tab in front has been looked at, so its mark for something new goes. */
+  set activeId(id: string | null) {
+    this.#activeId = id;
+    const tab = id === null ? undefined : this.find(id);
+    if (tab?.kind === "query") tab.unseen = false;
+  }
 
   get active(): Tab | null {
     return this.tabs.find((tab) => tab.id === this.activeId) ?? null;

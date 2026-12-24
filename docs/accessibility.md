@@ -4,13 +4,13 @@ What Mirno does for people who use the keyboard, a screen reader or a large zoom
 
 ## What is tested
 
-`pnpm test` opens some forty states of the windows: every sample, each settings section, menus, the command palette, results, the cell editor, the review window and the connection window. Each one is opened on four screens:
+`pnpm test` opens some forty states of the windows: every sample, each settings section, menus, the command palette, results, the cell editor, the review window and the connection window. Each one is opened on these screens:
 
-| Screen                                 | Theme          |
-| -------------------------------------- | -------------- |
-| 1440 × 900                             | Light and dark |
-| 960 × 720                              | Light          |
-| 720 × 450, which is 1440 × 900 at 200% | Dark           |
+| Screen                                 | Theme                                                  |
+| -------------------------------------- | ------------------------------------------------------ |
+| 1440 × 900                             | Light and dark, and each of the four Catppuccin themes |
+| 960 × 720                              | Light                                                  |
+| 720 × 450, which is 1440 × 900 at 200% | Dark                                                   |
 
 On each screen a test fails when
 
@@ -19,6 +19,8 @@ On each screen a test fails when
 - a control looks the same with and without the keyboard focus,
 - a control lies outside the window where nothing scrolls to it, or the page is wider than its window,
 - a table of results has no room for a row.
+
+The colours themselves are checked without a window as well. `themeProblems` in `packages/views/src/theme/check.ts` holds every pair of a colour and the ground it is drawn on, and a test runs it on each theme that comes with Mirno. A theme from a file is refused by the same function. See [themes](themes.md).
 
 Three of the states use names as long as Mirno accepts. Another test uses only the keyboard: it opens a tab, runs a query, hears that it finished, walks through the rows, reads the tooltip of an icon and resizes a pane.
 

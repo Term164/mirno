@@ -18,23 +18,22 @@ export interface ChartPalette {
   fontFamily: string;
 }
 
-const PATTERNS = [
-  undefined,
-  {
-    symbol: "rect",
-    dashArrayX: [1, 0],
-    dashArrayY: [2, 4],
-    rotation: Math.PI / 4,
-    color: "rgba(255,255,255,0.55)",
-  },
-  {
-    symbol: "circle",
-    symbolSize: 0.9,
-    dashArrayX: [3, 4],
-    dashArrayY: [3, 4],
-    color: "rgba(255,255,255,0.65)",
-  },
-] as const;
+/**
+ * What a second and a third series of bars are marked with besides their colour. The marks are
+ * cut out in the colour of the ground, so they show on a light theme and on a dark one.
+ */
+const patterns = (ground: string) =>
+  [
+    undefined,
+    {
+      symbol: "rect",
+      dashArrayX: [1, 0],
+      dashArrayY: [2, 4],
+      rotation: Math.PI / 4,
+      color: ground,
+    },
+    { symbol: "circle", symbolSize: 0.9, dashArrayX: [3, 4], dashArrayY: [3, 4], color: ground },
+  ] as const;
 
 const numberFormat = new Intl.NumberFormat("en-US", { maximumFractionDigits: 20 });
 
@@ -109,6 +108,7 @@ export function buildOption(
 ): EChartsCoreOption {
   const colours = (index: number) => palette[seriesStyle(index).colour];
   const multi = model.series.length > 1;
+  const marks = patterns(palette.surface);
   const textStyle = { color: palette.ink, fontFamily: palette.fontFamily, fontSize: 12 };
   const animation = animate;
   const base = {
@@ -154,7 +154,7 @@ export function buildOption(
         itemStyle: {
           color: colours(index),
           borderRadius: 2,
-          ...(PATTERNS[index] ? { decal: PATTERNS[index] } : {}),
+          ...(marks[index] ? { decal: marks[index] } : {}),
         },
         label: {
           show: true,

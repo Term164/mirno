@@ -258,6 +258,24 @@
           ]
         },
         {
+          "description": "Reads an artifact to show it in a tab. One that was closed counts as open again.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "openArtifact"
+            },
+            "artifactId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifactId"
+          ]
+        },
+        {
           "description": "Pins the connection's current revision for the life of the artifact.",
           "type": "object",
           "properties": {
@@ -513,6 +531,56 @@
             "kind",
             "resultId",
             "sequence"
+          ]
+        },
+        {
+          "description": "The whole text of a cell that is cut in its page. `row` counts over the whole result.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getCellValue"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "row": {
+              "type": "integer",
+              "format": "uint32",
+              "minimum": 0
+            },
+            "columnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "row",
+            "columnId"
+          ]
+        },
+        {
+          "description": "Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveResult"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "format": {
+              "$ref": "#/$defs/ExportFormat"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "format"
           ]
         },
         {
@@ -1491,6 +1559,26 @@
         "sqlite",
         "postgres",
         "mysql"
+      ]
+    },
+    "ExportFormat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "json"
+          ]
+        },
+        {
+          "description": "Every value as it is.",
+          "type": "string",
+          "const": "csv"
+        },
+        {
+          "description": "Text that a spreadsheet would run as a formula gets an apostrophe in front.",
+          "type": "string",
+          "const": "spreadsheetCsv"
+        }
       ]
     },
     "ClientId": {

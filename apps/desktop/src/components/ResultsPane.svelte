@@ -6,6 +6,7 @@
   import { useApp, useUi } from "../context";
   import { noticeButtonsFor } from "../lib/result-actions";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
+  import { changeSince } from "../lib/rules/stale";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { suggestChart } from "../lib/suggest";
@@ -79,6 +80,10 @@
     resultNotices({
       view: tab.view,
       runError: tab.runError,
+      canPropose: tab.writeAtCaret !== null,
+      changedSince: connection
+        ? changeSince(app.proposals.receipts, connection.id, result?.summary?.executedAt ?? null)
+        : null,
       connection: connection ? { name: connection.name, status: connection.status.kind } : null,
       isCopy: tab.isCopy,
       version: version?.version ?? null,
@@ -144,6 +149,9 @@
               truncated={truncation}
               {rowHeight}
               {editing}
+              loadFull={(row, column) => app.runner.fullValue(result, row, column)}
+              save={(format) => app.runner.saveResult(result, format)}
+              unfinished={result.status !== "ready"}
             />
           </div>
           <EditBar {result} />

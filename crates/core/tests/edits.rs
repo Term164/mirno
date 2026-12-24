@@ -360,3 +360,32 @@ async fn the_key_of_the_table_as_it_is_now_decides() {
     assert_eq!(error.code, ErrorCode::CapabilityDisabled);
     assert!(error.message.contains("Add hall to the query"), "{error:?}");
 }
+
+#[tokio::test]
+async fn a_long_value_is_read_in_full_from_the_result_that_was_kept() {
+    let mut b = Bench::new().await;
+    let result = b
+        .read(
+            LOCAL,
+            "SELECT 'short' AS a, printf('%.*c', 9000, 'x') AS b, printf('%.*c', 2000000, 'y') AS c",
+        )
+        .await;
+    let ask = |row: u32, column: usize| {
+        b.h.req(Request::GetCellValue {
+            result_id: result.result_id.clone(),
+            row,
+            column_id: result.columns[column].id.clone(),
+        })
+    };
+    let Response::GetCellValue { value } = ask(0, 1).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(value, "x".repeat(9000));
+    let message = async |row, column| ask(row, column).await.unwrap_err().message;
+    assert_eq!(message(0, 0).await, "That value is not cut off.");
+    assert_eq!(message(7, 1).await, "That value is not cut off.");
+    assert_eq!(
+        message(0, 2).await,
+        "This value is too long to show in full. Select a part of it in the query."
+    );
+}

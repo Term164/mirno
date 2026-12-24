@@ -16,7 +16,8 @@ What Mirno can do on each database, which versions were tested, and the limits t
 | Test a change on a dump first           | Yes                               | Yes                                              | Yes                                               |
 | Encrypted connection                    | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
 
-- **Reading** always means one statement that cannot change anything. A person's own query is held to that as well.
+- **Reading** always means one statement that cannot change anything. A person's own query is held to that as well. A tab can hold several statements, and **Run** takes the one under the cursor or the selection.
+- **A first look at a table** from the Explorer is such a read: all columns, at most 100 rows.
 - **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
 - **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).
 - Mirno changes data only on the server versions it was tested on. On any other version it reads, and the connection says why it does not change anything. A way back that was made before an upgrade of the server cannot be used after it, until the new version is tested too.
@@ -55,11 +56,13 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 ### Reading
 
+- A query can call only the built-in functions that Mirno knows to read and do nothing else. Functions you wrote, functions of an extension and the rest are refused by name. The lists are in `crates/policy/src/functions.rs`.
 - The SQL check refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
 - A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
-- Rows can be copied, also for a spreadsheet. There is no export to a file.
+- A value longer than 4 KiB is shown up to there and can be loaded in full up to 1 MiB, while its result is kept and as long as the long values of the result stay below 16 MiB together.
+- **Copy table** copies all rows as they are shown, for a spreadsheet. **Export** saves every row of a finished result as CSV, as CSV for spreadsheets or as JSON. That is at most the rows Mirno read, see the limits of a query. Very long text can be cut and binary values are only described, and Mirno says how many. The file holds every column of the result, also restricted ones, and Mirno does not encrypt it. There is no Excel file.
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
 
 ### Changing

@@ -31,17 +31,26 @@ export function dialectLabel(dialect: Dialect): string {
   }
 }
 
+/**
+ * The colours of SQL are tokens of their own. Mirno's themes leave them at the semantic colour
+ * each one falls back to; another theme may set them. Weight and slant belong to Mirno.
+ */
 const highlight = HighlightStyle.define([
   {
     tag: [t.keyword, t.operatorKeyword, t.modifier],
-    color: "var(--mirno-accent)",
+    color: "var(--mirno-syntax-keyword)",
     fontWeight: "600",
   },
-  { tag: [t.string, t.special(t.string)], color: "var(--mirno-info)" },
-  { tag: [t.number, t.bool, t.null], color: "var(--mirno-review)" },
-  { tag: [t.lineComment, t.blockComment], color: "var(--mirno-muted)", fontStyle: "italic" },
-  { tag: [t.typeName, t.standard(t.name)], color: "var(--mirno-ink)", fontWeight: "600" },
-  { tag: [t.operator, t.punctuation, t.separator], color: "var(--mirno-muted)" },
+  { tag: [t.string, t.special(t.string)], color: "var(--mirno-syntax-string)" },
+  { tag: [t.number, t.bool, t.null], color: "var(--mirno-syntax-number)" },
+  {
+    tag: [t.lineComment, t.blockComment],
+    color: "var(--mirno-syntax-comment)",
+    fontStyle: "italic",
+  },
+  { tag: [t.typeName, t.standard(t.name)], color: "var(--mirno-syntax-type)", fontWeight: "600" },
+  { tag: t.operator, color: "var(--mirno-syntax-operator)" },
+  { tag: [t.punctuation, t.separator], color: "var(--mirno-muted)" },
 ]);
 
 /** Editor chrome shared by the read-only view and the desktop editor. */
@@ -55,6 +64,8 @@ export const mirnoEditorTheme: Extension = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--mirno-font-mono)", lineHeight: "var(--mirno-leading-code)" },
   ".cm-content": { caretColor: "var(--mirno-ink)", padding: "4px 0" },
   ".cm-line": { padding: "0 12px 0 8px" },
+  // The hint in an empty editor is text to read, so it takes the colour that every theme checks.
+  ".cm-placeholder": { color: "var(--mirno-muted)" },
   // The gutter stays in place while a long line scrolls sideways, so it needs a solid ground.
   ".cm-gutters": {
     backgroundColor: "var(--mirno-surface)",

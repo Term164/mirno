@@ -1,7 +1,7 @@
 import type { Cell, ResultColumn, RowChange } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { exact, inert } from "../src/format/inert";
-import { differsOnlyInSpaces, staysAsItIs } from "../src/format/review";
+import { differsOnlyInSpaces, otherDifference, staysAsItIs } from "../src/format/review";
 import {
   alignmentFor,
   copyText,
@@ -311,6 +311,7 @@ describe("values that a person compares", () => {
         key: [],
         before: [{ column: "name", value: cell(before) }],
         after: [{ column: "name", value: cell(after) }],
+        alsoChanged: [],
       };
     };
     expect(differsOnlyInSpaces(row("bob", "bob "), "name")).toBe(true);
@@ -324,6 +325,7 @@ describe("values that a person compares", () => {
       key: [],
       before: [{ column: "name", value: before }],
       after: [{ column: "name", value: after }],
+      alsoChanged: [],
     });
     const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9 });
     expect(staysAsItIs(row(text("bob"), text("bob")), "name")).toBe(true);
@@ -331,5 +333,22 @@ describe("values that a person compares", () => {
     expect(staysAsItIs(row(text("bob"), text("rob")), "name")).toBe(false);
     expect(staysAsItIs(row({ t: "null" }, text("")), "name")).toBe(false);
     expect(staysAsItIs(row(text("bob", true), text("bob", true)), "name")).toBe(false);
+  });
+
+  it("names what differs outside the shown values, or says that something does", () => {
+    const text = (v: string): Cell => ({ t: "text", v, truncated: false, bytes: v.length });
+    const row = (after: string | null, alsoChanged: string[]): RowChange => ({
+      key: [],
+      before: [{ column: "name", value: text("bob") }],
+      after: after === null ? [] : [{ column: "name", value: text(after) }],
+      alsoChanged,
+    });
+    expect(otherDifference(row("bob", ["note", "seats"]), "Another")).toBe(
+      "Also changed: note, seats",
+    );
+    expect(otherDifference(row("rob", ["note"]), "Another")).toBe("Also changed: note");
+    expect(otherDifference(row("bob", []), "Another")).toBe("Another");
+    expect(otherDifference(row("rob", []), "Another")).toBeNull();
+    expect(otherDifference(row(null, []), "Another")).toBeNull();
   });
 });

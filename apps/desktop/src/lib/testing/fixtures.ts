@@ -267,6 +267,7 @@ function changePlan(): ChangePlan {
         value: { t: "text" as const, v: "inactive", truncated: false, bytes: 8 },
       },
     ],
+    alsoChanged: [],
   });
   return {
     table: { schema: "core", name: "accounts" },
@@ -404,6 +405,7 @@ export function fixture(name: FixtureName): Fixture {
                   value: { t: "text", v: "locked", truncated: false, bytes: 6 },
                 },
               ],
+              alsoChanged: [],
             },
           ],
         }),

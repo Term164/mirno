@@ -81,9 +81,20 @@ pub struct ReadQuery {
     pub batch_rows: u32,
     pub batch_bytes: usize,
     pub cell_preview_bytes: usize,
+    pub long_values: LongValues,
     pub scope: ReadScope,
     /// See [`StatementNames`]. `None` when they are not known.
     pub names: Option<StatementNames>,
+}
+
+/// How much text a query hands over beyond the previews, so that a person can read a long value in
+/// full. The default hands over none.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LongValues {
+    /// A longer value is only ever a preview.
+    pub value_max_bytes: usize,
+    /// For the whole result. Once it is used up, later values are previews.
+    pub total_max_bytes: usize,
 }
 
 /// A statement to plan. It is never executed.
@@ -130,11 +141,27 @@ pub struct StatementNames {
     pub after_dot: Vec<String>,
 }
 
+/// The full text of a cell that is cut in its batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongValue {
+    /// Counted from the first row of the batch.
+    pub row: usize,
+    pub column: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RowBatch {
+    pub rows: Vec<Vec<Cell>>,
+    /// See [`LongValues`]. A cell that is cut and not here was too long, or came too late.
+    pub long: Vec<LongValue>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum DriverEvent {
     /// Always first, exactly once, even for an empty result.
     Columns(Vec<ResultColumn>),
-    Rows(Vec<Vec<Cell>>),
+    Rows(RowBatch),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

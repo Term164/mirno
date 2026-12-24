@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { environmentLabel } from "@mirno/views";
+  import { dialectLabel, environmentLabel, repeatsEnvironment } from "@mirno/views";
   import { useApp } from "../../context";
   import ThirdPartyNotices from "./ThirdPartyNotices.svelte";
 
@@ -14,7 +14,9 @@
   <dt>Connections</dt>
   <dd>
     {#each app.projectConnections as c (c.id)}<div>
-        {c.name} · {environmentLabel(c.environment)} · {c.dialect}
+        {c.name}{repeatsEnvironment(c.environment, c.name)
+          ? ""
+          : ` · ${environmentLabel(c.environment)}`} · {dialectLabel(c.dialect)}
       </div>{/each}
   </dd>
   <dt>Licence</dt>

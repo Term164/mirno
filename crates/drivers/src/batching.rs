@@ -5,7 +5,7 @@
 //! what it enforces: PostgreSQL decodes, counts and compares locks before it delivers, MySQL
 //! counts, kills the statement at a limit and drains it, SQLite runs on a blocking thread.
 
-use crate::ReadQuery;
+use crate::{LongValue, LongValues, ReadQuery, RowBatch};
 use mirno_contracts::{Cell, ColumnType, ResultColumn, TruncationReason};
 
 /// The identifier a result column has for the whole result, whatever the engine calls it.
@@ -38,8 +38,25 @@ pub(crate) struct Batcher {
     batch_bytes: usize,
     emitted: u64,
     total_bytes: usize,
-    batch: Vec<Vec<Cell>>,
+    batch: RowBatch,
     batch_weight: usize,
+    long: LongValues,
+    long_bytes: usize,
+}
+
+/// The text of a value that was converted again without cutting it. `None` when it was cut all the
+/// same.
+fn whole_text(cell: Cell) -> Option<String> {
+    match cell {
+        Cell::Text {
+            v,
+            truncated: false,
+            ..
+        }
+        | Cell::Json { v }
+        | Cell::Decimal { v } => Some(v),
+        _ => None,
+    }
 }
 
 impl Batcher {
@@ -53,8 +70,10 @@ impl Batcher {
             batch_bytes: query.batch_bytes,
             emitted: 0,
             total_bytes: 0,
-            batch: Vec::new(),
+            batch: RowBatch::default(),
             batch_weight: 0,
+            long: query.long_values,
+            long_bytes: 0,
         }
     }
 
@@ -82,35 +101,63 @@ impl Batcher {
 
     /// Counts one row. `Err` names the limit it would pass, and the row is not counted. `Ok`
     /// carries the batch that was full before this row, if any.
+    ///
+    /// `again` converts the value of a column once more, cut only at the given length. It is asked
+    /// for the cells that were cut, while there is room for their whole text.
     pub(crate) fn push(
         &mut self,
         cells: Vec<Cell>,
         weight: usize,
-    ) -> Result<Option<Vec<Vec<Cell>>>, TruncationReason> {
+        again: impl FnMut(usize, usize) -> Option<Cell>,
+    ) -> Result<Option<RowBatch>, TruncationReason> {
         if self.row_limit_reached() {
             return Err(TruncationReason::RowLimit);
         }
         if self.total_bytes.saturating_add(weight) > self.max_bytes {
             return Err(TruncationReason::ByteLimit);
         }
-        let full = !self.batch.is_empty()
-            && (self.batch.len() >= self.batch_rows
+        let full = !self.batch.rows.is_empty()
+            && (self.batch.rows.len() >= self.batch_rows
                 || self.batch_weight + weight > self.batch_bytes);
         let out = full.then(|| {
             self.batch_weight = 0;
             std::mem::take(&mut self.batch)
         });
-        self.batch.push(cells);
+        self.keep_long(&cells, again);
+        self.batch.rows.push(cells);
         self.batch_weight += weight;
         self.total_bytes += weight;
         self.emitted += 1;
         Ok(out)
     }
 
+    /// Keeps the whole text of the cells of the next row that were cut.
+    fn keep_long(&mut self, cells: &[Cell], mut again: impl FnMut(usize, usize) -> Option<Cell>) {
+        let row = self.batch.rows.len();
+        for (column, cell) in cells.iter().enumerate() {
+            let Cell::Text {
+                truncated: true,
+                bytes,
+                ..
+            } = cell
+            else {
+                continue;
+            };
+            let room = self.long.total_max_bytes.saturating_sub(self.long_bytes);
+            let most = self.long.value_max_bytes.min(room);
+            if usize::try_from(*bytes).is_ok_and(|bytes| bytes <= most)
+                && let Some(text) = again(column, most).and_then(whole_text)
+            {
+                self.long_bytes = self.long_bytes.saturating_add(text.len());
+                self.batch.long.push(LongValue { row, column, text });
+            }
+        }
+    }
+
     /// The batch that is still open, if it holds anything.
-    pub(crate) fn finish(&mut self) -> Option<Vec<Vec<Cell>>> {
+    pub(crate) fn finish(&mut self) -> Option<RowBatch> {
         self.batch_weight = 0;
-        (!self.batch.is_empty()).then(|| std::mem::take(&mut self.batch))
+        (!self.batch.rows.is_empty()).then(|| std::mem::take(&mut self.batch))
     }
 }
 
@@ -130,6 +177,7 @@ mod tests {
             batch_rows,
             batch_bytes,
             cell_preview_bytes: 16,
+            long_values: LongValues::default(),
             scope: ReadScope::default(),
             names: None,
         }
@@ -139,29 +187,78 @@ mod tests {
         vec![Cell::Null]
     }
 
+    fn rows(count: usize) -> RowBatch {
+        RowBatch {
+            rows: vec![row(); count],
+            long: Vec::new(),
+        }
+    }
+
+    fn push(batcher: &mut Batcher, weight: usize) -> Result<Option<RowBatch>, TruncationReason> {
+        batcher.push(row(), weight, |_, _| None)
+    }
+
+    #[test]
+    fn the_whole_text_of_a_cut_cell_goes_with_its_batch_while_there_is_room() {
+        let texts = [
+            "a".repeat(20),
+            "b".repeat(60),
+            "c".repeat(30),
+            "d".repeat(30),
+        ];
+        let mut query = query(10, 1000, 2, 1000);
+        query.long_values = LongValues {
+            value_max_bytes: 50,
+            total_max_bytes: 60,
+        };
+        let mut batcher = Batcher::new(&query);
+        let mut batches = Vec::new();
+        for text in &texts {
+            let cell =
+                |max| crate::cells::text_cell(text.as_bytes(), max, crate::cells::NotUtf8::Bytes);
+            let cells = vec![Cell::text("short".to_owned()), cell(16)];
+            batches.extend(
+                batcher
+                    .push(cells, 1, |column, max| (column == 1).then(|| cell(max)))
+                    .ok()
+                    .flatten(),
+            );
+        }
+        batches.extend(batcher.finish());
+        let long = |row, text: &String| LongValue {
+            row,
+            column: 1,
+            text: text.clone(),
+        };
+        // The second is longer than one value may be, and the fourth finds no room.
+        assert_eq!(batches[0].long, [long(0, &texts[0])]);
+        assert_eq!(batches[1].long, [long(0, &texts[2])]);
+        assert_eq!(batches[1].rows.len(), 2);
+    }
+
     #[test]
     fn a_batch_is_cut_by_rows() {
         let mut batcher = Batcher::new(&query(10, 1000, 2, 1000));
-        assert_eq!(batcher.push(row(), 1), Ok(None));
-        assert_eq!(batcher.push(row(), 1), Ok(None));
-        assert_eq!(batcher.push(row(), 1), Ok(Some(vec![row(), row()])));
-        assert_eq!(batcher.finish().map(|b| b.len()), Some(1));
+        assert_eq!(push(&mut batcher, 1), Ok(None));
+        assert_eq!(push(&mut batcher, 1), Ok(None));
+        assert_eq!(push(&mut batcher, 1), Ok(Some(rows(2))));
+        assert_eq!(batcher.finish().map(|b| b.rows.len()), Some(1));
         assert_eq!(batcher.finish(), None);
     }
 
     #[test]
     fn a_batch_is_cut_by_weight_and_a_single_heavy_row_still_goes() {
         let mut batcher = Batcher::new(&query(10, 1000, 100, 10));
-        assert_eq!(batcher.push(row(), 50), Ok(None));
-        assert_eq!(batcher.push(row(), 5), Ok(Some(vec![row()])));
-        assert_eq!(batcher.finish().map(|b| b.len()), Some(1));
+        assert_eq!(push(&mut batcher, 50), Ok(None));
+        assert_eq!(push(&mut batcher, 5), Ok(Some(rows(1))));
+        assert_eq!(batcher.finish().map(|b| b.rows.len()), Some(1));
     }
 
     #[test]
     fn the_row_limit_wins_over_the_byte_limit() {
         let mut batcher = Batcher::new(&query(1, 1, 10, 100));
-        assert!(batcher.push(row(), 1).is_ok());
-        assert_eq!(batcher.push(row(), 5), Err(TruncationReason::RowLimit));
+        assert!(push(&mut batcher, 1).is_ok());
+        assert_eq!(push(&mut batcher, 5), Err(TruncationReason::RowLimit));
         assert_eq!(batcher.emitted(), 1);
         assert_eq!(batcher.rows_to_ask(), 1);
     }
@@ -169,8 +266,8 @@ mod tests {
     #[test]
     fn a_row_that_passes_the_byte_limit_is_not_counted() {
         let mut batcher = Batcher::new(&query(10, 10, 10, 100));
-        assert!(batcher.push(row(), 6).is_ok());
-        assert_eq!(batcher.push(row(), 6), Err(TruncationReason::ByteLimit));
+        assert!(push(&mut batcher, 6).is_ok());
+        assert_eq!(push(&mut batcher, 6), Err(TruncationReason::ByteLimit));
         assert_eq!(batcher.emitted(), 1);
         assert_eq!(batcher.rows_to_ask(), 10);
     }

@@ -19,10 +19,13 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     activeQuery: tab ? ({ busy: false, ...tab } as QueryTab) : null,
     connectionName: () => connection.name,
     runBlockReason: () => null,
-    run: (_tab, scope) => note("run")(scope),
+    hasTab: tab !== null,
+    run: () => note("run")(),
     cancel: note("cancel"),
     proposeChange: () => note("propose")(),
     newTab: note("newTab"),
+    closeTab: note("closeTab"),
+    showTabs: note("showTabs"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
     attachActiveTab: note("attach"),
@@ -87,7 +90,6 @@ describe("the command list", () => {
     const commands = buildCommands(
       fake({ runBlockReason: () => "Production is disconnected." }).context,
     );
-    expect(commands.runScript.disabled).toBe("Production is disconnected.");
     expect(commands.runStatement.disabled).toBe("Production is disconnected.");
   });
 
@@ -100,6 +102,19 @@ describe("the command list", () => {
     expect(command.shortcut).toBeNull();
     await command.run();
     expect(calls).toEqual(["propose"]);
+  });
+
+  it("opens a tab with its key, and closes only when one is open", async () => {
+    const { context, calls } = fake();
+    expect(handleWindowKey(buildCommands(context), pressShortcut("newTab"))).toBe(true);
+    expect(handleWindowKey(buildCommands(context), pressShortcut("closeTab"))).toBe(true);
+    expect(calls).toEqual(["newTab", "closeTab"]);
+    const none = fake({}, null);
+    const event = pressShortcut("closeTab");
+    expect(buildCommands(none.context).closeTab.disabled).toBe("No tab is open.");
+    expect(handleWindowKey(buildCommands(none.context), event)).toBe(true);
+    expect(event.defaultPrevented).toBe(true);
+    expect(none.calls).toEqual([]);
   });
 
   it("can stop only what runs", () => {
@@ -179,9 +194,7 @@ describe("editor keys", () => {
   it("lists the run commands with the keys from the settings", () => {
     const { context } = fake();
     const keys = editorKeys(() => buildCommands(context));
-    expect(keys.map((k) => k.key).sort()).toEqual(
-      [defaults.shortcuts.runScript, defaults.shortcuts.runStatement].sort(),
-    );
+    expect(keys.map((k) => k.key)).toEqual([defaults.shortcuts.runStatement]);
   });
 
   it("runs on the tab in front when the key is pressed, not the one it was built for", async () => {
@@ -193,7 +206,7 @@ describe("editor keys", () => {
     const statement = keys.find((k) => k.key === defaults.shortcuts.runStatement)!;
     await statement.run();
     expect(first.calls).toEqual([]);
-    expect(second.calls).toEqual(["run statement"]);
+    expect(second.calls).toEqual(["run"]);
   });
 
   it("still runs a blocked command, so that the person is told why it did not start", async () => {

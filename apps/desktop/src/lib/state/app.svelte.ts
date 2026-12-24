@@ -211,11 +211,14 @@ export class AppState implements StateHost {
   }
 
   /**
-   * The connection a prompt would read from: the visible tab's, else the project default. A
-   * proposal does not count.
+   * The connection a prompt would read from: the one of the tab in front, which the window names
+   * above it, else the project default. The pane shows this one and the message goes to it.
    */
   get promptConnection(): Connection | null {
-    return this.connection(this.tabs.active?.promptConnectionOf()) ?? this.defaultConnection;
+    return (
+      this.connection(this.tabs.active?.promptConnectionOf(this.tabLookup)) ??
+      this.defaultConnection
+    );
   }
 
   /* ---------- startup and the link ---------- */

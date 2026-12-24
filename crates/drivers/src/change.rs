@@ -104,6 +104,47 @@ impl RowDigest {
     }
 }
 
+/// A short mark for each compared column of a row, in their order. They only tell a person which
+/// column is another one now. Whether a row is as it was is decided by its [`RowDigest`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ColumnMarks(Vec<String>);
+
+impl ColumnMarks {
+    /// Long enough to notice another value, too short to stand for the value itself.
+    const CHARS: usize = 8;
+
+    pub(crate) fn new<'a>(marks: impl Iterator<Item = &'a str>) -> Self {
+        Self(
+            marks
+                .map(|mark| mark.chars().take(Self::CHARS).collect())
+                .collect(),
+        )
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The columns of `names` that `now` marks otherwise.
+    pub(crate) fn changed(&self, now: &Self, names: &[String]) -> Vec<String> {
+        self.0
+            .iter()
+            .zip(&now.0)
+            .zip(names)
+            .filter(|((then, now), _)| then != now)
+            .map(|(_, name)| name.clone())
+            .collect()
+    }
+}
+
+/// What stands for a row: all of it, and each of its compared columns.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RowPrint {
+    pub digest: RowDigest,
+    pub columns: ColumnMarks,
+}
+
 pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut text, byte| {
         let _ = write!(text, "{byte:02x}");
@@ -120,6 +161,11 @@ pub struct ChangedRow {
     pub after: Vec<StoredValue>,
     pub(crate) digest_before: RowDigest,
     pub(crate) digest_after: RowDigest,
+    /// See [`ColumnMarks`]. Empty in a change that was kept before they were.
+    #[serde(default, skip_serializing_if = "ColumnMarks::is_empty")]
+    pub(crate) columns_before: ColumnMarks,
+    #[serde(default, skip_serializing_if = "ColumnMarks::is_empty")]
+    pub(crate) columns_after: ColumnMarks,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +195,7 @@ impl ChangeSet {
         for row in &mut inverse.rows {
             std::mem::swap(&mut row.before, &mut row.after);
             std::mem::swap(&mut row.digest_before, &mut row.digest_after);
+            std::mem::swap(&mut row.columns_before, &mut row.columns_after);
         }
         inverse
     }
@@ -202,6 +249,9 @@ pub struct RowNow {
     pub state: RowState,
     /// The changed columns as they are, or `None` when the row is gone.
     pub values: Option<Vec<Cell>>,
+    /// The columns that are not as they were before the change, by name. Empty when that is not
+    /// known, and when the row is gone.
+    pub changed: Vec<String>,
 }
 
 /// The rows of a set as they are, in its order.

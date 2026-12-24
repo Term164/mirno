@@ -19,7 +19,7 @@
   "sourceOffered": ["MPL-2.0"],
   "programs": {
     "crates": ["mirno-desktop", "mirno-mcp"],
-    "windows": ["apps/desktop", "packages/mcp-view"],
+    "windows": ["apps/desktop", "apps/site", "packages/mcp-view"],
     "targets": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin",
@@ -93,6 +93,14 @@
       "license": "BSD-3-Clause",
       "url": "https://www.nuget.org/packages/Microsoft.Web.WebView2",
       "text": "webview2-sdk.txt"
+    },
+    {
+      "name": "Catppuccin palette",
+      "version": "1.8.0",
+      "follows": { "file": "packages/views/src/theme/catppuccin.ts" },
+      "license": "MIT",
+      "url": "https://github.com/catppuccin/palette",
+      "text": "catppuccin-palette.txt"
     }
   ]
 }

@@ -107,7 +107,7 @@ impl Env {
         let rows: Vec<Vec<String>> = events
             .iter()
             .filter_map(|event| match event {
-                DriverEvent::Rows(rows) => Some(rows),
+                DriverEvent::Rows(batch) => Some(&batch.rows),
                 DriverEvent::Columns(_) => None,
             })
             .flatten()

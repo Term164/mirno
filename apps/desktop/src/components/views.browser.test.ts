@@ -1,6 +1,7 @@
-import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
+import { MirnoError, type Cell, type ChangePlan, type ResultColumn } from "@mirno/contracts";
 import {
   CellEdits,
+  CellInspector,
   ChangeReviewCard,
   GeneratedRows,
   ResultGrid,
@@ -37,18 +38,27 @@ describe("TargetBadge", () => {
     await expect.element(page.getByText("Local")).toBeVisible();
     await expect.element(page.getByText("Review changes")).toBeVisible();
   });
+
+  it("says only where on a record of what happened, and keeps the day of a dump", async () => {
+    const receipt = await render(TargetBadge, {
+      environment: "production",
+      permission: "readOnly",
+      whereOnly: true,
+    });
+    await expect.element(receipt.getByText("Production")).toBeVisible();
+    await expect.element(receipt.getByText("Read only")).not.toBeInTheDocument();
+    await receipt.unmount();
+    const dump = await render(TargetBadge, {
+      environment: "productionDump",
+      permission: "reviewChanges",
+      snapshotAt: "2026-12-18T02:00:00Z",
+      whereOnly: true,
+    });
+    await expect.element(dump.getByText("18 Dec snapshot")).toBeVisible();
+  });
 });
 
 describe("ChangeReviewCard", () => {
-  it("has no default between approving and inspecting", () => {
-    type WithoutReview = Omit<ComponentProps<typeof ChangeReviewCard>, "review">;
-    // svelte-check fails here when the review choice becomes optional again.
-    const missing = (props: WithoutReview): ComponentProps<typeof ChangeReviewCard> =>
-      // @ts-expect-error The review choice is required.
-      props;
-    expect(typeof missing).toBe("function");
-  });
-
   const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
   const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
   const plan = {
@@ -78,7 +88,8 @@ describe("ChangeReviewCard", () => {
       plan,
       recovery: { kind: "none", reason: "Test." },
       secondsRemaining: null,
-      review: { mode: "inspect" },
+      waiting: false,
+      onAsk: () => undefined,
       onCancel: () => undefined,
     });
     await screen.getByRole("button", { name: "View SQL" }).click();
@@ -134,7 +145,7 @@ describe("ResultGrid clipboard", () => {
     const result = await copied([sheetRow("=1+1", "-3"), sheetRow("plain", "5")]);
     expect(result.text).toBe("=1+1\t-3\nplain\t5");
     expect(result.notice).toMatch(/spreadsheet may run it as a formula/);
-    expect(result.notice).toMatch(/Copy for spreadsheets/);
+    expect(result.notice).toMatch(/Copy selection for spreadsheets/);
   });
 
   it("stays quiet when only typed numbers are negative", async () => {
@@ -143,7 +154,7 @@ describe("ResultGrid clipboard", () => {
     expect(result.notice).not.toMatch(/formula/);
   });
 
-  it("offers a separate action that prefixes risky text and leaves numbers alone", async () => {
+  it("copies the whole table, prefixes risky text and leaves numbers alone", async () => {
     const written: string[] = [];
     const original = navigator.clipboard.writeText.bind(navigator.clipboard);
     Object.defineProperty(navigator.clipboard, "writeText", {
@@ -157,11 +168,9 @@ describe("ResultGrid clipboard", () => {
         source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
         label: "Sheet rows",
       });
-      const button = screen.getByRole("button", { name: "Copy for spreadsheets" });
-      await expect.element(button).toBeDisabled();
-      await screen.getByRole("grid").click();
-      await userEvent.keyboard("{Control>}a{/Control}");
-      await button.click();
+      // No Export where the page cannot save a file.
+      expect(screen.getByRole("button", { name: "Export" }).elements()).toHaveLength(0);
+      await screen.getByRole("button", { name: "Copy table" }).click();
       await vi.waitFor(() => expect(written).toHaveLength(1));
       expect(written).toEqual(["name\tgain\n'=1+1\t-3\n'@home\t5"]);
     } finally {
@@ -170,6 +179,71 @@ describe("ResultGrid clipboard", () => {
         value: original,
       });
     }
+  });
+});
+
+describe("ResultGrid export", () => {
+  const rows: Cell[][] = [[{ t: "int", v: "1" }], [{ t: "int", v: "2" }]];
+  const grid = (save: ComponentProps<typeof ResultGrid>["save"], more = {}) =>
+    render(ResultGrid, {
+      columns: [{ id: "n", name: "n", type: "int", databaseType: "INTEGER" }],
+      source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
+      label: "Numbers",
+      save,
+      ...more,
+    });
+  const choose = async (name: string) => {
+    await page.getByRole("button", { name: "Export" }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
+
+  it("asks for the format, says what was saved and what the file does not hold", async () => {
+    const asked: string[] = [];
+    await grid(
+      async (format) => {
+        asked.push(format);
+        return { name: "numbers.json", rows: 2, notWhole: 1 };
+      },
+      { truncated: "rowLimit" },
+    );
+    await choose("Save as JSON…");
+    await expect
+      .element(page.getByText("Saved 2 rows as numbers.json", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "The file has the rows shown here. The query has more. 1 value is not whole in the file: very long text is cut, and binary values are only described.",
+      );
+    expect(asked).toEqual(["json"]);
+    await expect.element(page.getByRole("button", { name: "Export" })).toHaveFocus();
+  });
+
+  it("says nothing when the person closed the dialog, and why when it failed", async () => {
+    const answers = [
+      () => Promise.resolve(null),
+      () =>
+        Promise.reject(
+          new MirnoError({ code: "INVALID_REQUEST", message: "Mirno may not write there." }),
+        ),
+    ];
+    await grid(() => answers.shift()!());
+    await choose("Save as CSV…");
+    await expect.element(page.getByRole("button", { name: "Export" })).toBeEnabled();
+    expect(page.getByRole("alert").elements()).toHaveLength(0);
+    await choose("Save as CSV…");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Mirno may not write there.");
+  });
+
+  it("waits until every row is there, and closes its menu with a second press", async () => {
+    const screen = await grid(() => Promise.resolve(null), { unfinished: true });
+    const button = page.getByRole("button", { name: "Export" });
+    await expect.element(button).toBeDisabled();
+    await screen.rerender({ unfinished: false });
+    await button.click();
+    await expect.element(page.getByRole("menu", { name: "Export" })).toBeVisible();
+    await button.click();
+    expect(page.getByRole("menu").elements()).toHaveLength(0);
   });
 });
 
@@ -359,6 +433,234 @@ describe("ResultGrid editing", () => {
     await userEvent.keyboard("{ArrowLeft}{Alt>}{ArrowDown}{/Alt}");
     await userEvent.keyboard("{Control>}{Home}{/Control}{ArrowRight}{F2}last{Enter}");
     expect(edits.list()).toEqual([{ row: 39, col: 1, value: "last" }]);
+  });
+});
+
+describe("ResultGrid toolbar and cell menu", () => {
+  async function withClipboard<T>(work: (written: string[]) => Promise<T>): Promise<T> {
+    const written: string[] = [];
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (text: string) => void written.push(text),
+    });
+    try {
+      return await work(written);
+    } finally {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: original,
+      });
+    }
+  }
+
+  const mount = () =>
+    render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(30, make),
+      label: "Menu rows",
+    });
+
+  it("counts the rows, then what a filter kept, and keeps one height when a sort is added", async () => {
+    const screen = await mount();
+    const toolbar = screen.getByRole("group", { name: /Loaded rows/ });
+    await expect.element(toolbar.getByText("All 30 rows")).toBeVisible();
+    const height = toolbar.element().getBoundingClientRect().height;
+    await screen.getByRole("button", { name: /note/ }).click();
+    await expect.element(toolbar.getByRole("button", { name: /Clear sort/ })).toBeVisible();
+    expect(toolbar.element().getBoundingClientRect().height).toBe(height);
+    await toolbar.getByRole("searchbox").fill("row");
+    await expect.element(toolbar.getByText("10 of 30 loaded rows")).toBeVisible();
+  });
+
+  it("shows the type of each column under its name", async () => {
+    const screen = await mount();
+    const header = screen.getByRole("columnheader", { name: /note/ });
+    await expect.element(header.getByText("TEXT")).toBeVisible();
+  });
+
+  it("copies a value or a row from the menu of a cell and says so in view", async () => {
+    await withClipboard(async (written) => {
+      const screen = await mount();
+      const cell = screen.getByRole("gridcell", { name: "3", exact: true });
+      await cell.click({ button: "right" });
+      const menu = screen.getByRole("menu", { name: "Cell" });
+      await menu.getByRole("menuitem", { name: "Copy value" }).click();
+      await vi.waitFor(() => expect(written).toEqual(["3"]));
+      await expect.element(screen.getByText("Copied 1 value")).toBeVisible();
+      await expect.element(menu).not.toBeInTheDocument();
+
+      await cell.click({ button: "right" });
+      await screen.getByRole("menuitem", { name: "Copy row with headers" }).click();
+      await vi.waitFor(() => expect(written).toHaveLength(2));
+      expect(written[1]).toBe('id\tnote\n3\t"row\t2"');
+    });
+  });
+
+  it("opens the same menu with the keyboard and closes it with Escape", async () => {
+    const screen = await mount();
+    await screen.getByRole("gridcell", { name: "1", exact: true }).click();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    const menu = screen.getByRole("menu", { name: "Cell" });
+    await expect.element(menu).toBeVisible();
+    await expect.poll(() => document.activeElement?.textContent?.trim()).toBe("Copy value");
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(screen.getByRole("grid").element());
+  });
+});
+
+describe("ResultGrid that gets smaller", () => {
+  const mount = async (height: number) => {
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(60, make),
+      label: "Sized rows",
+    });
+    const box = screen.container as HTMLElement;
+    box.style.cssText = `display:flex;flex-direction:column;height:${height}px`;
+    const scroller = (): HTMLElement =>
+      screen.getByRole("grid").element().querySelector<HTMLElement>(".scroller") as HTMLElement;
+    return { screen, box, scroller };
+  };
+  const inside = (cell: Element, frame: Element): boolean => {
+    const a = cell.getBoundingClientRect();
+    const b = frame.getBoundingClientRect();
+    return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+  };
+
+  it("keeps the cell in use in view when the inspector opens under it", async () => {
+    const { screen, scroller } = await mount(520);
+    const grid = screen.getByRole("grid");
+    const cells = (): HTMLElement[] => [
+      ...grid.element().querySelectorAll<HTMLElement>('[role="gridcell"]'),
+    ];
+    await expect.poll(() => cells().length).toBeGreaterThan(10);
+    const shown = cells().filter(
+      (cell) => /^\d+$/.test(cell.textContent?.trim() ?? "") && inside(cell, scroller()),
+    );
+    const last = shown[shown.length - 1]!;
+    const name = last.textContent?.trim() ?? "";
+    await userEvent.click(last);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("complementary", { name: "Value inspector" }))
+      .toBeVisible();
+    await expect
+      .poll(() => {
+        const cell = cells().find((each) => each.textContent?.trim() === name);
+        return cell !== undefined && inside(cell, scroller());
+      })
+      .toBe(true);
+  });
+
+  it("keeps the row in view when its column is wider than the grid", async () => {
+    const { screen, box, scroller } = await mount(520);
+    box.style.width = "150px";
+    const cells = (): HTMLElement[] => [
+      ...screen.getByRole("grid").element().querySelectorAll<HTMLElement>('[role="gridcell"]'),
+    ];
+    await expect.poll(() => scroller().clientWidth).toBeLessThan(200);
+    const shown = cells().filter(
+      (cell) => /^\d+$/.test(cell.textContent?.trim() ?? "") && inside(cell, scroller()),
+    );
+    const last = shown[shown.length - 1]!;
+    const name = last.textContent?.trim() ?? "";
+    await userEvent.click(last);
+    await userEvent.keyboard("{ArrowRight}");
+    box.style.height = "260px";
+    await expect
+      .poll(() => {
+        const cell = cells().find((each) => each.textContent?.trim() === name);
+        return cell !== undefined && inside(cell, scroller());
+      })
+      .toBe(true);
+  });
+
+  it("does not move the rows when the cell is still in view", async () => {
+    const { screen, box, scroller } = await mount(520);
+    await screen.getByRole("gridcell", { name: "2", exact: true }).click();
+    const before = scroller().clientHeight;
+    box.style.height = "360px";
+    await expect.poll(() => scroller().clientHeight).toBeLessThan(before);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(scroller().scrollTop).toBe(0);
+  });
+});
+
+describe("CellInspector", () => {
+  const column: ResultColumn = { id: "doc", name: "doc", type: "text", databaseType: "TEXT" };
+  const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
+  const base = { column, row: 1, onClose: () => undefined };
+
+  it("indents text that is JSON and copies it as stored", async () => {
+    const written: string[] = [];
+    const original = navigator.clipboard.writeText.bind(navigator.clipboard);
+    Object.defineProperty(navigator.clipboard, "writeText", {
+      configurable: true,
+      value: async (value: string) => void written.push(value),
+    });
+    try {
+      const screen = await render(CellInspector, { ...base, cell: text('{"a":1,"b":[2]}') });
+      const value = screen.getByRole("textbox", { name: "Value" });
+      await expect
+        .poll(() => (value.element() as HTMLTextAreaElement).value)
+        .toContain('\n  "a": 1');
+      await screen.getByRole("button", { name: "Copy" }).click();
+      await vi.waitFor(() => expect(written).toEqual(['{"a":1,"b":[2]}']));
+      await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+    } finally {
+      Object.defineProperty(navigator.clipboard, "writeText", {
+        configurable: true,
+        value: original,
+      });
+    }
+  });
+
+  it("says a preview is a preview, and offers no loading when it cannot load", async () => {
+    const screen = await render(CellInspector, { ...base, cell: text("start", true) });
+    await expect.element(screen.getByText(/Preview only/)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy preview" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Load full value" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("loads the full value, shows it and then copies all of it", async () => {
+    let release: (value: string) => void = () => undefined;
+    const loadFull = () => new Promise<string>((resolve) => (release = resolve));
+    const screen = await render(CellInspector, { ...base, cell: text("start", true), loadFull });
+    await screen.getByRole("button", { name: "Load full value" }).click();
+    await expect
+      .element(screen.getByRole("button", { name: "Loading the full value" }))
+      .toBeDisabled();
+    release("start and the rest");
+    const value = screen.getByRole("textbox", { name: "Value" });
+    await expect
+      .poll(() => (value.element() as HTMLTextAreaElement).value)
+      .toBe("start and the rest");
+    await expect.element(screen.getByText(/The full value, /)).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Load full value" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("says in words why the full value did not load and lets the person try again", async () => {
+    let calls = 0;
+    const loadFull = async (): Promise<string> => {
+      calls += 1;
+      if (calls === 1) throw { code: "RESULT_EXPIRED", message: "These results expired." };
+      return "whole";
+    };
+    const screen = await render(CellInspector, { ...base, cell: text("start", true), loadFull });
+    await screen.getByRole("button", { name: "Load full value" }).click();
+    await expect
+      .poll(() => screen.getByRole("alert").element().textContent)
+      .toContain("These results expired.");
+    await screen.getByRole("button", { name: "Try again" }).click();
+    const value = screen.getByRole("textbox", { name: "Value" });
+    await expect.poll(() => (value.element() as HTMLTextAreaElement).value).toBe("whole");
   });
 });
 

@@ -310,5 +310,11 @@ mod tests {
         let without = kept.replace(r#","comparedColumns":["id","a"]"#, "");
         let read: WayBack = serde_json::from_str(&without).unwrap();
         assert_eq!(serde_json::to_string(&read).unwrap(), without);
+        let marked = kept.replace(
+            r#""digestAfter":"d2""#,
+            r#""digestAfter":"d2","columnsBefore":["1a","2b"],"columnsAfter":["1a","3c"]"#,
+        );
+        let read: WayBack = serde_json::from_str(&marked).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), marked);
     }
 }

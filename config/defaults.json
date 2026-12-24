@@ -25,6 +25,7 @@
     },
     "resultStoreBytes": 67108864,
     "cellPreviewBytes": 4096,
+    "longValues": { "valueMaxBytes": 1048576, "resultMaxBytes": 16777216 },
     "concurrentQueriesPerTarget": 4,
     "agentSummaryRows": 50,
     "agentResultMaxBytes": 65536,
@@ -33,6 +34,7 @@
     "searchResultTables": 25,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
+    "exportNameMaxChars": 80,
     "chartTextMaxChars": 200,
     "sessions": {
       "consoleIdleMs": 600000,
@@ -202,6 +204,14 @@
     "scriptPreviewRows": 14
   },
   "palette": { "threadsListed": 20 },
+  "themes": {
+    "fileMaxBytes": 16384,
+    "nameMaxChars": 40,
+    "customMax": 12,
+    "textContrast": 4.5,
+    "boundaryContrast": 3,
+    "toneDifference": 0.1
+  },
   "composer": { "maxHeightPx": 160 },
   "agentPane": { "stickToBottomPx": 48, "suggestedQuestions": 3 },
   "clock": { "tickMs": 1000 },
@@ -213,18 +223,21 @@
     "rowHeightPx": 28,
     "comfortableRowHeightPx": 32,
     "headerExtraPx": 6,
+    "headerTypePx": 14,
     "gutterPx": 56,
     "overscanRows": 6,
     "overscanCols": 2,
     "defaultColumnPx": 120,
     "minColumnPx": 64,
     "maxColumnPx": 640,
+    "initialMaxColumnPx": 320,
     "resizeStepPx": 16,
     "resizeStepLargePx": 64,
     "fitSampleRows": 200,
     "editorMinPx": 320,
     "editorMaxHeightPx": 160,
-    "filterDelayMs": 150
+    "filterDelayMs": 150,
+    "noticeMs": 4000
   },
   "charts": { "maxRows": 10000 },
   "lineChart": {
@@ -271,11 +284,12 @@
   "shortcuts": {
     "commandPalette": "Mod-k",
     "runStatement": "Mod-Enter",
-    "runScript": "Mod-Shift-Enter",
     "attachSelection": "Mod-l",
     "cancelQuery": "Escape",
     "toggleRail": "Mod-b",
     "toggleAgent": "Mod-j",
-    "newThread": "Mod-n"
+    "newThread": "Mod-n",
+    "newTab": "Mod-t",
+    "closeTab": "Mod-w"
   }
 }

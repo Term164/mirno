@@ -22,6 +22,10 @@ export class Commands {
     return this.#all[name];
   }
 
+  get all(): Command[] {
+    return Object.values(this.#all);
+  }
+
   /** In the order they are listed in the palette. */
   get palette(): Command[] {
     return Object.values(this.#all).filter((command) => command.inPalette);

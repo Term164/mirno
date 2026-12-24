@@ -183,21 +183,24 @@ impl Engine for Db {
         Proxy::start(&server().host, server().port).await
     }
 
-    fn conflicting_edits() -> &'static [(&'static str, RowState)] {
+    fn conflicting_edits() -> &'static [(&'static str, RowState, &'static [&'static str])] {
         &[
             // Someone else already gave the row the new value.
             (
                 "UPDATE accounts SET status = 'inactive' WHERE id = 118",
                 RowState::After,
+                &["status"],
             ),
             // Another column of the row, and one that is only ever compared.
             (
                 "UPDATE accounts SET picture = '\\x01' WHERE id = 118",
                 RowState::Other,
+                &["picture"],
             ),
             (
                 "DELETE FROM members; DELETE FROM accounts WHERE id = 118",
                 RowState::Other,
+                &[],
             ),
         ]
     }

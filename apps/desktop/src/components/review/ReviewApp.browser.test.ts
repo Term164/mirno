@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import type { ProposalState } from "@mirno/contracts";
@@ -18,6 +18,11 @@ async function open(options: MemoryReviewOptions = {}) {
 }
 
 const approve = () => page.getByRole("button", { name: "Approve 3 updates once" });
+/** Counts how often the window was asked to close, and keeps it open. */
+const closing = () => vi.spyOn(window, "close").mockImplementation(() => undefined);
+
+afterEach(() => vi.restoreAllMocks());
+
 const kinds = (review: { requests: { kind: string }[] }) => review.requests.map((r) => r.kind);
 
 describe("ReviewApp", () => {
@@ -55,6 +60,21 @@ describe("ReviewApp", () => {
     expect(approve().elements()).toHaveLength(0);
   });
 
+  it("closes after a change was saved, and stays when it was not or when it was a test", async () => {
+    const closed = closing();
+    const no = await open({ answer: "cancel" });
+    await approve().click();
+    await expect.element(page.getByText(/You did not approve/)).toBeVisible();
+    expect(closed).not.toHaveBeenCalled();
+    no.close?.();
+    document.body.replaceChildren();
+
+    await open();
+    await approve().click();
+    await expect.element(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect.poll(() => closed.mock.calls.length).toBe(1);
+  });
+
   it("says that nothing changed after a no, and can ask again", async () => {
     await open({ answer: "cancel" });
     await approve().click();
@@ -85,26 +105,30 @@ describe("ReviewApp", () => {
           key: [{ column: "id", value: { t: "int", v: "118" } }],
           before: [{ column: "status", value: text("active") }],
           after: [{ column: "status", value: text("locked") }],
+          alsoChanged: ["seats"],
         },
         {
           key: [{ column: "id", value: { t: "int", v: "203" } }],
           before: [{ column: "status", value: text("active") }],
           after: [],
+          alsoChanged: [],
         },
         {
           key: [{ column: "id", value: { t: "int", v: "300" } }],
           before: [{ column: "status", value: text("active") }],
           after: [{ column: "status", value: text("active") }],
+          alsoChanged: ["note", "code"],
         },
       ],
     };
     await open({ finds });
     await expect.element(page.getByText(finds.summary)).toBeVisible();
     await expect.element(page.getByRole("columnheader", { name: "Current status" })).toBeVisible();
-    await expect.element(page.getByRole("cell", { name: "locked" })).toBeVisible();
+    await expect.element(page.getByRole("cell", { name: /^locked/ })).toBeVisible();
     await expect.element(page.getByRole("cell", { name: "Row deleted" })).toBeVisible();
     // The same value twice would leave a person wondering what the conflict is.
-    expect(page.getByText("Another column changed").elements()).toHaveLength(1);
+    await expect.element(page.getByText("Also changed: note, code")).toBeVisible();
+    await expect.element(page.getByText("Also changed: seats")).toBeVisible();
     expect(approve().elements()).toHaveLength(0);
   });
 

@@ -183,3 +183,169 @@ describe("the project menu", () => {
     expect(getComputedStyle(arrow).opacity).toBe("1");
   });
 });
+
+describe("the Explorer", () => {
+  async function openExplorer(name: FixtureName = "fresh") {
+    const screen = await mountWindow(name);
+    const rail = screen.getByRole("complementary", { name: "Project" });
+    await rail.getByRole("tab", { name: "Explorer" }).click();
+    const tree = rail.getByRole("tree");
+    await expect.element(tree).toBeVisible();
+    return { screen, rail, tree };
+  }
+  const firstTable = (tree: ReturnType<typeof page.getByRole>) =>
+    tree.element().querySelector<HTMLElement>('[role="treeitem"][aria-level="2"]')!;
+
+  it("shows the rows of a table with one click, and brings the same tab back on a second", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    firstTable(tree).click();
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await expect.poll(() => strip.element().querySelector(".text")?.textContent).toBe(name);
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    firstTable(tree).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    expect(strip.getByRole("tab").elements().length).toBe(1);
+  });
+
+  it("opens and closes a table with its arrow and opens nothing else", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const row = firstTable(tree);
+    expect(row.getAttribute("aria-expanded")).toBe("false");
+    row.querySelector<HTMLElement>(".twisty")!.click();
+    await expect.poll(() => firstTable(tree).getAttribute("aria-expanded")).toBe("true");
+    await expect
+      .poll(() => tree.element().querySelectorAll('[role="treeitem"][aria-level="3"]').length)
+      .toBeGreaterThan(0);
+    await expect
+      .element(screen.getByRole("tablist", { name: "Open tabs" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("opens the structure of a table from its own button", async () => {
+    const { screen, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    firstTable(tree).querySelector<HTMLElement>("button.structure")!.click();
+    await expect
+      .element(screen.getByRole("button", { name: `Show rows of ${name}` }))
+      .toBeVisible();
+  });
+
+  it("filters the tables by name and says when nothing has that name", async () => {
+    const { rail, tree } = await openExplorer();
+    await expect.poll(() => firstTable(tree)).not.toBeNull();
+    const all = tree.element().querySelectorAll('[aria-level="2"]').length;
+    const name = firstTable(tree).querySelector(".label")!.textContent!;
+    const field = rail.getByRole("searchbox", { name: "Filter tables and columns" });
+    await field.fill(name);
+    await expect
+      .poll(() => tree.element().querySelectorAll('[aria-level="2"]').length)
+      .toBeLessThanOrEqual(all);
+    await expect.element(tree.getByText(name, { exact: true }).first()).toBeVisible();
+    await field.fill("no such name anywhere");
+    await expect.element(rail.getByText("No table or column has this in its name.")).toBeVisible();
+  });
+});
+
+describe("keys for tabs", () => {
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+
+  it("opens a SQL tab and closes the one in front", async () => {
+    const screen = await mountWindow();
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await userEvent.keyboard(`{${mod}>}w{/${mod}}`);
+    await expect.element(strip).not.toBeInTheDocument();
+  });
+
+  it("lists the shortcuts in Settings", async () => {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: "Settings", exact: true }).click();
+    await screen.getByRole("button", { name: "Shortcuts", exact: true }).click();
+    await expect.element(screen.getByText("Close this tab")).toBeVisible();
+    await expect.element(screen.getByText("Arrow keys move between cells.")).toBeVisible();
+  });
+});
+
+describe("the list of open tabs", () => {
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  const openTabs = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+  };
+
+  it("names every tab with its target and brings the chosen one to the front", async () => {
+    await page.viewport(1024, 768);
+    const screen = await mountWindow();
+    await openTabs(8);
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(8);
+    const first = strip.getByRole("tab").first();
+    await expect.element(first).not.toBeInViewport();
+
+    await screen.getByRole("button", { name: /^8 open tabs\. Show the list$/ }).click();
+    const menu = screen.getByRole("menu");
+    await expect.poll(() => menu.getByRole("menuitem").elements().length).toBe(8);
+    await expect
+      .poll(() => menu.getByRole("menuitem").last().element().textContent)
+      .toContain("In front.");
+    await expect
+      .poll(() => menu.getByRole("menuitem").first().element().textContent)
+      .toContain("Local");
+    await menu.getByRole("menuitem").first().click();
+    await expect.element(first).toHaveAttribute("aria-selected", "true");
+    await expect.element(first).toBeInViewport();
+  });
+
+  it("says on its button when a tab out of view has a new result, until it is looked at", async () => {
+    await page.viewport(1024, 768);
+    const screen = await mountWindow("investigation");
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await openTabs(8);
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(9);
+    await expect.element(strip.getByRole("tab").first()).not.toBeInViewport();
+
+    const artifact = fixture("investigation").seed.artifacts![0]!;
+    const latest = artifact.versions.at(-1)!;
+    screen.service.emit({
+      kind: "artifact",
+      artifact: {
+        ...artifact,
+        versions: [...artifact.versions, { ...latest, version: latest.version + 1 }],
+      },
+    });
+
+    const button = screen.getByRole("button", {
+      name: "9 open tabs. 1 tab out of view has a new result. Show the list",
+    });
+    await expect.element(button).toBeVisible();
+    await expect.poll(() => button.element().textContent?.trim()).toBe("new");
+    await button.click();
+    const item = screen.getByRole("menu").getByRole("menuitem").first();
+    await expect.poll(() => item.element().textContent).toContain("new");
+    await item.click();
+    await expect
+      .element(screen.getByRole("button", { name: "9 open tabs. Show the list" }))
+      .toBeVisible();
+  });
+
+  it("opens from the command palette and is used with the keyboard", async () => {
+    const screen = await mountWindow();
+    await openTabs(3);
+    await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
+    await userEvent.keyboard("Show open tabs{Enter}");
+    const menu = screen.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(menu).not.toBeInTheDocument();
+    const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    await expect
+      .poll(() => tabs.elements().filter((tab) => tab.ariaSelected === "true").length)
+      .toBe(1);
+  });
+});

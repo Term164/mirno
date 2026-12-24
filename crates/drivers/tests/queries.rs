@@ -275,6 +275,22 @@ async fn expression_columns_have_no_declared_type_and_names_may_repeat() {
 }
 
 #[tokio::test]
+async fn a_cut_value_comes_with_its_whole_text() {
+    let mut session = open(&production()).await;
+    let sql = "SELECT 1 AS id, printf('%.*c', 9000, 'x') AS body, 'short' AS s \
+         UNION ALL SELECT 2, printf('%.*c', 3000, 'y'), 'short'";
+    let mut query = read_query(sql);
+    let whole = run_query(session.as_mut(), query.clone())
+        .await
+        .expect("query");
+    assert_eq!(whole.long, [(0, 1, "x".repeat(9000))]);
+    query.long_values.value_max_bytes = 8999;
+    let none = run_query(session.as_mut(), query).await.expect("query");
+    assert_eq!(none.long, []);
+    assert_eq!(none.rows, whole.rows);
+}
+
+#[tokio::test]
 async fn an_empty_result_still_sends_columns_once() {
     let mut session = open(&production()).await;
     let result = run(session.as_mut(), "SELECT id, email FROM accounts WHERE 0")
@@ -567,8 +583,8 @@ async fn a_slow_consumer_gets_every_row_in_order() {
         let mut ids = Vec::new();
         while let Some(event) = rx.recv().await {
             tokio::time::sleep(Duration::from_millis(2)).await;
-            if let DriverEvent::Rows(rows) = event {
-                ids.extend(rows.into_iter().map(|r| r[0].clone()));
+            if let DriverEvent::Rows(batch) = event {
+                ids.extend(batch.rows.into_iter().map(|r| r[0].clone()));
             }
         }
         ids

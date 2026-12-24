@@ -307,6 +307,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "openArtifact"
+            },
+            "artifact": {
+              "$ref": "#/$defs/Artifact"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "artifact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "createArtifact"
             },
             "artifact": {
@@ -467,6 +484,47 @@
           "required": [
             "kind",
             "page"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "getCellValue"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "value"
+          ]
+        },
+        {
+          "description": "`None` when the person closed the dialog.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveResult"
+            },
+            "saved": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SavedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
           ]
         },
         {
@@ -3045,6 +3103,32 @@
         "rows"
       ]
     },
+    "SavedFile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "As the person named it, without its folder.",
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "notWhole": {
+          "description": "Values that are cut or only described in the file, such as binary ones.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "rows",
+        "notWhole"
+      ]
+    },
     "ExplainPlan": {
       "type": "object",
       "properties": {
@@ -3636,6 +3720,14 @@
           "items": {
             "$ref": "#/$defs/NamedCell"
           }
+        },
+        "alsoChanged": {
+          "description": "In a conflict, the columns outside the change that somebody changed. Empty when there is\nnone or when it is not known.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false,

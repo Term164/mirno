@@ -769,7 +769,7 @@ pub(crate) fn operator(dialect: Dialect, name: &str) -> Result<String, ServiceEr
     } else {
         Err(refused(
             name,
-            "the operator that calls it is not on the approved list",
+            "an operator calls it, and it is not among the built-in functions that Mirno knows to only read",
         ))
     }
 }
@@ -819,6 +819,9 @@ pub(crate) fn check(
     } else if position == Position::Table && sets(dialect).scalar.contains(normal.as_str()) {
         Err(refused(&shown, "it cannot be used as a table"))
     } else {
-        Err(refused(&shown, "it is not on the approved list"))
+        Err(refused(
+            &shown,
+            "it is not among the built-in functions that Mirno knows to only read",
+        ))
     }
 }

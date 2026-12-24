@@ -7,6 +7,7 @@
   import { provideSetup } from "../../lib/setup/context";
   import { takesChangeAccount } from "../../lib/setup/form";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
+  import { asksToClose } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
   import ChangeAccountSection from "./ChangeAccountSection.svelte";
   import CheckSection from "./CheckSection.svelte";
@@ -79,7 +80,7 @@
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || event.defaultPrevented || !setup) return;
+    if (!asksToClose(event) || event.defaultPrevented || !setup) return;
     if (setup.phase !== "ready" || setup.busy) return;
     if (setup.closeAsk) {
       setup.keepEditing();

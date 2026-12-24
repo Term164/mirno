@@ -17,6 +17,35 @@ describe("tabs and projects", () => {
     void transport;
   });
 
+  it("runs a tab that was closed and opened again from a message", async () => {
+    const { app } = await open("fresh");
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
+    await app.queries.closeTab(tab.id);
+    await app.queries.focusArtifact(tab.artifactId, null);
+    const again = app.tabs.activeQuery!;
+    await app.runner.run(again);
+    expect(again.runError).toBeNull();
+    expect(again.versions).toHaveLength(1);
+  });
+
+  it("runs a tab that came back with its thread", async () => {
+    const { app } = await open("fresh");
+    // A thread from before, which this window has not shown yet.
+    const { thread } = await app.client.request({
+      kind: "createThread",
+      projectId: app.projectId!,
+      title: "Before",
+    });
+    const tab = (await app.queries.newQueryTab({ sql: "SELECT 1", threadId: thread.id }))!;
+    await app.queries.closeTab(tab.id);
+    await app.threads.conversations.open(thread.id);
+    const again = app.tabs.find(tab.id);
+    if (again?.kind !== "query") throw new Error("the tab did not come back");
+    await app.runner.run(again);
+    expect(again.runError).toBeNull();
+    expect(again.versions).toHaveLength(1);
+  });
+
   it("shows a tab another program asked for, in its own project", async () => {
     const { app, transport } = await open("fresh");
     const first = app.projectId!;
@@ -113,7 +142,7 @@ describe("tabs and projects", () => {
     )!;
     for (const tab of app.tabs.queryTabs()) await app.queries.closeTab(tab.id);
     app.threads.conversations.conversations.delete(thread.id);
-    const artifacts = gate(transport, "getArtifact");
+    const artifacts = gate(transport, "openArtifact");
     artifacts.close();
     const opening = app.threads.conversations.open(thread.id);
     await until(() => artifacts.seen.length === 1);
@@ -132,7 +161,7 @@ describe("tabs and projects", () => {
     const first = app.projectId!;
     const tab = (await app.queries.newQueryTab({ sql: "SELECT * FROM activity_samples" }))!;
     gate(transport, "updateDraft").fail(lost);
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     tab.setSql("SELECT 'never stored'");
     await app.selectProject(other.id);
     expect(app.tabs.tabs).toHaveLength(0);
@@ -199,7 +228,7 @@ describe("tabs and projects", () => {
       if (event.kind === "query") queries.push(event.event.queryId);
     });
     const tab = app.tabs.activeQuery!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     await until(() => tab.activeResult?.status === "ready");
     expect(tab.activeResult?.rows.loadedCount).toBeGreaterThan(0);
     // Nothing follows the run any more: asking for it starts an empty one.
@@ -220,7 +249,7 @@ describe("tabs and projects", () => {
     const stops = gate(transport, "cancelQuery");
     runs.close();
     const tab = await slowTab(app);
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     await until(() => runs.seen.length === 1);
     await app.queries.closeTab(tab.id);
     await runs.release();
@@ -234,7 +263,7 @@ describe("tabs and projects", () => {
     const stops = gate(transport, "cancelQuery");
     runs.close();
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     await until(() => runs.seen.length === 1);
     // The service has answered and the query has ended. Its events are on their way to the window.
     await until(() =>
@@ -251,7 +280,7 @@ describe("tabs and projects", () => {
     const { app, transport } = await open("fresh");
     const runs = gate(transport, "runArtifact");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    const run = app.runner.run(tab, "statement");
+    const run = app.runner.run(tab);
     expect(tab.busy).toBe(true);
     await app.runner.cancel(tab);
     await run;

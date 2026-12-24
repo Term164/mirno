@@ -15,6 +15,8 @@ pub(crate) enum AuditKind {
     Client,
     Connection,
     Explain,
+    /// Rows saved as a file.
+    Export,
     Grant,
     Query,
     Refused,
@@ -29,6 +31,7 @@ impl AuditKind {
             Self::Client => "client",
             Self::Connection => "connection",
             Self::Explain => "explain",
+            Self::Export => "export",
             Self::Grant => "grant",
             Self::Query => "query",
             Self::Refused => "refused",

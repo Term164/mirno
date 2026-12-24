@@ -4,9 +4,9 @@
   import { exact, inert } from "../format/inert";
   import {
     differsOnlyInSpaces,
+    otherDifference,
     reviewCell,
     reviewColumns,
-    showsNoDifference,
     staysAsItIs,
     type ValueWords,
   } from "../format/review";
@@ -34,6 +34,7 @@
   </thead>
   <tbody>
     {#each rows as row, index (index)}
+      {const other = $derived(words.same ? otherDifference(row, words.same) : null)}
       <tr>
         {#each columns as column (column.id)}
           {const cell = $derived(reviewCell(row, column))}
@@ -57,10 +58,8 @@
                 class="cut"
               >
                 Only spaces differ
-              </span>{/if}{#if words.same && column === firstAfter && showsNoDifference(row)}<span
-                class="cut"
-              >
-                {words.same}
+              </span>{/if}{#if other && column === firstAfter}<span class="cut">
+                {inert(other)}
               </span>{/if}
           </td>
         {/each}

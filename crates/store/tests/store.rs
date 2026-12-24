@@ -211,23 +211,18 @@ fn versions_append_and_deleting_a_thread_closes_artifacts() {
         2
     );
     store.with(|db| db.delete_thread(&"thr_1".into())).unwrap();
-    assert!(
-        store
-            .with(|db| db.is_artifact_closed(&"art_1".into()))
-            .unwrap()
-    );
     let loaded = store
         .with(|db| db.get_artifact(&"art_1".into()))
         .unwrap()
         .unwrap();
     assert_eq!(loaded.versions.len(), 2);
     assert_eq!(loaded.thread_id, None);
-    assert!(
-        store
-            .with(|db| db.list_open_artifacts(&"prj_a".into()))
-            .unwrap()
-            .is_empty()
-    );
+    let open = || store.with(|db| db.list_open_artifacts(&"prj_a".into()));
+    assert_eq!(open().unwrap().len(), 1, "the tab outlives its thread");
+    store
+        .with(|db| db.set_artifact_closed(&"art_1".into(), true))
+        .unwrap();
+    assert!(open().unwrap().is_empty());
 }
 
 #[tokio::test]

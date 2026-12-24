@@ -46,7 +46,7 @@ export class ConversationStore {
       for (const artifactId of thread.artifactIds) {
         if (workspace.tabs.find(artifactId)) continue;
         try {
-          const found = await this.#host.client.request({ kind: "getArtifact", artifactId });
+          const found = await this.#host.client.request({ kind: "openArtifact", artifactId });
           this.#host.queries.openArtifact(workspace, found.artifact, false);
         } catch {
           // An artifact that cannot be fetched stays reachable from its message link.

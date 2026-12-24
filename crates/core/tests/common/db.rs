@@ -8,8 +8,8 @@ use mirno_contracts::{
 use mirno_core::Connector;
 use mirno_drivers::{
     CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError,
-    DriverEvent, Endpoint, QueryStats, ReadQuery, Resolved, ServerIdentity, Session, SessionRole,
-    WriteLimits,
+    DriverEvent, Endpoint, QueryStats, ReadQuery, Resolved, RowBatch, ServerIdentity, Session,
+    SessionRole, WriteLimits,
 };
 use std::{
     collections::HashMap,
@@ -323,7 +323,7 @@ impl Session for FakeSession {
                 let mut sent = 0u32;
                 for chunk in all.chunks(per) {
                     tokio::select! {
-                        r = sink.send(DriverEvent::Rows(chunk.to_vec())) => r.map_err(|_| stopped())?,
+                        r = sink.send(DriverEvent::Rows(RowBatch { rows: chunk.to_vec(), long: Vec::new() })) => r.map_err(|_| stopped())?,
                         () = self.cancel.cancelled() => return Err(stopped()),
                     }
                     sent += chunk.len() as u32;

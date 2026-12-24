@@ -34,6 +34,8 @@ function perform(
           : void app.runner.run(tab);
     case "editSql":
       return () => tab.focus.request();
+    case "proposeChange":
+      return () => void app.proposals.propose(tab);
     case "fillBindings":
       return () => (tab.missingBindings = true);
     case "copyToCurrentRevision":

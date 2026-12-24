@@ -201,6 +201,14 @@ impl Shape {
         )
     }
 
+    /// In the order of the table, as rows are read.
+    pub(super) fn all_names(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
     pub(super) fn key_names(&self) -> Vec<String> {
         self.names(&self.keys)
     }

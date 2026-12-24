@@ -1,0 +1,8 @@
+/* Read only when scripts are off: every view is shown, and what needs a script is not. */
+[data-needs-script] {
+  display: none !important;
+}
+
+[role="tabpanel"][hidden] {
+  display: block !important;
+}

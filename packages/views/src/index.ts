@@ -1,7 +1,9 @@
 export { default as Mark } from "./components/Mark.svelte";
 export { default as Wordmark } from "./components/Wordmark.svelte";
 export { default as TargetBadge } from "./components/TargetBadge.svelte";
+export { default as TargetIcon } from "./components/TargetIcon.svelte";
 export { default as ResultGrid } from "./components/ResultGrid.svelte";
+export { default as CellInspector } from "./components/CellInspector.svelte";
 export { default as ResultChart } from "./components/ResultChart.svelte";
 export { default as SqlView } from "./components/SqlView.svelte";
 export { default as ProvenanceLine } from "./components/ProvenanceLine.svelte";
@@ -9,7 +11,6 @@ export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
 export { default as RowChanges } from "./components/RowChanges.svelte";
 export { default as ReceiptCard } from "./components/ReceiptCard.svelte";
-export type { ReviewMode } from "./components/review";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
 export { CellEdits, type EditedCell, type GridEditing } from "./grid/edits.svelte";

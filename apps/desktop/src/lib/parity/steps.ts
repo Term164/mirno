@@ -42,6 +42,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   deleteThread: "step",
   listArtifacts: "step",
   getArtifact: "step",
+  openArtifact: "step",
   createArtifact: "step",
   updateDraft: "step",
   setChart: "step",
@@ -52,6 +53,8 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   cancelQuery: "step",
   acknowledgeBatch: "step",
   getPage: "step",
+  getCellValue: "step",
+  saveResult: "step",
   explainArtifact: "step",
   listSavedQueries: "step",
   saveQuery: "step",
@@ -290,6 +293,20 @@ export const STEPS: Step[] = [
     }),
   },
   {
+    name: "read a value in full that is not cut off",
+    request: (c) => ({
+      kind: "getCellValue",
+      resultId: id(c, "result"),
+      row: 0,
+      columnId: id(c, "column"),
+    }),
+  },
+  {
+    name: "save a result as a file",
+    request: (c) => ({ kind: "saveResult", resultId: id(c, "result"), format: "csv" }),
+    exact: (r) => (r.kind === "saveResult" ? r.saved : r),
+  },
+  {
     name: "acknowledge a batch",
     request: (c) => ({
       kind: "acknowledgeBatch",
@@ -398,6 +415,30 @@ export const STEPS: Step[] = [
   {
     name: "close an artifact",
     request: (c) => ({ kind: "closeArtifact", artifactId: id(c, "copy") }),
+  },
+  {
+    name: "run a closed artifact",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "copy"),
+      sql: SELECT,
+      params: [],
+    }),
+    exact: (r) => r,
+  },
+  {
+    name: "list artifacts without the closed one",
+    request: () => ({ kind: "listArtifacts", projectId: PROJECT }),
+    exact: (r) => (r.kind === "listArtifacts" ? r.artifacts.length : null),
+  },
+  {
+    name: "open a closed artifact",
+    request: (c) => ({ kind: "openArtifact", artifactId: id(c, "copy") }),
+  },
+  {
+    name: "list artifacts with the one that was opened again",
+    request: () => ({ kind: "listArtifacts", projectId: PROJECT }),
+    exact: (r) => (r.kind === "listArtifacts" ? r.artifacts.length : null),
   },
   { name: "list providers", request: () => ({ kind: "listProviders", refresh: false }) },
   { name: "list grants", request: () => ({ kind: "listGrants", projectId: PROJECT }) },
@@ -557,6 +598,10 @@ export const STEPS: Step[] = [
     request: () => ({ kind: "getArtifact", artifactId: MISSING }),
   },
   {
+    name: "open an unknown artifact",
+    request: () => ({ kind: "openArtifact", artifactId: MISSING }),
+  },
+  {
     name: "create an artifact on an unknown connection",
     request: () => ({
       kind: "createArtifact",
@@ -575,6 +620,10 @@ export const STEPS: Step[] = [
   {
     name: "read a page of an unknown result",
     request: () => ({ kind: "getPage", resultId: MISSING, sequence: 0 }),
+  },
+  {
+    name: "read a value of an unknown result",
+    request: () => ({ kind: "getCellValue", resultId: MISSING, row: 0, columnId: "c0" }),
   },
   {
     name: "copy an unknown artifact",

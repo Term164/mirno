@@ -134,8 +134,8 @@ async fn a_dropped_receiver_stops_the_server() {
     let reader = async move {
         let mut seen = 0;
         while let Some(event) = rx.recv().await {
-            if let DriverEvent::Rows(rows) = event {
-                seen += rows.len();
+            if let DriverEvent::Rows(batch) = event {
+                seen += batch.rows.len();
                 if seen >= 5 {
                     break;
                 }

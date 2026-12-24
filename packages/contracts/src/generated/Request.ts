@@ -6,6 +6,7 @@ import type { ChartSpec } from "./ChartSpec";
 import type { ClientId } from "./ClientId";
 import type { ConnectionId } from "./ConnectionId";
 import type { Dialect } from "./Dialect";
+import type { ExportFormat } from "./ExportFormat";
 import type { GrantId } from "./GrantId";
 import type { ProjectId } from "./ProjectId";
 import type { ProposalId } from "./ProposalId";
@@ -33,6 +34,7 @@ export type Request =
   | { kind: "deleteThread"; threadId: ThreadId }
   | { kind: "listArtifacts"; projectId: ProjectId }
   | { kind: "getArtifact"; artifactId: ArtifactId }
+  | { kind: "openArtifact"; artifactId: ArtifactId }
   | {
       kind: "createArtifact";
       connectionId: ConnectionId;
@@ -56,6 +58,8 @@ export type Request =
   | { kind: "cancelQuery"; queryId: QueryId }
   | { kind: "acknowledgeBatch"; queryId: QueryId; sequence: number }
   | { kind: "getPage"; resultId: ResultId; sequence: number }
+  | { kind: "getCellValue"; resultId: ResultId; row: number; columnId: string }
+  | { kind: "saveResult"; resultId: ResultId; format: ExportFormat }
   | { kind: "explainArtifact"; artifactId: ArtifactId; sql: string; params: Array<QueryParam> }
   | { kind: "listSavedQueries"; projectId: ProjectId }
   | { kind: "saveQuery"; artifactId: ArtifactId; title: string }

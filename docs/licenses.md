@@ -1,6 +1,6 @@
 # Licences of others
 
-What Mirno ships that others wrote, under which licences, and what that asks of us. This is a technical review by the people who build Mirno. It is not legal advice, and a lawyer has not read it.
+What Mirno and its website ship that others wrote, under which licences, and what that asks of us. This is a technical review by the people who build Mirno. It is not legal advice, and a lawyer has not read it.
 
 ## Result
 
@@ -24,6 +24,7 @@ A changed file under MPL-2.0 would have to be published. So such a part is repla
 - `pnpm licenses:check` runs with `pnpm verify`. It fails when the file is not current, when a licence is not in `config/licenses.json`, when a part comes without the text of its licence, and when an exception there is no longer needed.
 - Some packages leave the text of their licence out. It was taken from the project of each and is in `config/licenses/`.
 - Code that lies inside another package is listed by hand under `compiledIn`, with the version it was read in. The check fails when that version changes, so that somebody looks again.
+- The colours of the Catppuccin themes are its palette (MIT), copied into `packages/views/src/theme/catppuccin.ts`. They are listed under `compiledIn` too, with that file. The check fails when the file names another version of the palette, or is gone.
 - The app shows the file in Settings, under About. A packaged app also has it as a file, next to Mirno's own licence.
 
 ## Before a package is made

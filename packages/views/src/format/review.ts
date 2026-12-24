@@ -139,9 +139,14 @@ export function staysAsItIs(row: RowChange, column: string): boolean {
   return JSON.stringify(findNamed(row.before, column)) === JSON.stringify(after);
 }
 
-/** Every pair of the row shows one value twice, so what differs is not in the table. */
-export function showsNoDifference(row: RowChange): boolean {
-  return row.after.length > 0 && row.after.every(({ column }) => staysAsItIs(row, column));
+/**
+ * What differs in a row besides the values that the table shows, by name where that is known.
+ * `unnamed` is said when every pair shows one value twice and nothing tells what differs.
+ */
+export function otherDifference(row: RowChange, unnamed: string): string | null {
+  if (row.alsoChanged.length > 0) return `Also changed: ${row.alsoChanged.join(", ")}`;
+  const same = row.after.length > 0 && row.after.every(({ column }) => staysAsItIs(row, column));
+  return same ? unnamed : null;
 }
 
 /** Which colour a review carries. Targets that hold real data, or are not classified, look serious. */

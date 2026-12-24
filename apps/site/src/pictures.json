@@ -1,0 +1,30 @@
+{
+  "access": {
+    "width": 351,
+    "height": 560
+  },
+  "gain": {
+    "width": 1440,
+    "height": 900
+  },
+  "gain-narrow": {
+    "width": 620,
+    "height": 1000
+  },
+  "receipt": {
+    "width": 824,
+    "height": 262
+  },
+  "receipt-narrow": {
+    "width": 384,
+    "height": 322
+  },
+  "review": {
+    "width": 860,
+    "height": 640
+  },
+  "review-narrow": {
+    "width": 400,
+    "height": 720
+  }
+}

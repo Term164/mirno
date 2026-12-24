@@ -24,7 +24,8 @@
     refreshLabel,
     testCopy,
   } from "../../lib/rules/proposal-state";
-  import { closeThisWindowOrSay } from "../../lib/window-close";
+  import { asksToClose } from "../../lib/shortcuts";
+  import { closeThisWindow, closeThisWindowOrSay } from "../../lib/window-close";
 
   interface Props {
     transport: ReviewTransport | null;
@@ -48,7 +49,9 @@
   const current = $derived(proposal?.state ?? null);
   const secondsRemaining = $derived(review?.secondsRemaining ?? null);
   const shown = $derived(current && review ? stateAt(current, review.clock.now) : null);
-  const notice = $derived(shown ? proposalNotice(shown, connection?.name ?? "") : null);
+  const notice = $derived(
+    shown ? proposalNotice(shown, connection?.name ?? "", !!proposal?.reverts) : null,
+  );
 
   const tests = $derived(
     (subject?.dumps ?? []).map((dump) => ({
@@ -83,12 +86,22 @@
     if (test) show(test);
   }
 
+  /**
+   * A change that was saved leaves nothing to do here, and Mirno shows its receipt. A test stays:
+   * its way back to the change is in this window.
+   */
+  async function ask(): Promise<void> {
+    if (!review || current?.kind !== "previewed") return;
+    await review.askApproval(current.previewId);
+    if (review.saved && !proposal?.testOf) void closeThisWindow().catch(() => undefined);
+  }
+
   function close(): void {
     closeThisWindowOrSay(() => (closeHint = true));
   }
 
   function onKeyDown(event: KeyboardEvent): void {
-    if (event.key !== "Escape" || event.defaultPrevented || review?.busy === "askApproval") return;
+    if (!asksToClose(event) || event.defaultPrevented || review?.busy === "askApproval") return;
     event.preventDefault();
     close();
   }
@@ -184,15 +197,10 @@
           plan={shown.plan}
           recovery={shown.recovery}
           {secondsRemaining}
-          review={{
-            mode: "ask",
-            waiting: review.busy === "askApproval",
-            busy: review.busy !== null,
-            tests,
-            onAsk: () => {
-              if (current?.kind === "previewed") void review.askApproval(current.previewId);
-            },
-          }}
+          waiting={review.busy === "askApproval"}
+          busy={review.busy !== null}
+          {tests}
+          onAsk={() => void ask()}
           {evidence}
           onCancel={close}
         />
@@ -218,6 +226,7 @@
           environment={connection.environment}
           permission={connection.permission}
           connectionName={connection.name}
+          snapshotAt={connection.snapshotAt ?? null}
         />
         <p class="muted">The receipt stays with the change in Mirno.</p>
       {:else if review.busy === "preview"}

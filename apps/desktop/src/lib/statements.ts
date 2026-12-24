@@ -78,16 +78,14 @@ export function writeAt(statements: readonly LocatedStatement[], caret: Caret): 
   return statement?.classification.kind === "write" ? statement.sql : null;
 }
 
-/** Picks what to run: the whole text, the selection, or the statement the caret is in. */
+/** Picks what to run: the selection, or the statement the caret is in. */
 export async function chooseStatement(
   text: string,
   caret: Caret,
-  scope: "statement" | "script",
   statementsOf: (sql: string) => Promise<readonly LocatedStatement[]>,
 ): Promise<ChosenStatement | null> {
   if (text.trim() === "") return null;
   const statements = await statementsOf(text);
-  if (scope === "script") return { sql: text, parameters: total(statements), unclearValues: false };
   if (caret.from !== caret.to) {
     const sql = text.slice(caret.from, caret.to);
     if (sql.trim() === "") return null;

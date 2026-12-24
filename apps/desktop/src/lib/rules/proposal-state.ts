@@ -18,6 +18,8 @@ const notice = (
   body?: string,
 ): NoticeSpec => ({ tone, title, live, compact: false, buttons: [], ...(body ? { body } : {}) });
 
+const rowsText = (count: number): string => (count === 1 ? "1 row" : `${count} rows`);
+
 type Kind = ProposalState["kind"];
 type Of<K extends Kind> = Extract<ProposalState, { kind: K }>;
 
@@ -34,7 +36,7 @@ interface StateRule<S extends ProposalState> {
   /** Where the change stands, in a few words for a list. */
   status(state: S, receipt: Receipt | null): string;
   /** What the state says about itself when no card shows. Not known is shown when no receipt is there. */
-  notice(state: S, connectionName: string): NoticeSpec | null;
+  notice(state: S, connectionName: string, isRevert: boolean): NoticeSpec | null;
   /** What a test of the change on a dump says. */
   test(state: S, ran: { receipt: Receipt | null; compared: RowsCompared | null }): TestSaid;
 }
@@ -64,11 +66,17 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   previewed: {
     reviewable: true,
-    discardable: false,
+    discardable: true,
     reviewCard: true,
     refreshLabel: null,
     status: () => "Waiting for review",
-    notice: () => null,
+    notice: ({ plan }, connectionName) =>
+      notice(
+        "review",
+        "Waiting for your review. No changes have been made.",
+        "status",
+        `The review window shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
+      ),
     test: () => NOT_CHANGED,
   },
   expired: {
@@ -138,7 +146,15 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
     reviewCard: false,
     refreshLabel: "Refresh preview",
     status: () => "Conflict, not saved",
-    notice: (state) => notice("review", state.summary, "status"),
+    notice: (state, _, isRevert) =>
+      notice(
+        "review",
+        state.summary,
+        "status",
+        isRevert
+          ? "A revert needs the rows as the change left them. To change them anyway, write a new change."
+          : "Refresh the preview to review the rows as they are now.",
+      ),
     test: (state) => untested(state.summary),
   },
   failed: {
@@ -189,8 +205,9 @@ function ruleOf(state: ProposalState): StateRule<ProposalState> {
 export function proposalNotice(
   state: ProposalState | undefined,
   connectionName: string,
+  isRevert = false,
 ): NoticeSpec | null {
-  return state ? ruleOf(state).notice(state, connectionName) : null;
+  return state ? ruleOf(state).notice(state, connectionName, isRevert) : null;
 }
 
 /** Which card a window shows for a change: the preview, the receipt it has, or a notice. */
@@ -268,6 +285,14 @@ export const RECEIPT_ACTION_LABELS: Record<ReceiptAction, string> = {
   markSaved: "Mark as saved",
   markNotSaved: "Mark as not saved",
   forget: "Delete old values",
+};
+
+/** Rarely wanted and not undoable, so they are offered apart from the others and more quietly. */
+export const QUIET_RECEIPT_ACTIONS: ReadonlySet<ReceiptAction> = new Set(["forget"]);
+
+/** What an action does, where its name alone does not say what it costs. */
+export const RECEIPT_ACTION_NOTES: Partial<Record<ReceiptAction, string>> = {
+  forget: "Deletes the values kept for a revert. After that this change cannot be reverted here.",
 };
 
 /** What a person can do with a receipt now. Without its connection nothing can be run or read. */

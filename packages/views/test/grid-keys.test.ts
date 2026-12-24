@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   copyAnnouncement,
   filterAnnouncement,
+  copyNotice,
+  scopeLabel,
   scopeText,
   truncationText,
 } from "../src/grid/announce";
@@ -128,7 +130,7 @@ describe("grid wording and widths", () => {
     );
     expect(
       copyAnnouncement({ ...base, formulaRisk: true }, { headers: true, spreadsheet: false }),
-    ).toContain("Use Copy for spreadsheets.");
+    ).toContain("Use Copy selection for spreadsheets");
     expect(
       copyAnnouncement({ ...base, formulaRisk: true }, { headers: true, spreadsheet: true }),
     ).not.toContain("formula");
@@ -141,6 +143,29 @@ describe("grid wording and widths", () => {
     expect(filterAnnouncement("  ", 1, 2)).toBe("Filter cleared.");
     expect(truncationText("byteLimit")).toContain("size limit");
     expect(truncationText("rowLimit")).toContain("row limit");
+  });
+
+  it("says the same in a few words for the toolbar", () => {
+    expect(scopeLabel({ rowCount: 14, loadedCount: 14 }, false, null)).toBe("All 14 rows");
+    expect(scopeLabel({ rowCount: 1, loadedCount: 1 }, false, null)).toBe("1 row");
+    expect(scopeLabel({ rowCount: 7883, loadedCount: 7883 }, true, null)).toBe("First 7,883 rows");
+    expect(scopeLabel({ rowCount: 7883, loadedCount: 1000 }, false, null)).toBe(
+      "1,000 of 7,883 rows loaded",
+    );
+    expect(scopeLabel({ rowCount: 7883, loadedCount: 7883 }, true, 11)).toBe(
+      "11 of 7,883 loaded rows",
+    );
+  });
+
+  it("says what a copy took, short enough to sit next to the button", () => {
+    expect(copyNotice({ rows: 1, cols: 1 })).toBe("Copied 1 value");
+    expect(copyNotice({ rows: 3, cols: 2 })).toBe("Copied 3 rows, 2 columns");
+  });
+
+  it("opens the menu of a cell from the keyboard", () => {
+    expect(gridCommand(press("F10", { shiftKey: true }), context)).toEqual({ kind: "menu" });
+    expect(gridCommand(press("ContextMenu"), context)).toEqual({ kind: "menu" });
+    expect(gridCommand(press("F10"), context)).toBeNull();
   });
 });
 
@@ -156,6 +181,7 @@ describe("the key help", () => {
         const input = press(key.length === 1 ? key.toLowerCase() : key, {
           ctrlKey: parts.includes("Control"),
           altKey: parts.includes("Alt"),
+          shiftKey: parts.includes("Shift"),
           code: key.length === 1 ? `Key${key}` : key,
         });
         expect(gridCommand(input, { ...context, editing }), shortcut).not.toBeNull();

@@ -7,19 +7,22 @@ import type { RailView, SettingsSection } from "../state/ui.svelte";
 export type CommandName =
   | "commandPalette"
   | "runStatement"
-  | "runScript"
   | "cancelQuery"
   | "proposeChange"
   | "addConnection"
   | "newTab"
+  | "closeTab"
+  | "showTabs"
   | "newThread"
   | "attachSelection"
   | "toggleRail"
   | "toggleAgent"
   | "showExplorer"
   | "showThreads"
+  | "showSaved"
   | "showChanges"
   | "openSettings"
+  | "openShortcuts"
   | "openPrograms"
   | "openProviderSetup";
 
@@ -52,13 +55,19 @@ export interface Command {
 /** What the commands need from the window. The window fills it in once. */
 export interface CommandContext {
   readonly activeQuery: QueryTab | null;
+  /** Whether any tab is open, of any kind. */
+  readonly hasTab: boolean;
   connectionName(tab: QueryTab): string;
   runBlockReason(tab: QueryTab): string | null;
-  run(tab: QueryTab, scope: "statement" | "script"): void | Promise<void>;
+  run(tab: QueryTab): void | Promise<void>;
   cancel(tab: QueryTab): void | Promise<void>;
   /** Keeps the statement as a draft. Nothing runs. */
   proposeChange(tab: QueryTab): void | Promise<void>;
   newTab(): void | Promise<void>;
+  /** Closes the tab in front, once it agrees. */
+  closeTab(): void | Promise<void>;
+  /** Opens the list of all open tabs. */
+  showTabs(): void;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
   attachActiveTab(): void;
@@ -104,9 +113,6 @@ function define(name: CommandName, definition: Definition): Command {
 export function buildCommands(ctx: CommandContext): Record<CommandName, Command> {
   const tab = ctx.activeQuery;
   const blocked = tab ? (ctx.runBlockReason(tab) ?? undefined) : NO_TAB;
-  const runIn = (scope: "statement" | "script") => () => {
-    if (tab) return ctx.run(tab, scope);
-  };
   return {
     commandPalette: define("commandPalette", {
       label: "Open the command palette",
@@ -120,15 +126,9 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       keyScope: "editor",
       disabled: blocked,
       reportsWhenBlocked: true,
-      run: runIn("statement"),
-    }),
-    runScript: define("runScript", {
-      label: "Run whole script",
-      shortcut: "runScript",
-      keyScope: "editor",
-      disabled: blocked,
-      reportsWhenBlocked: true,
-      run: runIn("script"),
+      run: () => {
+        if (tab) return ctx.run(tab);
+      },
     }),
     cancelQuery: define("cancelQuery", {
       label: "Stop the running query",
@@ -148,7 +148,7 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       },
     }),
     proposeChange: define("proposeChange", {
-      label: "Propose this change",
+      label: "Review this change",
       disabled: tab ? (tab.writeAtCaret ? undefined : NO_CHANGE_AT_CARET) : NO_TAB,
       run: () => {
         if (tab) return ctx.proposeChange(tab);
@@ -158,7 +158,22 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       label: "Add a connection",
       run: () => ctx.addConnection(),
     }),
-    newTab: define("newTab", { label: "New SQL tab", run: () => ctx.newTab() }),
+    newTab: define("newTab", {
+      label: "New SQL tab",
+      shortcut: "newTab",
+      run: () => ctx.newTab(),
+    }),
+    closeTab: define("closeTab", {
+      label: "Close this tab",
+      shortcut: "closeTab",
+      disabled: ctx.hasTab ? undefined : "No tab is open.",
+      run: () => ctx.closeTab(),
+    }),
+    showTabs: define("showTabs", {
+      label: "Show open tabs",
+      disabled: ctx.hasTab ? undefined : "No tab is open.",
+      run: () => ctx.showTabs(),
+    }),
     newThread: define("newThread", {
       label: "New thread",
       shortcut: "newThread",
@@ -188,11 +203,19 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       label: "Show Threads",
       run: () => ctx.showRailView("threads"),
     }),
+    showSaved: define("showSaved", {
+      label: "Show Saved",
+      run: () => ctx.showRailView("saved"),
+    }),
     showChanges: define("showChanges", {
       label: "Show Changes",
       run: () => ctx.showRailView("changes"),
     }),
     openSettings: define("openSettings", { label: "Open Settings", run: () => ctx.openSettings() }),
+    openShortcuts: define("openShortcuts", {
+      label: "Show keyboard shortcuts",
+      run: () => ctx.openSettings("shortcuts"),
+    }),
     openProviderSetup: define("openProviderSetup", {
       label: "Open provider setup",
       run: () => ctx.openSettings("providers"),

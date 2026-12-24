@@ -2,7 +2,7 @@
 
 use crate::{
     Service,
-    results::{PageLookup, ResultMeta},
+    results::{PageLookup, ResultMeta, ValueLookup},
     util::invalid,
 };
 use mirno_contracts::{Actor, ErrorCode, NextAction, ResultId, ResultPage, ServiceError};
@@ -31,6 +31,41 @@ impl Service {
             PageLookup::Expired | PageLookup::Unknown => Err(rows_gone()),
             PageLookup::OutOfRange => Err(invalid("That page does not exist.")),
         }
+    }
+
+    /// The whole text of a cell that is cut in its page. Only the window asks for it: agents and
+    /// paired programs have no request that reaches it.
+    pub(crate) async fn fetch_cell_value(
+        self: &Arc<Self>,
+        result_id: &ResultId,
+        row: u32,
+        column_id: &str,
+    ) -> Result<String, ServiceError> {
+        let meta = self.authorize_result(&Actor::Person, result_id).await?;
+        let column = meta
+            .columns
+            .iter()
+            .position(|column| column.id == column_id)
+            .ok_or_else(|| invalid("That column does not exist."))?;
+        match self.results.whole_value(&meta.result_id, row, column) {
+            ValueLookup::Found(text) => Ok(text),
+            ValueLookup::Expired => Err(rows_gone()),
+            ValueLookup::NotCut => Err(invalid("That value is not cut off.")),
+            ValueLookup::NotKept(bytes) => Err(self.value_not_kept(bytes)),
+        }
+    }
+
+    fn value_not_kept(&self, bytes: u64) -> ServiceError {
+        let most = self.limits.long_values.value_max_bytes;
+        let fits = usize::try_from(bytes).is_ok_and(|bytes| bytes <= most);
+        ServiceError::new(
+            ErrorCode::ResultExpired,
+            if fits {
+                "This result has more long values than Mirno keeps. Run a query for this row alone to read the value in full."
+            } else {
+                "This value is too long to show in full. Select a part of it in the query."
+            },
+        )
     }
 
     /// Checks that `requester` may use the handle: it must own it, and an agent's grant must still hold.

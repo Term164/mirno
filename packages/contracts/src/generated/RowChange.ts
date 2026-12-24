@@ -5,4 +5,9 @@ export type RowChange = {
   key: Array<NamedCell>;
   before: Array<NamedCell>;
   after: Array<NamedCell>;
+  /**
+   * In a conflict, the columns outside the change that somebody changed. Empty when there is
+   * none or when it is not known.
+   */
+  alsoChanged: Array<string>;
 };

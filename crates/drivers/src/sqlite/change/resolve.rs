@@ -141,9 +141,9 @@ impl Ctx {
             let values = scratch.settle(values).map_err(engine)?;
             let before = row.picked(changed.positions());
             let after: Vec<&Value> = values.iter().collect();
-            let (digest_before, digest_after) =
-                (row.digest(), row.digest_with(changed.positions(), &values));
-            if digest_before == digest_after {
+            let print_before = row.print();
+            let print_after = row.print_with(changed.positions(), &values);
+            if print_before == print_after {
                 unchanged += 1;
                 continue;
             }
@@ -157,8 +157,10 @@ impl Ctx {
                 key,
                 before,
                 after,
-                digest_before,
-                digest_after,
+                digest_before: print_before.digest,
+                digest_after: print_after.digest,
+                columns_before: print_before.columns,
+                columns_after: print_after.columns,
             });
         }
         let facts = Facts {

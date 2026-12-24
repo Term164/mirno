@@ -375,6 +375,13 @@
             "items": {
               "$ref": "#/$defs/NamedCell"
             }
+          },
+          "alsoChanged": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
           }
         },
         "additionalProperties": false,

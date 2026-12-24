@@ -13,7 +13,9 @@ use mirno_contracts::{
     Actor, ArtifactId, ErrorCode, NextAction, QueryEvent, QueryId, QueryParam, ResultColumn,
     ResultId, ResultSummary, ServiceError, ThreadId, defaults::QueryBudget,
 };
-use mirno_drivers::{CancelHandle, DriverError, DriverEvent, QueryStats, ReadQuery, SessionRole};
+use mirno_drivers::{
+    CancelHandle, DriverError, DriverEvent, LongValues, QueryStats, ReadQuery, SessionRole,
+};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -383,11 +385,11 @@ impl Service {
                 .await;
                 true
             }
-            DriverEvent::Rows(rows) => {
-                let count = u32::try_from(rows.len()).unwrap_or(u32::MAX);
+            DriverEvent::Rows(batch) => {
+                let count = u32::try_from(batch.rows.len()).unwrap_or(u32::MAX);
                 let sequence = sent.pages;
                 self.results
-                    .put_page(&ctx.result_id, sequence, sent.rows, rows);
+                    .put_page(&ctx.result_id, sequence, sent.rows, batch);
                 ctx.acks.mark_sent();
                 sent.pages += 1;
                 sent.rows = sent.rows.saturating_add(count);
@@ -417,8 +419,20 @@ impl Service {
             batch_rows: self.limits.batch.max_rows,
             batch_bytes: self.limits.batch.max_bytes,
             cell_preview_bytes: self.limits.cell_preview_bytes,
+            long_values: self.long_values(&ctx.launch.actor),
             scope: ctx.launch.prepared.scope.clone(),
             names: Some(ctx.launch.prepared.names.clone()),
+        }
+    }
+
+    /// Long values are kept for the window. A paired program has no way to ask for them.
+    fn long_values(&self, actor: &Actor) -> LongValues {
+        if actor.client_id().is_some() {
+            return LongValues::default();
+        }
+        LongValues {
+            value_max_bytes: self.limits.long_values.value_max_bytes,
+            total_max_bytes: self.limits.long_values.result_max_bytes,
         }
     }
 

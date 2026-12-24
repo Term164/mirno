@@ -4,6 +4,8 @@ import { resultNotices, type ResultStateInput } from "./result-state";
 const base = (change: Partial<ResultStateInput> = {}): ResultStateInput => ({
   view: "table",
   runError: null,
+  canPropose: false,
+  changedSince: null,
   connection: { name: "Orders", status: "connected" },
   isCopy: false,
   version: 1,
@@ -73,6 +75,37 @@ describe("resultNotices", () => {
       slot: "empty",
       spec: { title: "The query failed", body: "Boom.", followUp: "retry", live: "alert" },
     });
+  });
+
+  it("leaves an earlier failure out when a newer run did not start", () => {
+    const runError = { message: "Only one statement can run at a time.", nextAction: undefined };
+    const failed = result({ status: "failed", error: { message: "Boom." } });
+    expect(titles(base({ result: failed, runError }))).toEqual(["This did not run"]);
+  });
+
+  it("offers to propose a refused statement that would change data", () => {
+    const runError = { message: "This connection only reads.", nextAction: "editSql" as const };
+    const refused = resultNotices(base({ runError, canPropose: true }))[0];
+    expect(refused?.spec.buttons).toEqual([
+      { label: "Review this change", effect: { kind: "proposeChange" }, disabled: null },
+    ]);
+    expect(resultNotices(base({ runError }))[0]?.spec.buttons).toEqual([]);
+  });
+
+  it("marks rows that were read before a change and offers to read again", () => {
+    const changedSince = { title: "Fix a name", rows: 2, at: "2026-12-22T09:05:00Z" };
+    const [notice] = resultNotices(base({ changedSince }));
+    expect(notice).toMatchObject({
+      slot: "notice",
+      spec: {
+        tone: "review",
+        title: "Read before a change at 22 Dec 2026, 09:05 UTC",
+        buttons: [{ label: "Run again", effect: { kind: "runAgain" }, disabled: null }],
+      },
+    });
+    expect(notice?.spec.body).toContain('"Fix a name" changed 2 rows on Orders');
+    const down = base({ changedSince, connection: { name: "Orders", status: "disconnected" } });
+    expect(titles(down)).toEqual(["Stale. Orders is not connected."]);
   });
 
   it("says no rows matched for an empty result", () => {

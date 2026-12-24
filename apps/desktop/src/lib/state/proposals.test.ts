@@ -59,8 +59,8 @@ describe("proposals", () => {
     expect(app.railError?.code).toBe("INVALID_REQUEST");
   });
 
-  it("keeps a statement a person wrote as a draft and shows it", async () => {
-    const { app } = await started("fresh");
+  it("keeps a statement a person wrote as a draft and opens its review at once", async () => {
+    const { app, shown } = await started("fresh");
     const tab = (await app.queries.newQueryTab({ sql: "UPDATE accounts SET name = 'x'" }))!;
     await app.proposals.propose(tab);
     expect(app.tabs.active?.kind).toBe("proposal");
@@ -69,6 +69,7 @@ describe("proposals", () => {
       state: { kind: "draft" },
       proposedSql: "UPDATE accounts SET name = 'x'",
     });
+    expect(shown).toEqual([["review", { proposalId: app.proposals.list[0]?.id }]]);
   });
 
   it("proposes what is in the editor, also right after typing", async () => {
@@ -88,8 +89,8 @@ describe("proposals", () => {
     expect(app.railError?.message).toMatch(/changes nothing/);
   });
 
-  it("drafts edited cells as one change and lets go of them", async () => {
-    const { app } = await started("fresh");
+  it("drafts edited cells as one change, opens its review and lets go of them", async () => {
+    const { app, shown } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
     await result.cells.check(app.client);
     expect(result.cells.rules?.kind).toBe("editable");
@@ -103,6 +104,7 @@ describe("proposals", () => {
       state: { kind: "draft" },
     });
     expect(app.proposals.list[0]?.proposedSql).toContain("'O''Land'");
+    expect(shown).toEqual([["review", { proposalId: app.proposals.list[0]?.id }]]);
     expect(result.cells.edits.count).toBe(0);
     expect(await tab.requestClose()).toBe("closed");
   });
@@ -183,12 +185,13 @@ describe("proposals", () => {
     expect(app.proposals.receipts.find((r) => r.id === receipt.id)?.revertedBy).toBe("rcp_newer");
   });
 
-  it("drafts a revert of its own and leaves the receipt as it is", async () => {
-    const { app } = await started("receipt");
+  it("drafts a revert of its own, opens its review and leaves the receipt as it is", async () => {
+    const { app, shown } = await started("receipt");
     const before = app.proposals.receipts[0];
     await app.proposals.revert("rcp_saved");
     const revert = app.proposals.list.find((p) => p.reverts === "rcp_saved");
     expect(revert?.state.kind).toBe("draft");
+    expect(shown).toEqual([["review", { proposalId: revert?.id }]]);
     expect(app.proposals.receipts[0]).toEqual(before);
     expect(app.proposals.working).toBeNull();
   });

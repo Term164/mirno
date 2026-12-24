@@ -1,10 +1,10 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
     CellEdit, ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan,
-    Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider,
-    QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage,
-    SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft, Thread, ThreadId,
-    ThreadSummary, ViewTicket, contract,
+    ExportFormat, Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId,
+    Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId,
+    ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft,
+    Thread, ThreadId, ThreadSummary, ViewTicket, contract,
 };
 
 contract! {
@@ -39,6 +39,8 @@ contract! {
 
         ListArtifacts { project_id: ProjectId },
         GetArtifact { artifact_id: ArtifactId },
+        /// Reads an artifact to show it in a tab. One that was closed counts as open again.
+        OpenArtifact { artifact_id: ArtifactId },
         /// Pins the connection's current revision for the life of the artifact.
         CreateArtifact { connection_id: ConnectionId, thread_id: Option<ThreadId>, title: String, sql: String, params: Vec<QueryParam> },
         UpdateDraft { artifact_id: ArtifactId, title: Option<String>, sql: String, params: Vec<QueryParam> },
@@ -53,6 +55,10 @@ contract! {
         CancelQuery { query_id: QueryId },
         AcknowledgeBatch { query_id: QueryId, sequence: u32 },
         GetPage { result_id: ResultId, sequence: u32 },
+        /// The whole text of a cell that is cut in its page. `row` counts over the whole result.
+        GetCellValue { result_id: ResultId, row: u32, column_id: String },
+        /// Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.
+        SaveResult { result_id: ResultId, format: ExportFormat },
         ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
 
         ListSavedQueries { project_id: ProjectId },
@@ -148,6 +154,7 @@ contract! {
 
         ListArtifacts { artifacts: Vec<Artifact> },
         GetArtifact { artifact: Artifact },
+        OpenArtifact { artifact: Artifact },
         CreateArtifact { artifact: Artifact },
         UpdateDraft { artifact: Artifact },
         SetChart { artifact: Artifact },
@@ -159,6 +166,9 @@ contract! {
         CancelQuery,
         AcknowledgeBatch,
         GetPage { page: ResultPage },
+        GetCellValue { value: String },
+        /// `None` when the person closed the dialog.
+        SaveResult { saved: Option<SavedFile> },
         ExplainArtifact { plan: ExplainPlan },
 
         ListSavedQueries { saved_queries: Vec<SavedQuery> },

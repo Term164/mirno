@@ -79,6 +79,9 @@ describe("describing a grant", () => {
     expect(actorLabel({ kind: "person" })).toBe("you");
     expect(actorLabel({ kind: "agent", providerId: "p", threadId: "t" } as never)).toBe("an agent");
     expect(actorLabel({ kind: "externalClient", name: "T3 Code" } as never)).toBe("T3 Code");
+    const agent = { kind: "agent", providerId: "p", threadId: "t" } as never;
+    expect(actorLabel(agent, (id) => (id === "p" ? "Claude Code" : undefined))).toBe("Claude Code");
+    expect(actorLabel(agent, () => undefined)).toBe("an agent");
   });
 
   it("says every table when none are named", () => {
@@ -107,6 +110,20 @@ describe("describing a grant", () => {
     ).toBe("email, phone");
   });
 
+  it("sets apart a column the reader account cannot read in any table", () => {
+    const column = (name: string, restricted: boolean) => ({ name, restricted });
+    const catalog = {
+      tables: [
+        { schema: "main", name: "a", columns: [column("code", true), column("email", true)] },
+        { schema: "main", name: "b", columns: [column("email", false)] },
+      ],
+    } as never;
+    expect(hideableColumns(catalog, [])).toEqual([
+      { name: "code", tables: ["a"], restricted: true },
+      { name: "email", tables: ["a", "b"], restricted: false },
+    ]);
+  });
+
   it("offers a column name once with every table that has it", () => {
     const catalog = {
       tables: [
@@ -116,12 +133,12 @@ describe("describing a grant", () => {
       ],
     } as never;
     expect(hideableColumns(catalog, [])).toEqual([
-      { name: "id", tables: ["a"] },
-      { name: "email", tables: ["a", "b"] },
-      { name: "zip", tables: ["c"] },
+      { name: "id", tables: ["a"], restricted: false },
+      { name: "email", tables: ["a", "b"], restricted: false },
+      { name: "zip", tables: ["c"], restricted: false },
     ]);
     expect(hideableColumns(catalog, [{ schema: "main", name: "b" }])).toEqual([
-      { name: "email", tables: ["b"] },
+      { name: "email", tables: ["b"], restricted: false },
     ]);
     expect(hideableColumns(null, [])).toEqual([]);
   });

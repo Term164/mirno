@@ -9,6 +9,7 @@
   import AppearanceSection from "./settings/AppearanceSection.svelte";
   import ProgramsSection from "./settings/ProgramsSection.svelte";
   import ProvidersSection from "./settings/ProvidersSection.svelte";
+  import ShortcutsSection from "./settings/ShortcutsSection.svelte";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
   const ui = useUi();
@@ -18,6 +19,7 @@
     { id: "access", label: "Access grants" },
     { id: "providers", label: "Providers" },
     { id: "programs", label: "Programs" },
+    { id: "shortcuts", label: "Shortcuts" },
     { id: "about", label: "About" },
   ];
 </script>
@@ -55,7 +57,13 @@
       {/each}
     </nav>
 
-    <div class="panel">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex (a section without a control, such as the shortcuts, is still scrolled with the keyboard) -->
+    <div
+      class="panel"
+      role="region"
+      tabindex="0"
+      aria-labelledby="settings-nav-{ui.settingsSection}"
+    >
       {#if ui.settingsSection === "appearance"}
         <AppearanceSection />
       {:else if ui.settingsSection === "access"}
@@ -64,6 +72,8 @@
         <ProvidersSection />
       {:else if ui.settingsSection === "programs"}
         <ProgramsSection />
+      {:else if ui.settingsSection === "shortcuts"}
+        <ShortcutsSection />
       {:else}
         <AboutSection />
       {/if}
@@ -75,7 +85,8 @@
   :global(.settings-dialog) {
     --modal-width: 720px;
     --modal-top: 10vh;
-    max-height: 78vh;
+    /* One height for every section, so the dialog does not jump when the section changes. */
+    height: min(78vh, 600px);
     display: flex;
     flex-direction: column;
   }
@@ -86,7 +97,8 @@
     padding: 8px 8px 8px 20px;
     border-bottom: 1px solid var(--mirno-rule);
   }
-  :global(.settings-dialog .title) {
+  /* Only the dialog's own title. A notice in a section has a title too. */
+  :global(.settings-dialog > header > .title) {
     font-size: var(--mirno-text-heading);
     font-weight: 700;
   }

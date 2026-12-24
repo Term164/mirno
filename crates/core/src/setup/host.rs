@@ -32,6 +32,15 @@ pub trait SetupHost: Send + Sync {
             "This build cannot open a file dialog.",
         ))
     }
+    /// A native dialog over the main window for where to save a file. `name` is what it suggests, with
+    /// the ending the file has to have. `None` when the person closes it. A host that does not
+    /// implement it lets nobody save one.
+    async fn choose_save_path(&self, _name: &str) -> Result<Option<PathBuf>, ServiceError> {
+        Err(ServiceError::new(
+            ErrorCode::CapabilityDisabled,
+            "This build cannot open a file dialog.",
+        ))
+    }
     /// Opens the window labelled `review`, or brings it forward and points it at this proposal.
     async fn open_review_window(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
         Err(ServiceError::new(

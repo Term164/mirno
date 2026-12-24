@@ -33,7 +33,12 @@ describe("proposalNotice", () => {
 
   it("lets a conflict say itself what changed", () => {
     const summary = "Row 118 of accounts changed since the review. No rows were updated.";
-    expect(at({ kind: "conflict", summary, rows: [] })?.title).toBe(summary);
+    const conflict: ProposalState = { kind: "conflict", summary, rows: [] };
+    expect(at(conflict)).toMatchObject({
+      title: summary,
+      body: expect.stringContaining("Refresh the preview"),
+    });
+    expect(proposalNotice(conflict, "Orders", true)?.body).toMatch(/write a new change/);
   });
 
   it("announces a failure at once and the rest politely", () => {
@@ -81,9 +86,9 @@ describe("what a state means for the windows", () => {
     }
   });
 
-  it("lets a person throw away only a change that has not been previewed or has gone stale", () => {
+  it("lets a person throw away only a change that was not made or refused yet", () => {
     const discardable = states.filter(canDiscard).map((state) => state.kind);
-    expect(discardable).toEqual(["draft", "expired", "ineligible"]);
+    expect(discardable).toEqual(["draft", "previewed", "expired", "ineligible"]);
   });
 
   it("offers fresh values only where they can help", () => {

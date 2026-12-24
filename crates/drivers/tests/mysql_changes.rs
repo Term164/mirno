@@ -217,26 +217,30 @@ impl Engine for Db {
         Proxy::start(&servers.mysql.host, servers.mysql.port).await
     }
 
-    fn conflicting_edits() -> &'static [(&'static str, RowState)] {
+    fn conflicting_edits() -> &'static [(&'static str, RowState, &'static [&'static str])] {
         &[
             // Someone else already gave the row the new value.
             (
                 "UPDATE accounts SET status = 'inactive' WHERE id = 118",
                 RowState::After,
+                &["status"],
             ),
             // Another column of the row, and one that is only ever compared.
             (
                 "UPDATE accounts SET picture = x'01' WHERE id = 118",
                 RowState::Other,
+                &["picture"],
             ),
             // Only the case differs, which the collation does not see.
             (
                 "UPDATE accounts SET note = 'IT''S' WHERE id = 118",
                 RowState::Other,
+                &["note"],
             ),
             (
                 "DELETE FROM members;; DELETE FROM accounts WHERE id = 118",
                 RowState::Other,
+                &[],
             ),
         ]
     }

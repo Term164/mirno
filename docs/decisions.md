@@ -43,6 +43,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Text came through a queue and tool calls did not, so stored answers had them in the wrong order. (2026-12-22)
 - After a lost link the window fetches everything again. A query that ran meanwhile shows its stored result, or is stopped and says so.
   Why: Its events are gone, so the window cannot tell how far it is. Only the browser version has a link that can be lost. (2026-12-22)
+- A result carries the start of a long value. The whole text stays in the service with the kept result, up to `limits.longValues`, and `getCellValue` reads one of them. A paired program gets none.
+  Why: Running the query again for one value could give another row, and sending every long text with every page would make scrolling slow. (2026-12-24)
 
 ## What an agent may read
 
@@ -79,6 +81,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
+- A change that a person just asked for opens its review at once. Its tab says where it stands and shows no second preview, and the review window closes after a change was saved.
+  Why: The same rows stood in the tab, in the review window and in the system dialog. The brief asks for the last two: a separate review and a native confirmation. (2026-12-24)
 
 ## Database drivers
 
@@ -117,6 +121,8 @@ How it works is in [Changing data](changes.md).
   Why: Then it works once, whatever fails afterwards, and a restart leaves nothing that can still be approved. (2026-12-23)
 - A row is compared as a whole before it changes, not only in the columns of the change.
   Why: A person decided on the row they saw. Another column can be the reason for the decision. (2026-12-23)
+- A conflict names the columns outside the change that somebody else changed. Each row of a change keeps a short mark per column for that. The marks decide nothing: whether a row is as it was is still told by the digest of the whole row.
+  Why: "The row changed" next to two equal values left a person with nothing to look for. (2026-12-24)
 - The way back and a pending receipt are forced to disk before the commit. A receipt that is still pending at the next start becomes unknown.
   Why: After a crash Mirno cannot tell whether the commit arrived. Saying so is the only true answer, and trying again could change data twice. (2026-12-23)
 - Checking an unknown outcome shows counts and decides nothing.
@@ -277,13 +283,15 @@ How it works is in [Changing data](changes.md).
   Why: Nobody owned closing before: the page asked itself, `window.close()` does nothing in some webviews, and the title bar skipped the page altogether. One owner means unsaved input is asked about once, secrets are dropped only when the window goes, and a hung page can always be closed. (2026-12-22)
 - On macOS, Quit is Mirno's own menu item and asks the windows like a close button does.
   Why: The standard item ends the process without asking any window. Quit from the Dock and logging out still do that, because the window library offers no way to hold them. At most the last half second of typing, and an unsaved connection form, can be lost there. (2026-12-22)
+- On macOS, Close Window is Mirno's own menu item with ⇧⌘W. ⌘W goes to the page, which closes a tab.
+  Why: ⌘W closes a tab in every program with tabs. Here it closed the window with all of them. (2026-12-24)
 - The window's state has one owner per subject in `apps/desktop/src/lib/state`: connections, threads, access requests, proposals, query tabs and running queries. `app.svelte.ts` only creates them and passes events on. The life of a run and of a closing tab are plain functions without Svelte.
   Why: One file held all of it, and every change touched it. The two lifecycles are where the races were, and as plain functions they can be tested step by step. (2026-12-22)
 - Text from a database or an agent is shown through `inert`, which turns control characters and characters that change the reading direction into visible codes. Copying gives the exact text.
   Why: Such a character can make a name read as another one, for example in a question about access. (2026-12-23)
 - When only the latest answer counts, `Latest` decides it. Where an error is shown is decided in `AppState.report`. Why a query cannot run is decided in `runBlock`.
   Why: Each of these was written again wherever it was needed, a little differently every time. (2026-12-23)
-- No Tailwind, although the brief names Tailwind 4. Colours, sizes and spacing are CSS variables in `packages/views/src/theme/tokens.css`, and components have their own styles.
+- No Tailwind, although the brief names Tailwind 4. Colours, sizes and spacing are CSS variables in `colors.css` and `tokens.css` in `packages/views/src/theme`, and components have their own styles.
   Why: It was installed and hardly used, so there were two ways to style one thing. (2026-12-22)
 - Buttons and fields are the classes in `packages/views/src/theme/controls.css`, in a CSS layer between the reset and the components. Both windows and the shared views use them. An unavailable button has a dashed edge.
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
@@ -295,8 +303,63 @@ How it works is in [Changing data](changes.md).
   Why: At 200% zoom the bars took all the height, and not one row showed. (2026-12-24)
 - When there is no room, the name of a connection is cut. Its environment and what is allowed there never are.
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
+- One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
+  Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
+- Tabs keep their width and the strip scrolls.
+  Why: A tab always has to show its name and the database it is on. Squeezed tabs cut both. (2026-12-24)
+- A result of an agent never comes to the front. Its tab is marked as new until somebody looks at it.
+  Why: It must not replace what a person is typing in. (2026-12-24)
+- Rows that were read before a change on the same connection say so and offer to run again.
+  Why: They may no longer be true. The window does not know which table a change was on, and a warning too many costs less than one too few. (2026-12-24)
+- The question about access names restricted columns and offers no checkbox for them.
+  Why: They are always hidden from agents. A checkbox says that there is something to choose. (2026-12-24)
+- A receipt says where a change ran, not what the connection allows.
+  Why: "Read only" next to "Changed 3 rows" reads as a contradiction. (2026-12-24)
+- There is no command that runs a whole script.
+  Why: Mirno runs one statement at a time, so the command could only ever refuse. (2026-12-24)
+- The head of a table shows the type of a column below its name.
+  Why: It decides how a value compares and sorts, and it was only to be found in the structure. (2026-12-24)
+- A theme is data: a name, light or dark, and one colour for each token. Mirno's two themes and the four flavours of Catppuccin come with it, and a person can add more from a JSON file of colours. `colors.css` is written from the data by a test.
+  Why: The dark values were kept twice by hand, and a second theme would have made it three times. (2026-12-24)
+- One function, `themeProblems`, decides whether a theme may be used. It runs in a test on every theme that comes with Mirno, and on a file before it is added. A theme that fails is refused, not adjusted. A Catppuccin colour that fails is changed in lightness only, with the reason beside it.
+  Why: Where a query runs must be readable in every theme, and a rule kept in two places drifts. (2026-12-24)
+- A person chooses a mode, one light theme and one dark theme.
+  Why: Following the system keeps working with any theme. (2026-12-24)
+- A theme is copied as JSON, not saved as a file.
+  Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
+- Rows are saved as a file by the service, from the rows it kept. A window names a result and a format. The person names the file in a system dialog, and the window is told its name without the folder.
+  Why: The window keeps having no right to write files, and it cannot put anything else in one. (2026-12-24)
+- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. JSON keeps every digit of a number.
+  Why: One file cannot be both exact and safe to open in a spreadsheet. (2026-12-24)
+- A file is written at the chosen place itself, without a second file beside it.
+  Why: The system dialog allows the one file that was picked. On a Mac another one in the same folder can make the system ask. (2026-12-24)
+- The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.
+  Why: The inspector opens under the grid and hid the value it shows. A row that a person scrolled away from must not jump back. (2026-12-24)
+- The tab strip ends with a list of all open tabs. Its button says "new" when a tab that is out of view has a result nobody has looked at.
+  Why: A strip that scrolls hides tabs, and a result that arrives in the background must be found without scrolling. (2026-12-24)
+- A question goes to the connection of the tab in front, for a change as for a query. The default for new tabs counts only when the tab names none.
+  Why: With a change on Production in front, the pane named another database than the window did. Reading is still asked for per connection. (2026-12-24)
+- Showing a closed tab again is a request of its own, `openArtifact`. Reading a tab changes nothing.
+  Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
+- Deleting a thread leaves its open tabs open.
+  Why: They stayed on the screen but could not run, and were gone after a restart, with any SQL written in them. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
+
+## The website
+
+- The website is one page, written into its file when it is built, in `apps/site`. It uses the tokens and parts of `packages/views`, and it can be read without scripts.
+  Why: A page of its own would drift from the app. Files alone can be served by any host. (2026-12-24)
+- One setting, `repository.public` in `config/site.json`, turns on every link to the repository, the commands to build Mirno and the list of documents.
+  Why: The repository is private until the site goes live. Links that lead nowhere must not be shown, and must not be forgotten either. (2026-12-24)
+- The site is made for Cloudflare. The repository has the headers, and nothing that publishes it.
+  Why: The owner chose the host and has the domain. Publishing is a step of its own that a person takes. (2026-12-24)
+- The site presents Codex as working. [`docs/capabilities.md`](capabilities.md) keeps saying that no real answer was seen.
+  Why: The owner will test Codex before the site goes live. That test is on the list in the [README of the site](../apps/site/README.md). (2026-12-24)
+- The site follows the light or dark setting of the system and has no switch. It stores nothing and asks no other host for anything.
+  Why: A switch would have to be remembered. A site about care with data should not collect any. (2026-12-24)
+- The pictures of the README and of the website come from one script that uses the real app. The numbers and versions on the site are compared with the documents in a test.
+  Why: A drawn picture or a copied number can show something the app does not do. (2026-12-24)
 
 ## Development and tests
 
@@ -318,6 +381,8 @@ How it works is in [Changing data](changes.md).
   Why: Every test run rewrote 124 tracked files without formatting. (2026-12-22)
 - `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers, with the words of an error. A new kind of request does not compile until it has a step there or a reason to have none.
   Why: Tests against a stand-in prove nothing once the stand-in behaves differently. (2026-12-22)
+- In the view for other programs, the class that keeps a component's styles to itself is named after the path of its file in the repository.
+  Why: Svelte names it after the path from the folder the build is started in, or after the whole path. The built file is committed and compared, and was stale in every checkout but one. (2026-12-24)
 - The list of all contract types is generated with them.
   Why: It was written by hand, with a script that checked it. (2026-12-24)
 - What Tauri's own file repeats from `config/defaults.json` is compared in a test.

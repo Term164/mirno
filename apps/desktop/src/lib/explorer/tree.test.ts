@@ -1,6 +1,14 @@
 import type { Catalog, CatalogTable } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { buildTree, firstSchemaId, schemaId, tableId, treeKey } from "./tree";
+import {
+  buildTree,
+  filterTables,
+  firstSchemaId,
+  openWith,
+  schemaId,
+  tableId,
+  treeKey,
+} from "./tree";
 
 function table(schema: string, name: string, extra: Partial<CatalogTable> = {}): CatalogTable {
   return {
@@ -67,6 +75,27 @@ describe("buildTree", () => {
     expect(children[1]?.badges).toEqual(["restricted"]);
     expect(children[2]?.detail).toBe("(id) unique");
     expect(children[3]?.label).toBe("org_id → orgs");
+  });
+});
+
+describe("the filter", () => {
+  it("keeps tables by their name or by the name of a column, whatever the case", () => {
+    expect(filterTables(catalog, "  LOG ").map((t) => t.name)).toEqual(["log"]);
+    expect(filterTables(catalog, "email").map((t) => t.name)).toEqual(["users", "view_1", "log"]);
+    expect(filterTables(catalog, "")).toHaveLength(3);
+    expect(filterTables(catalog, "nothing")).toEqual([]);
+    expect(filterTables(null, "a")).toEqual([]);
+  });
+
+  it("opens the schemas of what it found and lists nothing else", () => {
+    const open = openWith(catalog, new Set(), "log");
+    expect([...open]).toEqual([schemaId("audit")]);
+    expect(buildTree(catalog, open, "log").map((n) => n.label)).toEqual(["audit", "log"]);
+  });
+
+  it("leaves what is open alone without a filter", () => {
+    const open = new Set([schemaId("public")]);
+    expect(openWith(catalog, open, " ")).toBe(open);
   });
 });
 

@@ -74,6 +74,8 @@ export class MemoryState {
   threads: ThreadSummary[];
   messages: Map<string, Message[]>;
   artifacts: Map<string, Artifact>;
+  /** Tabs the person closed. They are not listed and cannot run until they are opened again. */
+  readonly closedArtifacts = new Set<string>();
   saved: SavedQuery[];
   grants: Grant[];
   proposals: Proposal[];

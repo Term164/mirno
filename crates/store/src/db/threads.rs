@@ -79,21 +79,16 @@ impl Db<'_> {
         Ok(())
     }
 
-    /// Removes the thread and its messages. Its artifacts stay, closed and detached.
+    /// Removes the thread and its messages. Its artifacts stay as they are, open or closed, and
+    /// belong to no thread from then on: a tab on the screen can hold SQL that a person wrote.
     pub fn delete_thread(&self, id: &ThreadId) -> Result<(), StoreError> {
-        self.transaction(|db| {
-            db.conn.execute(
-                "UPDATE artifacts SET closed = 1 WHERE thread_id = ?1",
-                [id.as_str()],
-            )?;
-            let removed = db
-                .conn
-                .execute("DELETE FROM threads WHERE id = ?1", [id.as_str()])?;
-            if removed == 0 {
-                return Err(StoreError::NotFound);
-            }
-            Ok(())
-        })
+        let removed = self
+            .conn
+            .execute("DELETE FROM threads WHERE id = ?1", [id.as_str()])?;
+        if removed == 0 {
+            return Err(StoreError::NotFound);
+        }
+        Ok(())
     }
 
     pub fn insert_message(&self, message: &Message) -> Result<(), StoreError> {

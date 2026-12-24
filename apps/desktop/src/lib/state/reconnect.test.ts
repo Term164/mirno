@@ -51,7 +51,7 @@ describe("after the link to the service came back", () => {
     const { app, transport } = await open("fresh", { streamDelayMs: 10_000 });
     const stops = gate(transport, "cancelQuery");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     const queryId = tab.runningQueryId;
     expect(queryId).not.toBeNull();
     await app.refetchAfterReconnect();
@@ -75,7 +75,7 @@ describe("after the link to the service came back", () => {
         emit.call(transport.service, event);
     };
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(tab.busy).toBe(true);
     const stored = () => transport.service.artifacts.get(tab.artifactId)?.versions.at(-1)?.result;
     await until(() => stored() != null);
