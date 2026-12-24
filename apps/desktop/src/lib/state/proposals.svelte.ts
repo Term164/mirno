@@ -20,7 +20,7 @@ const NOTHING_TO_PROPOSE: ServiceError = { code: "INVALID_REQUEST", message: NO_
 
 /**
  * The proposed changes and the receipts of those that ran, for each project. Nothing here
- * approves a change: the review window shows it, and a system dialog approves it.
+ * approves a change: a system dialog does, for production after a window of its own.
  */
 export class ProposalsState {
   readonly #host: Host;
@@ -28,6 +28,8 @@ export class ProposalsState {
   working = $state<ReceiptId | null>(null);
   /** A test is being drafted, so a second click does not start another. */
   drafting = $state(false);
+  /** The change whose review was asked for and has not opened, or waits for the system dialog. */
+  reviewing = $state<ProposalId | null>(null);
 
   constructor(host: Host) {
     this.#host = host;
@@ -106,14 +108,22 @@ export class ProposalsState {
     }
   }
 
+  /**
+   * Production is reviewed in a window of its own. Elsewhere the service reads the rows and a system
+   * dialog asks at once, so this can wait for as long as a person looks at it.
+   */
   async openReview(proposalId: ProposalId): Promise<void> {
+    if (this.reviewing) return;
+    this.reviewing = proposalId;
     try {
-      await this.#host.client.request({ kind: "openReview", proposalId });
+      const { window } = await this.#host.client.request({ kind: "openReview", proposalId });
+      if (window && !this.#host.pageOpener("review", { proposalId }))
+        this.#host.report(TAB_BLOCKED);
     } catch (error) {
       this.#host.report(error);
-      return;
+    } finally {
+      this.reviewing = null;
     }
-    if (!this.#host.pageOpener("review", { proposalId })) this.#host.report(TAB_BLOCKED);
   }
 
   async copy(proposalId: ProposalId, connectionId: ConnectionId): Promise<void> {

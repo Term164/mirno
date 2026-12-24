@@ -1,4 +1,4 @@
-import { MirnoClient } from "@mirno/contracts";
+import { MirnoClient, defaults } from "@mirno/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -67,7 +67,11 @@ describe("the conversation", () => {
     const { screen, card } = await answered();
     await expect.element(card.getByText("Local", { exact: true })).toBeVisible();
     await expect.element(card.getByText(/^\d+ rows$/)).toBeVisible();
-    await expect.element(card.getByRole("img")).toBeVisible();
+    const chart = card.getByRole("img", { name: /Highest .+ Lowest / });
+    await expect.element(chart).toBeVisible();
+    // The drawing comes later, and must leave the summary in place.
+    await expect.poll(() => chart.element().querySelector("svg")).not.toBeNull();
+    await expect.element(chart).toBeVisible();
     await expect.element(conversation(screen)).toBeVisible();
 
     await card.getByRole("button", { name: /^Open/ }).click();
@@ -281,6 +285,27 @@ describe("the tab of a change", () => {
     await expect.element(sql).toBeVisible();
     await more.click();
     await expect.element(page.getByRole("menuitem", { name: /^Copy to Sandbox/ })).toBeVisible();
+  });
+
+  it("shows the warnings of a preview, and every row when asked", async () => {
+    const warning = "The change has no condition, so it is for every row of the table.";
+    const { rowsListed } = defaults.changeTab;
+    const screen = await mountWindow("preview", (seed) => {
+      for (const { state } of seed.proposals!) {
+        if (state.kind !== "previewed") continue;
+        const row = state.plan.rows[0]!;
+        state.plan.rows = Array.from({ length: rowsListed + 3 }, (_, at) => ({
+          ...row,
+          key: row.key.map((k) => ({ ...k, value: { t: "int" as const, v: `${9000 + at}` } })),
+        }));
+        state.plan.warnings = [warning];
+      }
+    });
+    await expect.element(screen.getByText(warning)).toBeVisible();
+    const last = screen.getByText(new RegExp(`${9000 + rowsListed + 2}`));
+    await expect.element(last).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Show 3 rows more" }).click();
+    await expect.element(last).toBeVisible();
   });
 
   it("shows the SQL of a draft, whose old values nobody has read yet", async () => {

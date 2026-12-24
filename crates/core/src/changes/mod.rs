@@ -61,6 +61,7 @@ pub(crate) struct Preview {
     pub rt: Arc<ConnRuntime>,
     pub identity: ServerIdentity,
     pub set: ChangeSet,
+    pub warnings: Vec<String>,
     pub reverts: Option<ReceiptId>,
     pub expires_at: DateTime<Utc>,
 }

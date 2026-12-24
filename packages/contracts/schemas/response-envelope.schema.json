@@ -931,17 +931,22 @@
           ]
         },
         {
+          "description": "`window` is whether the review is in a window of its own.",
           "type": "object",
           "properties": {
             "kind": {
               "type": "string",
               "const": "openReview"
+            },
+            "window": {
+              "type": "boolean"
             }
           },
+          "additionalProperties": false,
           "required": [
-            "kind"
-          ],
-          "additionalProperties": false
+            "kind",
+            "window"
+          ]
         },
         {
           "type": "object",

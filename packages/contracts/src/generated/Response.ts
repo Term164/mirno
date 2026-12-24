@@ -82,7 +82,7 @@ export type Response =
   | { kind: "discardProposal"; proposal: Proposal }
   | { kind: "copyProposal"; proposal: Proposal }
   | { kind: "testOnDump"; proposal: Proposal }
-  | { kind: "openReview" }
+  | { kind: "openReview"; window: boolean }
   | { kind: "listReceipts"; receipts: Array<Receipt> }
   | { kind: "draftChange"; proposal: Proposal }
   | { kind: "getEditing"; editing: ResultEditing }

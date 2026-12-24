@@ -1,10 +1,10 @@
 //! What the review window may ask for.
 
 use super::states;
-use crate::{Service, util::not_found};
+use crate::{ReviewedIn, Service, util::not_found};
 use mirno_contracts::{
-    Proposal, ProposalId, Receipt, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
-    ReviewResponseEnvelope, ReviewSubject, ServiceError,
+    Proposal, ProposalId, ProposalState, Receipt, ReviewRequest, ReviewRequestEnvelope,
+    ReviewResponse, ReviewResponseEnvelope, ReviewSubject, ServiceError,
 };
 use std::sync::Arc;
 
@@ -104,9 +104,33 @@ impl Service {
         }
     }
 
-    /// Asks the host to open the review window. Does nothing else.
-    pub(crate) async fn open_review(&self, id: &ProposalId) -> Result<(), ServiceError> {
+    /// Starts the review of a change, and says whether it is in a window of its own. Where the
+    /// environment needs none and the dialog shows the change, the rows are read and the dialog asks
+    /// at once. The caller names only the proposal, so it can neither choose the way nor what is
+    /// approved.
+    pub(crate) async fn open_review(
+        self: &Arc<Self>,
+        request_id: &str,
+        id: &ProposalId,
+    ) -> Result<bool, ServiceError> {
         let proposal = self.proposal(id).await?;
-        self.setup.config.host.open_review_window(proposal.id).await
+        // A connection that was removed has no rules to read. The window says what happened to it.
+        let in_window = self
+            .runtime(&proposal.target.connection_id)
+            .map_or(true, |rt| rt.rules().reviews_in_window);
+        if in_window || !self.confirmation.shows_changes() {
+            let host = &self.setup.config.host;
+            host.open_review_window(proposal.id).await?;
+            return Ok(true);
+        }
+        // Taken first, so that a second request cannot end the preview an open dialog is about.
+        let asking = self.changes.begin_asking()?;
+        let proposal = self.preview_change(request_id, id).await?;
+        if let ProposalState::Previewed { preview_id, .. } = &proposal.state {
+            let from = ReviewedIn::MainWindow;
+            self.ask_with(asking, from, request_id, id, preview_id)
+                .await?;
+        }
+        Ok(false)
     }
 }

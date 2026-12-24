@@ -12,9 +12,13 @@ async function started(name: FixtureName, confirmChoice: "allow" | "cancel" = "a
   const app = new AppState(new MirnoClient(transport));
   const shown: unknown[] = [];
   app.pageOpener = (surface, target) => shown.push([surface, target]) > 0;
+  const sent = vi.spyOn(app.client, "request");
+  /** The changes whose review was asked for, in a window or straight in the system dialog. */
+  const reviewed = () =>
+    sent.mock.calls.flatMap(([r]) => (r.kind === "openReview" ? [r.proposalId] : []));
   apps.push(app);
   await app.start();
-  return { app, service: transport.service, shown };
+  return { app, service: transport.service, shown, reviewed };
 }
 
 /** A tab with the complete rows of one query. */
@@ -30,7 +34,7 @@ afterEach(() => {
 });
 
 describe("proposals", () => {
-  it("opens the review window for one proposal, after the service agreed", async () => {
+  it("opens the review window for a change in production, after the service agreed", async () => {
     const { app, shown } = await started("preview");
     await app.proposals.openReview("prp_accounts");
     expect(shown).toEqual([["review", { proposalId: "prp_accounts" }]]);
@@ -40,7 +44,7 @@ describe("proposals", () => {
   });
 
   it("tests a change on a dump: a new proposal, its review, and no preview left for production", async () => {
-    const { app, shown } = await started("preview");
+    const { app, shown, reviewed } = await started("preview");
     await app.proposals.testOnDump("prp_accounts", "con_lumen_dump");
     const test = app.proposals.list.find((p) => p.testOf?.proposalId === "prp_accounts")!;
     expect(test).toMatchObject({
@@ -48,19 +52,21 @@ describe("proposals", () => {
       state: { kind: "draft" },
     });
     expect(app.tabs.active).toMatchObject({ kind: "proposal", proposalId: test.id });
-    expect(shown).toEqual([["review", { proposalId: test.id }]]);
+    expect(reviewed()).toEqual([test.id]);
     expect(app.proposals.find("prp_accounts")?.state.kind).toBe("expired");
     // The open test is used again, and a double click asks once.
     const twice = [1, 2].map(() => app.proposals.testOnDump("prp_accounts", "con_lumen_dump"));
     await Promise.all(twice);
     expect(app.proposals.list.filter((p) => p.testOf)).toHaveLength(1);
-    expect(shown).toHaveLength(2);
+    expect(reviewed()).toHaveLength(2);
+    // Only production has a window for it.
+    expect(shown).toEqual([]);
     await app.proposals.testOnDump("prp_accounts", "con_lumen_sandbox");
     expect(app.railError?.code).toBe("INVALID_REQUEST");
   });
 
   it("keeps a statement a person wrote as a draft and opens its review at once", async () => {
-    const { app, shown } = await started("fresh");
+    const { app, shown, reviewed } = await started("fresh");
     const tab = (await app.queries.newQueryTab({ sql: "UPDATE accounts SET name = 'x'" }))!;
     await app.proposals.propose(tab);
     expect(app.tabs.active?.kind).toBe("proposal");
@@ -69,7 +75,8 @@ describe("proposals", () => {
       state: { kind: "draft" },
       proposedSql: "UPDATE accounts SET name = 'x'",
     });
-    expect(shown).toEqual([["review", { proposalId: app.proposals.list[0]?.id }]]);
+    expect(reviewed()).toEqual([app.proposals.list[0]?.id]);
+    expect(shown).toEqual([]);
   });
 
   it("proposes what is in the editor, also right after typing", async () => {
@@ -90,7 +97,7 @@ describe("proposals", () => {
   });
 
   it("drafts edited cells as one change, opens its review and lets go of them", async () => {
-    const { app, shown } = await started("fresh");
+    const { app, shown, reviewed } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
     await result.cells.check(app.client);
     expect(result.cells.rules?.kind).toBe("editable");
@@ -104,7 +111,8 @@ describe("proposals", () => {
       state: { kind: "draft" },
     });
     expect(app.proposals.list[0]?.proposedSql).toContain("'O''Land'");
-    expect(shown).toEqual([["review", { proposalId: app.proposals.list[0]?.id }]]);
+    expect(reviewed()).toEqual([app.proposals.list[0]?.id]);
+    expect(shown).toEqual([]);
     expect(result.cells.edits.count).toBe(0);
     expect(await tab.requestClose()).toBe("closed");
   });
@@ -128,7 +136,9 @@ describe("proposals", () => {
   it("asks again whether cells can be edited after it could not find out", async () => {
     const { app } = await started("fresh");
     const { result } = await ran(app, "SELECT id, country FROM accounts");
-    const request = vi.spyOn(app.client, "request").mockRejectedValueOnce(new Error("lost"));
+    const request = vi.spyOn(app.client, "request");
+    request.mockClear();
+    request.mockRejectedValueOnce(new Error("lost"));
     await result.cells.check(app.client);
     expect(result.cells.rules?.kind).toBe("readOnly");
     await result.cells.check(app.client);

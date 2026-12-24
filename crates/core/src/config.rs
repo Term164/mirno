@@ -131,10 +131,21 @@ pub struct PairingPrompt {
     pub client_name: String,
 }
 
+/// Where the person is looking at a change when its dialog opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewedIn {
+    /// The window of its own that production has.
+    ReviewWindow,
+    /// The tab of the change.
+    MainWindow,
+}
+
 /// What the person is asked before a change is written. The rows and values are exactly the ones
 /// that are applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangePrompt {
+    /// The dialog belongs to this window and to no other.
+    pub reviewed_in: ReviewedIn,
     pub project_name: String,
     pub connection_name: String,
     pub environment: Environment,
@@ -143,6 +154,8 @@ pub struct ChangePrompt {
     pub table: TableRef,
     /// All of them. A host shows as many as fit and says how many more there are.
     pub rows: Vec<RowChange>,
+    /// What the person has to know besides the rows, such as a change without a condition.
+    pub warnings: Vec<String>,
     pub retention_days: u32,
     /// Whether this takes an earlier change back.
     pub is_revert: bool,
@@ -194,6 +207,12 @@ pub trait TrustedConfirmation: Send + Sync {
     }
 
     async fn confirm_change(&self, _prompt: ChangePrompt) -> bool {
+        false
+    }
+
+    /// Whether `confirm_change` shows the change to a person and waits for the answer. Where it does
+    /// not, the review window is the only place to decide, so no environment goes without it.
+    fn shows_changes(&self) -> bool {
         false
     }
 

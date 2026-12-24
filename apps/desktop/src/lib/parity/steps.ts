@@ -805,6 +805,10 @@ export const STEPS: Step[] = [
     request: (c) => ({ kind: "testOnDump", proposalId: id(c, "test"), connectionId: DUMP }),
   },
   {
+    name: "open the review of a change for production",
+    request: (c) => ({ kind: "openReview", proposalId: id(c, "change") }),
+  },
+  {
     name: "open the review of an unknown proposal",
     request: () => ({ kind: "openReview", proposalId: MISSING }),
   },

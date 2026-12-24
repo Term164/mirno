@@ -96,7 +96,9 @@ contract! {
         /// Drafts the same change for a production dump, as a test of this one. An open test is
         /// used again. The preview of this one ends.
         TestOnDump { proposal_id: ProposalId, connection_id: ConnectionId },
-        /// Opens the trusted review window. Does not approve anything.
+        /// Asks for the review of a change. The service decides how: production has a window of its
+        /// own, and elsewhere the rows are read and the system dialog asks at once. The answer comes
+        /// after that dialog. Nothing in this request approves.
         OpenReview { proposal_id: ProposalId },
         ListReceipts { project_id: ProjectId },
         /// Keeps a change that a person wrote, as a draft. Nothing runs.
@@ -199,7 +201,8 @@ contract! {
         DiscardProposal { proposal: Proposal },
         CopyProposal { proposal: Proposal },
         TestOnDump { proposal: Proposal },
-        OpenReview,
+        /// `window` is whether the review is in a window of its own.
+        OpenReview { window: bool },
         ListReceipts { receipts: Vec<Receipt> },
         DraftChange { proposal: Proposal },
         GetEditing { editing: ResultEditing },

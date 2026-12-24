@@ -32,11 +32,22 @@ MySQL can set a column such as `updated_at` on its own whenever a row changes. T
 ## From draft to receipt
 
 1. **Draft.** An agent, a paired program or a person writes an `UPDATE`, or a person [edits cells](#editing-cells-in-a-result) in a result. It is kept as text and nothing runs.
-2. **Preview.** The review window opens at once for a change that the person just asked for: edited cells, a statement of their own, a test or a revert. For a draft of an agent or a program the person opens it with **Review change**. The SQL check takes the statement apart. Its conditions and new values are read on a read-only session, as a `SELECT`. What comes back is a change set: the exact key, old values and new values of every row, and a digest of each whole row. The proposed SQL is not used again.
-3. **Approve once.** The review window shows the target, the rows, the old and new values, the recovery and the time left. Its button asks for a system dialog, and only that dialog approves. The dialog cannot be left out, because a window that shows text from a database or an agent must not be able to approve by itself. An answer that comes after the time is up does nothing, and Mirno says so. The service holds the change set in memory under the id of the preview. An approval takes it out, so it works once. After five minutes, or when the connection, its settings or its rules changed, it no longer works.
+2. **Preview.** The review starts at once for a change that the person just asked for: edited cells, a statement of their own, a test or a revert. For a draft of an agent or a program the person starts it with **Review change**. How it goes on depends on the [environment](#where-a-change-is-reviewed). The SQL check takes the statement apart. Its conditions and new values are read on a read-only session, as a `SELECT`. What comes back is a change set: the exact key, old values and new values of every row, and a digest of each whole row. The proposed SQL is not used again.
+3. **Approve once.** For production the review window shows the target, the rows, the old and new values, the recovery and the time left, and its button asks for a system dialog. Elsewhere the dialog comes at once. Only the dialog approves. It cannot be left out, because a window that shows text from a database or an agent must not be able to approve by itself. An answer that comes after the time is up does nothing, and Mirno says so. The service holds the change set in memory under the id of the preview. An approval takes it out, so it works once. After five minutes, or when the connection, its settings or its rules changed, it no longer works.
 4. **Write.** A second connection is opened that can write. It exists for this one change. It locks the file or the rows, checks the identity of the database and the shape of the table again, compares every row with its digest, updates each row by its key, and reads each row back. Any difference undoes all of it.
 5. **Record, then commit.** The way back and a pending receipt are written to Mirno's own encrypted file and forced to disk before the commit. If that fails, the change is rolled back.
 6. **Receipt.** The commit is confirmed, was refused, or its outcome is unknown. The receipt is in the tab of the change. The review window closes by itself after a change was saved, and stays open for a test and for everything that went wrong.
+
+## Where a change is reviewed
+
+| Environment                              | Review window | System dialog |
+| ---------------------------------------- | ------------- | ------------- |
+| Production, and a connection without one | Yes           | Yes           |
+| Local, Sandbox and a production dump     | No            | Yes           |
+
+Without the window, **Review change** reads the rows and the system dialog asks right away, over the main window. A test on a dump that was started in the review window stays in that window. The dialog names the target, the first six rows with their old and new values, and any warning. The tab of the change lists every row. After a no, the tab keeps the rows and the button. If the change cannot be made, the tab says why and no dialog opens.
+
+Mirno's service decides which way it is from the environment of the connection. The main window only asks for a review and cannot choose. In a browser during development there is no system dialog, so there every review has its page.
 
 ## Testing on a dump first
 
@@ -90,12 +101,12 @@ At the next start, a receipt that is still pending becomes unknown. A change tha
 
 ## Who can do what
 
-| Surface             | Can                                                                                                         | Cannot                                 |
-| ------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Agents and programs | Draft                                                                                                       | Preview, approve, see receipts         |
-| Main window         | Draft, edit cells, start a test, discard, open the review, ask for a revert, an outcome check or a deletion | Approve                                |
-| Review window       | Preview, start a test, ask for the system dialog                                                            | Approve, reach any other part of Mirno |
-| System dialog       | Approve once, settle an unknown outcome, delete a way back                                                  |                                        |
+| Surface             | Can                                                                                                          | Cannot                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
+| Agents and programs | Draft                                                                                                        | Preview, approve, see receipts         |
+| Main window         | Draft, edit cells, start a test, discard, ask for a review, ask for a revert, an outcome check or a deletion | Approve                                |
+| Review window       | Preview, start a test, ask for the system dialog                                                             | Approve, reach any other part of Mirno |
+| System dialog       | Approve once, settle an unknown outcome, delete a way back                                                   |                                        |
 
 Changes are off when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
 
@@ -130,7 +141,7 @@ A trigger that leaves the reviewed values as they are does not stop the change.
 ## Limits
 
 - Another program can change the rows between the preview and the approval. That is found and reported as a conflict, never overwritten.
-- The system dialog names the target and the number of rows, and shows the first six rows. For more rows the review window is the only place that lists all of them.
+- The system dialog names the target and the number of rows, and shows the first six rows. For more rows the review window, or the tab of the change, lists all of them.
 - A value is shown as it is. Characters that cannot be seen are written as escapes, and long values are shown from where they differ.
 - After a change, any alteration of the table, also a new column, ends its revert and the outcome check. The old values are then no longer comparable with whole rows.
 - An edit that was made and taken back in between is not noticed. The rows are then as they were reviewed.

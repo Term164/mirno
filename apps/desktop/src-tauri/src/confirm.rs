@@ -39,7 +39,7 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager, Runtime, WindowEvent};
 use tokio::sync::{Mutex, Notify, oneshot};
 
-use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW, sanitize::single_line};
+use crate::{MAIN_WINDOW, SETUP_WINDOW, sanitize::single_line};
 
 /// Shown when the button that agrees was pressed after Mirno stopped waiting for it.
 const LATE_TITLE: &str = "This question was over";
@@ -227,15 +227,19 @@ impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
         .await
     }
 
-    /// Only over the review window: without it the person is not looking at the change.
+    /// Only over the window that shows the change: without it the person is not looking at it.
     async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
         self.ask(
-            &[REVIEW_WINDOW],
+            changes::window_of(&prompt),
             changes::change_title(&prompt),
             changes::render_change(&prompt),
             changes::approve_label(&prompt),
         )
         .await
+    }
+
+    fn shows_changes(&self) -> bool {
+        true
     }
 
     async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {

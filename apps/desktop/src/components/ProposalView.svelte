@@ -137,7 +137,12 @@
         </div>
       {/if}
 
-      {#if plan}<ChangedValues rows={plan.rows} max={defaults.changeTab.rowsListed} />{/if}
+      {#if plan}
+        <ChangedValues rows={plan.rows} max={defaults.changeTab.rowsListed} />
+        {#each plan.warnings as warning (warning)}
+          <StateNotice tone="review" compact title={inert(warning)} />
+        {/each}
+      {/if}
 
       {#if !connection}
         <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
@@ -189,6 +194,7 @@
             <button
               type="button"
               class="m-btn primary"
+              disabled={app.proposals.reviewing !== null}
               onclick={() => void app.proposals.openReview(proposal.id)}
             >
               Review change

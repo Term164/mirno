@@ -83,6 +83,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
 - A change that a person just asked for opens its review at once. Its tab says where it stands, and the review window closes after a change was saved.
   Why: The brief asks for a separate review and a native confirmation, not for a third question in the tab. (2026-12-24)
+- Only production has the review window, and a connection without an environment counts as production. Elsewhere the rows are read and the system dialog asks at once. The service decides this from the environment, and a host whose dialog shows nothing keeps the window everywhere.
+  Why: The owner found the window too much for Local. The dialog shows the rows itself and stays the only approval, so nothing that a web page can reach has grown. (2026-12-24)
 - The tab of a change shows the old and new values first, for the first rows. The SQL is folded away, and copies are in a menu. Before the first preview nobody has read the old values, so the tab shows the SQL instead.
   Why: What changes is the one thing a person wants to know there. This replaces a tab without any values, which left only SQL and seven buttons. (2026-12-24)
 

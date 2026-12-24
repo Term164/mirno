@@ -61,6 +61,8 @@ pub struct TestConfirmation {
     pub changes: Mutex<Vec<ChangePrompt>>,
     pub settlements: Mutex<Vec<SettlePrompt>>,
     pub forgettings: Mutex<Vec<ForgetPrompt>>,
+    /// Whether the dialog of a change shows it to a person.
+    pub shows_changes: AtomicBool,
     /// Happens while the dialog of a change is open.
     pub meanwhile: Mutex<Option<Meanwhile>>,
 }
@@ -82,6 +84,7 @@ impl TestConfirmation {
             changes: Mutex::new(Vec::new()),
             settlements: Mutex::new(Vec::new()),
             forgettings: Mutex::new(Vec::new()),
+            shows_changes: AtomicBool::new(true),
             meanwhile: Mutex::new(None),
         })
     }
@@ -123,6 +126,10 @@ impl TrustedConfirmation for TestConfirmation {
             meanwhile().await;
         }
         self.allow_changes.load(Ordering::SeqCst)
+    }
+
+    fn shows_changes(&self) -> bool {
+        self.shows_changes.load(Ordering::SeqCst)
     }
 
     async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {

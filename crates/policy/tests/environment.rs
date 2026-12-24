@@ -48,5 +48,6 @@ fn only_strict_environments_are_not_open_for_changes_by_label() {
         let rules = EnvironmentRules::of(environment);
         let is_open = rules.permission == Permission::ReviewChanges;
         assert_eq!(rules.production_like, !is_open, "{environment:?}");
+        assert_eq!(rules.reviews_in_window, !is_open, "{environment:?}");
     }
 }

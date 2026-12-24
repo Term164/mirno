@@ -7,17 +7,18 @@
 
   /**
    * What a change does, to read at a glance: each row by its key, and each value with the one that
-   * takes its place. The review has every row in full, so this may leave some out and says so.
+   * takes its place. Many rows are folded, and one press lists them all.
    */
   interface Props {
     rows: readonly RowChange[];
-    /** How many rows are listed. */
+    /** How many rows are listed at first. */
     max: number;
   }
 
   let { rows, max }: Props = $props();
 
-  const listed = $derived(rows.slice(0, max));
+  let all = $state(false);
+  const listed = $derived(all ? rows : rows.slice(0, max));
   const left = $derived(rows.length - listed.length);
   const shown = (row: RowChange, side: "before" | "after", column: string) => {
     const cell = findNamed(row[side], column);
@@ -64,7 +65,9 @@
   {/each}
 </ul>
 {#if left > 0}
-  <p class="left">And {pluralRows(left)} more. The review shows them all.</p>
+  <button type="button" class="m-btn quiet" onclick={() => (all = true)}>
+    Show {pluralRows(left)} more
+  </button>
 {/if}
 
 <style>
@@ -88,8 +91,7 @@
     margin: 0;
   }
   .key,
-  .hint,
-  .left {
+  .hint {
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
@@ -146,8 +148,5 @@
     align-self: center;
     display: inline-flex;
     color: var(--mirno-muted);
-  }
-  .left {
-    margin-top: var(--mirno-space-2);
   }
 </style>

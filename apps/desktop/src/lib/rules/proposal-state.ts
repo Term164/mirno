@@ -79,7 +79,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
         "review",
         "Waiting for your review. No changes have been made.",
         "status",
-        `The review window shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
+        `The review shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
       ),
     test: () => NOT_CHANGED,
   },

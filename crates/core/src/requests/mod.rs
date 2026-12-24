@@ -305,10 +305,9 @@ impl Service {
             Request::DraftEdits { result_id, edits } => Response::DraftEdits {
                 proposal: self.draft_edits(&result_id, &edits).await?,
             },
-            Request::OpenReview { proposal_id } => {
-                self.open_review(&proposal_id).await?;
-                Response::OpenReview
-            }
+            Request::OpenReview { proposal_id } => Response::OpenReview {
+                window: self.open_review(request_id, &proposal_id).await?,
+            },
             Request::ListReceipts { project_id } => Response::ListReceipts {
                 receipts: self.db(move |db| db.list_receipts(&project_id)).await?,
             },

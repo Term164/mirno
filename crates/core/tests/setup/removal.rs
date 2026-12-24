@@ -316,3 +316,31 @@ async fn a_program_is_not_told_that_a_connection_was_removed() {
     assert_eq!(answers[0].code, ErrorCode::NotFound);
     assert!(answers.iter().all(|answer| *answer == answers[0]));
 }
+
+#[tokio::test]
+async fn the_review_of_a_change_whose_connection_was_removed_opens_its_window() {
+    let h = Harness::new().await;
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let request = Request::DraftChange {
+        connection_id: c.id.clone(),
+        title: "Disable one".into(),
+        sql: "UPDATE accounts SET status = 'inactive' WHERE id = 104".into(),
+    };
+    let Response::DraftChange { proposal } = h.req(request).await.unwrap() else {
+        panic!()
+    };
+    let removal = SetupRequest::RemoveConnection {
+        connection_id: c.id.clone(),
+    };
+    call(&h, removal).await.unwrap();
+    // Nothing says any more what kind of connection it was, so it gets the careful way.
+    let request = Request::OpenReview {
+        proposal_id: proposal.id.clone(),
+    };
+    let Response::OpenReview { window } = h.req(request).await.unwrap() else {
+        panic!()
+    };
+    assert!(window);
+    assert_eq!(*h.setup_host.reviews.lock().unwrap(), [proposal.id]);
+}

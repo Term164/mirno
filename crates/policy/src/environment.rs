@@ -13,6 +13,9 @@ pub struct EnvironmentRules {
     pub grants_local_agents: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
+    /// A change is looked at in a window of its own before the system dialog asks. Without it the
+    /// dialog follows at once. The dialog itself is never left out.
+    pub reviews_in_window: bool,
 }
 
 impl EnvironmentRules {
@@ -23,6 +26,7 @@ impl EnvironmentRules {
             keeps_values: true,
             grants_local_agents: false,
             production_like: false,
+            reviews_in_window: false,
         };
         match environment {
             Environment::Local => Self {
@@ -40,12 +44,14 @@ impl EnvironmentRules {
                 keeps_values: false,
                 grants_local_agents: false,
                 production_like: true,
+                reviews_in_window: true,
             },
             Environment::Unclassified => Self {
                 permission: Permission::Restricted,
                 keeps_values: false,
                 grants_local_agents: false,
                 production_like: true,
+                reviews_in_window: true,
             },
         }
     }

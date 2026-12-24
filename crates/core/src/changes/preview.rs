@@ -37,10 +37,7 @@ fn ineligible(reason: impl Into<String>) -> Found {
 
 /// What looking up a proposal gave.
 enum Found {
-    Ready {
-        preview: Arc<Preview>,
-        warnings: Vec<String>,
-    },
+    Ready(Arc<Preview>),
     /// It cannot be approved, and this state says why.
     Not(Box<ProposalState>),
 }
@@ -94,10 +91,10 @@ impl Service {
         let found = self.look_up(&rt, &proposal).await?;
         let (next, preview) = match found {
             Found::Not(state) => (*state, None),
-            Found::Ready { preview, warnings } => {
+            Found::Ready(preview) => {
                 let state = ProposalState::Previewed {
                     preview_id: preview.id.clone(),
-                    plan: words::plan(&preview.set, warnings),
+                    plan: words::plan(&preview.set, preview.warnings.clone()),
                     recovery: RecoveryCoverage::Revert {
                         retention_days: self.changes.limits.retention_days,
                     },
@@ -199,6 +196,7 @@ impl Service {
         proposal: &Proposal,
         session: &dyn Session,
         set: mirno_drivers::ChangeSet,
+        warnings: Vec<String>,
     ) -> Arc<Preview> {
         let lasts = Span::seconds(i64::from(self.changes.limits.preview_seconds));
         Arc::new(Preview {
@@ -206,6 +204,7 @@ impl Service {
             rt: Arc::clone(rt),
             identity: session.identity().clone(),
             set,
+            warnings,
             reverts: proposal.reverts.clone(),
             expires_at: self.clock.now() + lasts,
         })
@@ -244,10 +243,10 @@ impl Service {
                 set,
                 unchanged,
                 notes,
-            }) => Found::Ready {
-                warnings: [warnings(&statement, unchanged), notes].concat(),
-                preview: self.preview_of(rt, proposal, session, *set),
-            },
+            }) => {
+                let warnings = [warnings(&statement, unchanged), notes].concat();
+                Found::Ready(self.preview_of(rt, proposal, session, *set, warnings))
+            }
             Ok(Resolved::Refused { reason }) => ineligible(reason),
             // Nothing outside can change these two, so they are properties of the text.
             Err(error)
@@ -316,10 +315,7 @@ impl Service {
                     summary: found.summary,
                     rows: found.rows,
                 })),
-                None => Found::Ready {
-                    warnings: Vec::new(),
-                    preview: self.preview_of(rt, proposal, session, set),
-                },
+                None => Found::Ready(self.preview_of(rt, proposal, session, set, Vec::new())),
             },
         })
     }

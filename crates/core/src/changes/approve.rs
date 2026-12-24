@@ -6,7 +6,8 @@ use super::{
     words,
 };
 use crate::{
-    ChangePrompt, Service,
+    ChangePrompt, ReviewedIn, Service,
+    state::Serial,
     util::{internal, not_found},
 };
 use mirno_contracts::{
@@ -53,8 +54,21 @@ impl Service {
         preview: &PreviewId,
     ) -> Result<bool, ServiceError> {
         let asking = self.changes.begin_asking()?;
+        let from = ReviewedIn::ReviewWindow;
+        self.ask_with(asking, from, request_id, id, preview).await
+    }
+
+    /// `asking` is held until the dialog has its answer.
+    pub(super) async fn ask_with(
+        self: &Arc<Self>,
+        asking: Serial<'_>,
+        reviewed_in: ReviewedIn,
+        request_id: &str,
+        id: &ProposalId,
+        preview: &PreviewId,
+    ) -> Result<bool, ServiceError> {
         let shown = self.approvable(id, preview).await?;
-        let prompt = self.change_prompt(&shown).await?;
+        let prompt = self.change_prompt(&shown, reviewed_in).await?;
         if !self.confirm(self.confirmation.confirm_change(prompt)).await {
             return Ok(false);
         }
@@ -106,10 +120,15 @@ impl Service {
         }
     }
 
-    async fn change_prompt(&self, preview: &Preview) -> Result<ChangePrompt, ServiceError> {
+    async fn change_prompt(
+        &self,
+        preview: &Preview,
+        reviewed_in: ReviewedIn,
+    ) -> Result<ChangePrompt, ServiceError> {
         let rt = &preview.rt;
         let project = self.project(&rt.seed.project_id).await?;
         Ok(ChangePrompt {
+            reviewed_in,
             project_name: project.name,
             connection_name: rt.name(),
             environment: rt.seed.environment,
@@ -118,6 +137,7 @@ impl Service {
             table: preview.set.table.clone(),
             rows: words::row_changes(&preview.set),
             retention_days: self.changes.limits.retention_days,
+            warnings: preview.warnings.clone(),
             is_revert: preview.reverts.is_some(),
         })
     }

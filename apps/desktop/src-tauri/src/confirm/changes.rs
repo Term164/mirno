@@ -4,10 +4,10 @@
 //! add a line that looks like Mirno wrote it.
 
 use mirno_contracts::{Cell, Environment, NamedCell, RowChange};
-use mirno_core::{ChangePrompt, ForgetPrompt, SettlePrompt};
+use mirno_core::{ChangePrompt, ForgetPrompt, ReviewedIn, SettlePrompt};
 
 use super::{environment_label, limits, name, object};
-use crate::sanitize::escaped;
+use crate::{MAIN_WINDOW, REVIEW_WINDOW, sanitize::escaped};
 
 pub(super) const FORGET_TITLE: &str = "Delete old values?";
 pub(super) const FORGET_LABEL: &str = "Delete";
@@ -19,6 +19,14 @@ fn count(number: usize, one: &str, many: &str) -> String {
 
 fn rows(number: u32) -> String {
     format!("{number} {}", if number == 1 { "row" } else { "rows" })
+}
+
+/// The one window the dialog may open over.
+pub(super) fn window_of(prompt: &ChangePrompt) -> &'static [&'static str] {
+    match prompt.reviewed_in {
+        ReviewedIn::ReviewWindow => &[REVIEW_WINDOW],
+        ReviewedIn::MainWindow => &[MAIN_WINDOW],
+    }
 }
 
 pub(super) fn change_title(prompt: &ChangePrompt) -> String {
@@ -138,7 +146,15 @@ pub(super) fn render_change(prompt: &ChangePrompt) -> String {
     let more = prompt.rows.len().saturating_sub(shown);
     if more > 0 {
         let more = count(more, "more row", "more rows");
-        lines.push(format!("and {more}, listed in the review window"));
+        let place = match prompt.reviewed_in {
+            ReviewedIn::ReviewWindow => "the review window",
+            ReviewedIn::MainWindow => "the tab of the change",
+        };
+        lines.push(format!("and {more}, listed in {place}"));
+    }
+    if !prompt.warnings.is_empty() {
+        lines.push(String::new());
+        lines.extend(prompt.warnings.iter().map(|text| escaped(text)));
     }
     format!(
         "Project: {project}\n\
@@ -249,6 +265,7 @@ mod tests {
 
     fn change(ids: impl Iterator<Item = i64>, new: &str) -> ChangePrompt {
         ChangePrompt {
+            reviewed_in: ReviewedIn::ReviewWindow,
             project_name: "Lumen".into(),
             connection_name: "Main".into(),
             environment: Environment::Production,
@@ -266,6 +283,7 @@ mod tests {
                     also_changed: Vec::new(),
                 })
                 .collect(),
+            warnings: Vec::new(),
             retention_days: 7,
             is_revert: false,
         }
@@ -317,9 +335,36 @@ mod tests {
     fn rows_that_do_not_fit_are_counted() {
         let shown = defaults().limits.dialogs.changed_rows_shown;
         let total = i64::try_from(shown).unwrap() + 4;
-        let text = render_change(&change(0..total, "x"));
+        let prompt = change(0..total, "x");
+        let text = render_change(&prompt);
         assert_eq!(text.lines().filter(|l| l.starts_with("id ")).count(), shown);
         assert!(text.contains("and 4 more rows, listed in the review window"));
+        let in_tab = ChangePrompt {
+            reviewed_in: ReviewedIn::MainWindow,
+            ..prompt
+        };
+        assert!(render_change(&in_tab).contains("rows, listed in the tab of the change"));
+    }
+
+    #[test]
+    fn the_dialog_belongs_to_the_window_that_shows_the_change() {
+        let prompt = change([1].into_iter(), "x");
+        assert_eq!(window_of(&prompt), [REVIEW_WINDOW]);
+        let in_tab = ChangePrompt {
+            reviewed_in: ReviewedIn::MainWindow,
+            ..prompt
+        };
+        assert_eq!(window_of(&in_tab), [MAIN_WINDOW]);
+    }
+
+    #[test]
+    fn a_warning_has_a_line_of_its_own() {
+        let warning = "The change has no condition, so it is for every row of the table.";
+        let prompt = ChangePrompt {
+            warnings: vec![warning.into()],
+            ..change([1].into_iter(), "x")
+        };
+        assert!(render_change(&prompt).lines().any(|line| line == warning));
     }
 
     #[test]

@@ -1040,7 +1040,7 @@
           ]
         },
         {
-          "description": "Opens the trusted review window. Does not approve anything.",
+          "description": "Asks for the review of a change. The service decides how: production has a window of its\nown, and elsewhere the rows are read and the system dialog asks at once. The answer comes\nafter that dialog. Nothing in this request approves.",
           "type": "object",
           "properties": {
             "kind": {
