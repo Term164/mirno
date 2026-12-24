@@ -271,3 +271,81 @@ describe("keys for tabs", () => {
     await expect.element(screen.getByText("Arrow keys move between cells.")).toBeVisible();
   });
 });
+
+describe("the list of open tabs", () => {
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
+  const openTabs = async (count: number): Promise<void> => {
+    for (let i = 0; i < count; i += 1) await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+  };
+
+  it("names every tab with its target and brings the chosen one to the front", async () => {
+    await page.viewport(1024, 768);
+    const screen = await mountWindow();
+    await openTabs(8);
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(8);
+    const first = strip.getByRole("tab").first();
+    await expect.element(first).not.toBeInViewport();
+
+    await screen.getByRole("button", { name: /^8 open tabs\. Show the list$/ }).click();
+    const menu = screen.getByRole("menu");
+    await expect.poll(() => menu.getByRole("menuitem").elements().length).toBe(8);
+    await expect
+      .poll(() => menu.getByRole("menuitem").last().element().textContent)
+      .toContain("In front.");
+    await expect
+      .poll(() => menu.getByRole("menuitem").first().element().textContent)
+      .toContain("Local");
+    await menu.getByRole("menuitem").first().click();
+    await expect.element(first).toHaveAttribute("aria-selected", "true");
+    await expect.element(first).toBeInViewport();
+  });
+
+  it("says on its button when a tab out of view has a new result, until it is looked at", async () => {
+    await page.viewport(1024, 768);
+    const screen = await mountWindow("investigation");
+    const strip = screen.getByRole("tablist", { name: "Open tabs" });
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
+    await openTabs(8);
+    await expect.poll(() => strip.getByRole("tab").elements().length).toBe(9);
+    await expect.element(strip.getByRole("tab").first()).not.toBeInViewport();
+
+    const artifact = fixture("investigation").seed.artifacts![0]!;
+    const latest = artifact.versions.at(-1)!;
+    screen.service.emit({
+      kind: "artifact",
+      artifact: {
+        ...artifact,
+        versions: [...artifact.versions, { ...latest, version: latest.version + 1 }],
+      },
+    });
+
+    const button = screen.getByRole("button", {
+      name: "9 open tabs. 1 tab out of view has a new result. Show the list",
+    });
+    await expect.element(button).toBeVisible();
+    await expect.poll(() => button.element().textContent?.trim()).toBe("new");
+    await button.click();
+    const item = screen.getByRole("menu").getByRole("menuitem").first();
+    await expect.poll(() => item.element().textContent).toContain("new");
+    await item.click();
+    await expect
+      .element(screen.getByRole("button", { name: "9 open tabs. Show the list" }))
+      .toBeVisible();
+  });
+
+  it("opens from the command palette and is used with the keyboard", async () => {
+    const screen = await mountWindow();
+    await openTabs(3);
+    await userEvent.keyboard(`{${mod}>}k{/${mod}}`);
+    await userEvent.keyboard("Show open tabs{Enter}");
+    const menu = screen.getByRole("menu");
+    await expect.element(menu).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    await expect.element(menu).not.toBeInTheDocument();
+    const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    await expect
+      .poll(() => tabs.elements().filter((tab) => tab.ariaSelected === "true").length)
+      .toBe(1);
+  });
+});

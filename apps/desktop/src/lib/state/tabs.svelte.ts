@@ -54,7 +54,7 @@ export interface TabBase {
   /** The connection whose target the tab shows. */
   connectionOf(lookup: TabLookup): ConnectionId | null;
   /** The connection a prompt would read from while this tab is in front, if the tab says one. */
-  promptConnectionOf(): ConnectionId | null;
+  promptConnectionOf(lookup: TabLookup): ConnectionId | null;
   connectionRemoved(gone: Connection): TabFate;
   /** Asks the tab to close. A tab with something to save first may refuse. */
   requestClose(): Promise<CloseOutcome>;
@@ -320,9 +320,12 @@ export class ProposalTab implements TabBase {
     return lookup.proposal(this.proposalId)?.target.connectionId ?? null;
   }
 
-  /** Looking at a change is no reason to ask about its target. */
-  promptConnectionOf(): null {
-    return null;
+  /**
+   * A question asked while a change is in front is about the database the change is for, the one
+   * the window names above the tab. A change whose connection is gone says none.
+   */
+  promptConnectionOf(lookup: TabLookup): ConnectionId | null {
+    return this.connectionOf(lookup);
   }
 
   /** The proposal stays readable. Its receipt says what it was aimed at. */

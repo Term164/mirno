@@ -192,8 +192,19 @@ export class GridController {
       const element = this.scroller;
       if (!element) return;
       const measure = () => {
-        this.clientW = element.clientWidth;
-        this.clientH = element.clientHeight;
+        const width = element.clientWidth;
+        const height = element.clientHeight;
+        // A grid that gets smaller, because the inspector opened below it or the window shrank,
+        // keeps the cell the person is on in view. Its row and its column are looked at apart: a
+        // row they had scrolled away from stays away, and so does a column.
+        const shown = this.#focusInView();
+        const keepRow = height < this.clientH && shown.row;
+        const keepColumn = width < this.clientW && shown.column;
+        this.clientW = width;
+        this.clientH = height;
+        const focus = this.selection?.focus;
+        if (focus && (keepRow || keepColumn))
+          this.#reveal(focus, { row: keepRow, column: keepColumn });
       };
       measure();
       const watcher = new ResizeObserver(measure);
@@ -281,16 +292,32 @@ export class GridController {
       this.gridElement?.focus({ preventScroll: true });
   }
 
-  #reveal(position: CellPosition): void {
-    const { scroller } = this;
-    if (!scroller) return;
-    const top = scrollTopToReveal(position.row, {
+  /** Whether all of the row, and all of the column, of the cell in use is shown at this size. */
+  #focusInView(): { row: boolean; column: boolean } {
+    const focus = this.selection?.focus;
+    if (!focus) return { row: false, column: false };
+    return {
+      row: this.#topToReveal(focus.row) === null,
+      column: scrollLeftToReveal(focus.col, this.starts, this.scrollLeft, this.bodyW) === null,
+    };
+  }
+
+  #topToReveal(row: number): number | null {
+    return scrollTopToReveal(row, {
       scrollTop: this.scrollTop,
       viewport: this.bodyH,
       itemSize: this.rowHeight,
       count: this.view.count,
     });
-    const left = scrollLeftToReveal(position.col, this.starts, this.scrollLeft, this.bodyW);
+  }
+
+  #reveal(position: CellPosition, axes = { row: true, column: true }): void {
+    const { scroller } = this;
+    if (!scroller) return;
+    const top = axes.row ? this.#topToReveal(position.row) : null;
+    const left = axes.column
+      ? scrollLeftToReveal(position.col, this.starts, this.scrollLeft, this.bodyW)
+      : null;
     if (top !== null) scroller.scrollTop = top;
     if (left !== null) scroller.scrollLeft = left;
     if (top !== null) this.scrollTop = scroller.scrollTop;

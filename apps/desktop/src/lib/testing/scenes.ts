@@ -121,6 +121,7 @@ export const WINDOW_SCENES: Scenes = {
   "settings: access": inSettings("Access grants"),
   "settings: providers": inSettings("Providers"),
   "settings: programs": inSettings("Programs"),
+  "settings: shortcuts": inSettings("Shortcuts"),
   "settings: about": inSettings("About"),
   "rail: explorer": inRail("Explorer"),
   "rail: saved": inRail("Saved"),
@@ -156,6 +157,23 @@ export const WINDOW_SCENES: Scenes = {
     await openRows();
     await page.getByRole("gridcell").nth(1).dblClick();
     await shows("[role='grid'] :is(input, textarea)");
+  },
+  "the menu of a cell": async () => {
+    await openRows();
+    await page.getByRole("gridcell").nth(1).click({ button: "right" });
+    await shows("[role='menu'][aria-label='Cell']");
+  },
+  "the value inspector": async () => {
+    await openRows();
+    await page.getByRole("gridcell").nth(1).click();
+    await userEvent.keyboard("{Enter}");
+    await shows("aside[aria-label='Value inspector']");
+  },
+  "the list of open tabs": async () => {
+    await openRows();
+    await press("button", "New SQL tab");
+    await press("button", /open tabs/);
+    await shows("[role='menu']");
   },
   "a failed run": async () => {
     await openWindow("fresh");

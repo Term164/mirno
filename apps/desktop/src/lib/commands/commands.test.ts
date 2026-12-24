@@ -25,6 +25,7 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     proposeChange: () => note("propose")(),
     newTab: note("newTab"),
     closeTab: note("closeTab"),
+    showTabs: note("showTabs"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
     attachActiveTab: note("attach"),

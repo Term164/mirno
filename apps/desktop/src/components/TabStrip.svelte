@@ -1,17 +1,25 @@
 <script lang="ts">
-  import { Plus, X } from "@lucide/svelte";
+  import { Check, ChevronDown, Plus, X } from "@lucide/svelte";
+  import { DropdownMenu } from "bits-ui";
   import { tick } from "svelte";
-  import { useApp } from "../context";
+  import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { TargetIcon, presentTarget, roving } from "@mirno/views";
+  import { countOutOfView, tabListLabel, type Span } from "../lib/rules/tab-list";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
   import InlineRename from "./InlineRename.svelte";
 
   const app = useApp();
+  const ui = useUi();
   const commands = useCommands();
   let renaming = $state<string | null>(null);
   let strip: HTMLElement;
+  let list: HTMLElement;
+  /** Tabs with a new result whose mark is scrolled out of the strip. */
+  let newOutOfView = $state(0);
+
+  const isNew = (tab: Tab): boolean => tab.kind === "query" && tab.unseen && !tab.busy;
 
   const label = (tab: Tab): string => tab.label(app.tabLookup);
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
@@ -30,6 +38,38 @@
     const watcher = new ResizeObserver(show);
     watcher.observe(strip);
     return () => watcher.disconnect();
+  });
+
+  // The button for the list says when something new is where the person cannot see it. It is
+  // counted again when a result arrives, when the strip is scrolled and when its width changes.
+  $effect(() => {
+    const ids = app.tabs.tabs.filter(isNew).map((tab) => tab.id);
+    const span = (element: Element): Span => {
+      const box = element.getBoundingClientRect();
+      return { start: box.left, end: box.right };
+    };
+    const count = (): void => {
+      const marks = ids.flatMap((id) => {
+        const mark = document.getElementById(`tab-${id}`)?.querySelector(".unseen");
+        return mark ? [span(mark)] : [];
+      });
+      newOutOfView = countOutOfView(marks, span(list));
+    };
+    // Counted in the next frame: the mark on the button changes the width that is being watched.
+    let frame = 0;
+    const soon = (): void => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(count);
+    };
+    void tick().then(soon);
+    const watcher = new ResizeObserver(soon);
+    watcher.observe(list);
+    list.addEventListener("scroll", soon, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      watcher.disconnect();
+      list.removeEventListener("scroll", soon);
+    };
   });
 
   function onKey(event: KeyboardEvent, index: number): void {
@@ -65,6 +105,7 @@
 <div class="strip" bind:this={strip}>
   <div
     class="tabs"
+    bind:this={list}
     role="tablist"
     aria-label="Open tabs"
     {@attach roving({
@@ -111,7 +152,7 @@
             <span class="text">{label(tab)}</span>
             {#if tab.busy}
               <span class="running" aria-label="Running"> ● </span>
-            {:else if tab.kind === "query" && tab.unseen}
+            {:else if isNew(tab)}
               <span class="unseen">new</span>
             {/if}
             <span class="env">{connection?.name ?? ""}</span>
@@ -130,6 +171,54 @@
       </div>
     {/each}
   </div>
+  {#if app.tabs.tabs.length > 0}
+    <DropdownMenu.Root bind:open={ui.tabListOpen}>
+      <DropdownMenu.Trigger
+        class="all-tabs"
+        aria-label={tabListLabel(app.tabs.tabs.length, newOutOfView)}
+        title={tabListLabel(app.tabs.tabs.length, newOutOfView)}
+      >
+        {#if newOutOfView > 0}<span class="unseen">new</span>{/if}
+        <ChevronDown size={16} aria-hidden="true" />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal>
+        <DropdownMenu.Content class="mirno-menu tab-list" align="end" sideOffset={4}>
+          <DropdownMenu.Group>
+            <DropdownMenu.GroupHeading class="mirno-menu-heading">
+              Open tabs
+            </DropdownMenu.GroupHeading>
+            {#each app.tabs.tabs as tab (tab.id)}
+              {const connection = $derived(connectionOf(tab))}
+              {const target = $derived(connection ? presentTarget(connection) : null)}
+              <DropdownMenu.Item
+                class="mirno-menu-item"
+                onSelect={() => (app.tabs.activeId = tab.id)}
+              >
+                <span class="check">
+                  {#if tab.id === app.tabs.activeId}
+                    <Check size={14} aria-hidden="true" />
+                    <span class="mirno-sr-only">In front.</span>
+                  {/if}
+                </span>
+                <span class="item-text">{label(tab)}</span>
+                {#if tab.busy}
+                  <span class="item-meta">Running</span>
+                {:else if isNew(tab)}
+                  <span class="unseen">new</span>
+                {/if}
+                {#if connection && target}
+                  <span class="item-target" data-tone={target.tone}>
+                    <TargetIcon environment={connection.environment} />
+                    {connection.name}
+                  </span>
+                {/if}
+              </DropdownMenu.Item>
+            {/each}
+          </DropdownMenu.Group>
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  {/if}
   <IconButton
     icon={Plus}
     label={commands.get("newTab").label}
@@ -195,6 +284,64 @@
     font-size: 11px;
     font-weight: 600;
     line-height: 14px;
+  }
+  .strip :global(.all-tabs) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    flex: none;
+    min-width: var(--mirno-hit);
+    height: var(--mirno-hit);
+    padding: 0 4px;
+    border: 0;
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-muted);
+  }
+  .strip :global(.all-tabs:hover),
+  .strip :global(.all-tabs[data-state="open"]) {
+    background: var(--mirno-active);
+    color: var(--mirno-ink);
+  }
+  :global(.tab-list) {
+    max-height: min(60vh, 480px);
+    overflow-y: auto;
+  }
+  :global(.tab-list) .check {
+    display: inline-flex;
+    flex: none;
+    width: 14px;
+  }
+  :global(.tab-list) .item-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  :global(.tab-list) .item-meta {
+    flex: none;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+  }
+  :global(.tab-list) .item-target {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex: none;
+    margin-left: 8px;
+    color: var(--mirno-accent);
+    font-size: var(--mirno-text-meta);
+  }
+  :global(.tab-list) .item-target[data-tone="info"] {
+    color: var(--mirno-info);
+  }
+  :global(.tab-list) .item-target[data-tone="review"] {
+    color: var(--mirno-review);
+  }
+  :global(.tab-list) .item-target[data-tone="production"] {
+    color: var(--mirno-production);
   }
   .label {
     display: flex;
