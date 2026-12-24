@@ -21,6 +21,8 @@ const STARTS = 5;
 /** Without an answer for this long, the window has everything it asked for. */
 const QUIET_MS = 700;
 const SETTLED_MS = 8_000;
+/** Long enough for a person to answer the question of the Keychain. */
+const START_LIMIT_MS = 60_000;
 const SCROLL_SECONDS = 8;
 const FRAME_MS = 1000 / 60;
 const SCROLL_PORT = 5188;
@@ -184,8 +186,13 @@ async function startApp() {
     if (line.includes("answered the window")) served = performance.now();
   });
   while (!served || performance.now() - served < QUIET_MS) {
-    if (child.exitCode !== null) throw new Error("the app ended. Is it open already?");
-    if (performance.now() - began > 60_000) throw new Error("the window asked for nothing");
+    if (child.exitCode !== null) throw new Error("The app ended. Is it open already?");
+    if (performance.now() - began > START_LIMIT_MS) {
+      await ended(child);
+      throw new Error(
+        "The window got no answers. A new build has to be allowed to use the Keychain.",
+      );
+    }
     await pause(20);
   }
   return { child, usable: served - began, web: () => webProcesses().filter((p) => !others.has(p)) };

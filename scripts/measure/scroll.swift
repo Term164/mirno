@@ -42,23 +42,40 @@ final class Page: NSObject, WKNavigationDelegate {
     view.callAsyncJavaScript(scroll, arguments: ["seconds": seconds], in: nil, in: .page) { result in
       switch result {
       case .success(let text): print(text as! String); exit(0)
-      case .failure(let error): FileHandle.standardError.write(Data("\(error)\n".utf8)); exit(1)
+      case .failure(let error): fail("\(error)")
       }
     }
   }
 }
 
-let app = NSApplication.shared
-// No icon in the Dock, and the program the person is in keeps the keyboard.
-app.setActivationPolicy(.accessory)
-let page = Page()
-let window = NSWindow(
-  contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-window.title = "Mirno: measuring how the table scrolls"
-// The system draws a covered window less often, so it stays in front for these seconds.
-window.level = .floating
-window.contentView = page.view
-window.orderFrontRegardless()
-page.view.navigationDelegate = page
-page.view.load(URLRequest(url: address))
-app.run()
+func fail(_ reason: String) -> Never {
+  FileHandle.standardError.write(Data("scroll: \(reason)\n".utf8))
+  exit(1)
+}
+
+@MainActor
+func open() {
+  // No frame is drawn then, so there is nothing to measure.
+  if CGDisplayIsAsleep(CGMainDisplayID()) != 0 {
+    fail("the display is asleep. Unlock the computer and measure again.")
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 30) {
+    fail("the page drew no frames in time. Is its window visible?")
+  }
+  let app = NSApplication.shared
+  // No icon in the Dock, and the program the person is in keeps the keyboard.
+  app.setActivationPolicy(.accessory)
+  let page = Page()
+  let window = NSWindow(
+    contentRect: page.view.frame, styleMask: [.titled], backing: .buffered, defer: false)
+  window.title = "Mirno: measuring how the table scrolls"
+  // The system draws a covered window less often, so it stays in front for these seconds.
+  window.level = .floating
+  window.contentView = page.view
+  window.orderFrontRegardless()
+  page.view.navigationDelegate = page
+  page.view.load(URLRequest(url: address))
+  app.run()
+}
+
+MainActor.assumeIsolated { open() }

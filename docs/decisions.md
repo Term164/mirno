@@ -281,8 +281,19 @@ How it works is in [Changing data](changes.md).
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
 - What an event brings while a list is being fetched is laid over the answer.
   Why: The answer can be older than the event, and a saved change went back to waiting for review. (2026-12-24)
+- The open cell editor is in a second row with the number of the row it edits.
+  Why: A table for screen readers may hold only rows. The editor lay beside them, outside any cell. (2026-12-24)
+- Results have a minimum height, and a short window scrolls the editor and the results together.
+  Why: At 200% zoom the bars took all the height, and not one row showed. (2026-12-24)
+- When there is no room, the name of a connection is cut. Its environment and what is allowed there never are.
+  Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
 
 ## Development and tests
+
+- Every state of the windows is checked for accessibility on four screens, with axe-core and checks of our own. See [`docs/accessibility.md`](accessibility.md).
+  Why: What a check by hand finds comes back with the next change. axe-core does not look at the focus, at the edges of controls or at what lies outside the window. (2026-12-24)
+- Scrolling is measured in the web engine of macOS and not in Chromium.
+  Why: The app uses that engine. Numbers of another one say nothing about it. (2026-12-24)
 
 - A development bridge serves the real service to a normal browser, restricted to synthetic fixtures. It is not part of the desktop build.
   Why: Browser automation can then test the same Rust path the app uses. (2026-12-22)

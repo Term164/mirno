@@ -9,7 +9,7 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | M2 · Database parity   | Gate met    |
 | M3 · Live integrations | In progress |
 | M4 · Recovery          | Gate met    |
-| M5 · Release candidate | Not started |
+| M5 · Release candidate | In progress |
 
 **Next incomplete criterion:** M3, a real answer from Codex, which needs an account with usage left. Every part of M4 is built and was looked at in the macOS app.
 
@@ -70,6 +70,16 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | A person writes the change        | As an `UPDATE` in a tab, or by editing cells of a result. Both with Propose change.          |
 | An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits. |
 | Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                        |
+
+**M5 · Release candidate.** "Platform packaging, accessibility, performance, documentation, license review. Matrix and known limitations published internally, no untested production write pathway enabled." In progress.
+
+| Part of M5     | State                                                                                                                                                      |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accessibility  | Every state of the windows is checked on four screens at each merge. Not tried with a screen reader. See [`docs/accessibility.md`](docs/accessibility.md). |
+| Performance    | The service and the memory at rest were measured. The start and scrolling are open. See [`docs/performance.md`](docs/performance.md).                      |
+| Packaging      | Not started                                                                                                                                                |
+| Documentation  | Not started                                                                                                                                                |
+| License review | Not started                                                                                                                                                |
 
 ## Known gaps
 
