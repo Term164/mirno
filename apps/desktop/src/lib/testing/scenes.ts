@@ -130,8 +130,8 @@ const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
 });
 
 /** A window with rows of a table that can be edited. */
-async function openRows(): Promise<void> {
-  await openWindow("fresh");
+async function openRows(change?: (from: Fixture) => Fixture): Promise<void> {
+  await openWindow("fresh", change);
   await press("button", "New SQL tab");
   await page.getByRole("textbox", { name: /SQL/ }).first().click();
   await userEvent.keyboard("SELECT * FROM accounts");
@@ -144,6 +144,18 @@ async function showProjectPane(): Promise<void> {
   const show = page.getByRole("button", { name: "Show project pane" });
   if (show.elements().length > 0) await show.click();
   await shows("aside[aria-label='Project']");
+}
+
+/** The Chart tab of a table, where the agent is asked and answers. */
+async function openChartTab(change?: (from: Fixture) => Fixture): Promise<void> {
+  await openRows(change);
+  await press("tab", "Chart");
+}
+
+async function askForChart(): Promise<void> {
+  await openChartTab();
+  await press("button", "Rows by status");
+  await shows("section[aria-label='Chart from the agent'] [role='img']");
 }
 
 const inSettings = (section: string) => async () => {
@@ -205,7 +217,25 @@ export const WINDOW_SCENES: Scenes = {
     await openWindow("investigation");
     await press("tab", "Explain");
   },
-  "rows of a table": openRows,
+  "rows of a table": () => openRows(),
+  "what an agent can draw": async () => {
+    await openChartTab();
+    await shows("section.ask .ideas");
+  },
+  "a chart from the agent": askForChart,
+  "a chart that needs access": async () => {
+    await openWindow("investigation", ({ seed, open }) => ({
+      open,
+      seed: { ...seed, grants: [] },
+    }));
+    await shows("section.ask .ideas");
+    await press("button", "Pick a chart for me");
+    await shows("[data-decision='pending']");
+  },
+  "a chart without an agent": async () => {
+    await openChartTab(withoutAgent);
+    await shows("form[aria-label='Chart settings'] select");
+  },
   "a table from the Explorer": async () => {
     await openWindow("fresh");
     await showProjectPane();

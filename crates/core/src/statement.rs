@@ -129,21 +129,22 @@ impl Service {
         Ok((auth, reading.into_tables(rt)?))
     }
 
-    /// Whether a provider that leaves the device may be told the column names `sql` produced. Its
-    /// grants must already cover every table and column the statement reads. Anything Mirno cannot
-    /// trace is withheld, and nobody is asked: attaching a tab never widens a grant.
-    pub(crate) async fn may_share_columns(
+    /// Whether a provider that leaves the device may be told about what `sql` reads: the column
+    /// names with `ReadMetadata`, and the statement itself, which can hold values, only with what
+    /// it takes to have its rows. Its grants must already cover every table and column the
+    /// statement reads. Anything Mirno cannot trace is withheld, and nobody is asked: attaching a
+    /// tab never widens a grant.
+    pub(crate) async fn may_be_told(
         self: &Arc<Self>,
         actor: &Actor,
         rt: &Arc<ConnRuntime>,
         sql: &str,
+        actions: &[GrantAction],
     ) -> Result<bool, ServiceError> {
         let Ok(statement) = mirno_policy::classify_read(rt.seed.dialect, sql) else {
             return Ok(false);
         };
-        let (reading, coverage) = match self
-            .statement_access(actor, rt, &statement, &[GrantAction::ReadMetadata])
-            .await
+        let (reading, coverage) = match self.statement_access(actor, rt, &statement, actions).await
         {
             Ok(access) => access,
             Err(error) if error.code == ErrorCode::PermissionDenied => return Ok(false),

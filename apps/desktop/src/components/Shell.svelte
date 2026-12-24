@@ -101,7 +101,7 @@
       width,
       home
         ? { ...prefs.layout, agentOpen: false }
-        : withConversation(prefs.layout, inUse || app.threads.conversations.active !== null),
+        : withConversation(prefs.layout, inUse || app.threads.composer.inConversation),
     ),
   );
 
@@ -184,6 +184,9 @@
 
   const overlayRail = $derived(ui.overlay === "rail" && !layout.railDocked);
   const overlayAgent = $derived(ui.overlay === "agent" && !layout.agentDocked && !home);
+  $effect.pre(() => {
+    ui.conversationShown = home || layout.agentDocked || overlayAgent;
+  });
 </script>
 
 <svelte:window onkeydown={(event) => commands.handleKey(event)} />

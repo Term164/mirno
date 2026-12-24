@@ -27,12 +27,21 @@ export type ScenarioStep =
   /** A query that is run as an artifact. Its result is shown in the message. */
   | { kind: "query"; call: ToolSpec; title: string; sql: string }
   /** A map of the tables. Without tables that were asked for it is about all of them. */
-  | { kind: "map"; call: ToolSpec; asked: TableRef[]; tables: TableRef[] };
+  | { kind: "map"; call: ToolSpec; asked: TableRef[]; tables: TableRef[] }
+  /** A chart of the first attached tab. `nothing` is the answer when it holds nothing to draw. */
+  | {
+      kind: "chart";
+      access: { reason: string; actions: GrantAction[]; refusedText: string };
+      call: Omit<ToolSpec, "detail">;
+      nothing: string;
+    };
 
 export interface Scenario {
   id: string;
   /** The prompts this scenario answers. */
   trigger: RegExp;
+  /** Only for a question that a tab came along with. */
+  attached?: true;
   steps: ScenarioStep[];
 }
 
@@ -92,6 +101,26 @@ export const relationshipsScenario: Scenario = {
   ],
 };
 
+export const attachedChartScenario: Scenario = {
+  id: "attachedChart",
+  trigger: /\bchart\b/i,
+  attached: true,
+  steps: [
+    {
+      kind: "chart",
+      access: {
+        reason: "To draw a chart of the attached tab.",
+        actions: ["readMetadata", "runQuery"],
+        refusedText: "I cannot read {connection} without access. Allow it, or ask me to use Local.",
+      },
+      call: { tool: "run_read_query", summary: "Ran 1 query" },
+      nothing:
+        "I found no number, date or category in the attached tab, so there is nothing to draw.",
+    },
+    { kind: "say", text: "The chart reads the attached tab again." },
+  ],
+};
+
 /** Used when no scenario's trigger matches the prompt. */
 export const fallbackScenario: Scenario = {
   id: "fallback",
@@ -104,10 +133,18 @@ export const fallbackScenario: Scenario = {
   ],
 };
 
-export const scenarios: readonly Scenario[] = [relationshipsScenario, signupsScenario];
+export const scenarios: readonly Scenario[] = [
+  attachedChartScenario,
+  relationshipsScenario,
+  signupsScenario,
+];
 
-export function scenarioFor(prompt: string, list: readonly Scenario[] = scenarios): Scenario {
-  return list.find((s) => s.trigger.test(prompt)) ?? fallbackScenario;
+export function scenarioFor(
+  prompt: string,
+  attached: boolean,
+  list: readonly Scenario[] = scenarios,
+): Scenario {
+  return list.find((s) => s.trigger.test(prompt) && (attached || !s.attached)) ?? fallbackScenario;
 }
 
 /** Fills the placeholders of a line of text. A name that has no value is left empty. */

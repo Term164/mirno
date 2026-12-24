@@ -31,6 +31,7 @@
     "agentResultMaxBytes": 65536,
     "agentHistoryMaxChars": 24000,
     "agentSummaryMaxChars": 8000,
+    "attachedSqlMaxChars": 8000,
     "searchResultTables": 25,
     "searchResultRoutines": 50,
     "mapTablesMax": 60,

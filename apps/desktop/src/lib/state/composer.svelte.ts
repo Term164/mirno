@@ -1,14 +1,35 @@
-import { toServiceError, type ArtifactId, type ServiceError } from "@mirno/contracts";
+import {
+  toServiceError,
+  type ArtifactId,
+  type Connection,
+  type Provider,
+  type ServiceError,
+  type ThreadId,
+} from "@mirno/contracts";
+import { SvelteSet } from "svelte/reactivity";
 import type { ConversationStore } from "./conversation-store.svelte";
 import type { StateHost } from "./host";
 import type { ThreadList } from "./thread-list.svelte";
 import { SummariesState } from "./summaries.svelte";
+import type { AskedQuestion, QueryTab } from "./tabs.svelte";
 import type { Workspace } from "./workspace.svelte";
 
 type ComposerHost = Pick<
   StateHost,
-  "client" | "workspace" | "report" | "providers" | "promptConnection"
+  "client" | "workspace" | "report" | "providers" | "promptConnection" | "connection"
 >;
+
+interface Way {
+  provider: Provider;
+  connection: Connection;
+}
+
+interface Question {
+  threadId: ThreadId;
+  text: string;
+  summary: string | null;
+  attachments: ArtifactId[];
+}
 
 /** The message the person is writing, the tabs that go along, and starting and stopping a turn. */
 export class Composer {
@@ -16,6 +37,8 @@ export class Composer {
   readonly #list: ThreadList;
   readonly #store: ConversationStore;
   readonly summaries: SummariesState;
+  /** Threads that a button of a tab began. Their answers stand in that tab. */
+  readonly #begunInTab = new SvelteSet<ThreadId>();
   text = $state("");
   sending = $state(false);
   error = $state.raw<ServiceError | null>(null);
@@ -25,6 +48,12 @@ export class Composer {
     this.#list = list;
     this.#store = store;
     this.summaries = new SummariesState(host);
+  }
+
+  /** Whether the thread in front is one the person talks in, rather than one a tab asked in. */
+  get inConversation(): boolean {
+    const { active } = this.#store;
+    return active !== null && !this.#begunInTab.has(active.threadId);
   }
 
   /** Tabs that go along with the next message. */
@@ -51,21 +80,9 @@ export class Composer {
   async send(): Promise<void> {
     const text = this.text.trim();
     if (text === "" || this.sending) return;
-    const provider = this.#host.providers.selected;
-    const connection = this.#host.promptConnection;
-    if (!provider || provider.status.kind !== "ready") {
-      this.error = {
-        code: "PROVIDER_UNAVAILABLE",
-        message: "Choose a provider that is ready before sending.",
-        nextAction: "openProviderSetup",
-      };
-      return;
-    }
-    if (!connection) {
-      this.error = {
-        code: "INVALID_REQUEST",
-        message: "This project has no connection to ask about.",
-      };
+    const way = this.#wayTo(this.#host.promptConnection);
+    if ("code" in way) {
+      this.error = way;
       return;
     }
     const { workspace } = this.#host;
@@ -77,23 +94,15 @@ export class Composer {
     this.text = "";
     workspace.attachments = [];
     try {
-      const threadId = workspace.activeThreadId ?? (await this.#list.create())?.id;
+      const threadId = await this.#threadFor(workspace);
       if (!threadId) {
         this.#returnToComposer(workspace, typed, attachments);
         return;
       }
-      const response = await this.#host.client.request({
-        kind: "sendPrompt",
-        threadId,
-        connectionId: connection.id,
-        providerId: provider.id,
-        model: this.#host.providers.model,
-        text,
-        summary: this.summaries.offer(threadId, provider.id)?.text ?? null,
-        attachments,
-      });
-      this.summaries.sent(threadId, provider.id);
-      this.#store.conversation(threadId).addUserMessage(response.message);
+      const summary = this.summaries.offer(threadId, way.provider.id)?.text ?? null;
+      await this.#deliver(way, { threadId, text, summary, attachments });
+      this.summaries.sent(threadId, way.provider.id);
+      this.#begunInTab.delete(threadId);
     } catch (error) {
       this.#returnToComposer(workspace, typed, attachments);
       this.error = toServiceError(error);
@@ -102,14 +111,75 @@ export class Composer {
     }
   }
 
+  /**
+   * Asks about one tab with a button of that tab. What the person is writing stays as it is, and a
+   * summary they have not looked at does not go along.
+   */
+  async askAbout(tab: QueryTab, text: string): Promise<void> {
+    if (this.sending) return;
+    tab.askError = null;
+    const way = this.#wayTo(this.#host.connection(tab.connectionId));
+    if ("code" in way) {
+      tab.askError = way;
+      return;
+    }
+    this.sending = true;
+    try {
+      const { workspace } = this.#host;
+      const begins = workspace.activeThreadId === null;
+      const threadId = await this.#threadFor(workspace);
+      if (!threadId) return;
+      if (begins) this.#begunInTab.add(threadId);
+      const attachments = [tab.artifactId];
+      tab.asked = await this.#deliver(way, { threadId, text, summary: null, attachments });
+    } catch (error) {
+      tab.askError = toServiceError(error);
+    } finally {
+      this.sending = false;
+    }
+  }
+
+  /** Who answers and from where, or what is missing. */
+  #wayTo(connection: Connection | null): Way | ServiceError {
+    const provider = this.#host.providers.selected;
+    if (!provider || provider.status.kind !== "ready")
+      return {
+        code: "PROVIDER_UNAVAILABLE",
+        message: "Choose a provider that is ready before sending.",
+        nextAction: "openProviderSetup",
+      };
+    if (!connection)
+      return {
+        code: "INVALID_REQUEST",
+        message: "This project has no connection to ask about.",
+      };
+    return { provider, connection };
+  }
+
+  async #threadFor(workspace: Workspace): Promise<ThreadId | null> {
+    return workspace.activeThreadId ?? (await this.#list.create())?.id ?? null;
+  }
+
+  async #deliver({ provider, connection }: Way, question: Question): Promise<AskedQuestion> {
+    const { message } = await this.#host.client.request({
+      kind: "sendPrompt",
+      connectionId: connection.id,
+      providerId: provider.id,
+      model: this.#host.providers.model,
+      ...question,
+    });
+    this.#store.conversation(question.threadId).addUserMessage(message);
+    return { threadId: question.threadId, messageId: message.id };
+  }
+
   #returnToComposer(workspace: Workspace, text: string, attachments: ArtifactId[]): void {
     this.text = this.text === "" ? text : `${text}\n${this.text}`;
     workspace.attachments = [...new Set([...attachments, ...workspace.attachments])];
   }
 
-  async stop(): Promise<void> {
-    const conversation = this.#store.active;
-    const threadId = this.#list.activeId;
+  /** Stops the answer in a thread, the one in front unless another is named. */
+  async stop(threadId: ThreadId | null = this.#list.activeId): Promise<void> {
+    const conversation = threadId ? this.#store.conversations.get(threadId) : null;
     if (!conversation || !threadId) return;
     conversation.stopping = true;
     try {

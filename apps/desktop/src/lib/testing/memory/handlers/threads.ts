@@ -124,6 +124,7 @@ export const threadHandlers = {
           request.providerId,
           message,
           request.text,
+          request.attachments,
         ),
       0,
     );

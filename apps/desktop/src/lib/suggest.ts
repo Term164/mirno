@@ -1,6 +1,7 @@
 import {
   defaults,
   type Catalog,
+  type Cell,
   type ChartSpec,
   type Provider,
   type ResultColumn,
@@ -32,6 +33,95 @@ export function suggestChart(columns: readonly ResultColumn[], rows: number): Ch
     xColumnId: x.id,
     title: `${measure.name} by ${x.name}`,
   };
+}
+
+/** A chart an agent can be asked for: the words on the button, and the question it sends. */
+export interface ChartIdea {
+  label: string;
+  question: string;
+}
+
+/** Leaves the choice to the agent. */
+export const PICK_A_CHART: ChartIdea = {
+  label: "Pick a chart for me",
+  question: "Pick the chart that shows the attached tab best, and prepare it.",
+};
+
+const valueOf = (cell: Cell | undefined): string | null =>
+  !cell || cell.t === "null" ? null : "v" in cell ? String(cell.v) : cell.t;
+
+/** A name that can stand in a sentence. Any other could read as an instruction to the agent. */
+const isPlainName = (name: string) => /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name);
+
+/** The catalog's restricted columns. An agent does not hear their names. */
+const restrictedNames = (catalog: Catalog): ReadonlySet<string> =>
+  new Set(
+    catalog.tables.flatMap((table) =>
+      table.columns.filter((c) => c.restricted).map((c) => c.name.toLowerCase()),
+    ),
+  );
+
+/**
+ * Charts to ask an agent for, built from the columns of a result and the rows that are loaded.
+ * Without the table definitions nothing says which names are restricted, so there are none.
+ */
+export function chartIdeas(
+  columns: readonly ResultColumn[],
+  rows: readonly (readonly Cell[])[],
+  catalog: Catalog | null,
+  limit = defaults.agentPane.suggestedQuestions,
+): ChartIdea[] {
+  if (!catalog || rows.length < 2) return [];
+  const restricted = restrictedNames(catalog);
+  const usable = columns.filter(
+    (c) => isPlainName(c.name) && !restricted.has(c.name.toLowerCase()) && !looksLikeIdentifier(c),
+  );
+  const kinds = (column: ResultColumn): number => {
+    const at = columns.indexOf(column);
+    return new Set(rows.map((row) => valueOf(row[at])).filter((v) => v !== null)).size;
+  };
+  const measure = usable.find(isNumeric);
+  const time = usable.find((c) => isTemporal(c) && kinds(c) > 1);
+  const labels = usable
+    .filter((c) => c.type === "text" || c.type === "bool")
+    .map((column) => ({ column, kinds: kinds(column) }))
+    .filter((l) => l.kinds > 1 && l.kinds <= defaults.charts.categoriesMax);
+  // The fewer values a text has, the more it is a category. Yes or no says least.
+  const rank = (c: ResultColumn) => (c.type === "text" ? 0 : 1);
+  // Counting rows says something only where values come up more than once.
+  const groups = labels
+    .filter((l) => l.kinds * 2 <= rows.length)
+    .toSorted((a, b) => rank(a.column) - rank(b.column) || a.kinds - b.kinds);
+
+  const ideas: ChartIdea[] = [];
+  if (measure) {
+    for (const { column } of labels)
+      ideas.push({
+        label: `${measure.name} by ${column.name}`,
+        question: `Show ${measure.name} by ${column.name} as a chart.`,
+      });
+    if (time)
+      ideas.push({
+        label: `${measure.name} over time`,
+        question: `Show ${measure.name} over time, by ${time.name}, as a chart.`,
+      });
+    ideas.push({
+      label: `How ${measure.name} spreads`,
+      question: `Show how the values of ${measure.name} spread as a chart.`,
+    });
+  } else {
+    if (time)
+      ideas.push({
+        label: "Rows over time",
+        question: `Count the rows over time, by ${time.name}, and show them as a chart.`,
+      });
+    for (const { column } of groups)
+      ideas.push({
+        label: `Rows by ${column.name}`,
+        question: `Count the rows by ${column.name} and show them as a chart.`,
+      });
+  }
+  return ideas.slice(0, limit);
 }
 
 /**

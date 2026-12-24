@@ -103,6 +103,10 @@ impl Rig {
             .find(|p| p.contains(about))
             .expect("prompt")
             .clone();
+        self.question(text, vec![]).await
+    }
+
+    async fn question(&mut self, text: String, attachments: Vec<ArtifactId>) -> (Thread, usize) {
         let thread_id = self.thread().await;
         self.ask(Request::SendPrompt {
             thread_id: thread_id.clone(),
@@ -111,7 +115,7 @@ impl Rig {
             model: None,
             text,
             summary: None,
-            attachments: vec![],
+            attachments,
         })
         .await
         .unwrap();
@@ -399,6 +403,59 @@ fn spoken(thread: &Thread) -> String {
         .collect()
 }
 
+/// The buttons of the Chart tab: the agent draws what the attached tab holds, by its own query.
+async fn attached_tab_as_a_chart(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    // The reading accounts of the servers may see every column of it.
+    let events = rig.table("events");
+    // The limit keeps the tab short. A count is about the whole table.
+    let cut = format!("SELECT * FROM {events} LIMIT 5;");
+    let grouped =
+        format!("SELECT kind, COUNT(*) AS actions FROM {events} GROUP BY kind -- by kind");
+    let (total, _) = rig
+        .person(&format!("SELECT id FROM {events}"))
+        .await
+        .unwrap();
+    for (sql, question, kind) in [
+        (
+            &cut,
+            "Count the rows by kind and show them as a chart.",
+            ChartType::Bar,
+        ),
+        (
+            &cut,
+            "Pick the chart that shows the attached tab best, and prepare it.",
+            ChartType::Line,
+        ),
+        (&grouped, "Show actions by kind as a chart.", ChartType::Bar),
+    ] {
+        let tab = rig.tab(sql).await;
+        let query = rig.begin(&tab, sql).await.unwrap();
+        let ended = rig.outcome(&query).await;
+        assert!(
+            matches!(ended, QueryEvent::Finished { .. }),
+            "{sql}: {ended:?}"
+        );
+        let (thread, _) = rig.question(question.to_owned(), vec![tab]).await;
+        let text = spoken(&thread);
+        let made = thread
+            .artifact_ids
+            .first()
+            .unwrap_or_else(|| panic!("{question}: {text}"));
+        let artifact = rig.artifact(made).await;
+        let version = &artifact.versions[0];
+        let chart = version.chart.as_ref().unwrap();
+        assert_eq!(chart.chart, kind, "{question}: {text}");
+        let rows = rig.rows(version.result.as_ref().unwrap()).await;
+        let drawn: u32 = rows
+            .iter()
+            .map(|row| text_of(&row[1]).parse::<u32>().unwrap())
+            .sum();
+        assert_eq!(drawn, total.rows, "{question}: every event is counted once");
+    }
+    rig.service.shutdown().await;
+}
+
 async fn last_week_question(dialect: Dialect) {
     let mut rig = Rig::start(dialect).await;
     let (thread, asked) = rig.turn("most signups last week").await;
@@ -678,7 +735,7 @@ macro_rules! on_engine {
         mod $engine {
             use super::*;
             on_engine!(@tests $dialect, [$($ignored)?],
-                last_week_question, weekly_chart, refusals, exact_values, cancelling,
+                last_week_question, weekly_chart, attached_tab_as_a_chart, refusals, exact_values, cancelling,
                 definitions_and_plan);
         }
     };

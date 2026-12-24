@@ -1,5 +1,6 @@
 //! The scripted flows. Each one calls tools through the host and reports what came back.
 
+mod attached_chart;
 mod dates;
 mod disable;
 mod fallback;
@@ -12,9 +13,17 @@ use super::data::{ScenarioKind, data, fill, grouped};
 use super::read::{self, ResultData};
 use super::sql::{self, AccountsShape, Statement};
 use super::turn::{Halt, Turn};
+use crate::Prompt;
 use mirno_contracts::{
     CatalogTable, ChartSpec, Dialect, ResultColumn, ResultId, ToolCall, ToolOutput,
 };
+
+/// The scenario for a question. One that is written down goes before a chart of an attached tab.
+pub fn select(prompt: &Prompt) -> Option<ScenarioKind> {
+    data()
+        .select(&prompt.text)
+        .or_else(|| attached_chart::fits(prompt).then_some(ScenarioKind::AttachedChart))
+}
 
 pub async fn run(turn: &mut Turn<'_>, kind: Option<ScenarioKind>) -> Result<(), Halt> {
     match kind {
@@ -24,6 +33,7 @@ pub async fn run(turn: &mut Turn<'_>, kind: Option<ScenarioKind>) -> Result<(), 
         Some(ScenarioKind::Relationships) => relationships::run(turn).await,
         Some(ScenarioKind::SlowCount) => probes::slow_count(turn).await,
         Some(ScenarioKind::FailingQuery) => probes::failing_query(turn).await,
+        Some(ScenarioKind::AttachedChart) => attached_chart::run(turn).await,
         None => fallback::run(turn).await,
     }
 }

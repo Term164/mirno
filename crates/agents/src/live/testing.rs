@@ -1,7 +1,7 @@
 //! What the tests of every live agent share.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use crate::{Prompt, Said, Speaker, ToolHost};
+use crate::{Attached, Prompt, Said, Speaker, ToolHost};
 use async_trait::async_trait;
 use mirno_contracts::{
     Capabilities, Capability, Connection, ServiceError, ThreadId, ToolCall, ToolOutput,
@@ -40,7 +40,10 @@ pub(super) fn prompt() -> Prompt {
                 text: "Hi there".to_owned(),
             },
         ],
-        context: vec!["Attached tab \"Signups\".".to_owned()],
+        attached: vec![Attached {
+            line: "Attached tab \"Signups\".".to_owned(),
+            query: None,
+        }],
         now: "2026-12-22T22:37:00Z".parse().unwrap(),
     }
 }

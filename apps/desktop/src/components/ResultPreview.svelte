@@ -16,7 +16,13 @@
   import type { QueryTab } from "../lib/state/tabs.svelte";
 
   /** A result the agent made, where it says so: what it is, its first rows or its chart. */
-  let { part }: { part: Extract<UiPart, { kind: "artifact" }> } = $props();
+  interface Props {
+    part: Extract<UiPart, { kind: "artifact" }>;
+    /** In the conversation, or in the tab the question was asked from. */
+    place?: "conversation" | "tab";
+  }
+
+  let { part, place = "conversation" }: Props = $props();
 
   const app = useApp();
   const { cardRows, cardColumns } = defaults.agentPane;
@@ -54,6 +60,19 @@
   const inFront = $derived(
     open !== null && app.tabs.active === open && open.activeVersion === version?.version,
   );
+
+  /** The tab in front asked for it and shows it, larger. */
+  const inTab = $derived.by(() => {
+    const front = app.tabs.activeQuery;
+    if (place === "tab" || front?.view !== "chart") return false;
+    const answer = app.threads.conversations.answerTo(front.asked);
+    return (
+      answer?.parts.some(
+        (p) =>
+          p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
+      ) ?? false
+    );
+  });
 
   /** What stands in for the rows when there are none to show. */
   const instead = $derived.by(() => {
@@ -123,6 +142,8 @@
   {/if}
   {#if inFront}
     <p class="instead">Open beside this conversation.</p>
+  {:else if inTab}
+    <p class="instead">Shown in the tab beside this conversation.</p>
   {:else if instead}
     <p class="instead">{instead}</p>
   {:else if result && chart}

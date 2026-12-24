@@ -13,6 +13,8 @@ pub enum ScenarioKind {
     Relationships,
     SlowCount,
     FailingQuery,
+    /// Has no prompt of its own. It answers any question for a chart of an attached tab.
+    AttachedChart,
 }
 
 #[derive(Debug, Deserialize)]
@@ -100,6 +102,25 @@ pub struct FailingText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachedChartText {
+    pub lead: String,
+    pub sum_title: String,
+    pub sum_note: String,
+    pub count_title: String,
+    pub count_measure: String,
+    pub count_note: String,
+    pub spread_title: String,
+    pub spread_note: String,
+    pub by_day: String,
+    pub most: String,
+    pub first: String,
+    pub empty: String,
+    pub nothing: String,
+    pub no_query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FallbackText {
     pub cannot: String,
     pub targets: String,
@@ -131,6 +152,7 @@ pub struct Text {
     pub relationships: RelationshipsText,
     pub slow_count: SlowText,
     pub failing_query: FailingText,
+    pub attached_chart: AttachedChartText,
     pub fallback: FallbackText,
     pub denied: String,
     pub failed: String,

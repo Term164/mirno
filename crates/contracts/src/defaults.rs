@@ -225,6 +225,8 @@ pub struct Limits {
     pub agent_history_max_chars: usize,
     /// Longest summary of what another agent answered.
     pub agent_summary_max_chars: usize,
+    /// Longest SQL of an attached tab that goes along with a question.
+    pub attached_sql_max_chars: usize,
     /// Most tables one schema search returns to an agent.
     pub search_result_tables: usize,
     /// Most function names one schema search returns to an agent.

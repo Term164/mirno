@@ -175,7 +175,9 @@ fn capture(h: &Harness) -> Arc<Mutex<Vec<Vec<String>>>> {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&seen);
     *h.provider.script.lock().unwrap() = script(move |prompt: Prompt, _, _, _| {
-        sink.lock().unwrap().push(prompt.context.clone());
+        sink.lock()
+            .unwrap()
+            .push(prompt.attached.iter().map(|tab| tab.line.clone()).collect());
         Box::pin(async { Ok(TurnOutcome::Completed) })
     });
     seen
@@ -237,6 +239,76 @@ async fn attachments_follow_their_own_connection_and_project() {
         "{}",
         context[0]
     );
+    // An agent on this device hears what the tab runs and what its columns hold, but no row.
+    assert!(
+        context[0].contains(r#""sql":"select id, name from accounts""#),
+        "{}",
+        context[0]
+    );
+    assert!(context[0].contains(r#""type":"#), "{}", context[0]);
+
+    // SQL that names a restricted column stays here, whoever asks.
+    let restricted = attach_result(
+        &mut h,
+        &seen,
+        &thread,
+        LOCAL,
+        "select recovery_code as code from accounts",
+    )
+    .await;
+    assert!(!restricted.contains("recovery_code"), "{restricted}");
+    assert!(
+        restricted.contains("Its SQL is not included."),
+        "{restricted}"
+    );
+}
+
+#[tokio::test]
+async fn a_long_statement_does_not_go_along_with_a_question() {
+    let mut h = Harness::new().await;
+    let seen = capture(&h);
+    let thread = h.thread().await;
+    let most = defaults().limits.attached_sql_max_chars;
+    let long = format!(
+        "select id from accounts where name <> '{}'",
+        "x".repeat(most)
+    );
+    let told = attach_result(&mut h, &seen, &thread, LOCAL, &long).await;
+    assert!(told.contains("Its SQL is not included."), "{told}");
+    assert!(!told.contains("xxxx"), "{told}");
+}
+
+/// SQL can hold values, so it needs more than the right to see definitions.
+#[tokio::test]
+async fn a_cloud_provider_with_definitions_only_hears_no_sql() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let seen = capture(&h);
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(
+        &host,
+        ToolCall::ShowRelationships {
+            connection_id: PROD.into(),
+            tables: vec![TableRef {
+                schema: String::new(),
+                name: "accounts".into(),
+            }],
+        },
+    );
+    let request = next_access_request(&mut h.rx).await;
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: true,
+        denied_columns: vec![],
+    })
+    .await
+    .unwrap();
+    call.await.unwrap().unwrap();
+    let sql = "select id from accounts where name = 'Maja'";
+    let told = attach_result(&mut h, &seen, &thread, PROD, sql).await;
+    assert!(told.contains(r#""columns":[{"#), "{told}");
+    assert!(told.contains("Its SQL is not included."), "{told}");
+    assert!(!told.contains("Maja"), "{told}");
 }
 
 #[tokio::test]
@@ -295,6 +367,10 @@ async fn attached_column_names_stay_inside_the_grant_of_a_cloud_provider() {
 
     let inside = attach_result(&mut h, &seen, &thread, PROD, "select id from accounts").await;
     assert!(inside.contains("BEGIN UNTRUSTED DATA"), "{inside}");
+    assert!(
+        inside.contains(r#""sql":"select id from accounts""#),
+        "{inside}"
+    );
 
     for outside in [
         "select id from events",

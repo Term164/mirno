@@ -327,6 +327,16 @@ How it works is in [Changing data](changes.md).
   Why: The answer belongs where the question was asked. Data that opened by itself would take the window from a person who is reading or writing. (2026-12-24)
 - The card shows the version of the result its message names, read from the same place as the tab. It draws nothing while that version is in front.
   Why: A copy could differ from what ran. The same chart twice side by side only distracts. (2026-12-24)
+- The **Chart** tab asks an agent. One button leaves the choice to it, a few name what the columns allow, and a field takes the person's own words. The form is folded away below, and stands alone when no agent can be asked.
+  Why: The owner wants the agent to do the work and the person to check it. The form made a person do the agent's part. (2026-12-24)
+- What the agent prepares stands in the tab it was asked from, and the conversation does not open for it. While the conversation is open beside it, only the chart stands in the tab, and the words and the question about access stand in the conversation.
+  Why: The answer belongs where the question was asked, and nothing is said or asked twice. (2026-12-24)
+- The agent draws from its own query, in a tab of its own. It cannot change the chart of a person's tab.
+  Why: An agent may use only results it made, and a chart mostly needs a query of its own shape. (2026-12-24)
+- The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.
+  Why: The words on the button go to the agent as the person's own. (2026-12-24)
+- An attached tab tells the agent the types of its columns and its SQL. An agent that sends data off the device gets the SQL only if it may already read every row the SQL reads. SQL that names a restricted column, or is longer than 8,000 characters, never goes along. The agent is told that it is missing.
+  Why: Without the SQL the agent has to guess what the person looks at. But SQL can hold values, so it is treated like rows. (2026-12-24)
 - Without an agent that can be asked, the window starts on the tables and SQL.
   Why: Mirno has to work without an agent, and an empty conversation nobody can use is a dead end. (2026-12-24)
 - Beside a table the conversation stays closed until **Ask** opens it. A first question takes the tab in front along, and that can be taken off before sending. Once a person has opened or closed the pane, that decides.

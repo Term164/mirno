@@ -1,7 +1,7 @@
 //! One turn: tool calls and text, both interruptible at every await.
 
 use super::data::{data, fill};
-use crate::{Prompt, ProviderEvent, ToolHost, live::session::Speech};
+use crate::{Attached, Prompt, ProviderEvent, ToolHost, live::session::Speech};
 use chrono::{DateTime, Utc};
 use mirno_contracts::{Connection, ErrorCode, ServiceError, ToolCall, ToolOutput, TurnOutcome};
 use std::future::Future;
@@ -33,6 +33,8 @@ pub struct Turn<'a> {
     delay: Duration,
     speech: Speech,
     pub connection: &'a Connection,
+    pub question: &'a str,
+    pub attached: &'a [Attached],
     pub now: DateTime<Utc>,
 }
 
@@ -63,6 +65,8 @@ impl<'a> Turn<'a> {
             delay,
             speech: Speech::default(),
             connection: &prompt.connection,
+            question: &prompt.text,
+            attached: &prompt.attached,
             now: prompt.now,
         }
     }

@@ -35,6 +35,7 @@ Mirno opens on the conversation. If a table is in front, choose **Ask**, then **
 1. The agent asks for access. The question names the database, the table and what it wants to do, and offers to keep columns hidden. Choose **Allow**.
 2. The answer is a card in the conversation, with its database, its number of rows and a chart. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. Nothing opens by itself. **Tabs** says **new** until you look at the result.
 3. Choose **Open**. The chart takes the middle and the conversation moves beside it. Point out the SQL on one line and its two dates above the chart. **Details**, beside the number of rows, has the time, the database, who asked and what was left out. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
+4. Open a table from the **Explorer**, such as `events` on Local, choose **Chart** and then **Pick a chart for me**. The chart appears in the same place, and **Open** shows the SQL behind it.
 
 ## 3. Switch, and nothing moves
 

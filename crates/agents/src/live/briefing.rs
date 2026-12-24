@@ -67,10 +67,10 @@ pub(super) fn message(prompt: &Prompt) -> String {
         }
         text.push_str("</earlier_in_this_conversation>\n\n");
     }
-    if !prompt.context.is_empty() {
+    if !prompt.attached.is_empty() {
         text.push_str("<attached>\n");
-        for line in &prompt.context {
-            let _ = writeln!(text, "- {line}");
+        for tab in &prompt.attached {
+            let _ = writeln!(text, "- {}", tab.line);
         }
         text.push_str("</attached>\n\n");
     }

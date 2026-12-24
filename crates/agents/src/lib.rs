@@ -9,7 +9,9 @@ pub use choice::ProgramChoice;
 pub use mirno_link::ToolHost;
 
 use async_trait::async_trait;
-use mirno_contracts::{Connection, Provider, ServiceError, ThreadId, TurnOutcome};
+use mirno_contracts::{
+    Connection, Provider, QueryParam, ResultColumn, ServiceError, ThreadId, TurnOutcome,
+};
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
 
@@ -33,6 +35,23 @@ pub struct Said {
     pub text: String,
 }
 
+/// A tab the person attached, reduced to what this provider may have.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attached {
+    /// What a model reads about the tab.
+    pub line: String,
+    /// The query behind its last result. `None` when there is none, or this provider may not have it.
+    pub query: Option<AttachedQuery>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttachedQuery {
+    pub sql: String,
+    pub params: Vec<QueryParam>,
+    /// Without the restricted ones.
+    pub columns: Vec<ResultColumn>,
+}
+
 pub struct Prompt {
     pub thread_id: ThreadId,
     pub text: String,
@@ -42,8 +61,7 @@ pub struct Prompt {
     /// What this provider and the person said before, oldest first, with the summaries the person
     /// checked of what other providers answered.
     pub history: Vec<Said>,
-    /// Reviewed context lines, already filtered for what may leave the device.
-    pub context: Vec<String>,
+    pub attached: Vec<Attached>,
     pub now: chrono::DateTime<chrono::Utc>,
 }
 

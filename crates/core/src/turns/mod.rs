@@ -115,12 +115,12 @@ impl Service {
             let history = self
                 .history(thread_id, provider_id, asked.summary.as_deref())
                 .await?;
-            let (message, context) = self
+            let (message, attached) = self
                 .prepare_turn(&thread, &rt, &info.name, &asked, &turn)
                 .await?;
-            Ok((message, context, history))
+            Ok((message, attached, history))
         };
-        let (user_message, context, history) = match setup.await {
+        let (user_message, attached, history) = match setup.await {
             Ok(done) => done,
             Err(error) => {
                 self.turns.end(thread_id);
@@ -134,7 +134,7 @@ impl Service {
             model: asked.model,
             connection: rt.view(),
             history,
-            context,
+            attached,
             now: self.agent_clock.now(),
         };
         let service = Arc::clone(self);

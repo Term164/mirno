@@ -6,6 +6,7 @@
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
   import { prefs } from "../lib/prefs.svelte";
   import { providerStatusText } from "../lib/rules/provider";
+  import ProviderDisclosure from "./ProviderDisclosure.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
@@ -142,12 +143,7 @@
   <div class="via">
     {#if provider}
       <p class="disclosure">
-        {#if provider.leavesDevice}
-          <strong>Data you allow leaves this device through {provider.name}.</strong>
-        {:else}
-          Runs on this device. Nothing is sent elsewhere.
-        {/if}
-        {#if provider.disclosure}{provider.disclosure}{/if}
+        <ProviderDisclosure {provider} />
       </p>
     {/if}
     <div class="who">
@@ -250,10 +246,6 @@
   .disclosure {
     flex: 1 1 24ch;
     margin: 0;
-  }
-  .disclosure strong {
-    color: var(--mirno-ink);
-    font-weight: 600;
   }
   .who {
     display: flex;

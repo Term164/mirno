@@ -126,6 +126,8 @@ export class QueryEngine {
     artifact: Artifact,
     sql: string,
     params: QueryParam[],
+    /** What the agent worked out, for a statement these datasets cannot answer. */
+    made: Dataset | null = null,
   ): Promise<{ queryId: string; version: number }> {
     const state = this.#state;
     const connection = state.connectionOf(artifact.target.connectionId);
@@ -159,7 +161,7 @@ export class QueryEngine {
         nextAction: "fillBindings",
       });
     }
-    const dataset = this.#datasetOrRefusal(connection, sql, params);
+    const dataset = made ?? this.#datasetOrRefusal(connection, sql, params);
     const queryId = state.id("qry");
     const resultId = state.id("res");
     const version = artifact.versions.length + 1;

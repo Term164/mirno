@@ -16,6 +16,8 @@ export class UiState {
   railStart = $state<RailView>("threads");
   /** A collapsed pane shown over the work instead of beside it. */
   overlay = $state<"rail" | "agent" | null>(null);
+  /** Whether the conversation can be seen now, in whichever place. */
+  conversationShown = $state(false);
   /** Asks the composer to take focus. */
   readonly composerFocus = new FocusSignal();
   /** Asks for the conversation to be seen, beside whatever is open. */

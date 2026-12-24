@@ -87,6 +87,22 @@
       "unexpected": "That query was expected to fail and did not. Nothing has changed.",
       "table": "mirno_missing_table"
     },
+    "attachedChart": {
+      "lead": "Preparing a chart of the attached tab.",
+      "sumTitle": "{measure} by {by}",
+      "sumNote": "Adds up {measure} for each {by}. Rows without {by} are left out.",
+      "countTitle": "Rows by {by}",
+      "countMeasure": "Number of rows",
+      "countNote": "Counts the rows for each {by}. Rows without {by} are left out.",
+      "spreadTitle": "How {measure} spreads",
+      "spreadNote": "Shows how the values of {measure} spread. Rows without {measure} are left out.",
+      "byDay": "Days are as the database stores them.",
+      "most": "Shows at most {most} values, the largest first.",
+      "first": "{label} comes first with {value}.",
+      "empty": "The attached tab has no rows to draw.",
+      "nothing": "I found no number, date or category in the attached tab, so there is nothing to draw.",
+      "noQuery": "I cannot see the query behind the attached tab, so I cannot draw it. Run the tab first, or allow access to its table."
+    },
     "fallback": {
       "cannot": "I do not know that one.",
       "targets": "I can see {count} {targetNoun}: {targets}.",

@@ -10,7 +10,13 @@
   import ResultPreview from "./ResultPreview.svelte";
   import ToolActivityView from "./ToolActivity.svelte";
 
-  let { message }: { message: UiMessage } = $props();
+  interface Props {
+    message: UiMessage;
+    /** Beside the data it was asked from, or among the other messages. */
+    place?: "conversation" | "tab";
+  }
+
+  let { message, place = "conversation" }: Props = $props();
   const app = useApp();
 
   /** Consecutive tool parts collapse into one line. */
@@ -54,7 +60,7 @@
       {:else if group.part.kind === "text"}
         <AgentText text={group.part.text} />
       {:else if group.part.kind === "artifact"}
-        <ResultPreview part={group.part} />
+        <ResultPreview part={group.part} {place} />
       {:else if group.part.kind === "map"}
         <MapPreview part={group.part} />
       {:else if group.part.kind === "proposal"}

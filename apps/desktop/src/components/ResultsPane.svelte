@@ -10,7 +10,10 @@
   import { changeSince } from "../lib/rules/stale";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import { canBeAsked } from "../lib/rules/provider";
   import { suggestChart } from "../lib/suggest";
+  import ChartAnswer from "./ChartAnswer.svelte";
+  import ChartAsk from "./ChartAsk.svelte";
   import ChartBuilder from "./ChartBuilder.svelte";
   import EditBar from "./EditBar.svelte";
   import OtherEdits from "./OtherEdits.svelte";
@@ -43,6 +46,9 @@
   );
 
   const chartSpec = $derived<ChartSpec | null>(version?.chart ?? null);
+
+  /** Whether an agent can prepare a chart. Without one the person sets it up. */
+  const agent = $derived(canBeAsked(app.providers.selected));
 
   const actionContext = $derived({ app, ui, tab, connection });
 
@@ -107,6 +113,16 @@
   />
 {/snippet}
 
+{#snippet builder()}
+  {#if version && result}
+    <ChartBuilder
+      columns={result.columns}
+      initial={chartSpec ?? suggestChart(effectiveColumns, result.rows.rowCount)}
+      onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
+    />
+  {/if}
+{/snippet}
+
 <div class="pane">
   <ResultHead {tab} />
   <OtherEdits {tab} />
@@ -148,36 +164,35 @@
           </div>
           <EditBar {result} />
         {/if}
-      {:else if chartSpec}
-        <div class="chart">
-          <ResultChart
-            chart={chartSpec}
-            columns={result.columns}
-            rows={chartRows}
-            totalRows={result.rows.rowCount}
-            truncated={truncation !== null}
-          />
-          <details class="rebuild">
-            <summary>Change chart</summary>
-            <ChartBuilder
-              columns={result.columns}
-              initial={chartSpec}
-              onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
-            />
-          </details>
-        </div>
       {:else}
         <div class="chart">
-          <StateNotice
-            tone="neutral"
-            title="No chart for this version"
-            body="Pick the columns to draw. The table stays as it is."
-          />
-          <ChartBuilder
-            columns={result.columns}
-            initial={suggestChart(effectiveColumns, result.rows.rowCount)}
-            onApply={(spec) => void app.runner.setChart(tab, version.version, spec)}
-          />
+          <ChartAnswer {tab} />
+          {#if chartSpec}
+            <ResultChart
+              chart={chartSpec}
+              columns={result.columns}
+              rows={chartRows}
+              totalRows={result.rows.rowCount}
+              truncated={truncation !== null}
+            />
+          {/if}
+          {#if agent}
+            <ChartAsk {tab} columns={effectiveColumns} rows={chartRows} />
+          {:else if !chartSpec}
+            <StateNotice
+              tone="neutral"
+              title="No chart for this version"
+              body="Pick the columns to draw. The table stays as it is."
+            />
+          {/if}
+          {#if agent || chartSpec}
+            <details class="rebuild">
+              <summary>Set it up yourself</summary>
+              {@render builder()}
+            </details>
+          {:else}
+            {@render builder()}
+          {/if}
         </div>
       {/if}
     {/if}

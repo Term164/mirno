@@ -6,12 +6,14 @@ import type {
   ConnectionId,
   Dialect,
   ExplainPlan,
+  MessageId,
   Proposal,
   ProposalId,
   QueryId,
   QueryParam,
   ResultView,
   ServiceError,
+  ThreadId,
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { FocusSignal } from "../focus.svelte";
@@ -67,6 +69,12 @@ export type ExplainState =
   | { status: "ready"; plan: ExplainPlan; sql: string }
   | { status: "error"; error: ServiceError };
 
+/** A question asked with a button of a tab. Its answer is the message that follows it. */
+export interface AskedQuestion {
+  threadId: ThreadId;
+  messageId: MessageId;
+}
+
 /** A durable SQL tab. Its target is fixed by the artifact and never follows the project default. */
 export class QueryTab implements TabBase {
   readonly kind = "query" as const;
@@ -85,6 +93,9 @@ export class QueryTab implements TabBase {
   runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
+  /** What the person last asked an agent to draw from this tab. */
+  asked = $state.raw<AskedQuestion | null>(null);
+  askError = $state.raw<ServiceError | null>(null);
   /** The person came for the rows, so the SQL takes one line. */
   folded = $state(false);
   /** The person opened the editor. */

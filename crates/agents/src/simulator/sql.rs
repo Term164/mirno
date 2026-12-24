@@ -1,5 +1,6 @@
 //! SQL for each scenario, written per dialect. Dates are bound parameters, never text in the SQL.
 
+use crate::AttachedQuery;
 use chrono::NaiveDateTime;
 use mirno_contracts::{Cell, ColumnType, Dialect, QueryParam};
 
@@ -176,6 +177,73 @@ pub fn disable_accounts(table: &str, ids: &[i64]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("UPDATE {table} SET status = 'inactive' WHERE id IN ({list})")
+}
+
+/// The columns of a query that draws a chart of an attached tab.
+pub const CHART_LABEL: &str = "chart_label";
+pub const CHART_VALUE: &str = "chart_value";
+
+/// What an attached query reads from. The first look at a table is cut at a limit, and a chart of
+/// it is about the whole table.
+fn attached_source(query: &AttachedQuery) -> String {
+    let text = query.sql.trim().trim_end_matches(';').trim_end();
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if let [select, "*", from, table, limit, count] = words.as_slice()
+        && select.eq_ignore_ascii_case("select")
+        && from.eq_ignore_ascii_case("from")
+        && limit.eq_ignore_ascii_case("limit")
+        && count.chars().all(|c| c.is_ascii_digit())
+    {
+        return (*table).to_owned();
+    }
+    // The bracket stands on a line of its own, so a comment at the end cannot hide it.
+    format!("(\n{text}\n) AS attached")
+}
+
+/// One value for each group of an attached query: the sum of `measure`, or the number of rows.
+#[must_use]
+pub fn chart_groups(
+    dialect: Dialect,
+    query: &AttachedQuery,
+    by: &str,
+    by_day: bool,
+    measure: Option<&str>,
+    most: usize,
+) -> Statement {
+    let by = identifier(dialect, by);
+    let source = attached_source(query);
+    let label = match (by_day, dialect) {
+        (false, _) => by.clone(),
+        (true, Dialect::Sqlite) => format!("date({by})"),
+        (true, Dialect::Postgres | Dialect::Mysql) => format!("CAST({by} AS date)"),
+    };
+    let value = measure.map_or_else(
+        || "COUNT(*)".to_owned(),
+        |name| format!("SUM({})", identifier(dialect, name)),
+    );
+    let order = if by_day {
+        CHART_LABEL.to_owned()
+    } else {
+        format!("{CHART_VALUE} DESC, {CHART_LABEL}\nLIMIT {most}")
+    };
+    Statement {
+        sql: format!(
+            "SELECT {label} AS {CHART_LABEL}, {value} AS {CHART_VALUE}\nFROM {source}\n\
+             WHERE {by} IS NOT NULL\nGROUP BY {label}\nORDER BY {order}"
+        ),
+        params: query.params.clone(),
+    }
+}
+
+/// The single values of one column of an attached query.
+#[must_use]
+pub fn chart_values(dialect: Dialect, query: &AttachedQuery, measure: &str) -> Statement {
+    let name = identifier(dialect, measure);
+    let source = attached_source(query);
+    Statement {
+        sql: format!("SELECT {name} AS {CHART_VALUE}\nFROM {source}\nWHERE {name} IS NOT NULL"),
+        params: query.params.clone(),
+    }
 }
 
 /// A read that is slow on purpose: a table joined with itself.

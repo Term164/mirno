@@ -8,6 +8,7 @@ import {
   type ToolActivity,
 } from "@mirno/contracts";
 import type { AccessDesk } from "./access";
+import { chartOf } from "./chart";
 import { Failure, sleep } from "./failure";
 import type { QueryEngine } from "./queries";
 import { fillText, scenarioFor, type Scenario, type ScenarioStep, type ToolSpec } from "./scenario";
@@ -57,6 +58,7 @@ export class SimulatedAgent {
     providerId: string,
     question: Message,
     text: string,
+    attachments: readonly string[],
   ): Promise<void> {
     const state = this.#state;
     const connection = state.connectionOf(connectionId);
@@ -199,6 +201,31 @@ export class SimulatedAgent {
           Object.assign(values, firstRow(artifact.id, ran.version, state));
           return null;
         }
+        case "chart": {
+          const from = attachments[0];
+          const made = from ? chartOf(state, from, text) : null;
+          if (!made) {
+            await say(step.nothing);
+            return "completed";
+          }
+          const ended = await play({ ...step.access, kind: "requireAccess", tables: made.tables });
+          if (ended) return ended;
+          const callId = state.id("call");
+          const call = { ...step.call, detail: made.sql };
+          showTool(call, callId, "running");
+          const { title, sql, params, chart } = made;
+          const artifact = state.createArtifact(connection.id, threadId, title, sql, params);
+          const ran = await this.#queries.runQuery(artifact, sql, params, made.data);
+          await this.#queries.untilEnded(ran.queryId);
+          const done = state.artifactOf(artifact.id);
+          state.putArtifact({
+            ...done,
+            versions: done.versions.map((v) => (v.version === ran.version ? { ...v, chart } : v)),
+          });
+          showTool(call, callId, "succeeded");
+          show({ kind: "artifact", artifactId: artifact.id, version: ran.version, title });
+          return null;
+        }
         default:
           assertNever(step, "scenario step");
           return null;
@@ -209,7 +236,7 @@ export class SimulatedAgent {
     this.#turns.set(threadId, turn);
     state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId, question } });
     await sleep(0);
-    const scenario = scenarioFor(text, this.#scenarios);
+    const scenario = scenarioFor(text, attachments.length > 0, this.#scenarios);
     for (const step of scenario.steps) {
       const ended = await play(step);
       if (ended === "failed") return finish("failed", failure);
