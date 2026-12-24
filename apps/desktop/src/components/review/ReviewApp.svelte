@@ -25,7 +25,7 @@
     testCopy,
   } from "../../lib/rules/proposal-state";
   import { asksToClose } from "../../lib/shortcuts";
-  import { closeThisWindowOrSay } from "../../lib/window-close";
+  import { closeThisWindow, closeThisWindowOrSay } from "../../lib/window-close";
 
   interface Props {
     transport: ReviewTransport | null;
@@ -84,6 +84,16 @@
   async function testOn(connectionId: ConnectionId): Promise<void> {
     const test = await review?.testOnDump(connectionId);
     if (test) show(test);
+  }
+
+  /**
+   * A change that was saved leaves nothing to do here, and Mirno shows its receipt. A test stays:
+   * its way back to the change is in this window.
+   */
+  async function ask(): Promise<void> {
+    if (!review || current?.kind !== "previewed") return;
+    await review.askApproval(current.previewId);
+    if (review.saved && !proposal?.testOf) void closeThisWindow().catch(() => undefined);
   }
 
   function close(): void {
@@ -187,15 +197,10 @@
           plan={shown.plan}
           recovery={shown.recovery}
           {secondsRemaining}
-          review={{
-            mode: "ask",
-            waiting: review.busy === "askApproval",
-            busy: review.busy !== null,
-            tests,
-            onAsk: () => {
-              if (current?.kind === "previewed") void review.askApproval(current.previewId);
-            },
-          }}
+          waiting={review.busy === "askApproval"}
+          busy={review.busy !== null}
+          {tests}
+          onAsk={() => void ask()}
           {evidence}
           onCancel={close}
         />

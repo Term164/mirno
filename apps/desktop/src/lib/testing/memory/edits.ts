@@ -31,6 +31,8 @@ const expired = () =>
 interface Shown {
   version: ArtifactVersion;
   connection: Connection;
+  /** Of the tab that shows it. */
+  title: string;
   pages: Cell[][][];
 }
 
@@ -45,7 +47,12 @@ export function shownBy(state: MemoryState, resultId: string): Shown {
   for (const artifact of state.artifacts.values()) {
     const version = artifact.versions.find((v) => v.result?.resultId === resultId);
     if (version)
-      return { version, pages, connection: state.connectionOf(artifact.target.connectionId) };
+      return {
+        version,
+        pages,
+        title: artifact.title,
+        connection: state.connectionOf(artifact.target.connectionId),
+      };
   }
   throw expired();
 }

@@ -29,10 +29,19 @@ pub(crate) struct ResultMeta {
     pub summary: Option<ResultSummary>,
 }
 
+/// By row and column of a page.
+type LongValues = HashMap<(usize, usize), String>;
+
+/// The rows of one page and the whole text of its cells that are cut.
+pub(crate) struct KeptPage {
+    pub rows: Arc<Vec<Vec<Cell>>>,
+    pub long: Arc<LongValues>,
+}
+
 struct StoredPage {
     rows: Arc<Vec<Vec<Cell>>>,
     /// The whole text of cells that are cut in `rows`, by row and column.
-    long: HashMap<(usize, usize), String>,
+    long: Arc<LongValues>,
     weight: usize,
     tick: u64,
     /// Read by a paired program.
@@ -140,10 +149,11 @@ impl ResultStore {
             (id.clone(), sequence),
             StoredPage {
                 rows: Arc::new(rows),
-                long: long
-                    .into_iter()
-                    .map(|value| ((value.row, value.column), value.text))
-                    .collect(),
+                long: Arc::new(
+                    long.into_iter()
+                        .map(|value| ((value.row, value.column), value.text))
+                        .collect(),
+                ),
                 weight,
                 tick,
                 of_program,
@@ -233,6 +243,19 @@ impl ResultStore {
             return None;
         };
         page.rows.into_iter().nth(at)
+    }
+
+    /// Every page in order. `None` when one of them is gone.
+    pub(crate) fn pages(&self, id: &ResultId) -> Option<Vec<KeptPage>> {
+        let inner = self.inner.guard();
+        let kept = |sequence: &u32| {
+            let page = inner.pages.get(&(id.clone(), *sequence))?;
+            Some(KeptPage {
+                rows: Arc::clone(&page.rows),
+                long: Arc::clone(&page.long),
+            })
+        };
+        inner.metas.get(id)?.pages.keys().map(kept).collect()
     }
 
     /// True while every page of the result can still be fetched.

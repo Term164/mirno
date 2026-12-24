@@ -59,7 +59,7 @@
         name="receipt"
         narrow
         drawn={DRAWN}
-        alt="The receipt, marked as saved. Changed 3 rows in Production, with the time of the commit. Revert is available for seven days if these rows remain unchanged."
+        alt="The receipt, marked as saved. Changed 3 rows in Production, with the time of the commit and the button Revert. Revert is available for seven days if these rows remain unchanged."
         caption="After: the receipt."
       />
     </div>

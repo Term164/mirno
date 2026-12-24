@@ -11,7 +11,6 @@ export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
 export { default as RowChanges } from "./components/RowChanges.svelte";
 export { default as ReceiptCard } from "./components/ReceiptCard.svelte";
-export type { ReviewMode } from "./components/review";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
 export { CellEdits, type EditedCell, type GridEditing } from "./grid/edits.svelte";

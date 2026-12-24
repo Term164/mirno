@@ -112,6 +112,9 @@ impl EndpointPolicy for FixtureEndpoints {
     }
 }
 
+/// Where the bridge saves files, inside its data folder. A browser has no dialog to ask in.
+const EXPORTS: &str = "exports";
+
 /// The browser opens the setup and the review page itself, so there is no window to manage. The chooser returns
 /// a file the fixtures own, so no dialog and no path from the person.
 pub struct BridgeSetupHost {
@@ -188,6 +191,17 @@ impl SetupHost for BridgeSetupHost {
                 "The development bridge has no file dialog. Start it with --program-file.",
             )
         })
+    }
+
+    async fn choose_save_path(&self, name: &str) -> Result<Option<PathBuf>, ServiceError> {
+        let folder = self.data_dir.join(EXPORTS);
+        std::fs::create_dir_all(&folder).map_err(|_| {
+            ServiceError::new(
+                ErrorCode::CapabilityDisabled,
+                "The development bridge could not make its folder for saved files.",
+            )
+        })?;
+        Ok(Some(folder.join(name)))
     }
 }
 

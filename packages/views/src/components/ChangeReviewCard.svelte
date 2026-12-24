@@ -5,7 +5,6 @@
   import { formatCountdown } from "../format/time";
   import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
   import { environmentLabel, environmentTone, placeLabel } from "../format/target";
-  import type { ReviewMode } from "./review";
   import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
   import StateNotice from "./StateNotice.svelte";
@@ -24,10 +23,16 @@
     recovery: RecoveryCoverage;
     /** Seconds until the preview expires. Null when unknown. */
     secondsRemaining: number | null;
-    review: ReviewMode;
+    /** Asks for the system dialog. That dialog approves, and nothing in this card does. */
+    onAsk: () => void;
+    /** The system dialog is open or the change is being applied. */
+    waiting: boolean;
+    /** Something else is being asked. Nothing can be pressed, and no dialog is open. */
+    busy?: boolean;
+    /** Try the change somewhere else first. Stands between Cancel and the approval. */
+    tests?: readonly { label: string; onclick: () => void }[];
     /** What is known about the change from elsewhere, shown under its rows. */
     evidence?: Snippet;
-    cancelLabel?: string;
     onCancel: () => void;
   }
 
@@ -42,9 +47,11 @@
     plan,
     recovery,
     secondsRemaining,
-    review,
+    onAsk,
+    waiting,
+    busy = false,
+    tests = [],
     evidence,
-    cancelLabel = "Cancel",
     onCancel,
   }: Props = $props();
 
@@ -54,13 +61,13 @@
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, placeLabel(environment, connectionName)));
   const tone = $derived(reviewTone(environment));
-  const locked = $derived(review.mode === "ask" && (review.waiting || review.busy === true));
+  const locked = $derived(waiting || busy);
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
   onMount(() => cancelButton.focus());
 </script>
 
-<section class="card" aria-labelledby="review-heading" data-tone={tone} data-mode={review.mode}>
+<section class="card" aria-labelledby="review-heading" data-tone={tone}>
   <header class="target">
     <p class="crumbs">
       <!-- The target reads here as it does everywhere else: its own icon and its own colour. -->
@@ -137,9 +144,7 @@
       </p>
     {/if}
     <p class="note" role="status">
-      {#if review.mode === "inspect"}
-        Approval happens only in the Mirno review window. Nothing here can approve this change.
-      {:else if review.waiting}
+      {#if waiting}
         Waiting for your answer in the system dialog.
       {:else}
         A system dialog asks once more. Only that dialog approves.
@@ -147,72 +152,56 @@
     </p>
     <div class="actions">
       <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
-        {cancelLabel}
+        Cancel
       </button>
       <span class="spacer"></span>
-      {#if review.mode === "ask"}
-        {#each review.tests ?? [] as test (test.label)}
-          <button type="button" class="btn test" disabled={locked} onclick={test.onclick}>
-            {test.label}
-          </button>
-        {/each}
-        <button
-          type="button"
-          class="btn final"
-          disabled={locked || secondsRemaining === 0}
-          onclick={review.onAsk}
-        >
-          {approveLabel(plan.rows.length)}
+      {#each tests as test (test.label)}
+        <button type="button" class="btn test" disabled={locked} onclick={test.onclick}>
+          {test.label}
         </button>
-      {:else if review.onOpenReview}
-        <button type="button" class="btn final" onclick={review.onOpenReview}>
-          Open review window
-        </button>
-      {/if}
+      {/each}
+      <button
+        type="button"
+        class="btn final"
+        disabled={locked || secondsRemaining === 0}
+        onclick={onAsk}
+      >
+        {approveLabel(plan.rows.length)}
+      </button>
     </div>
   </footer>
 </section>
 
 <style>
+  /* The target and the actions stay in sight while the rows scroll. */
   .card {
     --tone: var(--mirno-accent);
     box-sizing: border-box;
-    padding: var(--mirno-space-5);
-    border-radius: var(--mirno-radius-frame);
+    display: flex;
+    flex-direction: column;
+    height: 100%;
     background: var(--mirno-surface);
     color: var(--mirno-ink);
     font-family: var(--mirno-font-sans);
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
-    border: 1px solid var(--mirno-rule);
-    max-width: 760px;
   }
   .card[data-tone="production"] {
     --tone: var(--mirno-production);
   }
-  /* In a window of its own the target and the actions stay in sight while the rows scroll. */
-  .card[data-mode="ask"] {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    max-width: none;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-  }
-  .card[data-mode="ask"] > * {
+  .card > * {
     padding: var(--mirno-space-4) var(--mirno-space-5);
   }
-  .card[data-mode="ask"] > .target {
+  .card > .target {
     border-bottom: 1px solid var(--mirno-rule);
   }
-  .card[data-mode="ask"] > .body {
+  .card > .body {
     flex: 1;
     min-height: 0;
     overflow: auto;
     padding-block: 0 var(--mirno-space-3);
   }
-  .card[data-mode="ask"] > footer {
+  .card > footer {
     border-top: 1px solid var(--mirno-rule);
   }
   .crumbs {

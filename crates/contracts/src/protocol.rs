@@ -1,10 +1,10 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
     CellEdit, ChartSpec, ClientId, Connection, ConnectionId, Dialect, ErrorCode, ExplainPlan,
-    Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider,
-    QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage,
-    SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft, Thread, ThreadId,
-    ThreadSummary, ViewTicket, contract,
+    ExportFormat, Grant, GrantId, Message, PairedClient, Project, ProjectId, Proposal, ProposalId,
+    Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId,
+    ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError, StatementSpan, SummaryDraft,
+    Thread, ThreadId, ThreadSummary, ViewTicket, contract,
 };
 
 contract! {
@@ -57,6 +57,8 @@ contract! {
         GetPage { result_id: ResultId, sequence: u32 },
         /// The whole text of a cell that is cut in its page. `row` counts over the whole result.
         GetCellValue { result_id: ResultId, row: u32, column_id: String },
+        /// Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.
+        SaveResult { result_id: ResultId, format: ExportFormat },
         ExplainArtifact { artifact_id: ArtifactId, sql: String, params: Vec<QueryParam> },
 
         ListSavedQueries { project_id: ProjectId },
@@ -165,6 +167,8 @@ contract! {
         AcknowledgeBatch,
         GetPage { page: ResultPage },
         GetCellValue { value: String },
+        /// `None` when the person closed the dialog.
+        SaveResult { saved: Option<SavedFile> },
         ExplainArtifact { plan: ExplainPlan },
 
         ListSavedQueries { saved_queries: Vec<SavedQuery> },

@@ -81,6 +81,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
+- A change that a person just asked for opens its review at once. Its tab says where it stands and shows no second preview, and the review window closes after a change was saved.
+  Why: The same rows stood in the tab, in the review window and in the system dialog. The brief asks for the last two: a separate review and a native confirmation. (2026-12-24)
 
 ## Database drivers
 
@@ -325,6 +327,12 @@ How it works is in [Changing data](changes.md).
   Why: Following the system keeps working with any theme. (2026-12-24)
 - A theme is copied as JSON, not saved as a file.
   Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
+- Rows are saved as a file by the service, from the rows it kept. A window names a result and a format. The person names the file in a system dialog, and the window is told its name without the folder.
+  Why: The window keeps having no right to write files, and it cannot put anything else in one. (2026-12-24)
+- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. JSON keeps every digit of a number.
+  Why: One file cannot be both exact and safe to open in a spreadsheet. (2026-12-24)
+- A file is written at the chosen place itself, without a second file beside it.
+  Why: The system dialog allows the one file that was picked. On a Mac another one in the same folder can make the system ask. (2026-12-24)
 - The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.
   Why: The inspector opens under the grid and hid the value it shows. A row that a person scrolled away from must not jump back. (2026-12-24)
 - The tab strip ends with a list of all open tabs. Its button says "new" when a tab that is out of view has a result nobody has looked at.

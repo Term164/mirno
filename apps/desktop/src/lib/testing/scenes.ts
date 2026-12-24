@@ -163,6 +163,11 @@ export const WINDOW_SCENES: Scenes = {
     await page.getByRole("gridcell").nth(1).click({ button: "right" });
     await shows("[role='menu'][aria-label='Cell']");
   },
+  "the export menu": async () => {
+    await openRows();
+    await press("button", "Export");
+    await shows("[role='menu'][aria-label='Export']");
+  },
   "the value inspector": async () => {
     await openRows();
     await page.getByRole("gridcell").nth(1).click();

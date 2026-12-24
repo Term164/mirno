@@ -72,7 +72,7 @@ You have the right SQL open, two connections that look alike, and your finger ab
 | Other programs  | Any that speak MCP and that you [pair](docs/programs.md). Results can appear [inside T3 Code](docs/t3-code.md) |
 | Platforms       | macOS. Windows and Linux are planned, and the app has not been started there yet                               |
 
-Not there yet: inserting and deleting rows, changing table definitions, and export to a file. [What works, and what does not](docs/capabilities.md) has the full list, with every version that was tested.
+Not there yet: inserting and deleting rows, and changing table definitions. [What works, and what does not](docs/capabilities.md) has the full list, with every version that was tested.
 
 ## Try it
 

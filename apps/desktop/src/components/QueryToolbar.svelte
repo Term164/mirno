@@ -153,9 +153,9 @@
         class="tool secondary"
         disabled={proposeChange.disabled !== undefined}
         onclick={() => void proposeChange.run()}
-        title="Keeps this statement as a draft to review. Nothing runs."
+        title="Shows which rows would change. Nothing is saved until you approve it."
       >
-        Propose change
+        Review change
       </button>
     {/if}
     {#if tab.busy}

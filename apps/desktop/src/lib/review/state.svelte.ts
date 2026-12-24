@@ -50,6 +50,11 @@ export class ReviewState {
     return secondsLeft(this.subject?.proposal.state, this.clock.now);
   }
 
+  /** The change is in the database for certain. An unknown outcome is not. */
+  get saved(): boolean {
+    return this.subject?.proposal.state.kind === "committed";
+  }
+
   /** Shows the proposal. A draft was opened to be reviewed, so its rows are looked up at once. */
   async load(): Promise<void> {
     await this.#show("loadReview");

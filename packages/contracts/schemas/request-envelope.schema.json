@@ -562,6 +562,28 @@
           ]
         },
         {
+          "description": "Saves every kept row as a file. The person names it in a dialog of the host, and no path is taken from here.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveResult"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "format": {
+              "$ref": "#/$defs/ExportFormat"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "format"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -1537,6 +1559,26 @@
         "sqlite",
         "postgres",
         "mysql"
+      ]
+    },
+    "ExportFormat": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "json"
+          ]
+        },
+        {
+          "description": "Every value as it is.",
+          "type": "string",
+          "const": "csv"
+        },
+        {
+          "description": "Text that a spreadsheet would run as a formula gets an apostrophe in front.",
+          "type": "string",
+          "const": "spreadsheetCsv"
+        }
       ]
     },
     "ClientId": {

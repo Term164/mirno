@@ -33,6 +33,7 @@ const REVIEW = {
 };
 /** As narrow as the picture stays readable on a phone. */
 const MAIN_NARROW = { width: 620, height: 1000 };
+/** The review and the receipt have less in them, so they fit the width of a phone. */
 const REVIEW_NARROW = { width: 400, height: 720 };
 /** The website shows the review without the empty room below three rows. */
 const REVIEW_SHORT = { width: REVIEW.width, height: 640 };
@@ -141,9 +142,11 @@ async function openApp({ bridge: program }) {
     review: async () => {
       await ask("Disable the three test accounts.");
       await button(/Disable 3 test accounts/).click();
-      const opened = page.waitForEvent("popup");
-      await button("Open review window").click();
-      const review = await opened;
+      // Waited for together, so that a failed click still ends in the cleaning up below.
+      const [review] = await Promise.all([
+        page.waitForEvent("popup"),
+        page.getByRole("button", { name: "Review change", exact: true }).click(),
+      ]);
       await review.setViewportSize(REVIEW);
       await review.getByRole("button", APPROVE).waitFor();
       return review;
@@ -209,12 +212,13 @@ async function forSite({ page, button, ask, converter, review: propose }) {
   await shoot(review, "review", keep);
   await review.setViewportSize(REVIEW_NARROW);
   await shoot(review, "review-narrow", keep);
+  // The review window closes once the change is saved. The receipt is in the tab of the change.
   await review.getByRole("button", APPROVE).click();
-  const receipt = review.getByRole("region", { name: /^Receipt/ });
+  const receipt = page.getByRole("region", { name: /^Receipt/ });
   await receipt.waitFor();
-  await shoot(review, "receipt-narrow", keep, receipt);
-  await review.setViewportSize(REVIEW);
-  await shoot(review, "receipt", keep, receipt);
+  await shoot(page, "receipt", keep, receipt);
+  await page.setViewportSize(REVIEW_NARROW);
+  await shoot(page, "receipt-narrow", keep, receipt);
 
   const sorted = Object.fromEntries(Object.entries(sizes).sort(([a], [b]) => (a < b ? -1 : 1)));
   writeFileSync(join(site, "src", "pictures.json"), `${JSON.stringify(sorted, null, 2)}\n`);

@@ -21,8 +21,8 @@
     },
     {
       area: "Results",
-      today: "Table, chart and plan. Rows can be copied for a spreadsheet",
-      later: "Export to a file",
+      today: "Table, chart and plan. Rows can be copied, or exported as CSV or JSON",
+      later: "Excel files",
     },
     {
       area: "Platforms",

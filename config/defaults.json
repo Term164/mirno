@@ -34,6 +34,7 @@
     "searchResultTables": 25,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
+    "exportNameMaxChars": 80,
     "chartTextMaxChars": 200,
     "sessions": {
       "consoleIdleMs": 600000,

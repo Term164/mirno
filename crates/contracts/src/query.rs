@@ -44,6 +44,40 @@ contract! {
 }
 
 contract! {
+    #[derive(Eq, Copy)]
+    #[serde(rename_all = "camelCase")]
+    pub enum ExportFormat {
+        /// Every value as it is.
+        Csv,
+        /// Text that a spreadsheet would run as a formula gets an apostrophe in front.
+        SpreadsheetCsv,
+        Json,
+    }
+}
+
+impl ExportFormat {
+    /// The ending of the file, without the dot.
+    #[must_use]
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Csv | Self::SpreadsheetCsv => "csv",
+            Self::Json => "json",
+        }
+    }
+}
+
+contract! {
+    #[derive(Eq)]
+    pub struct SavedFile {
+        /// As the person named it, without its folder.
+        pub name: String,
+        pub rows: u32,
+        /// Values that are cut or only described in the file, such as binary ones.
+        pub not_whole: u32,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct ExplainNode { pub label: String, pub detail: Option<String>, pub estimated_cost: Option<String>, #[ts(type = "number | null")] pub estimated_rows: Option<u64>, pub children: Vec<ExplainNode> }
 }

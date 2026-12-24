@@ -37,10 +37,10 @@
         type="button"
         class="m-btn accent"
         disabled={cells.proposing}
-        title="Keeps the edits as one draft to review. Nothing runs."
+        title="Shows the old and new values. Nothing is saved until you approve it."
         onclick={() => void app.proposals.proposeEdits(result)}
       >
-        Propose change
+        Review change
       </button>
     </span>
   </div>

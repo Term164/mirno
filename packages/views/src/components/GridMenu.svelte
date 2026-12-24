@@ -17,9 +17,11 @@
     label: string;
     items: readonly GridMenuItem[];
     onClose: () => void;
+    /** The button that opened it. A press there is its own business. */
+    opener?: HTMLElement | undefined;
   }
 
-  let { x, y, label, items, onClose }: Props = $props();
+  let { x, y, label, items, onClose, opener }: Props = $props();
 
   let menu: HTMLElement;
   let left = $state(0);
@@ -35,7 +37,9 @@
 
   $effect(() => {
     const away = (event: Event): void => {
-      if (!(event.target instanceof Node) || !menu.contains(event.target)) onClose();
+      const { target } = event;
+      if (target instanceof Node && (menu.contains(target) || opener?.contains(target))) return;
+      onClose();
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("resize", onClose);

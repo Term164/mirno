@@ -15,6 +15,7 @@ import type { QueryId } from "./QueryId";
 import type { Receipt } from "./Receipt";
 import type { ResultEditing } from "./ResultEditing";
 import type { ResultPage } from "./ResultPage";
+import type { SavedFile } from "./SavedFile";
 import type { SavedQuery } from "./SavedQuery";
 import type { StatementSpan } from "./StatementSpan";
 import type { SummaryDraft } from "./SummaryDraft";
@@ -57,6 +58,7 @@ export type Response =
   | { kind: "acknowledgeBatch" }
   | { kind: "getPage"; page: ResultPage }
   | { kind: "getCellValue"; value: string }
+  | { kind: "saveResult"; saved: SavedFile | null }
   | { kind: "explainArtifact"; plan: ExplainPlan }
   | { kind: "listSavedQueries"; savedQueries: Array<SavedQuery> }
   | { kind: "saveQuery"; savedQuery: SavedQuery }

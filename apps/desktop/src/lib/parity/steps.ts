@@ -54,6 +54,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   acknowledgeBatch: "step",
   getPage: "step",
   getCellValue: "step",
+  saveResult: "step",
   explainArtifact: "step",
   listSavedQueries: "step",
   saveQuery: "step",
@@ -299,6 +300,11 @@ export const STEPS: Step[] = [
       row: 0,
       columnId: id(c, "column"),
     }),
+  },
+  {
+    name: "save a result as a file",
+    request: (c) => ({ kind: "saveResult", resultId: id(c, "result"), format: "csv" }),
+    exact: (r) => (r.kind === "saveResult" ? r.saved : r),
   },
   {
     name: "acknowledge a batch",

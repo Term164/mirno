@@ -62,7 +62,7 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 - SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
 - SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
 - A value longer than 4 KiB is shown up to there and can be loaded in full up to 1 MiB, while its result is kept and as long as the long values of the result stay below 16 MiB together.
-- Rows can be copied, also for a spreadsheet. There is no export to a file.
+- **Copy table** copies all rows as they are shown, for a spreadsheet. **Export** saves every row of a finished result as CSV, as CSV for spreadsheets or as JSON. That is at most the rows Mirno read, see the limits of a query. Very long text can be cut and binary values are only described, and Mirno says how many. The file holds every column of the result, also restricted ones, and Mirno does not encrypt it. There is no Excel file.
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
 
 ### Changing

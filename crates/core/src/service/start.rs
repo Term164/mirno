@@ -137,7 +137,7 @@ impl Service {
             clients: Clients::new(gateway, options.pairing),
             changes: ChangesState::new(options.changes),
             providers: Providers::new(providers),
-            choosing_program: tokio::sync::Mutex::default(),
+            file_dialog: tokio::sync::Mutex::default(),
             queries: ActiveQueries::default(),
             turns: Turns::default(),
             pending_access: PendingAccess::default(),
