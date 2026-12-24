@@ -46,7 +46,7 @@ jobs:
       - run: cargo fetch --locked
       - name: Generated contracts are current
         run: pnpm contracts:check
-      - run: pnpm verify web tools
+      - run: pnpm verify web licenses tools
 
   rust:
     name: Rust (${{ matrix.os }})

@@ -6,6 +6,10 @@ What was decided and why, by subject. A new decision goes at the end of its subj
 
 - Source under MIT. Official signed binaries: free for personal use, paid for commercial use, with a perpetual fallback licence. Around €49 per commercial developer per year is a working figure only. No feature gates, accounts or AI credits.
   Why: Owner's choice, following Yaak. No licence check ships before owner and legal review. (2026-12-22)
+- What ships from others is under a licence listed in `config/licenses.json`. A check asks Cargo and Vite what ships and writes the notices from it. See [`docs/licenses.md`](licenses.md).
+  Why: An update can bring a new licence in unnoticed, and a list written by hand is wrong after the next one. A script of our own reads Rust and JavaScript together and needs no other tool. (2026-12-24)
+- The app names only the licence of the source code. It says nothing about official builds.
+  Why: Their terms are not final. The About page already stated one of them. (2026-12-24)
 - Development identifier `local.mirno.desktop`.
   Why: Signing identity and domain are not confirmed. (2026-12-22)
 - There is no `changes` crate. Previewing, approving and undoing a change is the module `changes` in `mirno-core`.

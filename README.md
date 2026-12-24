@@ -55,4 +55,6 @@ The guarantee covers what goes through Mirno. See the [threat model](docs/threat
 
 The source code is under the [MIT licence](LICENSE), and you may build and use it for any purpose, including commercial work.
 
+What Mirno ships that others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt), and [docs/licenses.md](docs/licenses.md) says how that is checked.
+
 When official signed builds exist, the plan is to make them free for personal use and paid for commercial use, with every feature in both. Those terms are not final and nothing is on sale.
