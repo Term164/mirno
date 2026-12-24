@@ -12,8 +12,7 @@ use super::{
 };
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue,
-    change::server::{Unfit, count_fits},
-    messages::change as say,
+    change::common::{Facts, count_fits},
 };
 use mirno_contracts::ErrorCode;
 use rusqlite::{Connection, types::Value};
@@ -21,12 +20,6 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-
-fn refused(reason: impl Into<String>) -> Result<Resolved, DriverError> {
-    Ok(Resolved::Refused {
-        reason: reason.into(),
-    })
-}
 
 /// The keys of the rows a change matches, with the new values before the columns settle them.
 struct Matched {
@@ -108,7 +101,7 @@ impl Ctx {
         let statement = &request.statement;
         let shape = match Shape::load(db, &statement.table).map_err(engine)? {
             Ok(shape) => shape,
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         };
         let names: Vec<String> = statement
             .assignments
@@ -117,11 +110,11 @@ impl Ctx {
             .collect();
         let changed = match shape.changeable(db, &names).map_err(engine)? {
             Ok(changed) => changed,
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         };
         let matched = self.matched_rows(db, request, &shape.key_names(), deadline)?;
-        if let Err(Unfit(reason)) = count_fits(matched.len(), request.rows_max) {
-            return refused(reason);
+        if let Err(unfit) = count_fits(matched.len(), request.rows_max) {
+            return Ok(unfit.into());
         }
         let scratch = Scratch::new(&shape.affinities(&changed)).map_err(engine)?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
@@ -137,14 +130,14 @@ impl Ctx {
             let Some(key) =
                 show(&key.iter().collect::<Vec<_>>()).filter(|key| key.iter().all(identifies))
             else {
-                return refused(
+                return Ok(Resolved::refused(
                     "A row has a key that is missing, binary or not a whole number or text, so it cannot be named for certain.",
-                );
+                ));
             };
             let Found::One(row) = reader.read(&key).map_err(engine)? else {
-                return refused(
+                return Ok(Resolved::refused(
                     "A key does not name exactly one row, so the rows cannot be told apart.",
-                );
+                ));
             };
             let values = scratch.settle(values).map_err(engine)?;
             let before = row.picked(changed.positions());
@@ -156,10 +149,10 @@ impl Ctx {
                 continue;
             }
             let (Some(before), Some(after)) = (show(&before), show(&after)) else {
-                return refused(format!(
+                return Ok(Resolved::refused(format!(
                     "A value that would change is binary or longer than {} bytes, so it cannot be shown in full.",
                     request.value_max_bytes
-                ));
+                )));
             };
             rows.push(ChangedRow {
                 key,
@@ -169,22 +162,15 @@ impl Ctx {
                 digest_after,
             });
         }
-        if rows.is_empty() {
-            return refused(say::NOTHING_NEW);
-        }
-        Ok(Resolved::Ready {
-            set: ChangeSet {
-                sql: shape.update_row(&changed),
-                key_columns: shape.key_names(),
-                changed_columns: shape.chosen_names(&changed),
-                definition: shape.definition.clone(),
-                table: shape.table,
-                rows,
-                compared_columns: Vec::new(),
-            },
-            unchanged,
-            notes: Vec::new(),
-        })
+        let facts = Facts {
+            sql: shape.update_row(&changed),
+            key_columns: shape.key_names(),
+            changed_columns: shape.chosen_names(&changed),
+            definition: shape.definition,
+            table: shape.table,
+            compared_columns: Vec::new(),
+        };
+        Ok(facts.resolve(rows, unchanged, Vec::new()))
     }
 
     /// Runs the conditions and new values of the change, which are text of a caller, under the

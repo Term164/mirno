@@ -18,7 +18,7 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
-    change::server::{
+    change::common::{
         Commit, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
         wrong_database,
     },

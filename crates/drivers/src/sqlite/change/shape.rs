@@ -3,7 +3,7 @@
 use super::super::catalog::SCHEMA;
 use super::quoted;
 use crate::{
-    change::{hex, server::Unfit},
+    change::{common::Unfit, hex},
     messages::change as say,
 };
 use mirno_contracts::TableRef;

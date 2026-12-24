@@ -17,7 +17,7 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, DriverError, NotApplied, RowState, ServerIdentity,
     WriteLimits,
-    change::server::{cannot_write, ended_early, not_as_reviewed, took_too_long},
+    change::common::{cannot_write, ended_early, not_as_reviewed, took_too_long},
     messages::change as say,
 };
 use async_trait::async_trait;

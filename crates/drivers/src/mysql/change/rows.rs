@@ -7,7 +7,7 @@ use super::{
 use crate::{
     ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
-    change::server::{Marks, Matched, Standing, Unfit, keys_of, row_now},
+    change::common::{Marks, Matched, Standing, Unfit, keys_of, row_now},
     messages::{change as say, label},
     mysql::{
         engine,

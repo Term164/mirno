@@ -1,10 +1,13 @@
-//! What the engines behind a server share. They compare rows by marks that the server makes, so
-//! the values of columns that are not part of a change stay there, and they wait for a commit that
-//! may be answered late or never.
+//! What the engines share when they put a change together, compare its rows and write it. The
+//! engines behind a server compare rows by marks that the server makes, so the values of columns
+//! that are not part of a change stay there, and they wait for a commit that may be answered late
+//! or never.
 
-use super::{ChangeSet, ChangedRow, CommitOutcome, RowDigest, RowNow, RowState, StoredValue, hex};
+use super::{
+    ChangeSet, ChangedRow, CommitOutcome, Resolved, RowDigest, RowNow, RowState, StoredValue, hex,
+};
 use crate::{DriverError, messages::change as say};
-use mirno_contracts::{Cell, ErrorCode};
+use mirno_contracts::{Cell, ErrorCode, TableRef};
 use sha2::{Digest, Sha256};
 use std::{future::Future, time::Duration};
 use tokio::{sync::oneshot, time::timeout};
@@ -12,6 +15,64 @@ use tokio::{sync::oneshot, time::timeout};
 /// Why a table, a column or a value cannot take part. A sentence for people.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Unfit(pub String);
+
+impl From<Unfit> for Resolved {
+    fn from(Unfit(reason): Unfit) -> Self {
+        Self::refused(reason)
+    }
+}
+
+/// What a set says about its table, before it has rows. The only place where a [`ChangeSet`] is
+/// made, so a new field of it is filled in once.
+pub(crate) struct Facts {
+    pub table: TableRef,
+    pub key_columns: Vec<String>,
+    pub changed_columns: Vec<String>,
+    /// What the writer runs once for each row.
+    pub sql: String,
+    pub definition: String,
+    /// Empty when the digests stand for every column.
+    pub compared_columns: Vec<String>,
+}
+
+impl Facts {
+    /// The change for rows that differ, or the refusal when none does. `unchanged` rows match and
+    /// hold the new values already.
+    pub fn resolve(self, rows: Vec<ChangedRow>, unchanged: u32, notes: Vec<String>) -> Resolved {
+        if rows.is_empty() {
+            return Resolved::refused(say::NOTHING_NEW);
+        }
+        Resolved::Ready {
+            set: ChangeSet {
+                table: self.table,
+                key_columns: self.key_columns,
+                changed_columns: self.changed_columns,
+                rows,
+                sql: self.sql,
+                definition: self.definition,
+                compared_columns: self.compared_columns,
+            },
+            unchanged,
+            notes,
+        }
+    }
+
+    /// Puts the change together from the rows that match and the rows as they are, as
+    /// [`changed_rows`] does.
+    pub fn settle(
+        self,
+        matched: Vec<Matched>,
+        found: Vec<Option<Standing>>,
+        at: &[usize],
+        asked: usize,
+        notes: Vec<String>,
+    ) -> Resolved {
+        match changed_rows(matched, found, at, asked) {
+            Ok((rows, unchanged)) => self.resolve(rows, unchanged, notes),
+            Err(unfit) => unfit.into(),
+        }
+    }
+}
 
 /// Collects what makes a table the one that was reviewed.
 pub(crate) struct Definition(Sha256);
@@ -49,13 +110,23 @@ impl Marks {
     /// The digest of this row with other values in some of its columns. `at` says where each of
     /// `new` stands among the marks.
     pub fn digest_with(&self, at: &[usize], new: &[Mark]) -> RowDigest {
-        digest(self.0.iter().enumerate().map(|(position, old)| {
-            at.iter()
-                .position(|&changed| changed == position)
-                .and_then(|index| new.get(index))
-                .unwrap_or(old)
-        }))
+        digest(replaced(&self.0, at, new))
     }
+}
+
+/// The values of a row, with `new` standing where `at` says: `new[index]` replaces the value at
+/// position `at[index]`.
+pub(crate) fn replaced<'a, T>(
+    row: &'a [T],
+    at: &'a [usize],
+    new: &'a [T],
+) -> impl Iterator<Item = &'a T> {
+    row.iter().enumerate().map(move |(position, old)| {
+        at.iter()
+            .position(|&changed| changed == position)
+            .and_then(|index| new.get(index))
+            .unwrap_or(old)
+    })
 }
 
 /// A missing value and a mark never give the same bytes, because every mark has the same length.
@@ -93,7 +164,8 @@ pub(crate) fn count_fits(rows: usize, rows_max: u32) -> Result<(), Unfit> {
     }
 }
 
-/// The rows that a change alters, and how many hold its values already.
+/// The rows that a change alters, and how many hold its values already. No row at all is for the
+/// caller to refuse.
 ///
 /// `at` says where each changed column stands among the marks. The first `asked` of them are set by
 /// the statement. The rest are set by the table along with them, and alone they are no change.
@@ -126,9 +198,6 @@ pub(crate) fn changed_rows(
             after: new.after,
             key: new.key,
         });
-    }
-    if changed.is_empty() {
-        return Err(Unfit(say::NOTHING_NEW.to_owned()));
     }
     Ok((changed, unchanged))
 }
@@ -284,8 +353,9 @@ mod tests {
     fn a_column_that_the_table_sets_is_no_change_on_its_own() {
         let row = || standing(vec![mark("id"), mark("same"), mark("old time")]);
         let stamped = |value: &str| matched(vec![mark(value), mark("new time")]);
-        let refused = changed_rows(vec![stamped("same")], vec![row()], &[1, 2], 1);
-        assert_eq!(refused.unwrap_err(), Unfit(say::NOTHING_NEW.to_owned()));
+        let (none, unchanged) =
+            changed_rows(vec![stamped("same")], vec![row()], &[1, 2], 1).unwrap();
+        assert_eq!((none.len(), unchanged), (0, 1));
 
         let both = vec![stamped("same"), stamped("other")];
         let (rows, unchanged) = changed_rows(both, vec![row(), row()], &[1, 2], 1).unwrap();
@@ -322,6 +392,40 @@ mod tests {
         assert_eq!(
             row.digest_with(&[2, 0], &[None, mark("x")]).0,
             "0769aeef256b5ac2f7cde2d3b9bfa0bcf0ebe9237f93c18743f8f8fbc7b5d528"
+        );
+    }
+
+    #[test]
+    fn a_change_of_no_row_that_differs_is_refused_and_any_other_is_ready() {
+        let facts = || Facts {
+            table: TableRef {
+                schema: "s".to_owned(),
+                name: "t".to_owned(),
+            },
+            key_columns: vec!["id".to_owned()],
+            changed_columns: vec!["a".to_owned()],
+            sql: "UPDATE".to_owned(),
+            definition: "d".to_owned(),
+            compared_columns: Vec::new(),
+        };
+        assert_eq!(
+            facts().resolve(Vec::new(), 3, Vec::new()),
+            Resolved::refused(say::NOTHING_NEW)
+        );
+        let row = ChangedRow {
+            key: vec![StoredValue::Integer(1)],
+            before: vec![StoredValue::Null],
+            after: vec![StoredValue::Text("x".to_owned())],
+            digest_before: Marks(vec![None]).digest(),
+            digest_after: Marks(vec![mark("x")]).digest(),
+        };
+        let Resolved::Ready { set, unchanged, .. } = facts().resolve(vec![row], 3, Vec::new())
+        else {
+            panic!("a change was expected");
+        };
+        assert_eq!(
+            (set.rows.len(), unchanged, set.sql.as_str()),
+            (1, 3, "UPDATE")
         );
     }
 

@@ -6,7 +6,7 @@
 
 use crate::{
     DriverError, FailureCategory,
-    change::server::{cannot_write, took_too_long},
+    change::common::{cannot_write, took_too_long},
     messages::{self, change as say},
     stop,
 };

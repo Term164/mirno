@@ -8,8 +8,8 @@ use crate::{
     ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
     change::{
+        common::{Mark, Marks, Standing, Unfit, keys_of, row_now},
         hex,
-        server::{Mark, Marks, Standing, Unfit, keys_of, row_now},
     },
     messages::change as say,
 };

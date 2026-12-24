@@ -2,7 +2,7 @@
 
 use super::super::{code_paths, error::label, run::quote_ident};
 use crate::{
-    change::server::{Definition, Unfit},
+    change::common::{Definition, Unfit},
     messages::change as say,
 };
 use mirno_contracts::{ColumnType, TableRef};

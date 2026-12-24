@@ -2,7 +2,7 @@
 
 use super::column::{COLUMNS_SQL, Column};
 use crate::{
-    change::server::{Definition, Unfit},
+    change::common::{Definition, Unfit},
     messages::{change as say, label},
     mysql::{
         account::quote,

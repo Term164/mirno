@@ -10,18 +10,12 @@ use super::{
 };
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
-    change::server::{Matched, Unfit, changed_rows, count_fits, positions},
+    change::common::{Facts, Matched, Unfit, count_fits, positions},
     messages::change as say,
 };
 use mirno_contracts::{Dialect, ErrorCode};
 use mirno_policy::ChangeStatement;
 use tokio_postgres::{Client, Row, Transaction};
-
-fn refused(reason: impl Into<String>) -> Result<Resolved, DriverError> {
-    Ok(Resolved::Refused {
-        reason: reason.into(),
-    })
-}
 
 /// The names in the conditions and new values of a change, which are text of a caller.
 ///
@@ -105,7 +99,7 @@ pub(in crate::postgres) async fn resolve(
                     .await?;
                 subject
             }
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         }
     };
     let keys: Vec<String> = first
@@ -147,15 +141,15 @@ async fn settle(
     Subject { shape, chosen }: Subject,
     request: &ChangeRequest,
 ) -> Result<Resolved, DriverError> {
-    if let Err(Unfit(reason)) = count_fits(rows.len(), request.rows_max) {
-        return refused(reason);
+    if let Err(unfit) = count_fits(rows.len(), request.rows_max) {
+        return Ok(unfit.into());
     }
     let bytes_max = request.value_max_bytes;
     let mut matched = Vec::with_capacity(rows.len());
     for row in rows {
         match read_matched(row, &shape, &chosen, bytes_max)? {
             Ok(row) => matched.push(row),
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         }
     }
     let compared = shape.readable_names();
@@ -176,23 +170,15 @@ async fn settle(
         .into_iter()
         .map(|row| row.map(|row| row.standing(&kinds, bytes_max)))
         .collect();
-    let (changed, unchanged) = match changed_rows(matched, found, &at, at.len()) {
-        Ok(changed) => changed,
-        Err(Unfit(reason)) => return refused(reason),
+    let facts = Facts {
+        sql: shape.update_row(&chosen),
+        key_columns: shape.key_names(),
+        changed_columns,
+        definition: shape.definition,
+        table: shape.table,
+        compared_columns: compared,
     };
-    Ok(Resolved::Ready {
-        set: ChangeSet {
-            sql: shape.update_row(&chosen),
-            key_columns: shape.key_names(),
-            changed_columns,
-            definition: shape.definition,
-            table: shape.table,
-            rows: changed,
-            compared_columns: compared,
-        },
-        unchanged,
-        notes: Vec::new(),
-    })
+    Ok(facts.settle(matched, found, &at, at.len(), Vec::new()))
 }
 
 /// Takes apart one row of [`Shape::matched_rows`].
