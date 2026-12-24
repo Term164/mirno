@@ -42,6 +42,7 @@ You have the right SQL open, two connections that look alike, and your finger ab
 - **Agents ask first.** Before an agent reads, you see which tables it wants and whether rows go to a remote model. You can hide columns, and take the access back.
 - **Changes you review.** An agent can only draft a change. You see each row with its old and new value, and a system dialog has the last word.
 - **A way back.** A saved change can be reverted for seven days, as long as nobody has touched those rows since.
+- **Made to look at all day.** Light and dark, the four flavours of Catppuccin, or [a theme of your own](docs/themes.md). Production stands out in every one of them.
 - **Local and quiet.** No account, no telemetry. Conversations and SQL are encrypted on your computer, and passwords stay in its credential store.
 
 ## Three rows. One decision.
@@ -104,12 +105,12 @@ This covers what goes through Mirno. An agent with its own shell and its own pas
 
 ## Documents
 
-| To                                 | Read                                                                                                                                                        |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use it                             | [What works](docs/capabilities.md), [accounts](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md)                   |
-| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                          |
-| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [security](SECURITY.md)                                               |
-| Work on it                         | [Contributing](CONTRIBUTING.md), [progress](PROGRESS.md), [decisions](docs/decisions.md), [sample data](docs/fixtures.md), [the brief](docs/spec/README.md) |
+| To                                 | Read                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use it                             | [What works](docs/capabilities.md), [accounts](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md), [themes](docs/themes.md) |
+| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                                  |
+| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [security](SECURITY.md)                                                       |
+| Work on it                         | [Contributing](CONTRIBUTING.md), [progress](PROGRESS.md), [decisions](docs/decisions.md), [sample data](docs/fixtures.md), [the brief](docs/spec/README.md)         |
 
 ## Contributing
 

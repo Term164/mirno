@@ -289,7 +289,7 @@ How it works is in [Changing data](changes.md).
   Why: Such a character can make a name read as another one, for example in a question about access. (2026-12-23)
 - When only the latest answer counts, `Latest` decides it. Where an error is shown is decided in `AppState.report`. Why a query cannot run is decided in `runBlock`.
   Why: Each of these was written again wherever it was needed, a little differently every time. (2026-12-23)
-- No Tailwind, although the brief names Tailwind 4. Colours, sizes and spacing are CSS variables in `packages/views/src/theme/tokens.css`, and components have their own styles.
+- No Tailwind, although the brief names Tailwind 4. Colours, sizes and spacing are CSS variables in `colors.css` and `tokens.css` in `packages/views/src/theme`, and components have their own styles.
   Why: It was installed and hardly used, so there were two ways to style one thing. (2026-12-22)
 - Buttons and fields are the classes in `packages/views/src/theme/controls.css`, in a CSS layer between the reset and the components. Both windows and the shared views use them. An unavailable button has a dashed edge.
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
@@ -301,6 +301,30 @@ How it works is in [Changing data](changes.md).
   Why: At 200% zoom the bars took all the height, and not one row showed. (2026-12-24)
 - When there is no room, the name of a connection is cut. Its environment and what is allowed there never are.
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
+- One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
+  Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
+- Tabs keep their width and the strip scrolls.
+  Why: A tab always has to show its name and the database it is on. Squeezed tabs cut both. (2026-12-24)
+- A result of an agent never comes to the front. Its tab is marked as new until somebody looks at it.
+  Why: It must not replace what a person is typing in. (2026-12-24)
+- Rows that were read before a change on the same connection say so and offer to run again.
+  Why: They may no longer be true. The window does not know which table a change was on, and a warning too many costs less than one too few. (2026-12-24)
+- The question about access names restricted columns and offers no checkbox for them.
+  Why: They are always hidden from agents. A checkbox says that there is something to choose. (2026-12-24)
+- A receipt says where a change ran, not what the connection allows.
+  Why: "Read only" next to "Changed 3 rows" reads as a contradiction. (2026-12-24)
+- There is no command that runs a whole script.
+  Why: Mirno runs one statement at a time, so the command could only ever refuse. (2026-12-24)
+- The head of a table shows the type of a column below its name.
+  Why: It decides how a value compares and sorts, and it was only to be found in the structure. (2026-12-24)
+- A theme is data: a name, light or dark, and one colour for each token. Mirno's two themes and the four flavours of Catppuccin come with it, and a person can add more from a JSON file of colours. `colors.css` is written from the data by a test.
+  Why: The dark values were kept twice by hand, and a second theme would have made it three times. (2026-12-24)
+- One function, `themeProblems`, decides whether a theme may be used. It runs in a test on every theme that comes with Mirno, and on a file before it is added. A theme that fails is refused, not adjusted. A Catppuccin colour that fails is changed in lightness only, with the reason beside it.
+  Why: Where a query runs must be readable in every theme, and a rule kept in two places drifts. (2026-12-24)
+- A person chooses a mode, one light theme and one dark theme.
+  Why: Following the system keeps working with any theme. (2026-12-24)
+- A theme is copied as JSON, not saved as a file.
+  Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 
