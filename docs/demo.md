@@ -1,0 +1,91 @@
+# Demo
+
+A walk through Mirno in about ten minutes, on made-up data. It follows the first demo of the [brief](spec/implementation-brief.md). Nothing needs an account, and nothing leaves the computer.
+
+## Before you start
+
+```sh
+pnpm install
+```
+
+```sh
+pnpm dev:web --fresh
+```
+
+Open the address it prints. `--fresh` builds the sample data anew, so the demo starts the same each time. `pnpm dev:desktop` shows the same in the native app, with its windows and system dialogs. A browser has none: there the review opens in a page of its own, and **Allow** and **Approve** count at once.
+
+The agent is simulated. It knows a few questions and answers from the sample data. The dates in the [sample data](fixtures.md) are fixed, so the numbers below are always the same.
+
+## 1. Four databases that look alike
+
+Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production dump and Production, each with its own data, colour, symbol and word. Choose **Production**.
+
+> A tab keeps the database it was opened on. This menu is only for new ones.
+
+## 2. Ask a question
+
+Open the agent pane, choose **Show weekly signups by country for the last eight complete weeks.** and send it.
+
+1. The agent asks for access. The question names the database, the table and what it wants to do, and offers to keep columns hidden. Choose **Allow**.
+2. A chart opens. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero.
+3. Point out the SQL and its two dates above the chart, and below it the version, the connection, the time and who asked. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
+
+## 3. Switch, and nothing moves
+
+Set new tabs to **Local**. The chart still says Production, and so does its button, **Run on Production**.
+
+Choose **Copy to**, then **Copy to Local**. The copy says that it has not been run. The values from Production are not in it.
+
+## 4. Ask for a change
+
+Go back to the tab of Production and ask **Disable the three test accounts.** The agent finds the accounts 104, 118 and 203 and drafts one `UPDATE`. Open it from the answer.
+
+> The agent has no way to approve this. Nothing has changed.
+
+## 5. Try it on the dump
+
+1. Choose **Test on Production dump**. The review shows three rows with their old and new values, on the dump.
+2. Choose **Approve 3 updates once**. The receipt says that three rows changed.
+3. Choose **Back to Production**. The rows are looked up again there. The review says how the test went, and that a test does not approve this change.
+
+## 6. Approve it
+
+Choose **Approve 3 updates once**. In the native app a system dialog asks once more, and only that dialog approves. The receipt says when it was saved and how long **Revert** is there.
+
+## 7. A revert that is refused
+
+Change one of the rows from outside, as a colleague would:
+
+```sh
+sqlite3 .mirno/dev/sample/lumen_production.sqlite "UPDATE accounts SET display_name = 'Edited elsewhere' WHERE id = 118"
+```
+
+For the native app the file is in `sample` in [Mirno's folder](backup.md#what-is-where).
+
+Open **Changes**, then **Disable 3 test accounts**, then **Revert**, then **Open review window**. Mirno names row 118, says that another column changed, and updates no row, not even the other two.
+
+## 8. A revert that works
+
+Nobody touched the dump. Open **Test: Disable 3 test accounts** under **Changes** and do the same there. The review shows the old values coming back. After the approval the three accounts on the dump are active again.
+
+## 9. The same from another program
+
+A program that speaks MCP can ask the same question once it is [paired](programs.md) with the native app. Views without a database are explained in [Views in T3 Code](t3-code.md#set-it-up). A view has not been looked at in T3 Code itself.
+
+## On a real server
+
+With Docker, the same demo runs on PostgreSQL or MySQL:
+
+```sh
+pnpm servers up
+```
+
+```sh
+pnpm dev:web --fresh --engine postgres
+```
+
+Step 7 needs the server's own client there. Afterwards, remove the servers and their data:
+
+```sh
+pnpm servers down
+```

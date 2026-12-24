@@ -100,7 +100,9 @@ On PostgreSQL and MySQL the connection signs in with **another account** than th
 
 It needs the main server. A copy that follows another server cannot be changed.
 
-A reported commit is on the disk of the server. On PostgreSQL the connection asks for that itself. On MySQL only an administrator can set it, so Mirno reads the settings and offers no changes unless `innodb_flush_log_at_trx_commit` is 1 and, with a binary log, `sync_binlog` is 1. It needs MySQL 8.0.19 or later.
+A reported commit is on the disk of the server. On PostgreSQL the connection asks for that itself. On MySQL only an administrator can set it, so Mirno reads the settings and offers no changes unless `innodb_flush_log_at_trx_commit` is 1 and, with a binary log, `sync_binlog` is 1.
+
+Changes work only on the versions they were tested on, PostgreSQL 18 and MySQL 8.4. On another version the connection only reads and says so. See [what works](capabilities.md#versions).
 
 ### Triggers on MySQL
 

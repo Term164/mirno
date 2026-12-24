@@ -1,0 +1,124 @@
+# Accounts for Mirno
+
+Which database accounts to give Mirno, and how to make them. SQLite has no accounts, so there is nothing to set up for it.
+
+## Which ones
+
+| Account     | Used for                                           | Needed                                                        |
+| ----------- | -------------------------------------------------- | ------------------------------------------------------------- |
+| Reader      | Every query of people, agents and programs         | Always. Agents and programs only get in when it can only read |
+| For changes | One approved change at a time, and to check itself | Only when Mirno should change data on this connection         |
+
+A person can connect with any account. Mirno still runs each query in a transaction that cannot write. But an agent is refused when the account could do more than read, so the safe start is a reader made for Mirno.
+
+Why the account matters: Mirno checks SQL before it runs, but a check of text can miss something. An account that may not write cannot write, whatever the text says. The rules are in [PostgreSQL and MySQL](server-engines.md#who-may-connect).
+
+## Let Mirno write the script
+
+1. Open **Add a connection** and enter the server with any account that sees the tables, for example your own.
+2. Under **Restricted columns**, name the columns that agents may never see.
+3. Choose **Check connection**. Below the result is a script for a read-only account, and one for an account for changes.
+4. Replace the placeholders and run the script as an administrator. Mirno never runs it.
+5. Enter the new accounts, check again and save. The check says **Agents can use this account** or gives the reason.
+
+The scripts below are what Mirno writes for a database `shop` with the tables `customers` and `orders`. Use your own names, or better, let Mirno write yours.
+
+## PostgreSQL
+
+### A reader
+
+<!-- script: postgres reader -->
+
+```sql
+CREATE ROLE "mirno_reader" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE "shop" TO "mirno_reader";
+GRANT USAGE ON SCHEMA "public" TO "mirno_reader";
+GRANT SELECT ON ALL TABLES IN SCHEMA "public" TO "mirno_reader";
+```
+
+The grant covers the tables of today. For later ones, run it again, or let the role that creates tables pass the right on:
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE <TABLE_OWNER> IN SCHEMA "public" GRANT SELECT ON TABLES TO "mirno_reader";
+```
+
+### A reader that cannot see `customers.recovery_code`
+
+<!-- script: postgres reader restricted -->
+
+```sql
+CREATE ROLE "mirno_reader" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE "shop" TO "mirno_reader";
+GRANT USAGE ON SCHEMA "public" TO "mirno_reader";
+GRANT SELECT ("id", "email") ON TABLE "public"."customers" TO "mirno_reader";
+GRANT SELECT ON TABLE "public"."orders" TO "mirno_reader";
+```
+
+Take no shortcut here. A right on the whole table wins over a list of columns, so do not grant both.
+
+### An account for changes
+
+<!-- script: postgres changes -->
+
+```sql
+CREATE ROLE "mirno_writer" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT CONNECT ON DATABASE "shop" TO "mirno_writer";
+GRANT USAGE ON SCHEMA "public" TO "mirno_writer";
+GRANT SELECT, UPDATE ON ALL TABLES IN SCHEMA "public" TO "mirno_writer";
+```
+
+## MySQL
+
+The host is the one Mirno connects from, as the server sees it. With an SSH tunnel that is the SSH host.
+
+### A reader
+
+<!-- script: mysql reader -->
+
+```sql
+CREATE USER 'mirno_reader'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;
+GRANT SELECT ON `shop`.* TO 'mirno_reader'@<CLIENT_HOST>;
+GRANT SELECT ON performance_schema.metadata_locks TO 'mirno_reader'@<CLIENT_HOST>;
+```
+
+The last line is needed. Mirno reads there which tables a statement has touched.
+
+### A reader that cannot see `customers.recovery_code`
+
+<!-- script: mysql reader restricted -->
+
+```sql
+CREATE USER 'mirno_reader'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;
+GRANT SELECT (`id`, `email`) ON `shop`.`customers` TO 'mirno_reader'@<CLIENT_HOST>;
+GRANT SELECT ON `shop`.`orders` TO 'mirno_reader'@<CLIENT_HOST>;
+GRANT SELECT ON performance_schema.metadata_locks TO 'mirno_reader'@<CLIENT_HOST>;
+```
+
+### An account for changes
+
+<!-- script: mysql changes -->
+
+```sql
+CREATE USER 'mirno_writer'@<CLIENT_HOST> IDENTIFIED BY <REPLACE_WITH_A_STRONG_PASSWORD>;
+GRANT SELECT, UPDATE ON `shop`.* TO 'mirno_writer'@<CLIENT_HOST>;
+GRANT SELECT ON performance_schema.metadata_locks TO 'mirno_writer'@<CLIENT_HOST>;
+```
+
+On MySQL a table with a restricted column can be read but not changed. [Why](changes.md#triggers-on-mysql).
+
+## When the check refuses the account
+
+| Mirno says                                                                     | What helps                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| This account can change data.                                                  | It has a write right somewhere, perhaps for everybody through `PUBLIC`. Make a new account instead of taking rights from one that is in use. Before PostgreSQL 15 everybody may create objects in `public`: an administrator can run `REVOKE CREATE ON SCHEMA public FROM PUBLIC;`, after a look at who relies on it. |
+| A role this account belongs to can …                                           | The right comes through a role. Use an account without that role.                                                                                                                                                                                                                                                     |
+| This account can run functions that use another account's rights. (PostgreSQL) | A `SECURITY DEFINER` function is open to everybody. Revoke `EXECUTE` on it from `PUBLIC` and grant it to those who need it.                                                                                                                                                                                           |
+| This account can read the restricted column … (when a query runs)              | Take the right on the whole table away and grant the other columns, as in the scripts above.                                                                                                                                                                                                                          |
+| This account cannot read the lock list. (MySQL)                                | Run the grant on `performance_schema.metadata_locks`.                                                                                                                                                                                                                                                                 |
+| Agents cannot use this database. (PostgreSQL)                                  | The sentence before it names the reason, such as code of the database that runs on a plain read. People can still use the connection. [More](server-engines.md#functions-by-name).                                                                                                                                    |
+
+## Keeping the passwords
+
+Mirno puts them in the credential store of the system: the Keychain on macOS, the Credential Manager on Windows, the Secret Service on Linux. With **Keep for this session only** they are forgotten when Mirno closes. They are never in Mirno's own file, in a log or in what an agent gets.
+
+To change a password, change it on the server, then edit the connection and enter the new one. To take Mirno's access away, drop the account on the server. That works whatever is on any computer.

@@ -102,6 +102,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: One broken table must not hide the rest, and a stop must not look like a table without columns. (2026-12-23)
 - The identity of a MySQL connection is the server and the database, as on PostgreSQL.
   Why: Two databases on one server looked the same, so moving a connection from one to the other went unnoticed. (2026-12-22)
+- A person can read with an account that could do more. Only agents and paired programs need one that can only read.
+  Why: The session is read-only on the server either way. The window blocked these runs from before servers were supported, while the setup window said that they work. (2026-12-24)
 
 ## Changing data
 
@@ -163,6 +165,8 @@ How it works is in [Changing data](changes.md).
   Why: The same questions were answered in eight places, and a new state could be forgotten in one of them. (2026-12-24)
 - Only one system dialog is on the screen at a time, also when nobody waits for its answer any more. An approval that comes too late is answered with a notice that nothing was done.
   Why: A dialog cannot be taken off the screen by Mirno. Two of them could be mixed up, and a late press would otherwise look like an approval. (2026-12-24)
+- Changes are offered only on the server versions they were tested on, PostgreSQL 18 and MySQL 8.4. Every other accepted version only reads and says why. A version is added to `CHANGE_VERSIONS` of its driver after the server tests passed on it.
+  Why: The brief wants no untested way to write to production. The price is that a way back cannot be used after the server was upgraded to a version that was not tested. (2026-12-24)
 
 ## Adding a connection
 
@@ -300,7 +304,6 @@ How it works is in [Changing data](changes.md).
   Why: What a check by hand finds comes back with the next change. axe-core does not look at the focus, at the edges of controls or at what lies outside the window. (2026-12-24)
 - Scrolling is measured in the web engine of macOS and not in Chromium.
   Why: The app uses that engine. Numbers of another one say nothing about it. (2026-12-24)
-
 - A development bridge serves the real service to a normal browser, restricted to synthetic fixtures. It is not part of the desktop build.
   Why: Browser automation can then test the same Rust path the app uses. (2026-12-22)
 - The development bridge serves setup only for SQLite files in its own data folder and for the exact fixture servers it was started with, never SSH, with secrets held in memory. A page is the setup window when its address says `?surface=setup`, and it then asks for the `setup` surface in the websocket hello.
@@ -325,3 +328,5 @@ How it works is in [Changing data](changes.md).
   Why: A rule that holds for one agent and not for another would be a gap. (2026-12-23)
 - What the installed Claude Code and Codex give to their model is tested, with a script as the model.
   Why: That a model gets no rows from a view depends on those programs. An update could change it. (2026-12-23)
+- The known limits are listed once, in [`docs/capabilities.md`](capabilities.md). The account scripts in [`docs/accounts.md`](accounts.md) are written by the code that shows them in the app, and a test compares the two.
+  Why: A list in two places was already different in one of them, and a wrong script for rights is worse than none. (2026-12-24)

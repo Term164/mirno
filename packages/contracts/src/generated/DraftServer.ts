@@ -13,7 +13,7 @@ export type DraftServer = {
   user: string;
   /**
    * Another account of the same server, used only to make a change the person approved.
-   * Without one this connection only reads. PostgreSQL only.
+   * Without one this connection only reads.
    */
   changeUser: string | null;
   tls: DraftTls;

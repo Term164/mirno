@@ -74,26 +74,14 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 
 **M5 · Release candidate.** "Platform packaging, accessibility, performance, documentation, license review. Matrix and known limitations published internally, no untested production write pathway enabled." In progress.
 
-| Part of M5     | State                                                                                                                                                                                                                          |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Accessibility  | Every state of the windows is checked on four screens at each merge. Not tried with a screen reader. See [`docs/accessibility.md`](docs/accessibility.md).                                                                     |
-| Performance    | Start, memory, scrolling, first page and stopping were measured on one Mac and meet the goals. The first start after switching the computer on is open. See [`docs/performance.md`](docs/performance.md).                      |
-| Packaging      | Not started                                                                                                                                                                                                                    |
-| Documentation  | Not started                                                                                                                                                                                                                    |
-| License review | What ships was checked and nothing stands in the way of paid builds. The notices are in the app, and each merge checks them. The terms themselves wait for the owner and a lawyer. See [`docs/licenses.md`](docs/licenses.md). |
+| Part of M5     | State                                                                                                                                                                                                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accessibility  | Every state of the windows is checked on four screens at each merge. Not tried with a screen reader. See [`docs/accessibility.md`](docs/accessibility.md).                                                                                                              |
+| Performance    | Start, memory, scrolling, first page and stopping were measured on one Mac and meet the goals. The first start after switching the computer on is open. See [`docs/performance.md`](docs/performance.md).                                                               |
+| Packaging      | Not started                                                                                                                                                                                                                                                             |
+| Documentation  | What works on each database and the known limits, accounts, backup and recovery, a demo and the threat model are written. The demo, a lost key and its recovery were tried in the browser on 2026-12-24. The [list of documents](README.md#documents) is in the README. |
+| License review | What ships was checked and nothing stands in the way of paid builds. The notices are in the app, and each merge checks them. The terms themselves wait for the owner and a lawyer. See [`docs/licenses.md`](docs/licenses.md).                                          |
 
 ## Known gaps
 
-- The classifier refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
-- SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
-- On Windows only the Rust tests have run, in an earlier CI run. Eight failed because of how the tests were written. They were changed, and that has not been confirmed on Windows. The app itself has not been started there.
-- A view has not been looked at in T3 Code itself, and the window coming forward for a program has not been seen in the native app.
-- The browser tests run in Chromium. The macOS app draws with WebKit, where layout can differ, and that is only looked at by hand.
-- The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
-- SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
-- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
-- A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
-- Only PostgreSQL 18 and MySQL 8.4 were tested. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, were not. Neither was MySQL 8.0.19, the oldest that changes are offered on.
-- The tests use a stand-in for the credential store. The macOS Keychain was only used by hand.
-- Quit from the Dock and logging out end the app without asking about unsaved input.
-- The checks run on one Mac. The Rust tests passed on Linux before pairing was added, and not since.
+They are listed in [what works, and what does not](docs/capabilities.md#known-limits), next to the versions that were tested.
