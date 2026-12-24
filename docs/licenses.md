@@ -1,6 +1,6 @@
 # Licences of others
 
-What Mirno ships that others wrote, under which licences, and what that asks of us. This is a technical review by the people who build Mirno. It is not legal advice, and a lawyer has not read it.
+What Mirno and its website ship that others wrote, under which licences, and what that asks of us. This is a technical review by the people who build Mirno. It is not legal advice, and a lawyer has not read it.
 
 ## Result
 

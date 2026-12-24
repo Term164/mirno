@@ -15,6 +15,10 @@
       "svelte": "./src/light.ts",
       "default": "./src/light.ts"
     },
+    "./wordmark": {
+      "svelte": "./src/components/Wordmark.svelte",
+      "default": "./src/components/Wordmark.svelte"
+    },
     "./theme.css": "./src/theme/tokens.css",
     "./controls.css": "./src/theme/controls.css",
     "./fonts.css": "./src/theme/fonts.css"

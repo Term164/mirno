@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["svelte", "vite/client"],
+    "allowJs": false
+  },
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+  "include": ["src/**/*.ts", "src/**/*.svelte"]
+}

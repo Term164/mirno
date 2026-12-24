@@ -3,7 +3,8 @@
 //
 //   pnpm verify [web] [licenses] [rust] [tools] [servers] [installed]
 //
-// web        Format, types, component tests, the window's build, and the bundled view.
+// web        Format, types, component tests, the builds of the window and the website, and the
+//            bundled view.
 // licenses   What ships from others: its licenses, and the notices about it.
 // rust       Generated contracts, Clippy and the Rust tests.
 // tools      The programs as others start them: MCP, agents, and the two services compared.
@@ -18,7 +19,9 @@ import { failAs, root } from "./lib/project.mjs";
 import { buildTools } from "./lib/tools.mjs";
 
 const GROUPS = {
-  web: { beside: ["pnpm format:check", "pnpm check", "pnpm test", "pnpm build:web"] },
+  web: {
+    beside: ["pnpm format:check", "pnpm check", "pnpm test", "pnpm build:web", "pnpm build:site"],
+  },
   licenses: { beside: ["pnpm licenses:check", "pnpm test:licenses"] },
   rust: {
     inTurn: ["pnpm contracts:check", "pnpm lint:rust", "pnpm test:rust"],

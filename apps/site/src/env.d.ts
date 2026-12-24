@@ -1,0 +1,5 @@
+/** Written into the pages by vite.config.ts from config/site.json. */
+declare const __SITE__: {
+  address: string;
+  repository: { url: string; branch: string; public: boolean };
+};

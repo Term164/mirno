@@ -9,6 +9,13 @@
       "url": "http://127.0.0.1:5177"
     },
     {
+      "name": "mirno-site",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["dev:site"],
+      "port": 5180,
+      "url": "http://127.0.0.1:5180"
+    },
+    {
       "name": "mirno-web-live",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["dev:web", "--fresh", "--live-agents"],

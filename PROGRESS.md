@@ -82,6 +82,7 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | Packaging      | Not started                                                                                                                                                                                                                                                             |
 | Documentation  | What works on each database and the known limits, accounts, backup and recovery, a demo and the threat model are written. The demo, a lost key and its recovery were tried in the browser on 2026-12-24. The [list of documents](README.md#documents) is in the README. |
 | License review | What ships was checked and nothing stands in the way of paid builds. The notices are in the app, and each merge checks them. The terms themselves wait for the owner and a lawyer. See [`docs/licenses.md`](docs/licenses.md).                                          |
+| Website        | Built in `apps/site` and not published. What has to happen first is in [its README](apps/site/README.md).                                                                                                                                                               |
 
 ## Known gaps
 

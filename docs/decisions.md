@@ -338,6 +338,21 @@ How it works is in [Changing data](changes.md).
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 
+## The website
+
+- The website is one page, written into its file when it is built, in `apps/site`. It uses the tokens and parts of `packages/views`, and it can be read without scripts.
+  Why: A page of its own would drift from the app. Files alone can be served by any host. (2026-12-24)
+- One setting, `repository.public` in `config/site.json`, turns on every link to the repository, the commands to build Mirno and the list of documents.
+  Why: The repository is private until the site goes live. Links that lead nowhere must not be shown, and must not be forgotten either. (2026-12-24)
+- The site is made for Cloudflare. The repository has the headers, and nothing that publishes it.
+  Why: The owner chose the host and has the domain. Publishing is a step of its own that a person takes. (2026-12-24)
+- The site presents Codex as working. [`docs/capabilities.md`](capabilities.md) keeps saying that no real answer was seen.
+  Why: The owner will test Codex before the site goes live. That test is on the list in the [README of the site](../apps/site/README.md). (2026-12-24)
+- The site follows the light or dark setting of the system and has no switch. It stores nothing and asks no other host for anything.
+  Why: A switch would have to be remembered. A site about care with data should not collect any. (2026-12-24)
+- The pictures of the README and of the website come from one script that uses the real app. The numbers and versions on the site are compared with the documents in a test.
+  Why: A drawn picture or a copied number can show something the app does not do. (2026-12-24)
+
 ## Development and tests
 
 - Every state of the windows is checked for accessibility on four screens, with axe-core and checks of our own. See [`docs/accessibility.md`](accessibility.md).
