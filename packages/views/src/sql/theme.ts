@@ -64,6 +64,8 @@ export const mirnoEditorTheme: Extension = EditorView.theme({
   ".cm-scroller": { fontFamily: "var(--mirno-font-mono)", lineHeight: "var(--mirno-leading-code)" },
   ".cm-content": { caretColor: "var(--mirno-ink)", padding: "4px 0" },
   ".cm-line": { padding: "0 12px 0 8px" },
+  // The hint in an empty editor is text to read, so it takes the colour that every theme checks.
+  ".cm-placeholder": { color: "var(--mirno-muted)" },
   // The gutter stays in place while a long line scrolls sideways, so it needs a solid ground.
   ".cm-gutters": {
     backgroundColor: "var(--mirno-surface)",

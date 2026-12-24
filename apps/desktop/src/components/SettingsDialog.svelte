@@ -57,7 +57,13 @@
       {/each}
     </nav>
 
-    <div class="panel">
+    <!-- A section without a control, such as the shortcuts, is still scrolled with the keyboard. -->
+    <div
+      class="panel"
+      role="region"
+      tabindex="0"
+      aria-labelledby="settings-nav-{ui.settingsSection}"
+    >
       {#if ui.settingsSection === "appearance"}
         <AppearanceSection />
       {:else if ui.settingsSection === "access"}
