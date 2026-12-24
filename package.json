@@ -33,7 +33,8 @@
     "dev:desktop": "cargo build -p mirno-mcp && cd apps/desktop && tauri dev",
     "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
     "build:release": "cd apps/desktop && tauri build --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
-    "measure": "node scripts/measure.mjs"
+    "measure": "node scripts/measure.mjs",
+    "screenshots": "pnpm --filter @mirno/desktop screenshots"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

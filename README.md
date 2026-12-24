@@ -1,71 +1,128 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="brand/mark-dark.svg">
-  <img src="brand/mark.svg" width="72" alt="">
-</picture>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/mark-dark.svg">
+    <img src="brand/mark.svg" width="88" alt="">
+  </picture>
+</p>
 
-# Mirno
+<h1 align="center">Mirno</h1>
 
-**Make production less scary.**
+<p align="center"><strong>Make production less scary.</strong></p>
 
-Mirno is an open-source desktop database client for developers and their agents. Ask a question in plain English, follow the answer back to the SQL, and see exactly which rows a proposed change would touch before you decide.
+<p align="center">
+  The open-source desktop database client for developers and their agents.<br>
+  PostgreSQL, MySQL and SQLite, with the coding agent you already use.
+</p>
 
-> Mirno means "calmly" in Slovenian. We named it after the feeling we wanted when opening a production database.
+<p align="center">
+  <a href="#try-it">Try it</a> ·
+  <a href="docs/demo.md">Demo</a> ·
+  <a href="docs/capabilities.md">What works</a> ·
+  <a href="docs/threat-model.md">Threat model</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-## Status
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/investigation-dark.png">
+    <img src="docs/images/investigation-light.png" alt="Mirno with a question on the right, and in the middle the SQL that answered it, a line chart of weekly signups by country and the label Production, Read only">
+  </picture>
+</p>
 
-Early development. There are no downloads. It starts with synthetic sample data. You can add SQLite, PostgreSQL and MySQL connections. It can update rows after you reviewed and approved them, and [undo that](docs/changes.md) for seven days, on SQLite, PostgreSQL 18 and MySQL 8.4. On macOS it can ask the Claude Code or Codex you have installed, and other programs can be [paired](docs/programs.md) with it. [What works, and what does not](docs/capabilities.md) has the details for each database, and [`PROGRESS.md`](PROGRESS.md) says how far the work is.
+You have the right SQL open, two connections that look alike, and your finger above Enter. Mirno is built for that moment. Ask a question in plain English, follow the answer back to the SQL, and see exactly which rows a change would touch before you decide.
 
-|           | Goal for v0.1                                                             |
-| --------- | ------------------------------------------------------------------------- |
-| Databases | PostgreSQL, MySQL, SQLite                                                 |
-| Agents    | Codex and Claude Code, using your own installation and account. Optional. |
-| Platforms | macOS, Windows, Linux                                                     |
-| Also      | An MCP server, with results shown inside T3 Code                          |
+> [!NOTE]
+> Mirno is in early development. There are no downloads yet, so you build it from source. It has only been tested on made-up data.
 
-## Try it from source
+## What you get
 
-You need `rustup`, Node 22 or later and pnpm 11.
+- **You always know where you are.** Every tab keeps the database it was opened on, with its name, colour and symbol. Switching to another environment never moves your work.
+- **Answers you can check.** The agent shows its SQL, its dates and its rows, as a table or a chart. You can edit the query and run it yourself.
+- **Your own agent.** Mirno starts the Claude Code or Codex you have installed and signed in to. It sells no tokens and never reads your sign-in. No agent? The client works without one.
+- **Agents ask first.** Before an agent reads, you see which tables it wants and whether rows go to a remote model. You can hide columns, and take the access back.
+- **Changes you review.** An agent can only draft a change. You see each row with its old and new value, and a system dialog has the last word.
+- **A way back.** A saved change can be reverted for seven days, as long as nobody has touched those rows since.
+- **Local and quiet.** No account, no telemetry. Conversations and SQL are encrypted on your computer, and passwords stay in its credential store.
+
+## Three rows. One decision.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.png">
+    <img src="docs/images/review-light.png" width="640" alt="The review window, asking whether to update 3 rows in accounts on Production, with the current and the proposed value of each row">
+  </picture>
+</p>
+
+1. You ask the agent to disable three test accounts. It drafts an `UPDATE`, and nothing has changed.
+2. You try the draft on a dump of production first, if you have one.
+3. You review the exact rows and approve once. Mirno writes those rows and no others. If one of them changed in the meantime, it writes nothing.
+4. You get a receipt, with **Revert** on it.
+
+[How a change is made and undone](docs/changes.md).
+
+## What it works with
+
+|                 | Today                                                                                                          |
+| --------------- | -------------------------------------------------------------------------------------------------------------- |
+| Read            | SQLite, PostgreSQL 14 or later, MySQL 8.0.16 or later. Tested on PostgreSQL 18 and MySQL 8.4                   |
+| Change and undo | SQLite, PostgreSQL 18, MySQL 8.4                                                                               |
+| Connect         | TLS with a checked certificate, or an SSH tunnel                                                               |
+| Agents          | Claude Code. Codex is built in, but has not answered a real question in Mirno yet                              |
+| Other programs  | Any that speak MCP and that you [pair](docs/programs.md). Results can appear [inside T3 Code](docs/t3-code.md) |
+| Platforms       | macOS. Windows and Linux are planned, and the app has not been started there yet                               |
+
+Not there yet: inserting and deleting rows, changing table definitions, and export to a file. [What works, and what does not](docs/capabilities.md) has the full list, with every version that was tested.
+
+## Try it
+
+You need [`rustup`](https://rustup.rs), Node 22 or later and pnpm 11. Mirno opens with made-up data, so you can look around before you connect anything.
 
 ```bash
-pnpm install
+git clone https://github.com/Term164/mirno.git
+```
+
+```bash
+cd mirno && pnpm install
 ```
 
 ```bash
 pnpm dev:desktop
 ```
 
-To use a normal browser against the same service and sample data:
+To use a browser instead of the native window, run `pnpm dev:web`. The [demo](docs/demo.md) leads through everything in about ten minutes.
 
-```bash
-pnpm dev:web
-```
-
-Add `--live-agents` to also ask the Claude Code or Codex you have installed. They then send what you allow to their own service. [How agents work](docs/agents.md).
-
-The [demo](docs/demo.md) is a walk through all of it in about ten minutes.
+When you connect a real database, start with an account that can only read. Mirno writes the [script for it](docs/accounts.md).
 
 ## How it stays careful
 
-- Every tab keeps the database it was opened on. Switching environment never moves existing work.
-- Agents get a read-only connection, one statement at a time, with limits on time, rows and size.
-- Agents have no tool to approve a change or to widen their own access.
-- Running a query and sending its rows to a model are separate permissions.
+- Agents read through a connection that cannot write, one statement at a time, with limits on time, rows and size.
+- No tool lets an agent approve a change or widen its own access.
+- Reading a table and sending its rows to a model are two separate permissions.
+- When Mirno cannot enforce a rule on a database, the feature is off there and it says why.
 
-The guarantee covers what goes through Mirno. See the [threat model](docs/threat-model.md) for what is enforced today and what is not.
+This covers what goes through Mirno. An agent with its own shell and its own password for your database can go around it. The [threat model](docs/threat-model.md) says what is enforced, what is only partly covered, and what is not covered at all. Found a hole? [Report it privately](SECURITY.md).
 
 ## Documents
 
-| To                                 | Read                                                                                                                                                                                                                                                                                   |
-| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use it                             | [What works](docs/capabilities.md), [accounts for Mirno](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md)                                                                                                                                    |
-| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                                                                                                                                                     |
-| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [reporting a problem](SECURITY.md)                                                                                                                                                               |
-| Work on it                         | [Contributing](CONTRIBUTING.md), [sample data](docs/fixtures.md), [decisions](docs/decisions.md), [accessibility](docs/accessibility.md), [performance](docs/performance.md), [licences](docs/licenses.md), [setup contract](docs/setup-contract.md), [the brief](docs/spec/README.md) |
+| To                                 | Read                                                                                                                                                        |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use it                             | [What works](docs/capabilities.md), [accounts](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md)                   |
+| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                          |
+| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [security](SECURITY.md)                                               |
+| Work on it                         | [Contributing](CONTRIBUTING.md), [progress](PROGRESS.md), [decisions](docs/decisions.md), [sample data](docs/fixtures.md), [the brief](docs/spec/README.md) |
+
+## Contributing
+
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up and what has to pass. Please use made-up data in reports, never rows from a real database.
+
+Mirno is written in Rust and Svelte, on [Tauri](https://tauri.app).
+
+## The name
+
+Mirno means "calmly" in Slovenian. Say MEER-no. It is named after the feeling we wanted when opening a production database.
 
 ## Licence
 
-The source code is under the [MIT licence](LICENSE), and you may build and use it for any purpose, including commercial work.
-
-What Mirno ships that others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt), and [docs/licenses.md](docs/licenses.md) says how that is checked.
+The source code is under the [MIT licence](LICENSE). You may build and use it for any purpose, including commercial work. What others wrote is named in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).
 
 When official signed builds exist, the plan is to make them free for personal use and paid for commercial use, with every feature in both. Those terms are not final and nothing is on sale.
