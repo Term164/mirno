@@ -33,9 +33,22 @@
   const folded = $derived(tab.folded && (tab.canFold || tab.versions.length === 0) && !tab.removed);
 </script>
 
+{#snippet parameters()}
+  {#if params.length > 0}
+    <ParamsPanel
+      {params}
+      missingPrompt={tab.missingBindings}
+      onChange={(index, param) => tab.setParam(index, param)}
+    />
+  {/if}
+{/snippet}
+
 <div class="work" bind:this={host}>
   {#if folded}
-    <section aria-label="SQL"><SqlLine {tab} /></section>
+    <section aria-label="SQL">
+      <SqlLine {tab} />
+      {@render parameters()}
+    </section>
   {:else}
     <section
       class="editor-pane"
@@ -90,13 +103,7 @@
         {/if}
       </div>
 
-      {#if params.length > 0}
-        <ParamsPanel
-          {params}
-          missingPrompt={tab.missingBindings}
-          onChange={(index, param) => tab.setParam(index, param)}
-        />
-      {/if}
+      {@render parameters()}
 
       <QueryToolbar {tab} />
     </section>

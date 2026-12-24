@@ -15,6 +15,11 @@
     totalRows?: number;
     /** The result itself was cut off at a limit. */
     truncated?: boolean;
+    /**
+     * The title of the card the chart is in. A card says things once: the same title is not drawn
+     * again, and the summary is for a screen reader only.
+     */
+    cardTitle?: string;
   }
 
   let {
@@ -24,6 +29,7 @@
     maxCategories = DEFAULT_MAX_CATEGORIES,
     totalRows,
     truncated = false,
+    cardTitle,
   }: Props = $props();
 
   let host = $state<HTMLDivElement>();
@@ -113,7 +119,7 @@
   {const model = $derived(built.model)}
   <figure class="figure">
     <figcaption>
-      <span class="title">{model.title}</span>
+      {#if model.title !== cardTitle}<span class="title">{model.title}</span>{/if}
       <span class="measure">{model.measure}</span>
     </figcaption>
     {#if failed}
@@ -132,7 +138,7 @@
         aria-label={model.summary}
       ></div>
     {/if}
-    <p class="summary">{model.summary}</p>
+    {#if cardTitle === undefined}<p class="summary">{model.summary}</p>{/if}
     {#each model.notes as note (note)}<p class="note">{note}</p>{/each}
     <details class="alt">
       <summary>Show as table</summary>

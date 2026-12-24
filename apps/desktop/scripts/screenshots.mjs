@@ -129,8 +129,6 @@ async function openApp({ bridge: program }) {
   const button = (name) => page.getByRole("button", { name });
   await button(/^New tabs/).click();
   await page.getByRole("menuitem", { name: /^Production(?! dump)/ }).click();
-  // The pane of the agent is closed until there is a thread.
-  await button("Ask the agent").first().click();
   const ask = async (question) => {
     await page.getByRole("textbox", { name: "Message the agent" }).fill(question);
     await button("Send").click();
@@ -179,11 +177,18 @@ async function shoot(page, name, keep, part) {
   }
 }
 
+/** Opens the answer from its card, so that the chart stands beside the conversation. */
+async function openAnswer(page) {
+  const card = page.getByRole("region", { name: /^Result: / });
+  await card.getByRole("button", { name: /^Open/ }).click();
+}
+
 async function forReadme({ page, button, ask, review }) {
   const keep = (file, png) => writeFileSync(join(readme, `${file}.png`), png);
   await ask("Show weekly signups by country for the last eight complete weeks.");
   await button("Allow…").click();
   await page.getByText("The current week is not complete").waitFor();
+  await openAnswer(page);
   await page.getByRole("tab", CHART).waitFor();
   await shoot(page, "investigation", keep);
   await shoot(await review(), "review", keep);
@@ -195,9 +200,13 @@ async function forSite({ page, button, ask, converter, review: propose }) {
   // The agent asks for access, and the answer is a chart.
   await ask("Which country gained the most signups last week?");
   await button("Allow…").waitFor();
+  // As narrow as its place on the page.
+  await page.setViewportSize(REVIEW_NARROW);
   await shoot(page, "access", keep, page.getByRole("region", { name: "Access request" }));
+  await page.setViewportSize(MAIN);
   await button("Allow…").click();
   await page.getByText("I compared 7–13 Dec 2026").waitFor();
+  await openAnswer(page);
   await page.getByRole("tab", CHART).waitFor();
   await shoot(page, "gain", keep);
 

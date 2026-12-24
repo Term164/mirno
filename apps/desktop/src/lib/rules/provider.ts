@@ -1,5 +1,10 @@
 import { unknownKind, type Provider } from "@mirno/contracts";
 
+/** Whether a question can be asked, as far as is known. One that is still being checked may be ready. */
+export function canBeAsked(provider: Provider | null): boolean {
+  return provider?.status.kind === "ready" || provider?.status.kind === "checking";
+}
+
 /** What the agent pane says about a provider's state. */
 export function providerStatusText(status: Provider["status"] | undefined): string {
   if (!status) return "No provider";

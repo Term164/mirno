@@ -270,9 +270,8 @@ export class QueryRunner {
     this.ensureResult(tab);
   }
 
-  /** Makes sure the active version's rows are loading, or marks them expired. */
-  ensureResult(tab: QueryTab): void {
-    const version = tab.active;
+  /** Makes sure the rows of a version are loading, or marks them expired. */
+  ensureResult(tab: QueryTab, version = tab.active): void {
     if (!version || tab.results.has(version.version)) return;
     if (!version.result) return;
     const result = new ResultSet();

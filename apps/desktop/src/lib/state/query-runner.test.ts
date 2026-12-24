@@ -97,14 +97,43 @@ describe("agent results", () => {
     await app.threads.composer.send();
   };
 
-  it("opens the first result by itself when no tab is open, on its chart", async () => {
+  it("waits behind the conversation, and opens on its chart when asked to", async () => {
     const { app } = await open("fresh");
     expect(app.tabs.tabs).toHaveLength(0);
     await ask(app);
-    await until(() => app.tabs.activeQuery?.active?.chart != null);
-    const tab = app.tabs.activeQuery!;
-    expect(tab.versions.length).toBeGreaterThan(0);
+    await until(() => app.tabs.queryTabs()[0]?.active?.chart != null);
+    const tab = app.tabs.queryTabs()[0]!;
+    expect(app.tabs.active).toBeNull();
+    expect(tab.unseen).toBe(true);
+    await app.queries.focusArtifact(tab.artifactId, null);
+    expect(app.tabs.active).toBe(tab);
+    expect(tab.unseen).toBe(false);
     expect(tab.view).toBe("chart");
+    expect(tab.folded).toBe(true);
+  });
+
+  it("leaves the editor open when a result is opened again", async () => {
+    const { app } = await open("fresh");
+    await ask(app);
+    await until(() => app.tabs.queryTabs().length > 0);
+    const tab = app.tabs.queryTabs()[0]!;
+    await app.queries.focusArtifact(tab.artifactId, null);
+    tab.editSql();
+    app.tabs.hide();
+    await app.queries.focusArtifact(tab.artifactId, null);
+    expect(tab.folded).toBe(false);
+  });
+
+  it("opens by itself where no agent can be asked and nothing else is open", async () => {
+    const { app } = await open("fresh");
+    app.providers.list = app.providers.list.map((provider) => ({
+      ...provider,
+      status: { kind: "notInstalled" },
+    }));
+    const { artifact } = (await app.queries.newQueryTab({ title: "From a program" }))!;
+    app.tabs.close(artifact.id);
+    app.handle({ kind: "artifact", artifact });
+    expect(app.tabs.activeId).toBe(artifact.id);
   });
 
   it("never takes focus from the tab the person is using", async () => {

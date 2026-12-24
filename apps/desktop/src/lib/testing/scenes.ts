@@ -79,8 +79,26 @@ async function openWindow(
     startupError: null,
     initial: open,
   });
-  await shows("main");
+  await shows("main, [role='main']");
 }
+
+/** A question answered in the conversation, which has the window. */
+async function openAnswer(): Promise<void> {
+  await openWindow("fresh");
+  await page
+    .getByRole("textbox", { name: "Message the agent" })
+    .fill("Show weekly signups by country for the last eight complete weeks.");
+  await press("button", "Send");
+  await shows("section[aria-label^='Result: '] [role='img']");
+}
+
+const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: {
+    ...seed,
+    providers: seed.providers.map((p) => ({ ...p, status: { kind: "notInstalled" } })),
+  },
+});
 
 /** A window with rows of a table that can be edited. */
 async function openRows(): Promise<void> {
@@ -165,8 +183,18 @@ export const WINDOW_SCENES: Scenes = {
   },
   "a first question": async () => {
     await openWindow("fresh");
-    await press("button", "Ask the agent");
-    await shows("aside[aria-label='Agent'] textarea:focus");
+    await press("textbox", "Message the agent");
+    await shows("[role='main'] textarea:focus");
+  },
+  "an answer in the conversation": openAnswer,
+  "an answer that was opened": async () => {
+    await openAnswer();
+    await press("button", /^Open /);
+    await shows("main[aria-label='Workspace'] [role='img']");
+  },
+  "no agent": async () => {
+    await openWindow("fresh", withoutAgent);
+    await shows("main[aria-label='Workspace']");
   },
   "an open cell editor": async () => {
     await openRows();

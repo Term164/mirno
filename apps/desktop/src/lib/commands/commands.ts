@@ -15,6 +15,7 @@ export type CommandName =
   | "showTabs"
   | "newThread"
   | "askAgent"
+  | "hideTabs"
   | "attachSelection"
   | "toggleRail"
   | "toggleAgent"
@@ -73,6 +74,8 @@ export interface CommandContext {
   newThread(): void | Promise<void>;
   /** Shows the agent pane, with the caret in its field. */
   askAgent(): void;
+  /** Puts the open tabs aside, so the conversation has the window. */
+  hideTabs(): void;
   attachActiveTab(): void;
   togglePane(which: "rail" | "agent"): void;
   togglePalette(): void;
@@ -183,6 +186,11 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       run: () => ctx.newThread(),
     }),
     askAgent: define("askAgent", { label: "Ask the agent", run: () => ctx.askAgent() }),
+    hideTabs: define("hideTabs", {
+      label: "Show only the conversation",
+      disabled: ctx.hasTab ? undefined : "The conversation has the window already.",
+      run: () => ctx.hideTabs(),
+    }),
     attachSelection: define("attachSelection", {
       label: "Attach this tab to the message",
       shortcut: "attachSelection",

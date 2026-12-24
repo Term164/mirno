@@ -16,6 +16,7 @@ import type {
 import { SvelteMap } from "svelte/reactivity";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
+import { sameStatement } from "../sql";
 import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
 import { CloseGuard, editedVersions, type CloseOutcome } from "./close-guard.svelte";
 import type { EditorDocument } from "./editor.svelte";
@@ -87,6 +88,8 @@ export class QueryTab implements TabBase {
   sqlOpen = $state(false);
   /** The person came for the rows, so the SQL takes one line. */
   folded = $state(false);
+  /** The person opened the editor. */
+  #editing = false;
   /** The text as it was last kept in Saved, or null when this tab was not saved. */
   savedSql = $state<string | null>(null);
   /** Something arrived in this tab while another was in front, and it has not been looked at. */
@@ -244,13 +247,23 @@ export class QueryTab implements TabBase {
     return this.artifact.copiedFrom !== null && this.artifact.versions.length === 0;
   }
 
-  /** Whether one line can stand for the SQL: nothing about it has to be read or filled in first. */
+  /** Whether one line can stand for the SQL. Its parameters stay in view below that line. */
   get canFold(): boolean {
-    return this.versions.length > 0 && this.removed === null && this.statementParams.length === 0;
+    return this.versions.length > 0 && this.removed === null;
+  }
+
+  /**
+   * Puts the SQL on one line for someone who comes for the answer. An editor that was opened on
+   * purpose, or that holds other text than what gave the rows, stays as it is.
+   */
+  foldUntouched(): void {
+    const { active } = this;
+    if (!this.#editing && active && sameStatement(active.sql, this.sql)) this.folded = true;
   }
 
   /** Shows the editor in full, with the caret in it. */
   editSql(): void {
+    this.#editing = true;
     this.folded = false;
     this.focus.request();
   }
@@ -353,10 +366,12 @@ export class ProposalTab implements TabBase {
 
 export type Tab = QueryTab | SchemaTab | ProposalTab;
 
-/** Open tabs and which one is in front. */
+/** Open tabs and which one is in front. None is while the conversation has the window. */
 export class TabSet {
   tabs = $state.raw<Tab[]>([]);
   #activeId = $state<string | null>(null);
+  /** The tab that was in front when the tabs were put aside. */
+  #before: string | null = null;
 
   get activeId(): string | null {
     return this.#activeId;
@@ -393,6 +408,22 @@ export class TabSet {
     if (!existing) this.tabs = [...this.tabs, tab];
     if (activate) this.activeId = result.id;
     return result;
+  }
+
+  /** Puts the tabs aside. They stay open. */
+  hide(): void {
+    this.#before = this.activeId ?? this.#before;
+    this.activeId = null;
+  }
+
+  /** Brings the tabs back: with something new in front, else as they were. */
+  show(): void {
+    if (this.active) return;
+    const next =
+      this.queryTabs().findLast((tab) => tab.unseen) ??
+      (this.#before === null ? undefined : this.find(this.#before)) ??
+      this.tabs.at(-1);
+    this.activeId = next?.id ?? null;
   }
 
   close(id: string): void {

@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { FileText, Table2 } from "@lucide/svelte";
+  import { FileText } from "@lucide/svelte";
   import { StateNotice } from "@mirno/views";
   import { useApp } from "../context";
   import { humanizeTimestamps } from "../lib/text";
   import type { UiMessage, UiPart } from "../lib/state/conversation.svelte";
   import AccessCard from "./AccessCard.svelte";
   import AgentText from "./AgentText.svelte";
+  import ResultPreview from "./ResultPreview.svelte";
   import ToolActivityView from "./ToolActivity.svelte";
 
   let { message }: { message: UiMessage } = $props();
@@ -52,15 +53,7 @@
       {:else if group.part.kind === "text"}
         <AgentText text={group.part.text} />
       {:else if group.part.kind === "artifact"}
-        {const part = $derived(group.part)}
-        <button
-          type="button"
-          class="link"
-          onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
-        >
-          <Table2 size={14} aria-hidden="true" />
-          {part.title}{part.version !== null ? ` · version ${part.version}` : ""}
-        </button>
+        <ResultPreview part={group.part} />
       {:else if group.part.kind === "proposal"}
         {const part = $derived(group.part)}
         <button type="button" class="link" onclick={() => void app.proposals.open(part.proposalId)}>

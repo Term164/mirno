@@ -6,7 +6,7 @@ import App from "../App.svelte";
 import { defaultLayout } from "../lib/layout";
 import { prefs } from "../lib/prefs.svelte";
 import { fixture, type FixtureName } from "../lib/testing/fixtures";
-import { createMemoryTransport } from "../lib/testing/memory-transport";
+import { createMemoryTransport, type MemorySeed } from "../lib/testing/memory-transport";
 
 beforeEach(async () => {
   await page.viewport(1440, 900);
@@ -17,8 +17,12 @@ afterEach(() => {
   prefs.setLayout(defaultLayout());
 });
 
-async function mountWindow(name: FixtureName = "fresh") {
+async function mountWindow(
+  name: FixtureName = "fresh",
+  change: (seed: MemorySeed) => void = () => undefined,
+) {
   const { seed, open } = fixture(name);
+  change(seed);
   const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
   const screen = render(App, {
     client: new MirnoClient(transport),
@@ -29,18 +33,78 @@ async function mountWindow(name: FixtureName = "fresh") {
   return Object.assign(await screen, { service: transport.service });
 }
 
-describe("New thread", () => {
-  it("opens the agent pane from the project pane when the pane is hidden", async () => {
+/** The conversation while it has the window. */
+const conversation = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
+  screen.getByRole("main", { name: "Agent" });
+
+describe("the conversation", () => {
+  const question = "Show weekly signups by country for the last eight complete weeks.";
+
+  async function answered() {
     const screen = await mountWindow();
-    await expect.element(screen.getByRole("complementary", { name: "Project" })).toBeVisible();
-    await expect
-      .element(screen.getByRole("complementary", { name: "Agent" }))
-      .not.toBeInTheDocument();
+    const main = conversation(screen);
+    await userEvent.fill(main.getByRole("textbox", { name: "Message the agent" }), question);
+    await main.getByRole("button", { name: "Send" }).click();
+    const card = screen.getByRole("region", { name: /^Result: / });
+    await expect.element(card).toBeVisible();
+    return { screen, card };
+  }
+
+  it("has the window at the start, and New thread puts the caret in its field", async () => {
+    const screen = await mountWindow();
+    await expect.element(conversation(screen)).toBeVisible();
+    await expect.element(screen.getByRole("main", { name: "Workspace" })).not.toBeInTheDocument();
     await screen
       .getByRole("complementary", { name: "Project" })
       .getByRole("button", { name: /New thread/ })
       .click();
+    await expect
+      .element(conversation(screen).getByRole("textbox", { name: "Message the agent" }))
+      .toHaveFocus();
+  });
+
+  it("shows an answer in its place, and Open puts the data beside it", async () => {
+    const { screen, card } = await answered();
+    await expect.element(card.getByText("Local", { exact: true })).toBeVisible();
+    await expect.element(card.getByText(/^\d+ rows$/)).toBeVisible();
+    await expect.element(card.getByRole("img")).toBeVisible();
+    await expect.element(conversation(screen)).toBeVisible();
+
+    await card.getByRole("button", { name: /^Open/ }).click();
+    await expect.element(screen.getByRole("main", { name: "Workspace" })).toBeVisible();
     await expect.element(screen.getByRole("complementary", { name: "Agent" })).toBeVisible();
+    await expect.element(card.getByText("Open beside this conversation.")).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Edit SQL" })).toBeVisible();
+  });
+
+  it("keeps what is typed when the tabs come and go", async () => {
+    const { screen, card } = await answered();
+    const field = screen.getByRole("textbox", { name: "Message the agent" });
+    await userEvent.fill(field, "And by plan?");
+    await card.getByRole("button", { name: /^Open/ }).click();
+    await expect.element(field).toHaveValue("And by plan?");
+    await screen.getByRole("button", { name: "Show only the conversation" }).click();
+    await expect.element(conversation(screen)).toBeVisible();
+    await expect.element(field).toHaveValue("And by plan?");
+    await conversation(screen)
+      .getByRole("button", { name: /^Tabs · 1/ })
+      .click();
+    await expect.element(screen.getByRole("main", { name: "Workspace" })).toBeVisible();
+  });
+
+  it("gives way to tables and SQL when no agent is ready", async () => {
+    const screen = await mountWindow("fresh", (seed) => {
+      seed.providers = seed.providers.map((provider) => ({
+        ...provider,
+        status: { kind: "notInstalled" },
+      }));
+    });
+    const work = screen.getByRole("main", { name: "Workspace" });
+    await expect.element(work.getByText("Pick a table or write SQL")).toBeVisible();
+    await expect.element(work.getByRole("button", { name: "Open provider setup" })).toBeVisible();
+    await expect
+      .element(screen.getByRole("tab", { name: "Explorer" }))
+      .toHaveAttribute("aria-selected", "true");
   });
 });
 
@@ -390,15 +454,18 @@ describe("the agent pane", () => {
   const pane = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
     screen.getByRole("complementary", { name: "Agent" });
 
-  it("stays away until there is a thread, and Ask brings it with the caret in its field", async () => {
+  it("stays away from a table, and Ask brings it with the table attached", async () => {
     prefs.setLayout(defaultLayout());
     const screen = await mountWindow();
-    await expect.element(screen.getByRole("complementary", { name: "Project" })).toBeVisible();
+    await screen.getByRole("tab", { name: "Explorer" }).click();
+    await screen.getByRole("treeitem", { name: /^accounts/ }).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
     await expect.element(pane(screen)).not.toBeInTheDocument();
     await screen.getByRole("button", { name: "Ask the agent" }).first().click();
     await expect
       .element(pane(screen).getByRole("textbox", { name: "Message the agent" }))
       .toHaveFocus();
+    await expect.element(pane(screen).getByText("accounts", { exact: true })).toBeVisible();
     // Help with a first question comes with the question.
     await expect.element(pane(screen).getByText(/each access is asked for first/)).toBeVisible();
   });

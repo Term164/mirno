@@ -82,11 +82,11 @@ export function clampSaved(saved: SavedLayout, config: LayoutConfig = layoutConf
 }
 
 /**
- * What the person saved, with the agent pane closed while there is no thread to show in it. Once
- * the person has opened or closed the pane, that decides.
+ * What the person saved, with the agent pane closed while there is no conversation to show beside
+ * the data. Once the person has opened or closed the pane, that decides.
  */
-export function withThread(saved: SavedLayout, hasThread: boolean): SavedLayout {
-  return saved.agentOpen === null && !hasThread ? { ...saved, agentOpen: false } : saved;
+export function withConversation(saved: SavedLayout, hasConversation: boolean): SavedLayout {
+  return saved.agentOpen === null && !hasConversation ? { ...saved, agentOpen: false } : saved;
 }
 
 /**

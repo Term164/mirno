@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { MessageSquare, PanelLeft } from "@lucide/svelte";
-  import { Mark, TargetBadge } from "@mirno/views";
+  import { MessageSquare } from "@lucide/svelte";
+  import { TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import EmptyWorkspace from "./EmptyWorkspace.svelte";
-  import IconButton from "./IconButton.svelte";
+  import PaneLead from "./PaneLead.svelte";
   import { viewOf } from "./tab-views";
   import TabStrip from "./TabStrip.svelte";
 
@@ -19,10 +19,17 @@
 
   const app = useApp();
   const commands = useCommands();
-  const toggleRail = $derived(commands.get("toggleRail"));
   const toggleAgent = $derived(commands.get("toggleAgent"));
   const askAgent = $derived(commands.get("askAgent"));
   const tab = $derived(app.tabs.active);
+
+  /** A first question here is about what is in front, so that goes along. It can be taken off. */
+  function ask(): void {
+    const { activeQuery } = app.tabs;
+    const starts = app.threads.conversations.active === null;
+    const about = starts && activeQuery !== null && activeQuery.versions.length > 0;
+    void commands.get(about ? "attachSelection" : "askAgent").run();
+  }
 
   const identity = $derived.by(() => {
     if (!tab) return null;
@@ -42,14 +49,7 @@
 <div class="center">
   <header class="head">
     {#if !railDocked}
-      <IconButton
-        icon={PanelLeft}
-        label="Show project pane"
-        shortcut={toggleRail.shortcutLabel ?? undefined}
-        expanded={railOpen}
-        onclick={() => void toggleRail.run()}
-      />
-      <Mark size={20} />
+      <PaneLead {railOpen} />
     {/if}
     <h1 class="title" {title}>{title}</h1>
     <span class="grow"></span>
@@ -80,7 +80,7 @@
         aria-label={askAgent.label}
         aria-expanded={agentOpen}
         title="{askAgent.label}. {toggleAgent.shortcutLabel} shows or hides the pane."
-        onclick={() => void (agentOpen ? toggleAgent : askAgent).run()}
+        onclick={() => (agentOpen ? void toggleAgent.run() : ask())}
       >
         <MessageSquare size={14} aria-hidden="true" /> Ask
       </button>

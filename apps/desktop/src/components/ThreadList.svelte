@@ -31,6 +31,7 @@
   }
 
   function open(thread: ThreadSummary): void {
+    ui.conversation.request();
     void app.threads.conversations.open(thread.id);
   }
 
@@ -119,7 +120,7 @@
     <p class="empty">
       {app.threads.list.search.trim()
         ? "No threads match this search."
-        : "No threads yet. Ask a question in the agent pane, or just write SQL."}
+        : "No threads yet. Ask a question, or just write SQL."}
     </p>
   {/if}
 

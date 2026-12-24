@@ -213,7 +213,12 @@
     "toneDifference": 0.1
   },
   "composer": { "maxHeightPx": 160 },
-  "agentPane": { "stickToBottomPx": 48, "suggestedQuestions": 3 },
+  "agentPane": {
+    "stickToBottomPx": 48,
+    "suggestedQuestions": 3,
+    "cardRows": 5,
+    "cardColumns": 4
+  },
   "clock": { "tickMs": 1000 },
   "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
   "threads": { "searchDelayMs": 200 },
@@ -263,7 +268,8 @@
   },
   "layout": {
     "railPx": 240,
-    "agentPx": 360,
+    "agentPx": 440,
+    "conversationMaxPx": 680,
     "topBarPx": 44,
     "statusBarPx": 24,
     "centerMinPx": 560,
@@ -272,7 +278,7 @@
     "railMinPx": 200,
     "railMaxPx": 420,
     "agentMinPx": 300,
-    "agentMaxPx": 600,
+    "agentMaxPx": 720,
     "editorMinPx": 96,
     "resultsMinPx": 300,
     "editorSplit": 0.34,

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { firstRows } from "../lib/first-rows";
   import { showsGrid } from "../lib/grid-visibility";
   import type { Cell, ChartSpec } from "@mirno/contracts";
   import { defaults } from "@mirno/contracts";
@@ -38,17 +39,9 @@
   );
 
   /** Rows loaded so far, as plain arrays for the chart. Re-read whenever pages arrive. */
-  const chartRows = $derived.by((): Cell[][] => {
-    if (!result) return [];
-    void result.rows.revision;
-    const rows: Cell[][] = [];
-    const limit = Math.min(result.rows.rowCount, defaults.charts.maxRows);
-    for (let i = 0; i < limit; i += 1) {
-      const row = result.rows.rowAt(i);
-      if (row) rows.push([...row]);
-    }
-    return rows;
-  });
+  const chartRows = $derived<Cell[][]>(
+    result ? firstRows(result.rows, defaults.charts.maxRows) : [],
+  );
 
   const chartSpec = $derived<ChartSpec | null>(version?.chart ?? null);
 

@@ -4,6 +4,8 @@
   import { StateNotice, TargetBadge, isComposing } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
+  import { prefs } from "../lib/prefs.svelte";
+  import { providerStatusText } from "../lib/rules/provider";
   import SummaryOffer from "./SummaryOffer.svelte";
 
   const app = useApp();
@@ -11,6 +13,7 @@
 
   let area: HTMLTextAreaElement;
   const provider = $derived(app.providers.selected);
+  const statusText = $derived(providerStatusText(provider?.status));
   const ready = $derived(provider?.status.kind === "ready");
   const target = $derived(app.promptConnection);
   const conversation = $derived(app.threads.conversations.active);
@@ -136,6 +139,41 @@
   {#if reason && app.threads.composer.text.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
+  <div class="via">
+    {#if provider}
+      <p class="disclosure">
+        {#if provider.leavesDevice}
+          <strong>Data you allow leaves this device through {provider.name}.</strong>
+        {:else}
+          Runs on this device. Nothing is sent elsewhere.
+        {/if}
+        {#if provider.disclosure}{provider.disclosure}{/if}
+      </p>
+    {/if}
+    <div class="who">
+      {#if !ready}<span class="status">{statusText}</span>{/if}
+      <label class="mirno-sr-only" for="provider-select">Provider</label>
+      <select
+        id="provider-select"
+        title={provider?.name}
+        value={provider?.id ?? ""}
+        onchange={(e) => prefs.setProvider(e.currentTarget.value, null)}
+        disabled={app.providers.list.length === 0}
+      >
+        {#each app.providers.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+      </select>
+      {#if provider && provider.models.length > 0}
+        <label class="mirno-sr-only" for="model-select">Model</label>
+        <select
+          id="model-select"
+          value={app.providers.model ?? ""}
+          onchange={(e) => prefs.setProvider(provider.id, e.currentTarget.value)}
+        >
+          {#each provider.models as model (model)}<option value={model}>{model}</option>{/each}
+        </select>
+      {/if}
+    </div>
+  </div>
 </div>
 
 <style>
@@ -144,7 +182,6 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     padding: 8px 12px 12px;
-    border-top: 1px solid var(--mirno-rule);
   }
   textarea {
     resize: none;
@@ -200,6 +237,48 @@
   }
   .chips button:hover {
     background: var(--mirno-active);
+  }
+  .via {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0 12px;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+  }
+  .disclosure {
+    flex: 1 1 24ch;
+    margin: 0;
+  }
+  .disclosure strong {
+    color: var(--mirno-ink);
+    font-weight: 600;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+  }
+  .status {
+    color: var(--mirno-review);
+    font-weight: 600;
+  }
+  select {
+    min-width: 0;
+    min-height: var(--mirno-hit);
+    padding: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--mirno-radius-control);
+    background: none;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
+    text-overflow: ellipsis;
+  }
+  select:hover:not(:disabled) {
+    border-color: var(--mirno-edge);
+    color: var(--mirno-ink);
   }
   .reason {
     margin: 0;

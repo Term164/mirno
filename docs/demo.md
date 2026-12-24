@@ -30,11 +30,11 @@ Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production du
 
 ## 2. Ask a question
 
-Click **Ask**, choose **Show weekly signups by country for the last eight complete weeks.** and send it.
+Mirno opens on the conversation. If a table is in front, choose **Ask**, then **Show only the conversation**. Choose **Show weekly signups by country for the last eight complete weeks.** and send it.
 
 1. The agent asks for access. The question names the database, the table and what it wants to do, and offers to keep columns hidden. Choose **Allow**.
-2. A chart opens. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. When you are working in another tab, the result opens behind it, and its tab says **new** until you look at it.
-3. Point out the SQL and its two dates above the chart, and below it the version, the connection, the time and who asked. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
+2. The answer is a card in the conversation, with its database, its number of rows and a chart. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. Nothing opens by itself. **Tabs** says **new** until you look at the result.
+3. Choose **Open**. The chart takes the middle and the conversation moves beside it. Point out the SQL on one line and its two dates above the chart, and below it the version, the connection, the time and who asked. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
 
 ## 3. Switch, and nothing moves
 

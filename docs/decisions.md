@@ -307,10 +307,20 @@ How it works is in [Changing data](changes.md).
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
 - One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
   Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
-- A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. A tab a person writes in, and a result of the agent, still show SQL and result together.
-  Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows. This departs from "Show SQL and results together by default" in section 03 of the design language, for this one case. (2026-12-24)
-- The agent pane is closed until there is a thread, and **Ask** opens it. Once a person has opened or closed it, that decides.
-  Why: An empty conversation took a quarter of the window. The design language has the pane in its standard layout, and the owner chose this instead. (2026-12-24)
+- A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. So does a result opened from a conversation, with its parameters below that line. A tab a person writes in still shows SQL and result together.
+  Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows, and someone who opens an answer wants the answer. This departs from "Show SQL and results together by default" in section 03 of the design language, for these two cases. (2026-12-24)
+- The window starts as a conversation, with one question field in it. The tabs of SQL and data come to the middle when somebody opens one, and the conversation moves to a column beside them. **Show only the conversation** and **Tabs** go back and forth.
+  Why: The owner wants the agent to be the main thing in Mirno. Section 03 of the design language has the tabs in the middle and the conversation at the side, always. (2026-12-24)
+- A result of the agent is a card in the conversation, with its database, its number of rows, its time, and its first rows or its chart. It waits there until somebody presses **Open**.
+  Why: The answer belongs where the question was asked. Data that opened by itself would take the window from a person who is reading or writing. (2026-12-24)
+- The card shows the version of the result its message names, read from the same place as the tab. It draws nothing while that version is in front.
+  Why: A copy could differ from what ran. The same chart twice side by side only distracts. (2026-12-24)
+- Without an agent that can be asked, the window starts on the tables and SQL.
+  Why: Mirno has to work without an agent, and an empty conversation nobody can use is a dead end. (2026-12-24)
+- Beside a table the conversation stays closed until **Ask** opens it. A first question takes the tab in front along, and that can be taken off before sending. Once a person has opened or closed the pane, that decides.
+  Why: Someone who clicks a table wants its rows. (2026-12-24)
+- Who answers and what leaves the device stand at the question field.
+  Why: That is where a person decides to send something. At the top of the pane it was read once and then overlooked. (2026-12-24)
 - Each region says a fact once, at the control it matters for. A shortcut is named in the menu or the tooltip of its command, and help comes when somebody turns to the thing it helps with.
   Why: The database was named some eleven times in one window, and lines of help stayed long after they were read. The name stays where something can go wrong: in the title bar, on the tab, on Run, and at the message to the agent. (2026-12-24)
 - Only the main button of a region is filled. A chosen tab has ink and a grey line.

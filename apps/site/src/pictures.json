@@ -1,7 +1,7 @@
 {
   "access": {
-    "width": 351,
-    "height": 560
+    "width": 400,
+    "height": 512
   },
   "gain": {
     "width": 1440,
@@ -12,7 +12,7 @@
     "height": 1000
   },
   "receipt": {
-    "width": 824,
+    "width": 744,
     "height": 262
   },
   "receipt-narrow": {

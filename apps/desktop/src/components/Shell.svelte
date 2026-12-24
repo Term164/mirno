@@ -1,7 +1,7 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
   import { Tooltip } from "bits-ui";
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { provideUi, useApp } from "../context";
   import { announcer } from "../lib/announce.svelte";
   import {
@@ -10,9 +10,10 @@
     computeLayout,
     maxPaneWidth,
     resizePane,
-    withThread,
+    withConversation,
   } from "../lib/layout";
   import { prefs } from "../lib/prefs.svelte";
+  import { canBeAsked } from "../lib/rules/provider";
   import { Commands, provideCommands } from "../lib/commands/commands.svelte";
   import { UiState } from "../lib/state/ui.svelte";
   import AgentPane from "./AgentPane.svelte";
@@ -45,11 +46,19 @@
       const id = app.tabs.activeId;
       if (id) await app.queries.closeTab(id);
     },
-    showTabs: () => (ui.tabListOpen = true),
+    showTabs: () => {
+      app.tabs.show();
+      ui.tabListOpen = true;
+    },
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),
     askAgent: () => {
       showAgent();
+      ui.composerFocus.request();
+    },
+    hideTabs: () => {
+      app.tabs.hide();
+      ui.overlay = null;
       ui.composerFocus.request();
     },
     attachActiveTab: () => attachCurrent(),
@@ -72,13 +81,55 @@
     typeof window === "undefined" ? defaults.layout.fallbackWidthPx : window.innerWidth,
   );
 
-  const layout = $derived(
-    computeLayout(width, withThread(prefs.layout, app.threads.conversations.active !== null)),
+  const usable = $derived(canBeAsked(app.providers.selected));
+  /**
+   * The conversation has the window while no tab is in front. Without an agent to ask, the window
+   * starts on the tables instead.
+   */
+  const home = $derived(
+    app.tabs.active === null &&
+      app.projectConnections.length > 0 &&
+      (usable || app.threads.conversations.active !== null),
   );
+  /** The conversation was in use when a tab opened, so it stays beside it. */
+  let inUse = $state(false);
+  const layout = $derived(
+    computeLayout(
+      width,
+      home
+        ? { ...prefs.layout, agentOpen: false }
+        : withConversation(prefs.layout, inUse || app.threads.conversations.active !== null),
+    ),
+  );
+
+  let wasHome = false;
+  $effect.pre(() => {
+    if (home === wasHome) return;
+    wasHome = home;
+    untrack(() => {
+      ui.overlay = null;
+      if (home) return;
+      const { composer, conversations } = app.threads;
+      inUse = composer.text.trim() !== "" || composer.sending || conversations.active !== null;
+      // Closed beside an earlier tab. It was just used, so it does not go away now.
+      if (inUse && prefs.layout.agentOpen === false)
+        prefs.setLayout({ ...prefs.layout, agentOpen: null });
+    });
+  });
+
+  $effect(() => {
+    ui.railStart = usable ? "threads" : "explorer";
+  });
+
+  $effect(() => ui.conversation.consume(() => showAgent()));
 
   $effect(() => app.workFocus.consume(() => (ui.overlay = null)));
 
   function toggle(which: "rail" | "agent"): void {
+    if (which === "agent" && home) {
+      ui.composerFocus.request();
+      return;
+    }
     const docked = which === "rail" ? layout.railDocked : layout.agentDocked;
     const key = which === "rail" ? "railOpen" : "agentOpen";
     if (docked) {
@@ -101,7 +152,7 @@
   }
 
   function showAgent(): void {
-    if (!layout.agentDocked && ui.overlay !== "agent") toggle("agent");
+    if (!home && !layout.agentDocked && ui.overlay !== "agent") toggle("agent");
   }
 
   async function newThread(): Promise<void> {
@@ -128,7 +179,7 @@
   });
 
   const overlayRail = $derived(ui.overlay === "rail" && !layout.railDocked);
-  const overlayAgent = $derived(ui.overlay === "agent" && !layout.agentDocked);
+  const overlayAgent = $derived(ui.overlay === "agent" && !layout.agentDocked && !home);
 </script>
 
 <svelte:window onkeydown={(event) => commands.handleKey(event)} />
@@ -153,27 +204,42 @@
           />
         </aside>
       {/if}
-      <main class="center" style:width="{layout.centerPx}px" aria-label="Workspace">
-        <Center
-          railDocked={layout.railDocked}
-          agentDocked={layout.agentDocked}
-          railOpen={overlayRail}
-          agentOpen={overlayAgent}
-        />
-      </main>
-      {#if layout.agentDocked}
-        <aside class="agent" style:width="{layout.agentPx}px" aria-label="Agent">
-          <AgentPane docked onToggle={() => toggle("agent")} />
-          <Splitter
-            pane="agent"
-            label="Resize agent pane"
-            value={layout.agentPx}
-            min={AGENT_RANGE.min}
-            max={maxPaneWidth("agent", width, layout)}
-            position={width - layout.agentPx}
-            onChange={(next) => resize("agent", next)}
+      {#if !home}
+        <main class="center" style:width="{layout.centerPx}px" aria-label="Workspace">
+          <Center
+            railDocked={layout.railDocked}
+            agentDocked={layout.agentDocked}
+            railOpen={overlayRail}
+            agentOpen={overlayAgent}
           />
-        </aside>
+        </main>
+      {/if}
+      {#if home || layout.agentDocked}
+        <!-- One element in both places, so that nothing typed or scrolled to is lost on the way. -->
+        <div
+          class={["agent", !home && "beside"]}
+          role={home ? "main" : "complementary"}
+          style:width="{home ? layout.centerPx : layout.agentPx}px"
+          aria-label="Agent"
+        >
+          <AgentPane
+            place={home ? "window" : "docked"}
+            railDocked={layout.railDocked}
+            railOpen={overlayRail}
+            onToggle={() => toggle("agent")}
+          />
+          {#if !home}
+            <Splitter
+              pane="agent"
+              label="Resize agent pane"
+              value={layout.agentPx}
+              min={AGENT_RANGE.min}
+              max={maxPaneWidth("agent", width, layout)}
+              position={width - layout.agentPx}
+              onChange={(next) => resize("agent", next)}
+            />
+          {/if}
+        </div>
       {/if}
 
       {#if overlayRail}
@@ -205,7 +271,7 @@
           style:width="{Math.min(prefs.layout.agentPx, width - 48)}px"
           aria-label="Agent"
         >
-          <AgentPane docked={false} onToggle={() => (ui.overlay = null)} />
+          <AgentPane place="overlay" onToggle={() => (ui.overlay = null)} />
         </aside>
       {/if}
       <ProgramRequests />
@@ -249,6 +315,8 @@
     flex: none;
     min-width: 0;
     background: var(--mirno-surface);
+  }
+  .agent.beside {
     border-left: 1px solid var(--mirno-rule);
   }
   .status {

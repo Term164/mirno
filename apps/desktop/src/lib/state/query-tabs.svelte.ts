@@ -11,6 +11,7 @@ import {
 import { announcer } from "../announce.svelte";
 import { EditorDocument } from "./editor.svelte";
 import type { StateHost, StillWanted } from "./host";
+import { canBeAsked } from "../rules/provider";
 import type { QueryRunner } from "./query-runner.svelte";
 import { QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
 import { upsertById, type Workspace } from "./workspace.svelte";
@@ -29,6 +30,7 @@ type QueryTabsHost = Pick<
   | "projectConnections"
   | "connection"
   | "connections"
+  | "providers"
   | "report"
 >;
 
@@ -83,14 +85,15 @@ export class QueryTabs {
         this.openArtifact(workspace, artifact, false);
     }
     const { tabs } = workspace;
-    if (!tabs.active) tabs.activeId = tabs.queryTabs().at(-1)?.id ?? null;
+    // With an agent the window starts on the conversation, and the tabs wait behind it.
+    if (!tabs.active && !canBeAsked(this.#host.providers.selected)) tabs.show();
     if (tabs.activeQuery) this.#runner.ensureResult(tabs.activeQuery);
   }
 
   /**
-   * A result from the agent opens by itself only when nothing else is open. It never takes focus
-   * from a tab the person is using. A tab that got something new behind another one is marked
-   * until it is looked at.
+   * A result from the agent never comes to the front. Its message shows it, and its tab is marked
+   * until it is looked at. Where no agent can be asked there is no conversation to show it, so the
+   * result of a paired program opens when nothing else is open.
    */
   artifactChanged(artifact: Artifact): void {
     const home = this.#host.homeOf(artifact.id);
@@ -103,7 +106,8 @@ export class QueryTabs {
     }
     const workspace = this.#host.workspaceOf(artifact.target.connectionId);
     if (!workspace || workspace.closedTabs.has(artifact.id)) return;
-    const tab = this.openArtifact(workspace, artifact, workspace.tabs.active === null);
+    const opens = workspace.tabs.active === null && !canBeAsked(this.#host.providers.selected);
+    const tab = this.openArtifact(workspace, artifact, opens);
     this.#markUnseen(workspace, tab);
   }
 
@@ -253,6 +257,7 @@ export class QueryTabs {
       // The message points at a result. It opens the way that result is best read.
       tab.view = tab.active?.chart ? "chart" : "table";
       tab.sqlOpen = version !== null;
+      tab.foldUntouched();
     }
   }
 

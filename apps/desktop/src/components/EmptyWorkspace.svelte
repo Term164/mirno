@@ -19,19 +19,28 @@
       ]}
     />
   {:else}
-    <StateNotice
-      tone="neutral"
-      title="No tab is open"
-      body="Pick a table in Explorer, write a query, or ask the agent. New tabs start on {app
-        .defaultConnection?.name ?? 'the first connection'}."
-      actions={[
-        { label: "New SQL tab", onclick: () => void commands.get("newTab").run() },
-        {
-          label: commands.get("askAgent").label,
-          onclick: () => void commands.get("askAgent").run(),
-        },
-      ]}
-    />
+    <h2>Pick a table or write SQL</h2>
+    <p>New tabs start on {app.defaultConnection?.name ?? "the first connection"}.</p>
+    <div class="actions">
+      <button type="button" class="m-btn primary" onclick={() => void commands.get("newTab").run()}>
+        New SQL tab
+      </button>
+      {#if app.tabs.tabs.length > 0}
+        <button type="button" class="m-btn" onclick={() => app.tabs.show()}>
+          Show open tabs · {app.tabs.tabs.length}
+        </button>
+      {/if}
+    </div>
+    <p class="agent">
+      No agent is ready. Mirno uses the one you already have.
+      <button
+        type="button"
+        class="m-btn quiet"
+        onclick={() => void commands.get("openProviderSetup").run()}
+      >
+        Open provider setup
+      </button>
+    </p>
   {/if}
 </div>
 
@@ -39,5 +48,21 @@
   .empty {
     max-width: 560px;
     padding: 32px 24px;
+  }
+  h2 {
+    font-size: var(--mirno-text-heading);
+    line-height: var(--mirno-leading-heading);
+  }
+  p {
+    margin: 4px 0 12px;
+    color: var(--mirno-muted);
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .agent {
+    margin-top: 32px;
   }
 </style>
