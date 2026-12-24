@@ -412,3 +412,43 @@ fn position(columns: &[Column], name: &str) -> Option<usize> {
 fn bounded(text: &str, bytes_max: usize) -> String {
     format!("LEFT({text}, {})", bytes_max.saturating_add(1))
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod tests {
+    use super::*;
+
+    fn column(name: &str) -> Column {
+        Column::described_as(name, &[&format!("{name} varchar(20)"), "utf8mb4"])
+    }
+
+    fn shape() -> Shape {
+        Shape {
+            table: TableRef {
+                schema: "app".to_owned(),
+                name: "us`ers".to_owned(),
+            },
+            names: Names::from_variable(0).unwrap(),
+            columns: vec![column("id"), column("name"), column("note")],
+            whole: true,
+            keys: vec![0],
+            references: Vec::new(),
+        }
+    }
+
+    /// The statement and the definition are kept with the way back of a change, so they are fixed.
+    #[test]
+    fn the_statement_and_the_definition_of_a_change_keep_their_bytes() {
+        let shape = shape();
+        assert_eq!(
+            shape.update_row(&Chosen(vec![2, 1])),
+            "UPDATE `app`.`us``ers` SET `note` = ?, `name` = ? WHERE `id` = ?"
+        );
+        let compared: Vec<String> = ["id", "name", "note"].map(str::to_owned).into();
+        assert_eq!(
+            shape.definition(&compared).unwrap(),
+            "733a60c2cb4550351df213d522a8bb82c3c78fc9ad3627788563ffa2f86a9f67"
+        );
+        assert_eq!(shape.definition(&compared[..2]), None);
+    }
+}

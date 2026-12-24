@@ -179,6 +179,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_mark_is_the_sha256_of_the_text_the_server_writes() {
+        let marks = [
+            StoredValue::Null,
+            StoredValue::Text("abc".to_owned()),
+            StoredValue::Integer(42),
+            StoredValue::Real(1.5f64.to_bits()),
+            StoredValue::Typed {
+                kind: ColumnType::Uuid,
+                text: "abc".to_owned(),
+            },
+        ];
+        let marks: Vec<Mark> = marks.iter().map(mark_of).collect();
+        assert_eq!(
+            marks,
+            [
+                None,
+                Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned()),
+                Some("73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049".to_owned()),
+                Some("9f29a130438b81170b92a42650f9a94291ecad60bd47af2a3886e75f7f728725".to_owned()),
+                Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_owned())
+            ]
+        );
+    }
+
+    #[test]
     fn a_text_that_cannot_be_shown_in_full_is_no_value() {
         assert!(stored(ColumnType::Text, Some("abcd".to_owned()), 3).is_none());
         assert!(stored(ColumnType::Text, Some("abc".to_owned()), 3).is_some());

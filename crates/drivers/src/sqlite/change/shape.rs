@@ -305,3 +305,34 @@ mod tests {
         assert_eq!(Affinity::of("ANY", true), Affinity::Blob);
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
+mod load_tests {
+    use super::*;
+
+    /// The statement and the definition are kept with the way back of a change, so they are fixed.
+    #[test]
+    fn the_statement_and_the_definition_of_a_change_keep_their_bytes() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE \"us\"\"ers\" (id INTEGER PRIMARY KEY, name TEXT, note TEXT)",
+        )
+        .unwrap();
+        let wanted = TableRef {
+            schema: String::new(),
+            name: "us\"ers".to_owned(),
+        };
+        let shape = Shape::load(&db, &wanted).unwrap().unwrap();
+        assert_eq!(
+            shape.definition,
+            "3f6b0dec687d8ab742ef4b6687f0c182121707fe7b89c2ca9b8e0a3815fc59b7"
+        );
+        let names: Vec<String> = ["note", "name"].map(str::to_owned).into();
+        let chosen = shape.changeable(&db, &names).unwrap().unwrap();
+        assert_eq!(
+            shape.update_row(&chosen),
+            r#"UPDATE "main"."us""ers" SET "note" = ?1, "name" = ?2 WHERE "id" = ?3"#
+        );
+    }
+}

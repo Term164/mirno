@@ -504,3 +504,39 @@ fn mark(value: &str) -> String {
         text(value)
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn column(name: &str, attnum: i16) -> Column {
+        Column {
+            name: name.to_owned(),
+            attnum,
+            declared: "text".to_owned(),
+            base: "text".to_owned(),
+            chars_max: None,
+            kind: Some(ColumnType::Text),
+            readable: true,
+        }
+    }
+
+    /// The statement is kept with the way back of a change, so its text is fixed.
+    #[test]
+    fn the_statement_of_a_change_keeps_its_text() {
+        let shape = Shape {
+            table: TableRef {
+                schema: "app".to_owned(),
+                name: "us\"ers".to_owned(),
+            },
+            oid: 1,
+            columns: vec![column("id", 1), column("name", 2), column("note", 3)],
+            keys: vec![0],
+            definition: String::new(),
+        };
+        assert_eq!(
+            shape.update_row(&Chosen(vec![2, 1])),
+            r#"UPDATE "app"."us""ers" SET "note" = $1, "name" = $2 WHERE "id" = $3"#
+        );
+    }
+}

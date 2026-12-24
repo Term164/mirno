@@ -294,6 +294,37 @@ mod tests {
         assert_eq!(rows[0].digest_after, expected.digest());
     }
 
+    /// Digests and definitions are kept with the way back of a change, so their bytes are fixed.
+    #[test]
+    fn definitions_and_digests_keep_their_bytes() {
+        let mut named = Definition::new(b"mysql");
+        for part in ["app", "users", "id"] {
+            named.add(part);
+        }
+        assert_eq!(
+            named.finish(),
+            "cfc3ca3706269b6a18a2a454163b02f84fe43b78484c2334496f48a62620754d"
+        );
+        let mut numbered = Definition::new(&16384u32.to_le_bytes());
+        for part in ["id", "23 -1 true 100", "CHECK ((id > 0))"] {
+            numbered.add(part);
+        }
+        assert_eq!(
+            numbered.finish(),
+            "c01e9f46684c50c1da7f09066427a5f9db2ae4393c704e75f7f6d5fea5e87451"
+        );
+
+        let row = Marks(vec![mark("abc"), None, mark("1")]);
+        assert_eq!(
+            row.digest().0,
+            "9b68038f9763874e4f076bfe505f862535236f95a6004c95e7be2ac936884264"
+        );
+        assert_eq!(
+            row.digest_with(&[2, 0], &[None, mark("x")]).0,
+            "0769aeef256b5ac2f7cde2d3b9bfa0bcf0ebe9237f93c18743f8f8fbc7b5d528"
+        );
+    }
+
     #[tokio::test]
     async fn a_late_answer_to_a_commit_is_heard_and_none_at_all_is_unknown() {
         let second = Duration::from_millis(20);

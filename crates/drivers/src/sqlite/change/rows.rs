@@ -235,6 +235,27 @@ mod tests {
         assert_eq!(row.digest_with(&[2, 0], &new), changed.digest());
     }
 
+    /// Digests are kept with the way back of a change, so their bytes are fixed.
+    #[test]
+    fn digests_keep_their_bytes() {
+        let row = Row(vec![
+            Value::Null,
+            Value::Integer(7),
+            Value::Real(1.5),
+            Value::Text("abc".to_owned()),
+            Value::Blob(vec![0, 255]),
+        ]);
+        assert_eq!(
+            row.digest().0,
+            "f29af64789cafa12fbfadc6bb6f0e60ec9040e432d773f5203496f82f9d1827b"
+        );
+        let new = [Value::Text("x".to_owned()), Value::Integer(-1)];
+        assert_eq!(
+            row.digest_with(&[3, 0], &new).0,
+            "ddcf7390bc5c05c9e546051a7482ca8d1b9b58bc797d2d18dc4e839425a6c22b"
+        );
+    }
+
     #[test]
     fn new_values_become_what_the_column_would_hold() {
         let scratch =
