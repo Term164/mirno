@@ -1,6 +1,7 @@
 import { MirnoClient } from "@mirno/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixture, type FixtureName } from "../testing/fixtures";
+import { gate, open } from "../testing/harness";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { AppState } from "./app.svelte";
 
@@ -90,10 +91,10 @@ describe("proposals", () => {
   it("drafts edited cells as one change and lets go of them", async () => {
     const { app } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
-    await app.proposals.checkEditing(result);
-    expect(result.editing?.kind).toBe("editable");
+    await result.cells.check(app.client);
+    expect(result.cells.rules?.kind).toBe("editable");
     const country = result.columns.findIndex((c) => c.name === "country");
-    result.edits.set(0, country, "O'Land", result.rows.rowAt(0)![country]!);
+    result.cells.edits.set(0, country, "O'Land", result.rows.rowAt(0)![country]!);
     await app.proposals.proposeEdits(result);
     expect(app.tabs.active?.kind).toBe("proposal");
     expect(app.proposals.list[0]).toMatchObject({
@@ -102,7 +103,7 @@ describe("proposals", () => {
       state: { kind: "draft" },
     });
     expect(app.proposals.list[0]?.proposedSql).toContain("'O''Land'");
-    expect(result.edits.count).toBe(0);
+    expect(result.cells.edits.count).toBe(0);
     expect(await tab.requestClose()).toBe("closed");
   });
 
@@ -110,34 +111,34 @@ describe("proposals", () => {
     const { app, service } = await started("fresh");
     const { result } = await ran(app, "SELECT id, status FROM accounts");
     const status = result.columns.findIndex((c) => c.name === "status");
-    result.edits.set(0, status, null, result.rows.rowAt(0)![status]!);
+    result.cells.edits.set(0, status, null, result.rows.rowAt(0)![status]!);
     await app.proposals.proposeEdits(result);
-    expect(result.editError?.message).toMatch(/Row 1, status: .*NULL/);
+    expect(result.cells.error?.message).toMatch(/Row 1, status: .*NULL/);
     service.expire(result.resultId!);
     await app.proposals.proposeEdits(result);
-    expect(result.editError?.code).toBe("RESULT_EXPIRED");
-    expect(result.edits.count).toBe(1);
+    expect(result.cells.error?.code).toBe("RESULT_EXPIRED");
+    expect(result.cells.edits.count).toBe(1);
     expect(app.proposals.list).toHaveLength(0);
-    result.discardEdits();
-    expect([result.edits.count, result.editError]).toEqual([0, null]);
+    result.cells.discard();
+    expect([result.cells.edits.count, result.cells.error]).toEqual([0, null]);
   });
 
   it("asks again whether cells can be edited after it could not find out", async () => {
     const { app } = await started("fresh");
     const { result } = await ran(app, "SELECT id, country FROM accounts");
     const request = vi.spyOn(app.client, "request").mockRejectedValueOnce(new Error("lost"));
-    await app.proposals.checkEditing(result);
-    expect(result.editing?.kind).toBe("readOnly");
-    await app.proposals.checkEditing(result);
-    expect(result.editing?.kind).toBe("editable");
-    await app.proposals.checkEditing(result);
+    await result.cells.check(app.client);
+    expect(result.cells.rules?.kind).toBe("readOnly");
+    await result.cells.check(app.client);
+    expect(result.cells.rules?.kind).toBe("editable");
+    await result.cells.check(app.client);
     expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("says which version has edited cells after the query ran again", async () => {
     const { app } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
-    result.edits.set(0, 1, "Elsewhere", { t: "null" });
+    result.cells.edits.set(0, 1, "Elsewhere", { t: "null" });
     await app.runner.run(tab);
     await vi.waitUntil(() => tab.activeVersion === 2 && tab.activeResult?.status === "ready");
     expect(tab.editedVersions).toEqual([{ version: 1, text: "1 edited cell in 1 row" }]);
@@ -148,20 +149,38 @@ describe("proposals", () => {
   it("asks before a tab or the window closes over edits, and again after another edit", async () => {
     const { app } = await started("fresh");
     const { tab, result } = await ran(app, "SELECT id, country FROM accounts");
-    const edit = (row: number) => result.edits.set(row, 1, "Elsewhere", { t: "null" });
+    const edit = (row: number) => result.cells.edits.set(row, 1, "Elsewhere", { t: "null" });
     edit(0);
     expect(await tab.requestClose()).toBe("kept");
-    expect(tab.closeProblem).toBe(
+    expect(tab.closing.problem).toBe(
       "Not proposed yet: 1 edited cell in 1 row of version 1. Close the tab again to drop this.",
     );
     edit(1);
-    expect(tab.closeProblem).toBeNull();
+    expect(tab.closing.problem).toBeNull();
     expect(await app.queries.beforeClose()).toBe(false);
-    expect(tab.closeProblem).toContain("Close the window again");
+    expect(tab.closing.problem).toContain("Close the window again");
     expect(await app.queries.beforeClose()).toBe(true);
-    result.discardEdits();
-    expect(tab.closeProblem).toBeNull();
+    result.cells.discard();
+    expect(tab.closing.problem).toBeNull();
     expect(await tab.requestClose()).toBe("closed");
+  });
+
+  it("keeps a change and a receipt that arrived while the lists were being fetched", async () => {
+    const { app, transport } = await open("receipt");
+    const proposals = gate(transport, "listProposals");
+    const receipts = gate(transport, "listReceipts");
+    proposals.close();
+    receipts.close();
+    const change = app.proposals.list[0]!;
+    const receipt = app.proposals.receipts[0]!;
+    const loading = app.proposals.load(app.workspace, () => true);
+    await vi.waitUntil(() => proposals.seen.length === 1 && receipts.seen.length === 1);
+    app.handle({ kind: "proposal", proposal: { ...change, title: "Newer" } });
+    app.handle({ kind: "receipt", receipt: { ...receipt, revertedBy: "rcp_newer" } });
+    await Promise.all([proposals.release(), receipts.release()]);
+    await loading;
+    expect(app.proposals.find(change.id)?.title).toBe("Newer");
+    expect(app.proposals.receipts.find((r) => r.id === receipt.id)?.revertedBy).toBe("rcp_newer");
   });
 
   it("drafts a revert of its own and leaves the receipt as it is", async () => {

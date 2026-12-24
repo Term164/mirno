@@ -5,6 +5,7 @@ import {
   type ProjectId,
   type ServiceError,
 } from "@mirno/contracts";
+import { Arrivals } from "./arrivals";
 import type { StateHost } from "./host";
 import { upsertById } from "./workspace.svelte";
 
@@ -19,6 +20,7 @@ export class ProgramsState {
   /** The last failure of loading, pairing or removing. */
   error = $state.raw<ServiceError | null>(null);
   #shown = false;
+  readonly #arrivals = new Arrivals<PairedClient>();
 
   constructor(host: Pick<StateHost, "client">) {
     this.#host = host;
@@ -28,9 +30,13 @@ export class ProgramsState {
     this.#shown = true;
     this.error = null;
     try {
-      const response = await this.#host.client.request({ kind: "listClients" });
-      this.list = response.clients;
-      this.unavailable = response.unavailable;
+      let unavailable: string | null = null;
+      this.list = await this.#arrivals.fetch(async () => {
+        const response = await this.#host.client.request({ kind: "listClients" });
+        unavailable = response.unavailable;
+        return response.clients;
+      });
+      this.unavailable = unavailable;
     } catch (error) {
       this.error = toServiceError(error);
     }
@@ -74,9 +80,11 @@ export class ProgramsState {
 
   changed(client: PairedClient): void {
     this.list = upsertById(this.list, client);
+    this.#arrivals.arrived(client);
   }
 
   removed(clientId: ClientId): void {
     this.list = this.list.filter((client) => client.id !== clientId);
+    this.#arrivals.gone(clientId);
   }
 }

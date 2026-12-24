@@ -1,6 +1,7 @@
 import { MirnoClient } from "@mirno/contracts";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fixture, type FixtureName } from "../testing/fixtures";
+import { gate, open } from "../testing/harness";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { AppState } from "./app.svelte";
 
@@ -58,5 +59,20 @@ describe("paired programs", () => {
     const { app, service } = await started("program-request");
     await app.refetchAfterReconnect();
     expect(service.log.some((r) => r.kind === "listClients")).toBe(false);
+  });
+
+  it("leaves out a program that was removed while the list was being fetched", async () => {
+    const { app, transport } = await open("program-request");
+    await app.programs.load();
+    const [program] = app.programs.list;
+    expect(program).toBeDefined();
+    const lists = gate(transport, "listClients");
+    lists.close();
+    const loading = app.programs.load();
+    await vi.waitUntil(() => lists.seen.length === 1);
+    app.handle({ kind: "clientRemoved", clientId: program!.id });
+    await lists.release();
+    await loading;
+    expect(app.programs.list).toEqual([]);
   });
 });

@@ -17,9 +17,14 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { ReviewState } from "../../lib/review/state.svelte";
   import { stateAt } from "../../lib/rules/preview";
-  import { testCopy } from "../../lib/rules/test-copy";
-  import { conflictWords, proposalNotice } from "../../lib/rules/proposal-state";
-  import { closeThisWindow } from "../../lib/window-close";
+  import {
+    cardOf,
+    conflictWords,
+    proposalNotice,
+    refreshLabel,
+    testCopy,
+  } from "../../lib/rules/proposal-state";
+  import { closeThisWindowOrSay } from "../../lib/window-close";
 
   interface Props {
     transport: ReviewTransport | null;
@@ -57,24 +62,12 @@
     (subject?.tests ?? []).map((test) => ({ id: test.proposal.id, copy: testCopy(test) })),
   );
 
-  const refreshLabel = $derived.by(() => {
-    switch (shown?.kind) {
-      case "draft":
-        return "Show the rows";
-      case "expired":
-      case "conflict":
-        return "Refresh preview";
-      case "ineligible":
-      case "failed":
-        return "Try again";
-      default:
-        return null;
-    }
-  });
+  const card = $derived(shown ? cardOf(shown, subject?.receipt ?? null) : null);
+  const refresh = $derived(shown ? refreshLabel(shown) : null);
   const actions = $derived.by((): NoticeAction[] => {
-    if (!review || !refreshLabel) return [];
+    if (!review || !refresh) return [];
     const wait = review.busy ? { disabled: true, reason: "Reading the current values." } : {};
-    return [{ label: refreshLabel, onclick: () => void review.preview(), ...wait }];
+    return [{ label: refresh, onclick: () => void review.preview(), ...wait }];
   });
 
   $effect(() => {
@@ -91,11 +84,7 @@
   }
 
   function close(): void {
-    void closeThisWindow().catch(() => undefined);
-    // A window the host or the browser did not close stays. Say so instead of doing nothing.
-    setTimeout(() => {
-      if (document.visibilityState !== "hidden") closeHint = true;
-    }, defaults.setupWindow.closeHintDelayMs);
+    closeThisWindowOrSay(() => (closeHint = true));
   }
 
   function onKeyDown(event: KeyboardEvent): void {
@@ -179,7 +168,7 @@
         </div>
       {/if}
     </div>
-  {:else if shown.kind === "previewed"}
+  {:else if card === "review" && shown.kind === "previewed"}
     <div class="problems">{@render problems()}</div>
     <div class="card">
       <!-- A new preview is a new card, so the focus is on Cancel again. -->

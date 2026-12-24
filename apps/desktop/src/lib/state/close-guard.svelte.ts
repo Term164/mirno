@@ -1,0 +1,110 @@
+import { toServiceError } from "@mirno/contracts";
+import { editedText, type EditedCell } from "@mirno/views";
+import { announcer } from "../announce.svelte";
+import { listOf } from "../text";
+import type { CellEditing } from "./cell-editing.svelte";
+import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
+import type { EditorDocument } from "./editor.svelte";
+
+/** How a request to close a tab ended. `kept` means the tab stays, and says why. */
+export type CloseOutcome = "closed" | "kept" | "ignored";
+
+type Results = ReadonlyMap<number, { cells: Pick<CellEditing, "edits"> }>;
+
+/** The versions of a tab with edited cells, each with how many there are. */
+export function editedVersions(results: Results): { version: number; text: string }[] {
+  return [...results]
+    .filter(([, { cells }]) => cells.edits.count > 0)
+    .map(([version, { cells }]) => ({
+      version,
+      text: editedText(cells.edits.count, cells.edits.rowCount),
+    }));
+}
+
+/**
+ * Whether a query tab may close. Closing stores the text first and keeps the tab while edited cells
+ * are not proposed. Either way the person can drop it by closing again, so a tab always closes.
+ */
+export class CloseGuard {
+  readonly #editor: EditorDocument;
+  readonly #results: Results;
+  /** Closing saves the text first. When that fails, closing again drops it. */
+  state = $state<CloseState>("open");
+  /** The edited cells that kept the tab open, and the sentence that says so. */
+  #refusedOver = $state.raw<{ message: string; edits: readonly EditedCell[] } | null>(null);
+
+  constructor(editor: EditorDocument, results: Results) {
+    this.#editor = editor;
+    this.#results = results;
+  }
+
+  advance(event: CloseEvent): CloseAction {
+    const step = nextClose(this.state, event);
+    this.state = step.state;
+    return step.action;
+  }
+
+  /** Edited cells that were not proposed yet. They are kept nowhere but in the tab. */
+  #unproposed(): readonly EditedCell[] {
+    return [...this.#results.values()].flatMap(({ cells }) => cells.edits.list());
+  }
+
+  #isAbout(edits: readonly EditedCell[]): boolean {
+    const now = this.#unproposed();
+    return now.length === edits.length && now.every((cell, at) => cell === edits[at]);
+  }
+
+  /** Why the last close did not happen, for as long as the edited cells it is about are the same. */
+  get problem(): string | null {
+    const refused = this.#refusedOver;
+    return refused && this.#isAbout(refused.edits) ? refused.message : null;
+  }
+
+  /** Whether closing was refused before. Cells that were edited since start this over. */
+  hasRefused(): boolean {
+    if (this.#refusedOver && this.problem === null) {
+      this.#refusedOver = null;
+      this.advance("edited");
+    }
+    return this.state === "refused";
+  }
+
+  /**
+   * Keeps the tab when closing it would lose something, and says how to drop that. Returns whether
+   * nothing would be lost. What was typed is stored first.
+   */
+  async keepAll(how: string): Promise<boolean> {
+    try {
+      await this.#editor.flush();
+    } catch (error) {
+      const message = `${toServiceError(error).message} ${how}`;
+      this.#editor.saveError = { code: "INTERNAL", message };
+      this.#refuse(message);
+      return false;
+    }
+    const edited = editedVersions(this.#results);
+    if (edited.length === 0) return true;
+    const parts = edited.map(({ version, text }) => `${text} of version ${version}`);
+    const message = `Not proposed yet: ${listOf(parts)}. ${how}`;
+    this.#refusedOver = { message, edits: this.#unproposed() };
+    this.#refuse(message);
+    return false;
+  }
+
+  #refuse(message: string): void {
+    this.advance("failed");
+    announcer.say(message, "assertive");
+  }
+
+  /** What would be lost is kept first. When that fails the tab stays, and closing it again drops it. */
+  async request(): Promise<CloseOutcome> {
+    this.hasRefused();
+    const first = this.advance("request");
+    if (first === "ignore") return "ignored";
+    if (first === "save") {
+      if (!(await this.keepAll("Close the tab again to drop this."))) return "kept";
+      this.advance("saved");
+    }
+    return "closed";
+  }
+}

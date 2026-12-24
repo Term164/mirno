@@ -20,7 +20,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { settle } from "./testing/wait";
-import { closeThisWindow, watchWindowClose } from "./window-close";
+import { defaults } from "@mirno/contracts";
+import { closeThisWindow, closeThisWindowOrSay, watchWindowClose } from "./window-close";
 
 const answers = () =>
   host.calls.filter((call) => call.command === "answer_close").map((call) => call.args["decision"]);
@@ -74,5 +75,26 @@ describe("in the desktop app", () => {
   it("closes the window on request without a question", async () => {
     await closeThisWindow();
     expect(answers()).toEqual(["close"]);
+  });
+
+  it("says so when the window is still there after it was asked to close", async () => {
+    vi.useFakeTimers();
+    try {
+      const stayed = vi.fn();
+      vi.stubGlobal("document", { visibilityState: "visible" });
+      closeThisWindowOrSay(stayed);
+      await vi.advanceTimersByTimeAsync(defaults.setupWindow.closeHintDelayMs);
+      expect(answers()).toEqual(["close"]);
+      expect(stayed).toHaveBeenCalledTimes(1);
+
+      stayed.mockClear();
+      vi.stubGlobal("document", { visibilityState: "hidden" });
+      closeThisWindowOrSay(stayed);
+      await vi.advanceTimersByTimeAsync(defaults.setupWindow.closeHintDelayMs);
+      expect(stayed).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 });

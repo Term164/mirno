@@ -1,5 +1,5 @@
 import { mount } from "svelte";
-import { MirnoClient, type ReviewTransport, type Transport } from "@mirno/contracts";
+import { MirnoClient } from "@mirno/contracts";
 import App from "./App.svelte";
 import "./app.css";
 import { prefs } from "./lib/prefs.svelte";
@@ -11,22 +11,30 @@ prefs.load();
 const target = document.getElementById("app");
 if (!target) throw new Error("The page has no #app element.");
 
+/** A window that cannot get its transport still opens, to say why. */
+async function connect<T>(
+  open: () => Promise<T>,
+  failed: string,
+): Promise<{ transport: T | null; startupError: Error | null }> {
+  try {
+    return { transport: await open(), startupError: null };
+  } catch (error) {
+    return { transport: null, startupError: error instanceof Error ? error : new Error(failed) };
+  }
+}
+
 /** The setup window is the same bundle with `?surface=setup`. Its address says what to open. */
 async function startSetup(target: HTMLElement, params: URLSearchParams): Promise<void> {
   const { SetupClient } = await import("./lib/setup/client");
-  let client: InstanceType<typeof SetupClient> | null = null;
-  let startupError: Error | null = null;
-  try {
+  const { transport, startupError } = await connect(async () => {
     const { createSetupTransport } = await import("./lib/transport/setup");
-    client = new SetupClient(await createSetupTransport());
-  } catch (error) {
-    startupError = error instanceof Error ? error : new Error("The setup window could not start.");
-  }
+    return new SetupClient(await createSetupTransport());
+  }, "The setup window could not start.");
   const { default: SetupApp } = await import("./components/setup/SetupApp.svelte");
   mount(SetupApp, {
     target,
     props: {
-      client,
+      client: transport,
       startupError,
       target: {
         projectId: params.get("projectId") || null,
@@ -38,14 +46,10 @@ async function startSetup(target: HTMLElement, params: URLSearchParams): Promise
 
 /** The review window is the same bundle with `?surface=review`. Its address names the proposal. */
 async function startReview(target: HTMLElement, params: URLSearchParams): Promise<void> {
-  let transport: ReviewTransport | null = null;
-  let startupError: Error | null = null;
-  try {
+  const { transport, startupError } = await connect(async () => {
     const { createReviewTransport } = await import("./lib/transport/review");
-    transport = await createReviewTransport();
-  } catch (error) {
-    startupError = error instanceof Error ? error : new Error("The review window could not start.");
-  }
+    return createReviewTransport();
+  }, "The review window could not start.");
   const { default: ReviewApp } = await import("./components/review/ReviewApp.svelte");
   mount(ReviewApp, {
     target,
@@ -64,13 +68,10 @@ async function startReview(target: HTMLElement, params: URLSearchParams): Promis
  * builds, so the in-memory service and its sample data never ship.
  */
 async function start(): Promise<void> {
-  let transport: Transport | null = null;
-  let startupError: Error | null = null;
-  let fixtureName: string | null = null;
+  const params = new URLSearchParams(location.search);
 
   if (import.meta.env.DEV) {
-    const fixtureParams = new URLSearchParams(location.search);
-    fixtureName = fixtureParams.get("fixture");
+    const fixtureName = params.get("fixture");
     if (fixtureName !== null) {
       const { mountFixture } = await import("./lib/testing/mount");
       await mountFixture(target as HTMLElement, fixtureName);
@@ -78,7 +79,6 @@ async function start(): Promise<void> {
     }
   }
 
-  const params = new URLSearchParams(location.search);
   switch (params.get("surface")) {
     case "setup":
       await startSetup(target as HTMLElement, params);
@@ -88,11 +88,7 @@ async function start(): Promise<void> {
       return;
   }
 
-  try {
-    transport = await createTransport();
-  } catch (error) {
-    startupError = error instanceof Error ? error : new Error("The app could not start.");
-  }
+  const { transport, startupError } = await connect(createTransport, "The app could not start.");
 
   mount(App, {
     target: target as HTMLElement,

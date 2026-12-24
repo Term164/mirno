@@ -1,17 +1,10 @@
 <script lang="ts">
   import { showsGrid } from "../lib/grid-visibility";
-  import type { Cell, ChartSpec, NextAction } from "@mirno/contracts";
+  import type { Cell, ChartSpec } from "@mirno/contracts";
   import { defaults } from "@mirno/contracts";
-  import {
-    ResultChart,
-    ResultGrid,
-    StateNotice,
-    formatCount,
-    formatUtc,
-    type NoticeAction,
-  } from "@mirno/views";
+  import { ResultChart, ResultGrid, StateNotice } from "@mirno/views";
   import { useApp, useUi } from "../context";
-  import { noticeActionsFor } from "../lib/result-actions";
+  import { noticeButtonsFor } from "../lib/result-actions";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -58,8 +51,7 @@
 
   const chartSpec = $derived<ChartSpec | null>(version?.chart ?? null);
 
-  const actionsFor = (action: NextAction | undefined): NoticeAction[] =>
-    noticeActionsFor({ app, ui, tab, connection }, action);
+  const actionContext = $derived({ app, ui, tab, connection });
 
   // Computed columns have no declared type, so the suggestion reads what the loaded values are.
   const effectiveColumns = $derived.by(() => {
@@ -71,10 +63,12 @@
 
   /** Rows that are still coming in, or stopped half way, are only read. */
   const editing = $derived(
-    result?.status === "ready" ? { rules: result.editing, edits: result.edits } : undefined,
+    result?.status === "ready"
+      ? { rules: result.cells.rules, edits: result.cells.edits }
+      : undefined,
   );
   $effect(() => {
-    if (tab.view === "table" && result?.status === "ready") void app.proposals.checkEditing(result);
+    if (tab.view === "table" && result?.status === "ready") void result.cells.check(app.client);
   });
 
   const truncation = $derived(result?.summary?.truncated ?? null);
@@ -103,27 +97,6 @@
       cancelShortcut: commands.get("cancelQuery").shortcutLabel,
     }),
   );
-
-  function buttonsFor(spec: NoticeSpec): NoticeAction[] {
-    const own = spec.buttons.map((button): NoticeAction => {
-      const effect = button.effect;
-      const onclick =
-        effect.kind === "reconnect"
-          ? () => connection && void app.connections.connect(connection.id)
-          : effect.kind === "run"
-            ? () => void app.runner.run(tab)
-            : () => void app.runner.runVersionAgain(tab, effect.version);
-      return button.disabled === null
-        ? { label: button.label, onclick }
-        : {
-            label: button.label,
-            onclick: () => undefined,
-            disabled: true,
-            reason: button.disabled,
-          };
-    });
-    return [...own, ...actionsFor(spec.followUp)];
-  }
 </script>
 
 {#snippet placed(spec: NoticeSpec)}
@@ -133,7 +106,7 @@
     body={spec.body}
     live={spec.live}
     compact={spec.compact}
-    actions={buttonsFor(spec)}
+    actions={noticeButtonsFor(actionContext, spec)}
   />
 {/snippet}
 

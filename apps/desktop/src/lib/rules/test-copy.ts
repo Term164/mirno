@@ -1,5 +1,21 @@
-import type { DumpTest, RowsCompared } from "@mirno/contracts";
-import { formatUtc, pluralRows, shortUtcDate, type NoticeTone } from "@mirno/views";
+import type { Receipt, RowsCompared } from "@mirno/contracts";
+import { formatUtc, pluralRows, type NoticeTone } from "@mirno/views/plain";
+
+/** What a test says before its title and the line that it approves nothing are put around it. */
+export interface TestSaid {
+  tone: NoticeTone;
+  /** Whether the test has run, which is the difference between "Tested on" and "Test on". */
+  done: boolean;
+  sentences: string[];
+}
+
+export interface TestCopy {
+  tone: NoticeTone;
+  title: string;
+  body: string;
+}
+
+export const NO_APPROVAL = "A test does not approve this change.";
 
 function comparedSentence(found: RowsCompared): string {
   const { same, otherValues, onlyHere, onlyInTest } = found;
@@ -18,45 +34,12 @@ function comparedSentence(found: RowsCompared): string {
   return `Compared with this preview: ${shown.map(([count, what]) => `${pluralRows(count)} ${what}`).join(", ")}.`;
 }
 
-export interface TestCopy {
-  tone: NoticeTone;
-  title: string;
-  body: string;
-}
-
-const NO_APPROVAL = "A test does not approve this change.";
-
-/** What a test says about the change it tries out. It is evidence, so it never looks like a success. */
-export function testCopy({ proposal, receipt, connectionName, compared }: DumpTest): TestCopy {
-  const day = proposal.testOf?.snapshotAt ? shortUtcDate(proposal.testOf.snapshotAt) : null;
-  const place = day ? `${connectionName} · ${day} snapshot` : connectionName;
-  const copy = (tone: NoticeTone, done: boolean, ...sentences: string[]): TestCopy => ({
-    tone,
-    title: `${done ? "Tested" : "Test"} on ${place}`,
-    body: [...sentences, NO_APPROVAL].join(" "),
-  });
-  const { state } = proposal;
-  switch (state.kind) {
-    case "committed": {
-      const sentences = [`Changed ${pluralRows(receipt?.rows ?? 0)} on the dump.`];
-      if (receipt?.committedAt) sentences.push(`Committed ${formatUtc(receipt.committedAt)}.`);
-      if (compared) sentences.push(comparedSentence(compared));
-      if (receipt?.revertedBy) sentences.push("The test was reverted on the dump afterwards.");
-      const differs =
-        compared && compared.otherValues + compared.onlyHere + compared.onlyInTest > 0;
-      return copy(differs ? "review" : "neutral", true, ...sentences);
-    }
-    case "ineligible":
-      return copy("review", false, "Mirno cannot apply the change to the dump.", state.reason);
-    case "conflict":
-      return copy("review", false, state.summary);
-    case "failed":
-      return copy("review", false, "The dump was not changed.", state.error.message);
-    case "outcomeUnknown":
-      return copy("review", false, "The outcome of the test is unknown.");
-    case "executing":
-      return copy("neutral", false, "The test is being applied to the dump.");
-    default:
-      return copy("neutral", false, "The dump has not been changed yet.");
-  }
+/** A test that ran. It stands out when the dump held other rows than the preview showed. */
+export function committedTest(receipt: Receipt | null, compared: RowsCompared | null): TestSaid {
+  const sentences = [`Changed ${pluralRows(receipt?.rows ?? 0)} on the dump.`];
+  if (receipt?.committedAt) sentences.push(`Committed ${formatUtc(receipt.committedAt)}.`);
+  if (compared) sentences.push(comparedSentence(compared));
+  if (receipt?.revertedBy) sentences.push("The test was reverted on the dump afterwards.");
+  const differs = compared && compared.otherValues + compared.onlyHere + compared.onlyInTest > 0;
+  return { tone: differs ? "review" : "neutral", done: true, sentences };
 }

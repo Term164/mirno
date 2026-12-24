@@ -220,7 +220,7 @@ function statementAround(text: string, pos: number): string {
 }
 
 /** Tables named after FROM or JOIN in the current statement. */
-export function tablesInScope(text: string, pos: number, known: Map<string, Columns>): string[] {
+function tablesInScope(text: string, pos: number, known: Map<string, Columns>): string[] {
   const found: string[] = [];
   const pattern = /\b(?:from|join)\s+["`]?([\w$]+(?:\.[\w$]+)?)["`]?/gi;
   for (const match of statementAround(text, pos).matchAll(pattern)) {

@@ -277,8 +277,8 @@ export class QueryTabs {
     const tabs = this.all();
     const mayClose = await Promise.all(
       tabs.map(async (tab) => {
-        const askedBefore = tab.hasRefused();
-        return (await tab.keepAll("Close the window again to drop this.")) || askedBefore;
+        const askedBefore = tab.closing.hasRefused();
+        return (await tab.closing.keepAll("Close the window again to drop this.")) || askedBefore;
       }),
     );
     let shown = false;

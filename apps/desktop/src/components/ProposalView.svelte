@@ -16,6 +16,8 @@
   import { dumpsFor, testsOf } from "../lib/rules/dump-tests";
   import {
     RECEIPT_ACTION_LABELS,
+    canDiscard,
+    cardOf,
     changeStatus,
     changesOff,
     conflictWords,
@@ -26,7 +28,13 @@
     type ReceiptAction,
     receiptOf,
   } from "../lib/rules/proposal-state";
-  import { secondsUntil, stateAt } from "../lib/rules/preview";
+  import { secondsLeft, stateAt } from "../lib/rules/preview";
+  import {
+    copyTargets,
+    meantFor,
+    proposalCard,
+    showsProposedSql,
+  } from "../lib/rules/proposal-view";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -41,15 +49,14 @@
   const connection = $derived(app.connection(proposal?.target.connectionId));
   const state = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
   const receipt = $derived(proposal ? receiptOf(proposal, app.proposals.receipts) : null);
-  const secondsRemaining = $derived.by(() => {
-    if (state?.kind !== "previewed") return null;
-    return secondsUntil(state.expiresAt, app.clock.now);
-  });
+  const secondsRemaining = $derived(secondsLeft(state, app.clock.now));
   const notice = $derived(connection ? proposalNotice(state, connection.name) : null);
   const removed = $derived(removedNotice(receipt !== null));
   const off = $derived(connection ? changesOff(connection) : null);
-  const canDiscard = $derived(
-    state?.kind === "draft" || state?.kind === "expired" || state?.kind === "ineligible",
+  const card = $derived(
+    proposal && state
+      ? proposalCard(state, receipt, { connection: connection !== null, project: !!app.project })
+      : null,
   );
   const copied = new CopyFeedback();
 
@@ -72,19 +79,19 @@
   });
   const others = $derived(app.projectConnections.filter((c) => c.id !== connection?.id));
   const dumps = $derived(proposal && connection ? dumpsFor(proposal, connection, others) : []);
-  // A dump that can take a test gets one instead of a copy that nothing leads back from.
-  const copyTargets = $derived(
-    !connection || proposal?.testOf || proposal?.reverts || receipt || state?.kind === "discarded"
-      ? []
-      : others.filter((other) => !dumps.includes(other)),
+  const copies = $derived(
+    proposal && connection ? copyTargets(proposal, receipt, others, dumps) : [],
   );
   const tests = $derived(proposal ? testsOf(proposal, app.proposals.list) : []);
   const testOf = $derived(proposal?.testOf ?? null);
-  /** Where the tested change is for, when that change is in the list. */
-  const meantFor = $derived.by(() => {
-    const change = testOf ? app.proposals.find(testOf.proposalId) : null;
-    return change ? app.connection(change.target.connectionId)?.name : undefined;
-  });
+  const meant = $derived(
+    proposal
+      ? meantFor(proposal, {
+          proposal: (id) => app.proposals.find(id),
+          connection: (id) => app.connection(id),
+        })
+      : undefined,
+  );
 </script>
 
 <div class="proposal">
@@ -108,7 +115,7 @@
     {#if testOf}
       <div class="row">
         <span class="hint">
-          This is a test for {meantFor ?? "another change"}. It does not approve that change.
+          This is a test for {meant ?? "another change"}. It does not approve that change.
         </span>
         <button
           type="button"
@@ -120,8 +127,7 @@
       </div>
     {/if}
 
-    {#if !connection}
-      <!-- Without its connection a change is only something to read. -->
+    {#if card === "removed"}
       <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
       {#if receipt}
         <StateNotice
@@ -130,7 +136,7 @@
           actions={receiptButtons}
         />
       {/if}
-    {:else if state?.kind === "previewed" && app.project}
+    {:else if card === "review" && state?.kind === "previewed" && connection && app.project}
       <ChangeReviewCard
         projectName={app.project.name}
         environment={connection.environment}
@@ -146,7 +152,7 @@
         cancelLabel="Discard"
         onCancel={() => void app.proposals.discard(proposal.id)}
       />
-    {:else if receipt}
+    {:else if card === "receipt" && receipt && connection}
       <ReceiptCard
         {receipt}
         environment={connection.environment}
@@ -154,7 +160,7 @@
         connectionName={connection.name}
         actions={receiptButtons}
       />
-    {:else if notice}
+    {:else if card === "notice" && notice}
       <StateNotice tone={notice.tone} title={notice.title} body={notice.body} live={notice.live} />
     {/if}
 
@@ -162,7 +168,7 @@
       <RowChanges rows={state.rows} words={conflictWords(proposal)} label="Rows that differ" />
     {/if}
 
-    {#if connection && state && state.kind !== "previewed" && isReviewable(state)}
+    {#if connection && state && cardOf(state, receipt) !== "review" && isReviewable(state)}
       {#if off}
         <StateNotice tone="review" compact title="Mirno cannot apply this change" body={off} />
       {/if}
@@ -176,7 +182,7 @@
             Open review window
           </button>
         {/if}
-        {#if canDiscard}
+        {#if canDiscard(state)}
           <button
             type="button"
             class="m-btn"
@@ -188,7 +194,7 @@
       </div>
     {/if}
 
-    {#if proposal.proposedSql && (!connection || state?.kind !== "previewed")}
+    {#if proposal.proposedSql && state && showsProposedSql(connection !== null, state)}
       <div class="row">
         <h3>{receipt ? "SQL" : "Proposed SQL"}</h3>
         <button
@@ -244,9 +250,9 @@
       </div>
     {/if}
 
-    {#if copyTargets.length > 0}
+    {#if copies.length > 0}
       <div class="copy">
-        {#each copyTargets as other (other.id)}
+        {#each copies as other (other.id)}
           <button
             type="button"
             class="m-btn"

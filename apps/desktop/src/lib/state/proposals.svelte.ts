@@ -1,11 +1,9 @@
 import {
-  toServiceError,
   type ConnectionId,
   type Proposal,
   type ProposalId,
   type Receipt,
   type ReceiptId,
-  type ResultId,
   type ServiceError,
 } from "@mirno/contracts";
 import { NO_CHANGE_AT_CARET } from "../statements";
@@ -30,8 +28,6 @@ export class ProposalsState {
   working = $state<ReceiptId | null>(null);
   /** A test is being drafted, so a second click does not start another. */
   drafting = $state(false);
-  /** Results the service answered for or is asked about, so none is asked about twice. */
-  readonly #asked = new WeakSet<ResultSet>();
 
   constructor(host: Host) {
     this.#host = host;
@@ -54,25 +50,38 @@ export class ProposalsState {
     const { projectId } = workspace;
     if (!projectId) return;
     const { client } = this.#host;
+    const { arrivals } = workspace;
     const [proposals, receipts] = await Promise.allSettled([
-      client.request({ kind: "listProposals", projectId }),
-      client.request({ kind: "listReceipts", projectId }),
+      arrivals.proposals.fetch(
+        async () => (await client.request({ kind: "listProposals", projectId })).proposals,
+      ),
+      arrivals.receipts.fetch(
+        async () => (await client.request({ kind: "listReceipts", projectId })).receipts,
+      ),
     ]);
     if (!stillWanted()) return;
-    if (proposals.status === "fulfilled") workspace.proposals = proposals.value.proposals;
-    if (receipts.status === "fulfilled") workspace.receipts = receipts.value.receipts;
+    if (proposals.status === "fulfilled") workspace.proposals = proposals.value;
+    if (receipts.status === "fulfilled") workspace.receipts = receipts.value;
     const failed = proposals.status === "rejected" ? proposals : receipts;
     if (failed.status === "rejected") throw failed.reason;
   }
 
   changed(proposal: Proposal): void {
     const workspace = this.#host.workspaceOf(proposal.target.connectionId);
-    if (workspace) workspace.proposals = upsertById(workspace.proposals, proposal);
+    if (workspace) this.#put(workspace, proposal);
   }
 
   receiptChanged(receipt: Receipt): void {
     const workspace = this.#host.workspaceOf(receipt.target.connectionId);
-    if (workspace) workspace.receipts = upsertById(workspace.receipts, receipt);
+    if (!workspace) return;
+    workspace.receipts = upsertById(workspace.receipts, receipt);
+    workspace.arrivals.receipts.arrived(receipt);
+  }
+
+  /** Takes in a proposal, also when a list that is being fetched has an older one. */
+  #put(workspace: Workspace, proposal: Proposal): void {
+    workspace.proposals = upsertById(workspace.proposals, proposal);
+    workspace.arrivals.proposals.arrived(proposal);
   }
 
   async open(proposalId: ProposalId): Promise<void> {
@@ -81,7 +90,7 @@ export class ProposalsState {
     if (workspace.proposals.some((p) => p.id === proposalId)) return;
     try {
       const response = await this.#host.client.request({ kind: "getProposal", proposalId });
-      workspace.proposals = upsertById(workspace.proposals, response.proposal);
+      this.#put(workspace, response.proposal);
     } catch (error) {
       this.#host.report(error);
     }
@@ -91,7 +100,7 @@ export class ProposalsState {
     const { workspace } = this.#host;
     try {
       const response = await this.#host.client.request({ kind: "discardProposal", proposalId });
-      workspace.proposals = upsertById(workspace.proposals, response.proposal);
+      this.#put(workspace, response.proposal);
     } catch (error) {
       this.#host.report(error);
     }
@@ -139,51 +148,10 @@ export class ProposalsState {
     });
   }
 
-  /** Asks whether the cells of a result can be edited. After a failure the next look asks again. */
-  async checkEditing(result: ResultSet): Promise<void> {
-    const { resultId } = result;
-    if (!resultId || this.#asked.has(result)) return;
-    this.#asked.add(result);
-    try {
-      result.editing = (await this.#host.client.request({ kind: "getEditing", resultId })).editing;
-    } catch (error) {
-      this.#asked.delete(result);
-      result.editing = { kind: "readOnly", reason: toServiceError(error).message };
-    }
-  }
-
-  /**
-   * Keeps the edited cells of a result as a draft of one change and shows it. When the service
-   * refuses, the edits stay and the reason is shown with them.
-   */
+  /** Shows the edited cells of a result as a draft of one change. The reason a refusal gives stays with them. */
   async proposeEdits(result: ResultSet): Promise<void> {
-    const { resultId, edits } = result;
-    if (!resultId || edits.count === 0 || result.proposing) return;
-    result.proposing = true;
-    result.editError = null;
-    try {
-      const proposal = await this.#draftEdits(resultId, result);
-      this.#open(proposal);
-    } catch (error) {
-      result.editError = toServiceError(error);
-    } finally {
-      result.proposing = false;
-    }
-  }
-
-  async #draftEdits(resultId: ResultId, result: ResultSet): Promise<Proposal> {
-    const sent = result.edits.list();
-    const { proposal } = await this.#host.client.request({
-      kind: "draftEdits",
-      resultId,
-      edits: sent.map(({ row, col, value }) => ({
-        row,
-        columnId: result.columns[col]?.id ?? "",
-        value,
-      })),
-    });
-    result.edits.drop(sent);
-    return proposal;
+    const proposal = await result.cells.propose(this.#host.client);
+    if (proposal) this.#open(proposal);
   }
 
   /** Drafts the way back from a receipt and shows it. It needs its own review. */

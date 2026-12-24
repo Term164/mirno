@@ -23,7 +23,7 @@
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
         <DropdownMenu.Group>
-          <DropdownMenu.GroupHeading class="menu-heading">Projects</DropdownMenu.GroupHeading>
+          <DropdownMenu.GroupHeading class="mirno-menu-heading">Projects</DropdownMenu.GroupHeading>
           {#each app.projects as project (project.id)}
             <DropdownMenu.Item
               class="mirno-menu-item"
@@ -37,7 +37,7 @@
             </DropdownMenu.Item>
           {/each}
         </DropdownMenu.Group>
-        <DropdownMenu.Separator class="menu-sep" />
+        <DropdownMenu.Separator class="mirno-menu-sep" />
         <DropdownMenu.Item
           class="mirno-menu-item"
           onSelect={() => void commands.get("addConnection").run()}
@@ -49,7 +49,7 @@
           <DropdownMenu.SubTrigger class="mirno-menu-item">
             <span class="check"><Pencil size={14} aria-hidden="true" /></span>
             Edit a connection
-            <ChevronRight size={14} aria-hidden="true" class="more" />
+            <span class="arrow"><ChevronRight size={14} aria-hidden="true" /></span>
           </DropdownMenu.SubTrigger>
           <DropdownMenu.SubContent class="mirno-menu" sideOffset={4}>
             {#each app.projectConnections as connection (connection.id)}
@@ -90,7 +90,7 @@
     <DropdownMenu.Portal>
       <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
         <DropdownMenu.Group>
-          <DropdownMenu.GroupHeading class="menu-heading">
+          <DropdownMenu.GroupHeading class="mirno-menu-heading">
             New tabs start on
           </DropdownMenu.GroupHeading>
           {#each app.projectConnections as connection (connection.id)}
@@ -178,17 +178,10 @@
   :global(.newtabs-btn:focus-visible) {
     outline-offset: calc(-1 * var(--mirno-ring));
   }
-  :global(.menu-sep) {
-    height: 1px;
-    margin: 4px 0;
-    background: var(--mirno-rule);
-  }
-  :global(.menu-heading) {
-    padding: 4px 8px;
+  .arrow {
+    display: inline-flex;
+    margin-left: auto;
     color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-    font-weight: 600;
   }
   .check {
     display: inline-flex;

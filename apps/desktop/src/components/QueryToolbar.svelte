@@ -43,7 +43,7 @@
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
           <DropdownMenu.Group>
-            <DropdownMenu.GroupHeading class="menu-heading">
+            <DropdownMenu.GroupHeading class="mirno-menu-heading">
               Versions of this tab
             </DropdownMenu.GroupHeading>
             {#each [...tab.versions].reverse() as version (version.version)}
@@ -81,7 +81,7 @@
       <DropdownMenu.Portal>
         <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
           <DropdownMenu.Group>
-            <DropdownMenu.GroupHeading class="menu-heading">
+            <DropdownMenu.GroupHeading class="mirno-menu-heading">
               Creates a copy. Nothing runs.
             </DropdownMenu.GroupHeading>
             {#each others as other (other.id)}
@@ -116,7 +116,7 @@
       <Bookmark size={14} aria-hidden="true" /> Save
     </button>
     {#if tab.saveError}<span class="problem" role="alert">{tab.saveError.message}</span>{/if}
-    {#if tab.closeProblem}<span class="problem">{tab.closeProblem}</span>{/if}
+    {#if tab.closing.problem}<span class="problem">{tab.closing.problem}</span>{/if}
   </div>
 
   <div class="right">
@@ -197,7 +197,7 @@
     flex-wrap: wrap;
     justify-content: flex-end;
   }
-  :global(.tool) {
+  .bar :global(.tool) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -210,15 +210,15 @@
     font-weight: 500;
     white-space: nowrap;
   }
-  :global(.tool:hover:not(:disabled)) {
+  .bar :global(.tool:hover:not(:disabled)) {
     background: var(--mirno-hover);
     color: var(--mirno-ink);
   }
-  :global(.tool:disabled) {
+  .bar :global(.tool:disabled) {
     opacity: 0.5;
     cursor: not-allowed;
   }
-  .secondary {
+  .bar .secondary {
     border-color: var(--mirno-edge);
     color: var(--mirno-ink);
   }

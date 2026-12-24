@@ -281,6 +281,20 @@ p {
   cursor: not-allowed;
 }
 
+.mirno-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--mirno-rule);
+}
+
+.mirno-menu-heading {
+  padding: 4px 8px;
+  color: var(--mirno-muted);
+  font-size: var(--mirno-text-meta);
+  line-height: var(--mirno-leading-meta);
+  font-weight: 600;
+}
+
 .mirno-tooltip {
   z-index: var(--mirno-z-tooltip);
   max-width: 280px;

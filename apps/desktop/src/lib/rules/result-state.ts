@@ -4,7 +4,15 @@ import { staleTitle } from "./stale";
 
 /** What pressing a notice button does. The pane maps each to a call, so the rule stays pure. */
 export type NoticeEffect =
-  { kind: "reconnect" } | { kind: "run" } | { kind: "runVersion"; version: number };
+  | { kind: "reconnect" }
+  | { kind: "run" }
+  | { kind: "runVersion"; version: number }
+  /** The open version again, or the tab when none is open. */
+  | { kind: "runAgain" }
+  | { kind: "editSql" }
+  | { kind: "fillBindings" }
+  | { kind: "copyToCurrentRevision" }
+  | { kind: "openProviderSetup" };
 
 export interface NoticeButton {
   label: string;

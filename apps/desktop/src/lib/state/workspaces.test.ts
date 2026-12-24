@@ -38,6 +38,21 @@ describe("tabs and projects", () => {
     expect(app.tabs.active?.id).toBe(artifact.id);
   });
 
+  it("does not bring a deleted thread back with a list that was asked for before", async () => {
+    const { app, transport } = await open("fresh");
+    const thread = (await app.threads.list.create())!;
+    const listed = () => app.workspace.threads.some((t) => t.id === thread.id);
+    const lists = gate(transport, "listThreads");
+    lists.close();
+    const refresh = app.threads.list.refresh();
+    await until(() => lists.seen.length === 1);
+    expect(listed()).toBe(true);
+    await app.threads.list.delete(thread.id);
+    await lists.release();
+    await refresh;
+    expect(listed()).toBe(false);
+  });
+
   it("keeps late answers in the project they were asked for", async () => {
     const { app, transport } = await open("fresh");
     const other = secondProject(app, transport);

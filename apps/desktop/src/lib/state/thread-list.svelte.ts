@@ -42,12 +42,17 @@ export class ThreadList {
     const { projectId } = workspace;
     if (!projectId) return;
     const current = workspace.threadLoads.begin();
-    const response = await this.#host.client.request({
-      kind: "listThreads",
-      projectId,
-      search: workspace.threadSearch.trim() || null,
-    });
-    if (current() && wanted()) workspace.threads = response.threads;
+    const threads = await workspace.arrivals.threads.fetch(
+      async () =>
+        (
+          await this.#host.client.request({
+            kind: "listThreads",
+            projectId,
+            search: workspace.threadSearch.trim() || null,
+          })
+        ).threads,
+    );
+    if (current() && wanted()) workspace.threads = threads;
   }
 
   async refresh(): Promise<void> {
@@ -69,6 +74,8 @@ export class ThreadList {
       return;
     }
     workspace.threads = upsertById(workspace.threads, thread);
+    // A search shows what the service says matches, so a thread is not added to its answer.
+    if (workspace.threadSearch.trim() === "") workspace.arrivals.threads.arrived(thread);
   }
 
   async create(): Promise<ThreadSummary | null> {
@@ -119,6 +126,7 @@ export class ThreadList {
     try {
       await this.#host.client.request({ kind: "deleteThread", threadId });
       workspace.threads = workspace.threads.filter((t) => t.id !== threadId);
+      workspace.arrivals.threads.gone(threadId);
       this.#store.conversations.delete(threadId);
       if (workspace.activeThreadId === threadId) workspace.activeThreadId = null;
     } catch (error) {

@@ -20,6 +20,20 @@ export function desktopRequired(): Error {
   return new Error("Mirno must run inside its desktop app.");
 }
 
+/**
+ * Picks the native host inside Tauri, otherwise the development bridge. A caller passes `bridge`
+ * only when it tests `import.meta.env.DEV` itself, because only then does a production build leave
+ * the bridge out.
+ */
+export async function pickTransport<T>(
+  host: () => Promise<T>,
+  bridge: (() => Promise<T>) | undefined,
+): Promise<T> {
+  if (insideTauri()) return host();
+  if (bridge) return bridge();
+  throw desktopRequired();
+}
+
 /** An error outcome, in the shape every surface's outcome type shares. */
 export function errorOutcome(
   code: ErrorCode,

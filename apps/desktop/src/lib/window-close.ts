@@ -1,3 +1,4 @@
+import { defaults } from "@mirno/contracts";
 import { insideTauri } from "./transport/shared";
 
 /** What a page tells the host when the person asks to close its window. */
@@ -41,6 +42,17 @@ export async function closeThisWindow(): Promise<void> {
     return;
   }
   window.close();
+}
+
+/**
+ * Closes this window and, when it is still there a moment later, calls `stayed`. A window the host
+ * or the browser did not close stays: the page says so instead of doing nothing.
+ */
+export function closeThisWindowOrSay(stayed: () => void): void {
+  void closeThisWindow().catch(() => undefined);
+  setTimeout(() => {
+    if (document.visibilityState !== "hidden") stayed();
+  }, defaults.setupWindow.closeHintDelayMs);
 }
 
 async function answer(decision: Decision): Promise<void> {

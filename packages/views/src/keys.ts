@@ -18,7 +18,7 @@ const STEP: Record<ListKey, { axis: "vertical" | "horizontal" | null; by: -1 | 0
   End: { axis: null, by: 0 },
 };
 
-export function isListKey(key: string): key is ListKey {
+function isListKey(key: string): key is ListKey {
   return Object.hasOwn(STEP, key);
 }
 

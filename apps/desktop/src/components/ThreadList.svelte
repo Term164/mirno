@@ -88,7 +88,7 @@
           <span class="text">{thread.title}</span>
         </button>
         <DropdownMenu.Root>
-          <DropdownMenu.Trigger class="more" aria-label="Actions for {thread.title}">
+          <DropdownMenu.Trigger class="thread-actions" aria-label="Actions for {thread.title}">
             <Ellipsis size={16} aria-hidden="true" />
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
@@ -211,7 +211,7 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  :global(.more) {
+  .item :global(.thread-actions) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -224,12 +224,12 @@
     color: var(--mirno-muted);
     opacity: 0;
   }
-  .item:hover :global(.more),
-  .item:focus-within :global(.more),
-  :global(.more[data-state="open"]) {
+  .item:hover :global(.thread-actions),
+  .item:focus-within :global(.thread-actions),
+  .item :global(.thread-actions[data-state="open"]) {
     opacity: 1;
   }
-  :global(.more:hover) {
+  .item :global(.thread-actions:hover) {
     color: var(--mirno-ink);
   }
   .item :global(.rename) {

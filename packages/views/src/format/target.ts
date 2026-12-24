@@ -44,7 +44,7 @@ export function placeLabel(environment: Environment, connectionName: string): st
   return environment === "unclassified" ? connectionName : environmentLabel(environment);
 }
 
-export function permissionLabel(permission: Permission): string {
+function permissionLabel(permission: Permission): string {
   switch (permission) {
     case "readOnly":
       return "Read only";

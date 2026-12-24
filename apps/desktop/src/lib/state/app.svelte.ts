@@ -9,7 +9,6 @@ import {
   type ContentStorage,
   type Project,
   type ProjectId,
-  type Provider,
   type ServiceError,
   type ServiceEvent,
 } from "@mirno/contracts";
@@ -213,12 +212,10 @@ export class AppState implements StateHost {
 
   /**
    * The connection a prompt would read from: the visible tab's, else the project default. A
-   * proposal does not count. Looking at a change is no reason to ask about its target.
+   * proposal does not count.
    */
   get promptConnection(): Connection | null {
-    const tab = this.tabs.active;
-    const shown = tab && tab.kind !== "proposal" ? tab.connectionOf() : null;
-    return this.connection(shown) ?? this.defaultConnection;
+    return this.connection(this.tabs.active?.promptConnectionOf()) ?? this.defaultConnection;
   }
 
   /* ---------- startup and the link ---------- */

@@ -5,7 +5,14 @@ import {
   scopeText,
   truncationText,
 } from "../src/grid/announce";
-import { gridCommand, stopsPropagation, type KeyInput } from "../src/grid/keys";
+import {
+  EDIT_KEY,
+  gridCommand,
+  keyHelp,
+  keyShortcuts,
+  stopsPropagation,
+  type KeyInput,
+} from "../src/grid/keys";
 import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, withWidth } from "../src/grid/model";
 import { nextIndex } from "../src/keys";
 
@@ -134,5 +141,29 @@ describe("grid wording and widths", () => {
     expect(filterAnnouncement("  ", 1, 2)).toBe("Filter cleared.");
     expect(truncationText("byteLimit")).toContain("size limit");
     expect(truncationText("rowLimit")).toContain("row limit");
+  });
+});
+
+describe("the key help", () => {
+  it("lists only shortcuts that do something, and F2 only for a grid that can be edited", () => {
+    for (const editing of [false, true]) {
+      // Control+C is the browser's copy event, which the grid answers itself.
+      for (const shortcut of keyShortcuts(editing)
+        .split(" ")
+        .filter((s) => s !== "Control+C")) {
+        const parts = shortcut.split("+");
+        const key = parts.at(-1)!;
+        const input = press(key.length === 1 ? key.toLowerCase() : key, {
+          ctrlKey: parts.includes("Control"),
+          altKey: parts.includes("Alt"),
+          code: key.length === 1 ? `Key${key}` : key,
+        });
+        expect(gridCommand(input, { ...context, editing }), shortcut).not.toBeNull();
+      }
+    }
+    expect(keyShortcuts(false)).not.toContain(EDIT_KEY);
+    expect(keyShortcuts(true).split(" ")).toContain(EDIT_KEY);
+    expect(keyHelp(false)).not.toContain(EDIT_KEY);
+    expect(keyHelp(true)).toContain(`${EDIT_KEY} edits the value.`);
   });
 });
