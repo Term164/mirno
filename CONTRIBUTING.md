@@ -30,26 +30,27 @@ pnpm verify
 
 It runs the first four groups of this table and prints the output of what failed. `pnpm verify web` runs one group.
 
-| Group       | Command                                | Covers                                                                               |
-| ----------- | -------------------------------------- | ------------------------------------------------------------------------------------ |
-| `web`       | `pnpm format:check`                    | Formatting                                                                           |
-|             | `pnpm check`                           | Types, and that the bundled view matches its source                                  |
-|             | `pnpm test`                            | The views, the view for other programs, and the window, in a browser                 |
-|             | `pnpm build:web`                       | The window as it ships, without the development bridge                               |
-| `licenses`  | `pnpm licenses:check`                  | That every licence that ships is accepted, and the notices are current               |
-|             | `pnpm test:licenses`                   | The rules of that check                                                              |
-| `rust`      | `pnpm contracts:check`                 | That the generated contracts match `crates/contracts`                                |
-|             | `pnpm lint:rust`                       | Clippy, without warnings                                                             |
-|             | `pnpm test:rust`                       | The Rust tests                                                                       |
-| `tools`     | `pnpm test:mcp`                        | The protocol of `mirno-mcp`                                                          |
-|             | `pnpm test:agents`                     | Whole answers with stand-ins for both agents, and paired programs                    |
-|             | `pnpm test:parity`                     | That the in-memory service of the component tests answers like the real one          |
-| `servers`   | `pnpm test:servers`                    | PostgreSQL and MySQL in disposable containers. Needs Docker                          |
-| `installed` | `pnpm test:agents:codex`               | The Codex installed here, with a script as its model. No account                     |
-|             | `pnpm test:agents:views`               | Views through the installed Claude Code and Codex, with a script as the model        |
-| by hand     | `pnpm --filter @mirno/mcp-view render` | The view for other programs in Chromium, as pictures                                 |
-|             | `pnpm measure`                         | Start, memory, first page, stopping and scrolling of a release build, on macOS       |
-|             | `pnpm test:agents:live`                | A conversation with the real Claude Code. Uses your sign-in and counts to your usage |
+| Group       | Command                                | Covers                                                                                 |
+| ----------- | -------------------------------------- | -------------------------------------------------------------------------------------- |
+| `web`       | `pnpm format:check`                    | Formatting                                                                             |
+|             | `pnpm check`                           | Types, and that the bundled view matches its source                                    |
+|             | `pnpm test`                            | The views, the view for other programs, and the window, in a browser                   |
+|             | `pnpm build:web`                       | The window as it ships, without the development bridge                                 |
+| `licenses`  | `pnpm licenses:check`                  | That every licence that ships is accepted, and the notices are current                 |
+|             | `pnpm test:licenses`                   | The rules of that check                                                                |
+| `rust`      | `pnpm contracts:check`                 | That the generated contracts match `crates/contracts`                                  |
+|             | `pnpm lint:rust`                       | Clippy, without warnings                                                               |
+|             | `pnpm test:rust`                       | The Rust tests                                                                         |
+| `tools`     | `pnpm test:mcp`                        | The protocol of `mirno-mcp`                                                            |
+|             | `pnpm test:agents`                     | Whole answers with stand-ins for both agents, and paired programs                      |
+|             | `pnpm test:parity`                     | That the in-memory service of the component tests answers like the real one            |
+| `servers`   | `pnpm test:servers`                    | PostgreSQL and MySQL in disposable containers. Needs Docker                            |
+| `installed` | `pnpm test:agents:codex`               | The Codex installed here, with a script as its model. No account                       |
+|             | `pnpm test:agents:views`               | Views through the installed Claude Code and Codex, with a script as the model          |
+| by hand     | `pnpm --filter @mirno/mcp-view render` | The view for other programs in Chromium, as pictures                                   |
+|             | `pnpm screenshots`                     | Nothing. Takes the pictures of the README anew, after a change to how the window looks |
+|             | `pnpm measure`                         | Start, memory, first page, stopping and scrolling of a release build, on macOS         |
+|             | `pnpm test:agents:live`                | A conversation with the real Claude Code. Uses your sign-in and counts to your usage   |
 
 Run `servers` after a change to a driver or to the SQL check (its SSH tests need OpenSSH's `sshd` and say so when it is missing), and `installed` after a change to agents, views or paired programs. After a change to `packages/views` or `packages/mcp-view`, run `pnpm --filter @mirno/mcp-view build`: `mirno-mcp` ships the built file.
 
