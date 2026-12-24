@@ -5,7 +5,7 @@
 //! information schema lists only what the account has some right on, so a column the account may
 //! not read does not appear.
 
-use super::declared::{enum_members, plain_condition};
+use super::declared::{declared_type, enum_members, plain_condition};
 use super::engine;
 use super::rows::{ask, opt_text, opt_uint, text};
 use crate::cells::bounded_choices;
@@ -18,7 +18,8 @@ use std::collections::BTreeMap;
 
 const TABLES: &str = "SELECT TABLE_NAME, TABLE_TYPE, TABLE_ROWS, TABLE_COMMENT \
     FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'VIEW')";
-const COLUMNS: &str = "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, GENERATION_EXPRESSION, COLUMN_COMMENT \
+const COLUMNS: &str = "SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, GENERATION_EXPRESSION, COLUMN_COMMENT, \
+    COLUMN_DEFAULT IS NOT NULL OR EXTRA LIKE '%auto_increment%' \
     FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION";
 const INDEXES: &str = "SELECT TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, EXPRESSION, NON_UNIQUE \
     FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX";
@@ -207,6 +208,8 @@ fn add_columns(
             primary_key_position: key_positions.get(&(table, name.clone())).copied(),
             name,
             choices: bounded_choices(enum_members(&declared).unwrap_or_default()),
+            column_type: declared_type(&declared),
+            has_default: opt_uint(row, 6) == Some(1),
             database_type: declared,
             nullable: text(row, 3) == "YES",
             generated,

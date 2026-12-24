@@ -683,16 +683,78 @@ describe("a tab with several statements", () => {
     await expect.element(screen.getByText("SQL edited since")).toBeVisible();
   });
 
-  it("offers no review for an INSERT, which has none", async () => {
+  it("offers no review for a change of the table itself, which has none", async () => {
     const screen = await mountWindow();
     await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
-    await userEvent.keyboard("INSERT INTO accounts VALUES 1");
+    await userEvent.keyboard("DROP TABLE accounts");
     await userEvent.keyboard("{Escape}");
     await screen.getByRole("button", { name: /^Run on Local/ }).click();
-    await expect.element(screen.getByText(/can only change rows with an UPDATE/)).toBeVisible();
+    await expect.element(screen.getByText(/an INSERT or a DELETE, and nothing else/)).toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: /^Review (this )?change/ }))
       .not.toBeInTheDocument();
+  });
+});
+
+describe("the rows of a table on Local", () => {
+  async function opened(table: string) {
+    const screen = await mountWindow();
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    await userEvent.keyboard(`SELECT * FROM ${table}`);
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: /^Run on Local/ }).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    return screen;
+  }
+
+  it("takes a new row from a form, says what is wrong with it and opens its review", async () => {
+    const screen = await opened("events");
+    await screen.getByRole("button", { name: "Add row" }).click();
+    const form = screen.getByRole("form", { name: "New row" });
+    await expect.element(form.getByLabelText("id", { exact: true })).toHaveFocus();
+    await expect
+      .element(form.getByLabelText("id", { exact: true }))
+      .toHaveAttribute("placeholder", "Filled in");
+    await expect.element(form.getByRole("button", { name: "Review row" })).toBeDisabled();
+    await form.getByLabelText("account_id", { exact: true }).fill("one");
+    await form.getByRole("button", { name: "Empty text for kind" }).click();
+    await userEvent.keyboard("{Escape}");
+    await form.getByRole("button", { name: "Review row" }).click();
+    await expect
+      .element(form.getByRole("alert"))
+      .toHaveTextContent("account_id: Write a whole number.");
+    await form.getByLabelText("account_id", { exact: true }).fill("7");
+    await form.getByLabelText("occurred_at", { exact: true }).fill("2026-12-24");
+    await form.getByLabelText("payload", { exact: true }).fill("{}");
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("heading", { name: "Add a row to events" }))
+      .toBeVisible();
+    expect(screen.service.proposals.at(-1)?.proposedSql).toContain("VALUES (7, '', ");
+  });
+
+  it("deletes the selected rows after a review, from the menu of a cell", async () => {
+    const screen = await opened("events");
+    const cells = screen.getByRole("gridcell", { name: "signup" });
+    await cells.first().click();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{/Shift}");
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await screen.getByRole("menuitem", { name: "Delete 2 rows" }).click();
+    await expect
+      .element(screen.getByRole("heading", { name: "Delete 2 rows from events" }))
+      .toBeVisible();
+  });
+
+  it("says why the rows of a table stay, and offers no form for it", async () => {
+    const screen = await opened("accounts");
+    await expect.element(screen.getByRole("button", { name: "Add row" })).not.toBeInTheDocument();
+    await screen.getByRole("gridcell").first().click();
+    await userEvent.keyboard("{Shift>}{F10}{/Shift}");
+    await screen.getByRole("menuitem", { name: "Delete row" }).click();
+    await expect
+      .element(screen.getByText(/has a restricted column, so Mirno/).first())
+      .toBeVisible();
+    expect(screen.service.proposals).toHaveLength(0);
   });
 });
 

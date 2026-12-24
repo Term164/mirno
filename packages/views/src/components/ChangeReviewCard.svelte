@@ -3,7 +3,14 @@
   import { onMount, type Snippet } from "svelte";
   import { inert } from "../format/inert";
   import { formatCountdown } from "../format/time";
-  import { approveLabel, recoverySentence, reviewHeading, reviewTone } from "../format/review";
+  import {
+    approveLabel,
+    filledInSentence,
+    recoverySentence,
+    reviewHeading,
+    reviewTone,
+    reviewWords,
+  } from "../format/review";
   import { environmentLabel, environmentTone, placeLabel } from "../format/target";
   import RowChanges from "./RowChanges.svelte";
   import SqlView from "./SqlView.svelte";
@@ -61,6 +68,7 @@
   const envText = $derived(environmentLabel(environment));
   const heading = $derived(reviewHeading(plan, placeLabel(environment, connectionName)));
   const tone = $derived(reviewTone(environment));
+  const filledIn = $derived(filledInSentence(plan));
   const locked = $derived(waiting || busy);
 
   // Default focus is Cancel. A shortcut for running a query never approves a change.
@@ -105,11 +113,9 @@
       </div>
     </dl>
 
-    <RowChanges
-      rows={plan.rows}
-      words={{ before: "Current", after: "Proposed" }}
-      label="Rows that would change"
-    />
+    <RowChanges rows={plan.rows} words={reviewWords(plan.action)} label="Rows that would change" />
+
+    {#if filledIn}<p>{filledIn}</p>{/if}
 
     {#if plan.warnings.length > 0}
       <div class="warnings">
@@ -127,10 +133,7 @@
     {#if sqlOpen}
       <div class="sql">
         <SqlView sql={plan.sql} {dialect} label="SQL that would run" />
-        <p>
-          Runs once for each row. The values are the proposed ones of that row, then its key, in the
-          order of the table above.
-        </p>
+        <p>Runs once for each row, with the values of that row.</p>
       </div>
     {/if}
 
@@ -166,7 +169,7 @@
         disabled={locked || secondsRemaining === 0}
         onclick={onAsk}
       >
-        {approveLabel(plan.rows.length)}
+        {approveLabel(plan)}
       </button>
     </div>
   </footer>

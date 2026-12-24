@@ -135,6 +135,8 @@ impl Service {
             endpoint_label: rt.seed.endpoint_label.clone(),
             database: rt.seed.database.clone(),
             table: preview.set.table.clone(),
+            action: preview.set.action,
+            filled_in: preview.set.filled_in.clone(),
             rows: words::row_changes(&preview.set),
             retention_days: self.changes.limits.retention_days,
             warnings: preview.warnings.clone(),

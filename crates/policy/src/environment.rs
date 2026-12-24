@@ -16,6 +16,9 @@ pub struct EnvironmentRules {
     pub asks_once_per_conversation: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
+    /// Mirno adds and deletes rows there. Everywhere else it only updates them, until tests of its
+    /// own show the same safety for production.
+    pub adds_and_deletes_rows: bool,
     /// A change is looked at in a window of its own before the system dialog asks. Without it the
     /// dialog follows at once. The dialog itself is never left out.
     pub reviews_in_window: bool,
@@ -29,6 +32,7 @@ impl EnvironmentRules {
             keeps_values: true,
             grants_local_agents: false,
             asks_once_per_conversation: false,
+            adds_and_deletes_rows: false,
             production_like: false,
             reviews_in_window: false,
         };
@@ -36,6 +40,7 @@ impl EnvironmentRules {
             Environment::Local => Self {
                 grants_local_agents: true,
                 asks_once_per_conversation: true,
+                adds_and_deletes_rows: true,
                 ..open
             },
             Environment::Sandbox => open,
@@ -49,6 +54,7 @@ impl EnvironmentRules {
                 keeps_values: false,
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
+                adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,
             },
@@ -57,6 +63,7 @@ impl EnvironmentRules {
                 keeps_values: false,
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
+                adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,
             },

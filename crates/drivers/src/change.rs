@@ -7,7 +7,7 @@ pub(crate) mod common;
 
 use crate::{DriverError, ReadScope};
 use async_trait::async_trait;
-use mirno_contracts::{Cell, ColumnType, TableRef};
+use mirno_contracts::{Cell, ChangeAction, ColumnType, TableRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -99,6 +99,16 @@ impl fmt::Debug for StoredValue {
 pub struct RowDigest(pub(crate) String);
 
 impl RowDigest {
+    /// Stands for no row at all. A digest of a row is never this short.
+    pub(crate) fn gone() -> Self {
+        Self("gone".to_owned())
+    }
+
+    /// Stands for a row that is known only once the database has added it.
+    pub(crate) fn open() -> Self {
+        Self("open".to_owned())
+    }
+
     pub(crate) fn finish(hash: Sha256) -> Self {
         Self(hex(&hash.finalize()))
     }
@@ -156,7 +166,8 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangedRow {
     pub key: Vec<StoredValue>,
-    /// The changed columns before and after, in the order of [`ChangeSet::changed_columns`].
+    /// The changed columns before and after, in the order of [`ChangeSet::changed_columns`]. A row
+    /// that is added has none before, and one that is deleted has none after.
     pub before: Vec<StoredValue>,
     pub after: Vec<StoredValue>,
     pub(crate) digest_before: RowDigest,
@@ -171,14 +182,25 @@ pub struct ChangedRow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChangeSet {
+    #[serde(default, skip_serializing_if = "is_update")]
+    pub action: ChangeAction,
     /// As the database spells it.
     pub table: TableRef,
     pub key_columns: Vec<String>,
+    /// For rows that are added or deleted these are all the columns besides the key, so that every
+    /// row can be put back whole.
     pub changed_columns: Vec<String>,
+    /// Columns of rows to add that are left to the database, such as the next number of a key. The
+    /// rows hold NULL there, which stands for nothing. Empty once the rows were added.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filled_in: Vec<String>,
     /// Never empty. Every row differs before and after.
     pub rows: Vec<ChangedRow>,
-    /// What the writer runs once for each row, with its new values and then its key.
+    /// What the writer runs once for each row, with the values of [`Self::parameters`].
     pub sql: String,
+    /// What takes one row of an added or deleted set back. An update is its own way back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) inverse_sql: Option<String>,
     /// Stands for the definition of the table. A change does not apply to another one.
     pub(crate) definition: String,
     /// The columns the digests stand for, on an engine where an account may be kept from reading
@@ -190,7 +212,38 @@ pub struct ChangeSet {
     pub(crate) booleans: Vec<String>,
 }
 
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls it with a reference"
+)]
+fn is_update(action: &ChangeAction) -> bool {
+    *action == ChangeAction::Update
+}
+
 impl ChangeSet {
+    /// What [`Self::sql`] takes for one row, in its order.
+    pub(crate) fn parameters<'a>(&'a self, row: &'a ChangedRow) -> Vec<&'a StoredValue> {
+        match self.action {
+            ChangeAction::Update => row.after.iter().chain(&row.key).collect(),
+            ChangeAction::Delete => row.key.iter().collect(),
+            ChangeAction::Insert => {
+                let names = self.key_columns.iter().chain(&self.changed_columns);
+                names
+                    .zip(row.key.iter().chain(&row.after))
+                    .filter(|(name, _)| !self.filled_in.contains(name))
+                    .map(|(_, value)| value)
+                    .collect()
+            }
+        }
+    }
+
+    /// Whether the database gives a key to the rows, so that nobody knows them by it yet.
+    pub(crate) fn gives_keys(&self) -> bool {
+        self.key_columns
+            .iter()
+            .any(|name| self.filled_in.contains(name))
+    }
+
     /// A value of a column as a result shows it. Any number but 0 and 1 stays a number.
     #[must_use]
     pub fn typed(&self, column: &str, cell: Cell) -> Cell {
@@ -210,6 +263,14 @@ impl ChangeSet {
     #[must_use]
     pub fn inverse(&self) -> Self {
         let mut inverse = self.clone();
+        if let Some(sql) = &mut inverse.inverse_sql {
+            std::mem::swap(sql, &mut inverse.sql);
+        }
+        inverse.action = match self.action {
+            ChangeAction::Update => ChangeAction::Update,
+            ChangeAction::Insert => ChangeAction::Delete,
+            ChangeAction::Delete => ChangeAction::Insert,
+        };
         for row in &mut inverse.rows {
             std::mem::swap(&mut row.before, &mut row.after);
             std::mem::swap(&mut row.digest_before, &mut row.digest_after);
@@ -280,6 +341,29 @@ pub enum Compared {
     TableChanged,
 }
 
+/// How far the account for changes, and the change it writes, may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WriteRights {
+    /// Only update rows. An account that could add or delete some is refused.
+    UpdateRows,
+    /// Also add and delete rows.
+    EveryRow,
+}
+
+impl WriteRights {
+    /// # Errors
+    /// Fails for a change that goes further.
+    pub(crate) fn cover(self, action: ChangeAction) -> Result<(), DriverError> {
+        if self == Self::EveryRow || action == ChangeAction::Update {
+            return Ok(());
+        }
+        Err(DriverError::new(
+            mirno_contracts::ErrorCode::CapabilityDisabled,
+            "This connection only allows updates of rows.",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteLimits {
     /// How long to wait for another program to let go of the database.
@@ -320,12 +404,13 @@ pub enum CommitOutcome {
 /// everything.
 #[async_trait]
 pub trait ChangeWriter: Send {
-    /// Locks, compares every row with the set, updates each by its key and reads it back. The
-    /// transaction stays open.
+    /// Locks, compares every row with the set, changes each by its key and reads it back. The
+    /// transaction stays open. Gives the change as it was made: rows that were added have their
+    /// keys and every value that the database filled in, so it can be taken back exactly.
     ///
     /// # Errors
     /// Says why nothing was applied. The transaction is rolled back then.
-    async fn apply(&mut self) -> Result<(), NotApplied>;
+    async fn apply(&mut self) -> Result<ChangeSet, NotApplied>;
     async fn commit(&mut self) -> CommitOutcome;
     /// After [`CommitOutcome::Unanswered`]: waits for as long as the database takes. Never answers
     /// [`CommitOutcome::Unanswered`] itself.

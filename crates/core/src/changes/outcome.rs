@@ -105,6 +105,7 @@ impl Service {
             connection_name: place.connection_name,
             environment: place.environment,
             title: receipt.title.clone(),
+            action: receipt.action,
             rows: receipt.rows,
             saved,
             evidence: receipt.evidence.clone(),

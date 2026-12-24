@@ -12,24 +12,28 @@ use super::{
         session::{SignedIn, mismatch, sign_in},
         transport::Dial,
     },
-    rows::{RowReader, bound, references},
-    shape::Shape,
+    resolve::refers,
+    rows::{RowReader, bound, references, stored},
+    shape::{Chosen, Shape},
 };
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
-    ServerEndpoint, ServerIdentity, WriteLimits,
+    ServerEndpoint, ServerIdentity, StoredValue, WriteLimits, WriteRights,
     change::common::{
-        Commit, Confirmed, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long,
-        unfit_account, wrong_database,
+        Added, Commit, Confirmed, RowLock, as_added, cannot_write, ended_early, not_as_reviewed,
+        took_too_long, unfit_account, wrong_database,
     },
     messages::change as say,
 };
 use async_trait::async_trait;
 use futures_util::future::try_join_all;
-use mirno_contracts::ErrorCode;
+use mirno_contracts::{ChangeAction, ErrorCode};
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
-use tokio_postgres::{Client, Statement, error::Severity};
+use tokio_postgres::{
+    Client, Statement,
+    error::{Severity, SqlState},
+};
 
 const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE";
 
@@ -58,6 +62,7 @@ async fn admit(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<SignedIn, DriverError> {
     let signed_in = sign_in(server, credentials).await?;
     if signed_in.identity.fingerprint != expected.fingerprint {
@@ -66,9 +71,9 @@ async fn admit(
     if let Some(reason) = signed_in.cannot_change() {
         return Err(DriverError::new(ErrorCode::CapabilityDisabled, reason));
     }
-    account::verify_writer(&signed_in.link.client, signed_in.version)
+    account::verify_writer(&signed_in.link.client, signed_in.version, rights)
         .await
-        .map_err(unfit_account)?;
+        .map_err(|reason| unfit_account(reason, rights))?;
     Ok(signed_in)
 }
 
@@ -76,18 +81,22 @@ pub(crate) async fn check(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<(), DriverError> {
-    admit(server, credentials, expected).await.map(|_| ())
+    admit(server, credentials, expected, rights)
+        .await
+        .map(|_| ())
 }
 
 pub(crate) async fn open(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
     set: ChangeSet,
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
-    let signed_in = admit(server, credentials, expected).await?;
+    let signed_in = admit(server, credentials, expected, rights).await?;
     Ok(Box::new(PgWriter {
         link: Some(signed_in.link),
         dial: signed_in.dial,
@@ -103,17 +112,17 @@ pub(crate) async fn open(
 
 #[async_trait]
 impl ChangeWriter for PgWriter {
-    async fn apply(&mut self) -> Result<(), NotApplied> {
+    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
         if self.applied {
             return Err(ended_early().into());
         }
         let link = self.link.take().ok_or_else(ended_early)?;
         let limit = self.limits.write + Duration::from_millis(crate::limits::SERVER_STOP_GRACE_MS);
         match timeout(limit, self.write(&link.client)).await {
-            Ok(Ok(())) => {
+            Ok(Ok(made)) => {
                 self.link = Some(link);
                 self.applied = true;
-                Ok(())
+                Ok(made)
             }
             Ok(Err(why)) => {
                 // The locks go at once. If this is not answered, they go with the connection.
@@ -161,9 +170,9 @@ async fn ask_to_commit(client: &Client) -> CommitOutcome {
 }
 
 impl PgWriter {
-    async fn write(&self, client: &Client) -> Result<(), NotApplied> {
+    async fn write(&self, client: &Client) -> Result<ChangeSet, NotApplied> {
         let set = &self.set;
-        let engine = |error: tokio_postgres::Error| NotApplied::Failed(write_error(&error));
+        let engine = |error: tokio_postgres::Error| self.failed(&error);
         self.begin(client).await?;
         // The server locks the table while it reads this statement. Until the transaction ends
         // nobody can alter the table or give it a trigger, a rule or another foreign key.
@@ -183,14 +192,15 @@ impl PgWriter {
         if shape.definition != set.definition {
             return Err(NotApplied::TableChanged);
         }
-        let Ok(chosen) = shape
-            .changeable(client, &set.changed_columns)
-            .await
-            .map_err(engine)?
-        else {
+        let Some(chosen) = shape.columns_of(client, set).await.map_err(engine)? else {
             return Err(NotApplied::TableChanged);
         };
-        let update = Confirmed::of(unconfirmed, &set.sql, &shape.update_row(&chosen))?;
+        let built = match set.action {
+            ChangeAction::Update => shape.update_row(&chosen),
+            ChangeAction::Insert => shape.insert_row(&set.filled_in),
+            ChangeAction::Delete => shape.delete_row(),
+        };
+        let sql = Confirmed::of(unconfirmed, &set.sql, &built)?;
         let reader = RowReader::new(
             client,
             &shape,
@@ -202,21 +212,130 @@ impl PgWriter {
         .await
         .map_err(engine)?;
         // Waits for other writers and then reads what they left, so nobody can write between
-        // this comparison and the update.
-        let before = reader.compare(set).await.map_err(engine)?;
-        if before.iter().any(|row| row.state != RowState::Before) {
-            return Err(NotApplied::Conflict(before));
+        // this comparison and the change. Rows that get their keys from the server are not there.
+        if !set.gives_keys() {
+            let before = reader.compare(set).await.map_err(engine)?;
+            if before.iter().any(|row| row.state != RowState::Before) {
+                return Err(NotApplied::Conflict(before));
+            }
         }
-        self.update(client, &update).await?;
+        let keys = match set.action {
+            ChangeAction::Update => {
+                self.update(client, &sql).await?;
+                Vec::new()
+            }
+            ChangeAction::Insert => self.add(client, &shape, &sql).await?,
+            ChangeAction::Delete => {
+                self.delete(client, &shape, &sql).await?;
+                Vec::new()
+            }
+        };
         // A rule that the table checks at the end is checked now, while the change can still be
         // refused with a reason.
         client
             .batch_execute("SET CONSTRAINTS ALL IMMEDIATE")
             .await
             .map_err(engine)?;
+        if set.action == ChangeAction::Insert {
+            let added = read_added(client, &shape, &chosen, set, keys);
+            return added.await;
+        }
         let after = reader.compare(set).await.map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
             return Err(not_as_reviewed().into());
+        }
+        Ok(set.clone())
+    }
+
+    /// A right that is missing to add or delete rows is named, because an account made for updates
+    /// alone is a good one elsewhere.
+    fn failed(&self, error: &tokio_postgres::Error) -> NotApplied {
+        let refused = error
+            .code()
+            .is_some_and(|code| *code == SqlState::INSUFFICIENT_PRIVILEGE);
+        NotApplied::Failed(if refused && self.set.action != ChangeAction::Update {
+            DriverError::new(ErrorCode::PermissionDenied, say::ACCOUNT_ONLY_UPDATES)
+        } else if self.set.action == ChangeAction::Delete
+            && error
+                .code()
+                .is_some_and(|code| *code == SqlState::FOREIGN_KEY_VIOLATION)
+        {
+            cannot_write(say::STILL_REFERRED_TO)
+        } else {
+            write_error(error)
+        })
+    }
+
+    /// Adds each row and gives the keys they have.
+    async fn add(
+        &self,
+        client: &Client,
+        shape: &Shape,
+        sql: &Confirmed<Statement>,
+    ) -> Result<Vec<Vec<StoredValue>>, NotApplied> {
+        let set = &self.set;
+        let engine = |error: tokio_postgres::Error| self.failed(&error);
+        // What the server fills in, such as the time of day, is what any other program would get.
+        client
+            .batch_execute("SET LOCAL TimeZone TO DEFAULT")
+            .await
+            .map_err(engine)?;
+        let kinds = shape.key_kinds();
+        let mut keys = Vec::with_capacity(set.rows.len());
+        for row in &set.rows {
+            let values: Vec<_> = set.parameters(row).into_iter().map(bound).collect();
+            if !set.gives_keys() {
+                let written = client.execute(sql.get(), &references(&values)).await;
+                if written.map_err(engine)? != 1 {
+                    return Err(not_as_reviewed().into());
+                }
+                keys.push(row.key.clone());
+                continue;
+            }
+            let answered = client.query(sql.get(), &references(&values)).await;
+            let answered = answered.map_err(engine)?;
+            let [answer] = answered.as_slice() else {
+                return Err(not_as_reviewed().into());
+            };
+            let mut key = Vec::with_capacity(kinds.len());
+            for (at, &kind) in kinds.iter().enumerate() {
+                let text: Option<String> = answer.try_get(at).map_err(engine)?;
+                key.extend(stored(kind, text, usize::MAX));
+            }
+            keys.push(key);
+        }
+        client
+            .batch_execute("SET LOCAL TimeZone = 'UTC'")
+            .await
+            .map_err(engine)?;
+        Ok(keys)
+    }
+
+    /// Deletes each row by its key, the other way round than they are added, so a row goes after
+    /// those that refer to it. The rows are locked, so nobody can add one that does.
+    async fn delete(
+        &self,
+        client: &Client,
+        shape: &Shape,
+        sql: &Confirmed<Statement>,
+    ) -> Result<(), NotApplied> {
+        let engine = |error: tokio_postgres::Error| self.failed(&error);
+        let referrers = shape
+            .referrers(client)
+            .await
+            .map_err(engine)?
+            .map_err(|unfit| NotApplied::Failed(cannot_write(unfit.0)))?;
+        for row in self.set.rows.iter().rev() {
+            for referrer in &referrers {
+                if refers(client, referrer, row).await.map_err(engine)? {
+                    return Err(cannot_write(say::rows_refer(&referrer.table)).into());
+                }
+            }
+            let key: Vec<_> = row.key.iter().map(bound).collect();
+            let written = client.execute(sql.get(), &references(&key)).await;
+            if written.map_err(engine)? != 1 {
+                return Err(not_as_reviewed().into());
+            }
         }
         Ok(())
     }
@@ -228,7 +347,7 @@ impl PgWriter {
         update: &Confirmed<Statement>,
     ) -> Result<(), NotApplied> {
         let written = try_join_all(self.set.rows.iter().map(|row| {
-            let values: Vec<_> = row.after.iter().chain(&row.key).map(bound).collect();
+            let values: Vec<_> = self.set.parameters(row).into_iter().map(bound).collect();
             async move { client.execute(update.get(), &references(&values)).await }
         }))
         .await
@@ -266,6 +385,38 @@ impl PgWriter {
         }
         Ok(())
     }
+}
+
+/// Reads the rows that were added and puts them where the reviewed ones stood.
+async fn read_added(
+    client: &Client,
+    shape: &Shape,
+    rest: &Chosen,
+    set: &ChangeSet,
+    keys: Vec<Vec<StoredValue>>,
+) -> Result<ChangeSet, NotApplied> {
+    let engine = |error: tokio_postgres::Error| NotApplied::Failed(write_error(&error));
+    // A value is kept whole here, however long the server made it.
+    let bytes_max = usize::try_from(limits::MAX_ROW_BYTES).unwrap_or(usize::MAX);
+    let compared = &set.compared_columns;
+    let reader = RowReader::new(client, shape, rest, compared, bytes_max, RowLock::Held)
+        .await
+        .map_err(engine)?;
+    let found = reader
+        .read(keys.iter().map(Vec::as_slice))
+        .await
+        .map_err(engine)?;
+    let kinds = shape.chosen_kinds(rest);
+    let mut added = Vec::with_capacity(keys.len());
+    for (key, row) in keys.into_iter().zip(found) {
+        let row = row.ok_or_else(not_as_reviewed)?.standing(&kinds, bytes_max);
+        added.push(Added {
+            key,
+            values: row.before.map_err(|unfit| cannot_write(unfit.0))?,
+            print: row.marks.print(),
+        });
+    }
+    Ok(as_added(set, added, shape.insert_row(&[]))?)
 }
 
 /// Never repeats the server's text, which can quote values.

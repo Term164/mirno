@@ -204,7 +204,8 @@ async fn an_edit_goes_to_the_column_the_value_is_from() {
     let sql = "SELECT note AS status, status AS id, id AS note, upper(note) AS shout \
                FROM accounts WHERE id = 203";
     let result = b.read(LOCAL, sql).await;
-    let ResultEditing::Editable { table, columns } = b.editing(&result.result_id).await.unwrap()
+    let ResultEditing::Editable { table, columns, .. } =
+        b.editing(&result.result_id).await.unwrap()
     else {
         panic!()
     };

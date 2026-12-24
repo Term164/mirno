@@ -73,6 +73,11 @@ const KEY_HELP: readonly KeyHelp[] = [
     sentence: `${EDIT_KEY} edits the value. An edit is not saved until a change is reviewed.`,
     editing: true,
   },
+  {
+    shortcuts: [],
+    sentence: "Where rows can be deleted, the menu of a cell does that, after a review.",
+    editing: true,
+  },
 ];
 
 const helpFor = (editing: boolean) => KEY_HELP.filter((help) => editing || !help.editing);

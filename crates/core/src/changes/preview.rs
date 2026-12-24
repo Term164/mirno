@@ -10,14 +10,16 @@ use crate::{
     audit::{Audit, AuditKind, Outcome},
     query::denied_columns,
     runtime::ConnRuntime,
-    util::{not_found, stamp},
+    util::{not_found, plain_name, stamp},
 };
 use chrono::Duration as Span;
 use mirno_contracts::{
-    Actor, ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState, RecoveryCoverage,
-    ServiceError,
+    Actor, ChangeAction, ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState,
+    RecoveryCoverage, ServiceError,
 };
-use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, SessionRole};
+use mirno_drivers::{
+    ChangeRequest, Compared, ReadScope, Resolved, Session, SessionRole, WriteRights,
+};
 use mirno_policy::ChangeStatement;
 use mirno_store::Moved;
 use std::{sync::Arc, time::Instant};
@@ -221,11 +223,16 @@ impl Service {
             // The text cannot change any more, so this is what stays true of the proposal.
             Err(error) => return Ok(ineligible(error.message)),
         };
-        let restricted = statement
-            .assignments
+        if statement.action() != ChangeAction::Update
+            && let Some(reason) = rows_stay(rt, &statement.table.name)
+        {
+            return Ok(ineligible(reason));
+        }
+        let columns = statement.columns();
+        let restricted = columns
             .iter()
-            .find(|(column, _)| rt.restricted.contains(&statement.table.name, column));
-        if let Some((column, _)) = restricted {
+            .find(|column| rt.restricted.contains(&statement.table.name, column));
+        if let Some(column) = restricted {
             return Ok(ineligible(format!(
                 "{column} is a restricted column. Mirno does not change it."
             )));
@@ -297,6 +304,11 @@ impl Service {
         };
         way_back.check_database(&session.identity().fingerprint, rt)?;
         let set = way_back.set.inverse();
+        if set.action != ChangeAction::Update
+            && let Some(reason) = rows_stay(rt, &set.table.name)
+        {
+            return Ok(ineligible(reason));
+        }
         let limits = &self.changes.limits;
         let compared = session
             .compare_change(
@@ -321,9 +333,26 @@ impl Service {
     }
 }
 
+/// Why no row of a table is added or deleted on this connection, if so.
+pub(super) fn rows_stay(rt: &ConnRuntime, table: &str) -> Option<String> {
+    if rt.write_rights() != WriteRights::EveryRow {
+        return Some(
+            "Mirno adds and deletes rows only on Local connections. Elsewhere it updates them. This change can be copied and run elsewhere."
+                .to_owned(),
+        );
+    }
+    // The way back would have to keep its value, and the review would have to show it.
+    rt.restricted.has_table(table).then(|| {
+        format!(
+            "{} has a restricted column, so Mirno does not add or delete its rows.",
+            plain_name(table)
+        )
+    })
+}
+
 fn warnings(statement: &ChangeStatement, unchanged: u32) -> Vec<String> {
     let mut warnings = Vec::new();
-    if statement.condition.is_none() {
+    if statement.is_for_every_row() {
         warnings
             .push("The change has no condition, so it is for every row of the table.".to_owned());
     }

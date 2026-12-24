@@ -307,6 +307,12 @@ impl Service {
             Request::DraftEdits { result_id, edits } => Response::DraftEdits {
                 proposal: self.draft_edits(&result_id, &edits).await?,
             },
+            Request::DraftNewRow { result_id, values } => Response::DraftNewRow {
+                proposal: self.draft_new_row(&result_id, &values).await?,
+            },
+            Request::DraftDeletion { result_id, rows } => Response::DraftDeletion {
+                proposal: self.draft_deletion(&result_id, &rows).await?,
+            },
             Request::OpenReview { proposal_id } => Response::OpenReview {
                 window: self.open_review(request_id, &proposal_id).await?,
             },

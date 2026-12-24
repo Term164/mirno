@@ -98,7 +98,9 @@ describe("the command list", () => {
   });
 
   it("proposes only a statement that would change something, and never runs it", async () => {
-    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(/no UPDATE at the cursor/);
+    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(
+      /no change of rows at the cursor/,
+    );
     expect(buildCommands(fake({}, null).context).proposeChange.disabled).toMatch(/SQL tab/);
     const { context, calls } = fake({}, { writeAtCaret: "UPDATE a SET b = 1" });
     const command = buildCommands(context).proposeChange;

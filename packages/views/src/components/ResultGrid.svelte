@@ -23,6 +23,7 @@
   import { isComposing } from "../keys";
   import {
     COPY_INCOMPLETE,
+    deleteLabel,
     savedCaveat,
     savedNotice,
     scopeLabel,
@@ -201,6 +202,12 @@
       },
       { label: `Sort by ${inert(name)}, descending`, run: () => g.applySort(at.col, "desc") },
     );
+    if (editing?.onDelete)
+      items.push({
+        label: deleteLabel(g.selectedRows),
+        group: true,
+        run: () => g.deleteRows(),
+      });
     return items;
   });
 

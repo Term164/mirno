@@ -36,8 +36,10 @@ export {
 } from "./format/target";
 export { quoteIdentifier } from "./sql/quote";
 export {
+  actionWords,
   approveLabel,
-  changeVerb,
+  changedRows,
+  filledInSentence,
   recoverySentence,
   reviewHeading,
   pluralRows,

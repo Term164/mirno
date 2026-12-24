@@ -1,11 +1,11 @@
 use crate::{
     AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
     CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect, ErrorCode,
-    ExplainPlan, ExportFormat, Grant, GrantId, Message, ObjectDefinition, PairedClient, Project,
-    ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId,
-    ResultEditing, ResultId, ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError,
-    StatementSpan, Subject, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, ViewTicket,
-    contract,
+    ExplainPlan, ExportFormat, Grant, GrantId, Message, NewValue, ObjectDefinition, PairedClient,
+    Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt,
+    ReceiptId, ResultEditing, ResultId, ResultPage, SavedFile, SavedQuery, SavedQueryId,
+    ServiceError, StatementSpan, Subject, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary,
+    ViewTicket, contract,
 };
 
 contract! {
@@ -109,6 +109,11 @@ contract! {
         /// Keeps edited cells of a result as a draft of one change. The service finds the rows by
         /// their keys in the result it kept, and nothing runs.
         DraftEdits { result_id: ResultId, edits: Vec<CellEdit> },
+        /// Keeps a new row for the table behind a result as a draft of a change. Nothing runs.
+        DraftNewRow { result_id: ResultId, values: Vec<NewValue> },
+        /// Keeps the deletion of rows of a result as a draft of one change, by their keys as in
+        /// `DraftEdits`. The rows are counted from zero. Nothing runs.
+        DraftDeletion { result_id: ResultId, rows: Vec<u32> },
         /// Drafts the way back from a receipt. It needs a review like any other change.
         RevertReceipt { receipt_id: ReceiptId },
         /// Reads the rows of a receipt with an unknown outcome. It decides nothing.
@@ -208,6 +213,8 @@ contract! {
         DraftChange { proposal: Proposal },
         GetEditing { editing: ResultEditing },
         DraftEdits { proposal: Proposal },
+        DraftNewRow { proposal: Proposal },
+        DraftDeletion { proposal: Proposal },
         RevertReceipt { proposal: Proposal },
         CheckOutcome { receipt: Receipt },
         SettleOutcome { receipt: Receipt },

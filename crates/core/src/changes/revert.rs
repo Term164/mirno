@@ -10,8 +10,8 @@ use crate::{
     util::{not_found, stamp, store_error},
 };
 use mirno_contracts::{
-    Actor, Environment, ErrorCode, Proposal, ProposalId, ProposalState, Receipt, ReceiptId,
-    ReceiptState, RecoveryCoverage, ServiceError, Target,
+    Actor, ChangeAction, Environment, ErrorCode, Proposal, ProposalId, ProposalState, Receipt,
+    ReceiptId, ReceiptState, RecoveryCoverage, ServiceError, Target,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -95,10 +95,18 @@ impl Service {
             actor: Actor::Person,
             target,
             title: format!("Revert: {}", receipt.title),
-            intent: format!(
-                "Put back the old values of \u{201C}{}\u{201D}.",
-                receipt.title
-            ),
+            intent: match set.action {
+                ChangeAction::Update => format!(
+                    "Put back the old values of \u{201C}{}\u{201D}.",
+                    receipt.title
+                ),
+                ChangeAction::Delete => {
+                    format!("Delete what \u{201C}{}\u{201D} added.", receipt.title)
+                }
+                ChangeAction::Insert => {
+                    format!("Put back what \u{201C}{}\u{201D} deleted.", receipt.title)
+                }
+            },
             proposed_sql: set.sql,
             reverts: Some(id.clone()),
             test_of: None,

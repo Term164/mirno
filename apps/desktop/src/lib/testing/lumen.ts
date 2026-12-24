@@ -4,6 +4,7 @@ import type {
   CatalogColumn,
   CatalogTable,
   Cell,
+  ColumnType,
   Connection,
   ConnectionId,
   DatabaseObjects,
@@ -125,6 +126,26 @@ export function providers(): Provider[] {
   ];
 }
 
+/** The kind of value a declared type stands for, for the types that are used here. */
+function typeOf(databaseType: string): ColumnType {
+  switch (databaseType) {
+    case "INTEGER":
+      return "int";
+    case "BOOLEAN":
+      return "bool";
+    case "REAL":
+      return "float";
+    case "JSON":
+      return "json";
+    case "BLOB":
+      return "bytes";
+    case "TIMESTAMPTZ":
+      return "timestamp";
+    default:
+      return databaseType.startsWith("DECIMAL") ? "decimal" : "text";
+  }
+}
+
 const col = (
   name: string,
   databaseType: string,
@@ -138,6 +159,9 @@ const col = (
   restricted: false,
   comment: null,
   choices: [],
+  columnType: typeOf(databaseType),
+  // SQLite numbers the rows of a table whose key is one whole number.
+  hasDefault: extra.primaryKeyPosition === 1 && databaseType === "INTEGER",
   ...extra,
 });
 
@@ -156,7 +180,7 @@ export function lumenTables(): CatalogTable[] {
         col("display_name", "TEXT"),
         col("country", "TEXT", { nullable: false }),
         col("status", "TEXT", { nullable: false, choices: ["active", "inactive"] }),
-        col("is_test", "BOOLEAN", { nullable: false }),
+        col("is_test", "BOOLEAN", { nullable: false, hasDefault: true }),
         col("created_at", "TEXT", { nullable: false }),
         col("deleted_at", "TEXT"),
         col("recovery_code", "TEXT", {
@@ -178,8 +202,8 @@ export function lumenTables(): CatalogTable[] {
         col("id", "INTEGER", { nullable: false, primaryKeyPosition: 1 }),
         col("account_id", "INTEGER", { nullable: false }),
         col("kind", "TEXT", { nullable: false }),
-        col("occurred_at", "TEXT", { nullable: false }),
-        col("payload", "JSON"),
+        col("occurred_at", "TIMESTAMPTZ", { nullable: false }),
+        col("payload", "JSON", { nullable: false }),
       ],
       indexes: [{ name: "events_account", columns: ["account_id", "occurred_at"], unique: false }],
       foreignKeys: [
@@ -206,7 +230,11 @@ export function lumenTables(): CatalogTable[] {
       ...base,
       name: "memberships",
       columns: [
-        col("team_id", "INTEGER", { nullable: false, primaryKeyPosition: 1 }),
+        col("team_id", "INTEGER", {
+          nullable: false,
+          primaryKeyPosition: 1,
+          hasDefault: false,
+        }),
         col("account_id", "INTEGER", { nullable: false, primaryKeyPosition: 2 }),
         col("role", "TEXT", { nullable: false }),
       ],

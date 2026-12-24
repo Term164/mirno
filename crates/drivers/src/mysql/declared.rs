@@ -1,5 +1,34 @@
 //! Reads what the server writes down about a column.
 
+use mirno_contracts::ColumnType;
+
+/// What a column declared as this shows in a result, such as `decimal(10,2) unsigned`.
+pub(super) fn declared_type(declared: &str) -> ColumnType {
+    let declared = declared.to_ascii_lowercase();
+    if matches!(declared.as_str(), "tinyint(1)" | "bit(1)") {
+        return ColumnType::Bool;
+    }
+    let end = declared
+        .find(|c: char| !c.is_ascii_alphabetic())
+        .unwrap_or(declared.len());
+    match &declared[..end] {
+        "tinyint" | "smallint" | "mediumint" | "int" | "bigint" | "bit" | "year" => ColumnType::Int,
+        "decimal" => ColumnType::Decimal,
+        "float" | "double" => ColumnType::Float,
+        "char" | "varchar" | "tinytext" | "text" | "mediumtext" | "longtext" | "enum" | "set" => {
+            ColumnType::Text
+        }
+        "json" => ColumnType::Json,
+        "date" => ColumnType::Date,
+        "time" => ColumnType::Time,
+        "datetime" | "timestamp" => ColumnType::Timestamp,
+        "binary" | "varbinary" | "tinyblob" | "blob" | "mediumblob" | "longblob" => {
+            ColumnType::Bytes
+        }
+        _ => ColumnType::Unknown,
+    }
+}
+
 /// The members of a declaration such as `enum('a','it''s')`. `None` when it cannot be read.
 pub(super) fn enum_members(declared: &str) -> Option<Vec<String>> {
     let mut rest = declared.strip_prefix("enum(")?.strip_suffix(')')?;
@@ -42,6 +71,22 @@ pub(super) fn plain_condition(clause: &str) -> Option<String> {
 #[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_declared_type_is_the_type_that_its_values_have() {
+        for (declared, expected) in [
+            ("tinyint(1)", ColumnType::Bool),
+            ("tinyint(1) unsigned", ColumnType::Int),
+            ("bigint unsigned", ColumnType::Int),
+            ("decimal(10,2)", ColumnType::Decimal),
+            ("enum('a','b')", ColumnType::Text),
+            ("datetime(6)", ColumnType::Timestamp),
+            ("varbinary(16)", ColumnType::Bytes),
+            ("point", ColumnType::Unknown),
+        ] {
+            assert_eq!(declared_type(declared), expected, "{declared}");
+        }
+    }
 
     #[test]
     fn the_members_of_an_enum_are_read_from_its_declaration() {

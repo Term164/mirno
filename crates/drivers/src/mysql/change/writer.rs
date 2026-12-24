@@ -6,21 +6,21 @@
 
 use super::{
     column::bound,
-    rows::RowReader,
+    rows::{RowReader, refers},
     shape::{Chosen, Shape},
 };
 use crate::{
-    ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowNow, RowState,
-    ServerEndpoint, ServerIdentity, WriteLimits,
+    ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, Credentials, DriverError, NotApplied,
+    RowNow, RowState, ServerEndpoint, ServerIdentity, StoredValue, WriteLimits, WriteRights,
     change::common::{
-        Commit, Confirmed, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long,
-        unfit_account, wrong_database,
+        Added, Commit, Confirmed, RowLock, as_added, cannot_write, ended_early, not_as_reviewed,
+        took_too_long, unfit_account, wrong_database,
     },
     limits,
+    messages::change as say,
     mysql::{
-        account::{self, Written},
-        check_database, engine,
-        errors::{Phase, is_missing_object, is_rolled_back, map, write_error},
+        account, check_database, engine,
+        errors::{Phase, is_missing_object, is_refused_right, is_rolled_back, map, write_error},
         locks::judge_write_locks,
         names::Names,
         open as dial,
@@ -29,8 +29,8 @@ use crate::{
     net::LocalRoute,
 };
 use async_trait::async_trait;
-use mirno_contracts::ErrorCode;
-use mysql_async::{Conn, Error, Params, Row, Value, prelude::Queryable};
+use mirno_contracts::{ChangeAction, ErrorCode};
+use mysql_async::{Conn, Error, Params, Row, prelude::Queryable};
 use std::time::Duration;
 use tokio::time::timeout;
 
@@ -60,12 +60,13 @@ async fn admit(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<(Link, account::Server), DriverError> {
     crate::net::check(server)?;
     check_database(&server.database)?;
     let (mut conn, route) = dial(server, credentials).await?;
     let asked = Duration::from_millis(limits::CONNECT_TIMEOUT_MS);
-    let facts = timeout(asked, questions(&mut conn, server, expected))
+    let facts = timeout(asked, questions(&mut conn, server, expected, rights))
         .await
         .map_err(|_| {
             DriverError::new(ErrorCode::ConnectionFailed, crate::messages::SERVER_SILENT)
@@ -83,6 +84,7 @@ async fn questions(
     conn: &mut Conn,
     server: &ServerEndpoint,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<account::Server, DriverError> {
     let facts = account::inspect(conn, &server.database).await?;
     if facts.fingerprint() != expected.fingerprint {
@@ -92,8 +94,11 @@ async fn questions(
     if let Some(reason) = account::cannot_change(conn, &facts.version).await {
         return Err(DriverError::new(ErrorCode::CapabilityDisabled, reason));
     }
-    if let Some(violation) = account::writer_violation(conn).await.map_err(failed)? {
-        return Err(unfit_account(violation.reason()));
+    let violation = account::writer_violation(conn, rights)
+        .await
+        .map_err(failed)?;
+    if let Some(violation) = violation {
+        return Err(unfit_account(violation.reason(), rights));
     }
     let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
     if !account::own_locks_are_listed(conn, &probe).await {
@@ -109,8 +114,9 @@ pub(crate) async fn check(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<(), DriverError> {
-    let (link, _) = admit(server, credentials, expected).await?;
+    let (link, _) = admit(server, credentials, expected, rights).await?;
     let grace = Duration::from_millis(limits::SERVER_STOP_GRACE_MS);
     let _ = timeout(grace, link.conn.disconnect()).await;
     Ok(())
@@ -120,10 +126,11 @@ pub(crate) async fn open(
     server: &ServerEndpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
     set: ChangeSet,
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
-    let (link, facts) = admit(server, credentials, expected).await?;
+    let (link, facts) = admit(server, credentials, expected, rights).await?;
     Ok(Box::new(MysqlWriter {
         link: Some(link),
         server: server.clone(),
@@ -140,7 +147,7 @@ pub(crate) async fn open(
 
 #[async_trait]
 impl ChangeWriter for MysqlWriter {
-    async fn apply(&mut self) -> Result<(), NotApplied> {
+    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
         if self.applied {
             return Err(ended_early().into());
         }
@@ -148,10 +155,10 @@ impl ChangeWriter for MysqlWriter {
         let grace = Duration::from_millis(limits::SERVER_STOP_GRACE_MS);
         let written = timeout(self.limits.write + grace, self.write(&mut link.conn)).await;
         match written {
-            Ok(Ok(())) => {
+            Ok(Ok(made)) => {
                 self.link = Some(link);
                 self.applied = true;
-                Ok(())
+                Ok(made)
             }
             Ok(Err(why)) => {
                 // The locks go at once. If this is not answered, they go with the connection.
@@ -195,9 +202,21 @@ async fn ask_to_commit(mut link: Link) -> CommitOutcome {
 }
 
 impl MysqlWriter {
-    async fn write(&self, conn: &mut Conn) -> Result<(), NotApplied> {
+    /// A right that is missing to add or delete rows is named, because an account made for updates
+    /// alone is a good one elsewhere.
+    fn failed(&self, error: &Error) -> NotApplied {
+        NotApplied::Failed(
+            if is_refused_right(error) && self.set.action != ChangeAction::Update {
+                DriverError::new(ErrorCode::PermissionDenied, say::ACCOUNT_ONLY_UPDATES)
+            } else {
+                write_error(error)
+            },
+        )
+    }
+
+    async fn write(&self, conn: &mut Conn) -> Result<ChangeSet, NotApplied> {
         let set = &self.set;
-        let engine = |error: Error| NotApplied::Failed(write_error(&error));
+        let engine = |error: Error| self.failed(&error);
         self.begin(conn).await?;
         let shape = self.hold_table(conn).await?;
         let (chosen, sql) = self.still_fits(&shape)?;
@@ -209,17 +228,51 @@ impl MysqlWriter {
             lock: RowLock::Held,
         };
         // Waits for other writers and then reads what they left, so nobody can write between
-        // this comparison and the update.
-        let before = reader.compare(conn, set).await.map_err(engine)?;
-        if before.iter().any(|row| row.state != RowState::Before) {
-            return Err(NotApplied::Conflict(before));
+        // this comparison and the change. Rows that get their keys from the server are not there.
+        if !set.gives_keys() {
+            let before = reader.compare(conn, set).await.map_err(engine)?;
+            if before.iter().any(|row| row.state != RowState::Before) {
+                return Err(NotApplied::Conflict(before));
+            }
         }
-        self.update(conn, &sql).await?;
+        let keys = self.write_rows(conn, &shape, &sql).await?;
+        if set.action == ChangeAction::Insert {
+            return self.read_added(conn, &reader, keys).await;
+        }
         let after: Vec<RowNow> = reader.compare(conn, set).await.map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
             return Err(not_as_reviewed().into());
         }
-        Ok(())
+        Ok(set.clone())
+    }
+
+    /// Reads the rows that were added and puts them where the reviewed ones stood.
+    async fn read_added(
+        &self,
+        conn: &mut Conn,
+        reader: &RowReader<'_>,
+        keys: Vec<Vec<StoredValue>>,
+    ) -> Result<ChangeSet, NotApplied> {
+        // A value is kept whole here, however long the server made it.
+        let reader = RowReader {
+            bytes_max: engine::MAX_ROW_PACKET,
+            ..*reader
+        };
+        let wanted: Vec<&[StoredValue]> = keys.iter().map(Vec::as_slice).collect();
+        let found = reader
+            .standing(conn, &wanted)
+            .await
+            .map_err(|error| self.failed(&error))?;
+        let mut added = Vec::with_capacity(keys.len());
+        for (key, row) in keys.into_iter().zip(found) {
+            let row = row.ok_or_else(not_as_reviewed)?;
+            added.push(Added {
+                key,
+                values: row.before.map_err(|unfit| cannot_write(unfit.0))?,
+                print: row.marks.print(),
+            });
+        }
+        Ok(as_added(&self.set, added, reader.shape.insert_row(&[]))?)
     }
 
     /// Opens the transaction. Every setting that decides what is written, checked or undone is
@@ -230,8 +283,17 @@ impl MysqlWriter {
         // The way back is kept between the last statement and the commit.
         let idle = (self.limits.write + self.limits.commit).as_secs()
             + limits::IDLE_TRANSACTION_GRACE_MS / 1000;
+        // A row that is put back can have the number 0, which would otherwise mean the next one.
+        let zero = if self.set.action == ChangeAction::Insert {
+            format!(
+                "; SET SESSION sql_mode = '{},NO_AUTO_VALUE_ON_ZERO'",
+                engine::SQL_MODE
+            )
+        } else {
+            String::new()
+        };
         let settings = format!(
-            "{}; SET SESSION completion_type = 'NO_CHAIN', transaction_isolation = 'REPEATABLE-READ', \
+            "{}{zero}; SET SESSION completion_type = 'NO_CHAIN', transaction_isolation = 'REPEATABLE-READ', \
              foreign_key_checks = ON, unique_checks = ON, lock_wait_timeout = {lock}, \
              innodb_lock_wait_timeout = {lock}, wait_timeout = {idle}; \
              START TRANSACTION READ WRITE",
@@ -252,12 +314,13 @@ impl MysqlWriter {
         if same { Ok(()) } else { Err(wrong_database()) }
     }
 
-    /// Takes the locks of the update without running it, and reads what it would reach. Until the
+    /// Takes the locks of the change without running it, and reads what it would reach. Until the
     /// transaction ends nobody can alter the table or give it a trigger or another foreign key.
     async fn hold_table(&self, conn: &mut Conn) -> Result<Shape, NotApplied> {
-        let engine = |error: Error| NotApplied::Failed(write_error(&error));
+        let engine = |error: Error| self.failed(&error);
         let failed = || NotApplied::Failed(cannot_write("The server did not report its locks."));
-        let first = self.values_of_rows().next().ok_or_else(ended_early)?;
+        let first = self.set.rows.first().ok_or_else(ended_early)?;
+        let first = self.values_of(first);
         let lost = account::read_lock_loss(conn).await.map_err(engine)?;
         ask(conn, &format!("EXPLAIN {}", self.set.sql), first)
             .await
@@ -295,38 +358,71 @@ impl MysqlWriter {
         if shape.definition(&set.compared_columns).as_ref() != Some(&set.definition) {
             return Err(changed());
         }
-        let chosen = shape
-            .changeable(&set.changed_columns)
-            .map_err(|_| changed())?;
-        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &shape.update_row(&chosen))?;
+        let chosen = shape.columns_of(set).ok_or_else(changed)?;
+        let built = match set.action {
+            ChangeAction::Update => shape.update_row(&chosen),
+            ChangeAction::Insert => shape.insert_row(&set.filled_in),
+            ChangeAction::Delete => shape.delete_row(),
+        };
+        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &built)?;
         Ok((chosen, sql))
     }
 
-    /// New values and then the key, for each row.
-    fn values_of_rows(&self) -> impl Iterator<Item = Params> {
-        self.set.rows.iter().map(|row| {
-            let values: Vec<Value> = row.after.iter().chain(&row.key).map(bound).collect();
-            Params::Positional(values)
-        })
+    fn values_of(&self, row: &ChangedRow) -> Params {
+        Params::Positional(self.set.parameters(row).into_iter().map(bound).collect())
     }
 
-    /// Updates each row by its key. The server counts every row that it writes for this session,
-    /// those of a trigger included, so one that is not in the set is noticed.
-    async fn update(&self, conn: &mut Conn, sql: &Confirmed<&str>) -> Result<(), NotApplied> {
-        let engine = |error: Error| NotApplied::Failed(write_error(&error));
+    /// Changes each row and gives the keys of those that were added. The server counts every row
+    /// that it writes for this session, those of a trigger included, so one that is not in the set
+    /// is noticed. Rows are deleted the other way round than they are added, so one goes after
+    /// those that refer to it.
+    async fn write_rows(
+        &self,
+        conn: &mut Conn,
+        shape: &Shape,
+        sql: &Confirmed<&str>,
+    ) -> Result<Vec<Vec<StoredValue>>, NotApplied> {
+        let engine = |error: Error| self.failed(&error);
+        let set = &self.set;
+        let deletes = set.action == ChangeAction::Delete;
+        let referrers = if deletes {
+            shape.referrers()
+        } else {
+            Vec::new()
+        };
+        let mut rows: Vec<&ChangedRow> = set.rows.iter().collect();
+        if deletes {
+            rows.reverse();
+        }
+        let mut keys = Vec::new();
         let before = account::read_written(conn).await.map_err(engine)?;
         let statement = conn.prep(*sql.get()).await.map_err(engine)?;
-        for values in self.values_of_rows() {
-            conn.exec_drop(&statement, values).await.map_err(engine)?;
+        for row in rows {
+            for referrer in &referrers {
+                let asked = refers(conn, referrer, row, RowLock::Held).await;
+                if asked.map_err(engine)? {
+                    return Err(cannot_write(say::rows_refer(&referrer.table)).into());
+                }
+            }
+            let written = conn.exec_drop(&statement, self.values_of(row)).await;
+            written.map_err(engine)?;
             if conn.affected_rows() != 1 {
                 return Err(not_as_reviewed().into());
+            }
+            if set.action == ChangeAction::Insert {
+                keys.push(shape.key_with(&set.filled_in, &row.key, conn.last_insert_id())?);
             }
         }
         conn.close(statement).await.map_err(engine)?;
         let after = account::read_written(conn).await.map_err(engine)?;
-        let expected = before.map(|written| Written {
-            updated: written.updated + self.set.rows.len() as u64,
-            ..written
+        let count = set.rows.len() as u64;
+        let expected = before.map(|mut written| {
+            *match set.action {
+                ChangeAction::Update => &mut written.updated,
+                ChangeAction::Insert => &mut written.inserted,
+                ChangeAction::Delete => &mut written.deleted,
+            } += count;
+            written
         });
         if expected.is_none() || after != expected {
             return Err(cannot_write(
@@ -334,7 +430,7 @@ impl MysqlWriter {
             )
             .into());
         }
-        Ok(())
+        Ok(keys)
     }
 
     /// Ends the connection `id` of this account over another one, because the first is busy.

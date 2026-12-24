@@ -87,6 +87,8 @@ export type Response =
   | { kind: "draftChange"; proposal: Proposal }
   | { kind: "getEditing"; editing: ResultEditing }
   | { kind: "draftEdits"; proposal: Proposal }
+  | { kind: "draftNewRow"; proposal: Proposal }
+  | { kind: "draftDeletion"; proposal: Proposal }
   | { kind: "revertReceipt"; proposal: Proposal }
   | { kind: "checkOutcome"; receipt: Receipt }
   | { kind: "settleOutcome"; receipt: Receipt }

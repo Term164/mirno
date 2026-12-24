@@ -88,11 +88,30 @@ CREATE TABLE cased (k varchar(10) PRIMARY KEY, v int);;
 INSERT INTO cased VALUES ('Ana', 1), ('ber', 1);;
 CREATE TABLE hidden_key (id int PRIMARY KEY, v int);;
 INSERT INTO hidden_key VALUES (1, 1);;
+CREATE TABLE filled (
+  id int AUTO_INCREMENT PRIMARY KEY, name varchar(40),
+  made timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3), token varchar(40) DEFAULT (UUID()),
+  seats int DEFAULT 3, note text);;
+CREATE TABLE numbered (id bigint AUTO_INCREMENT PRIMARY KEY, v text);;
+CREATE TABLE staff (id int PRIMARY KEY, boss int, FOREIGN KEY (boss) REFERENCES staff (id) ON DELETE SET NULL);;
+INSERT INTO staff VALUES (1, 1), (2, 1), (3, 2), (4, 3);;
+CREATE TABLE owners (id int PRIMARY KEY);;
+CREATE TABLE owned (id int PRIMARY KEY, owner int, FOREIGN KEY (owner) REFERENCES owners (id) ON DELETE CASCADE);;
+INSERT INTO owners VALUES (1), (2);;
+INSERT INTO owned VALUES (1, 1);;
+CREATE TABLE sorts (PRIMARY KEY (id)) AS SELECT * FROM kinds;;
+ALTER TABLE sorts DROP COLUMN bin, DROP COLUMN st;;
 CREATE TABLE many (id int PRIMARY KEY, v int);;
 INSERT INTO many WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 101) SELECT i, i FROM n
 ";
 
-const TABLES: [&str; 16] = [
+const TABLES: [&str; 22] = [
+    "owners",
+    "owned",
+    "filled",
+    "numbered",
+    "staff",
+    "sorts",
     "accounts",
     "members",
     "kinds",
@@ -118,6 +137,7 @@ fn request(text: &str) -> ChangeRequest {
 struct Db {
     base: Scratch,
     writer: Login,
+    rows: Login,
 }
 
 impl Db {
@@ -164,7 +184,12 @@ impl Engine for Db {
             base.grant(right).await;
         }
         let writer = base.another_login().await;
-        let this = Self { base, writer };
+        let rows = base.another_login().await;
+        let this = Self { base, writer, rows };
+        this.give(&this.rows, "SELECT, INSERT, UPDATE, DELETE ON `{db}`.*")
+            .await;
+        this.give(&this.rows, "SELECT ON performance_schema.metadata_locks")
+            .await;
         this.give(&this.writer, "SELECT, UPDATE ON `{db}`.*").await;
         this.give(&this.writer, "SELECT ON performance_schema.metadata_locks")
             .await;
@@ -173,6 +198,10 @@ impl Engine for Db {
 
     fn writer_login(&self) -> &Login {
         &self.writer
+    }
+
+    fn row_login(&self) -> &Login {
+        &self.rows
     }
 
     async fn reader(&self) -> Box<dyn Session> {
@@ -340,6 +369,31 @@ impl Engine for Db {
         ]
     }
 
+    fn refused_rows() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("DELETE FROM accounts WHERE id = 300", "cannot show in full"),
+            ("DELETE FROM owners", "Rows of owned refer"),
+            ("DELETE FROM keyless", "no primary key"),
+            ("DELETE FROM loose", "InnoDB"),
+            (
+                "INSERT INTO computed (id, v) VALUES (1, 1)",
+                "generated column",
+            ),
+            ("INSERT INTO staff (boss) VALUES (1)", "id needs a value"),
+            ("INSERT INTO staff (id) VALUES (1)", "exists already"),
+            (
+                "INSERT INTO staff (id, nothing) VALUES (9, 1)",
+                "does not have",
+            ),
+            (
+                "INSERT INTO filled (seats) VALUES (99999999999)",
+                "cannot hold a new value",
+            ),
+            ("DELETE FROM many", "more than 100 rows"),
+            ("DELETE FROM staff WHERE id = 99", "No row matches"),
+        ]
+    }
+
     async fn prepare_rules(&self) {
         self.sql("ALTER TABLE accounts ADD UNIQUE (seats)").await;
     }
@@ -445,6 +499,14 @@ scenarios!(Db:
     an_answer_that_comes_late_is_still_heard,
     a_server_that_stops_answering_does_not_hold_the_caller,
     a_statement_that_was_changed_after_the_review_is_not_run,
+    deleted_rows_come_back_exactly_as_they_were,
+    an_added_row_is_known_with_everything_the_server_filled_in,
+    a_row_whose_key_is_the_next_number_can_be_added,
+    rows_that_cannot_be_added_or_put_back_are_refused_before_a_review,
+    a_row_that_changed_since_is_neither_deleted_nor_taken_back,
+    a_rule_about_other_rows_undoes_the_change,
+    an_account_for_updates_alone_adds_and_deletes_nothing,
+    added_rows_are_found_after_a_commit_whose_answer_is_lost,
 );
 
 #[tokio::test]
@@ -672,6 +734,35 @@ async fn triggers_and_cascades_that_reach_other_rows_are_found_and_undone() {
     assert!(why.contains("trigger"), "{why}");
     assert_eq!(db.dump("members").await, members);
     assert_eq!(db.states(&set).await, [RowState::Before; 2]);
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn triggers_on_added_and_deleted_rows_are_found_and_undone() {
+    let db = Db::new().await;
+    db.sql(
+        "CREATE TRIGGER came AFTER INSERT ON many FOR EACH ROW
+         INSERT INTO audit (what) VALUES (NEW.v)",
+    )
+    .await;
+    db.sql(
+        "CREATE TRIGGER went AFTER DELETE ON many FOR EACH ROW
+         INSERT INTO audit (what) VALUES (OLD.v)",
+    )
+    .await;
+    db.sql("CREATE TRIGGER bends BEFORE INSERT ON filled FOR EACH ROW SET NEW.name = 'other'")
+        .await;
+    for (table, text) in [
+        ("many", "INSERT INTO many (id, v) VALUES (500, 1)"),
+        ("many", "DELETE FROM many WHERE id = 1"),
+        ("filled", "INSERT INTO filled (name) VALUES ('Ana')"),
+    ] {
+        let before = db.dump(table).await;
+        let set = db.ready(text).await;
+        db.failure(&set).await;
+        assert_eq!(db.dump(table).await, before, "{text}");
+        assert_eq!(db.dump("audit").await.len(), 0, "{text}");
+    }
 }
 
 #[tokio::test]

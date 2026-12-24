@@ -50,7 +50,9 @@
           >
             {shown
               ? exact(shown.text)
-              : "Row deleted"}{#if shown?.truncated && shown.description}<span class="cut">
+              : column.role === "before"
+                ? "No row"
+                : "Row deleted"}{#if shown?.truncated && shown.description}<span class="cut">
                 {shown.description}
               </span>{/if}{#if same}<span class="mirno-sr-only">
                 (no change)

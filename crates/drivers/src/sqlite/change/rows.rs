@@ -2,7 +2,7 @@
 
 use super::shape::{Affinity, Shape};
 use crate::{
-    ChangeSet, ColumnMarks, RowDigest, RowNow, RowPrint, StoredValue,
+    ChangeSet, ColumnMarks, RowDigest, RowNow, RowPrint, RowState, StoredValue,
     change::common::{replaced, row_now},
 };
 use mirno_contracts::{Cell, ColumnType};
@@ -159,7 +159,14 @@ impl<'db> RowReader<'db> {
                             .collect();
                         Some((row.print(), values))
                     }
-                    Found::Gone | Found::Several => None,
+                    Found::Gone => None,
+                    Found::Several => {
+                        return Ok(RowNow {
+                            state: RowState::Other,
+                            values: None,
+                            changed: Vec::new(),
+                        });
+                    }
                 };
                 Ok(row_now(wanted, &self.names, found))
             })

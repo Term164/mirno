@@ -93,14 +93,14 @@ describe("resultNotices", () => {
   });
 
   it("offers no review for a change that has none, and says what can be changed", () => {
-    const runError = { code: "SQL_NOT_READ_ONLY" as const, message: "INSERT was refused." };
+    const runError = { code: "SQL_NOT_READ_ONLY" as const, message: "CREATE was refused." };
     const [refused] = resultNotices(base({ runError }));
     expect(refused?.spec.buttons).toEqual([]);
     expect(refused?.spec.body).toBe(
-      "INSERT was refused. Mirno can only change rows with an UPDATE.",
+      "CREATE was refused. Mirno changes rows with an UPDATE, an INSERT or a DELETE, and nothing else.",
     );
     const [update] = resultNotices(base({ runError, canPropose: true }));
-    expect(update?.spec.body).toBe("INSERT was refused.");
+    expect(update?.spec.body).toBe("CREATE was refused.");
   });
 
   it("marks rows that were read before a change and offers to read again", () => {

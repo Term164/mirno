@@ -7,7 +7,7 @@ use super::grants::{Line, Rights, Violation, assess, parse_line, writer_rule};
 use super::locks::{LockRow, lock_list_sql, probe_sql};
 use super::names::Names;
 use super::rows::{opt_text, opt_uint, text};
-use crate::DriverError;
+use crate::{DriverError, WriteRights};
 use mirno_contracts::ErrorCode;
 use mysql_async::{Conn, Row, prelude::Queryable};
 use std::collections::BTreeMap;
@@ -305,10 +305,11 @@ async fn with_roles(
 /// Why this account cannot be used for changes, if anything speaks against it.
 pub(crate) async fn writer_violation(
     conn: &mut Conn,
+    rights: WriteRights,
 ) -> Result<Option<Violation>, mysql_async::Error> {
     load_grants(conn, None)
         .await
-        .map(|grants| writer_rule(&grants.all, grants.complete))
+        .map(|grants| writer_rule(&grants.all, grants.complete, rights))
 }
 
 /// Makes the roles of this connection those of the connection that ran the statement. What the

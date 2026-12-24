@@ -105,6 +105,7 @@ fn receipt(id: &str) -> Receipt {
         proposal_id: proposal.id,
         target: proposal.target,
         title: proposal.title,
+        action: mirno_contracts::ChangeAction::Update,
         rows: 1,
         state: ReceiptState::Pending,
         committed_at: None,

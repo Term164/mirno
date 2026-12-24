@@ -62,6 +62,7 @@ describe("ChangeReviewCard", () => {
   const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
   const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
   const plan = {
+    action: "update",
     table: { schema: "main", name: "accounts" },
     sql: "UPDATE accounts SET note = ? WHERE id = ?",
     keyColumns: ["id"],
@@ -73,6 +74,7 @@ describe("ChangeReviewCard", () => {
         after: [{ column: "note", value: value(long("p"), true) }],
       },
     ],
+    filledIn: [],
     warnings: [],
   } as unknown as ChangePlan;
 
@@ -341,6 +343,7 @@ describe("ResultGrid editing", () => {
         edits,
         rules: {
           kind: "editable",
+          rows: { kind: "refused", reason: "Rows stay in this table." },
           table: { schema: "main", name: "people" },
           columns: [
             { columnId: "id", nullable: false, readOnly: "This is the key.", choices: [] },

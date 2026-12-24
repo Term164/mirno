@@ -1024,6 +1024,40 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "draftNewRow"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftDeletion"
+            },
+            "proposal": {
+              "$ref": "#/$defs/Proposal"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "revertReceipt"
             },
             "proposal": {
@@ -2086,6 +2120,15 @@
             "type": "string"
           },
           "default": []
+        },
+        "columnType": {
+          "$ref": "#/$defs/ColumnType",
+          "default": "unknown"
+        },
+        "hasDefault": {
+          "description": "Whether the database fills the column in when a new row leaves it out: a default, or the\nnext number of a key.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -2095,6 +2138,23 @@
         "nullable",
         "generated",
         "restricted"
+      ]
+    },
+    "ColumnType": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "decimal",
+        "float",
+        "text",
+        "json",
+        "date",
+        "time",
+        "timestamp",
+        "uuid",
+        "bytes",
+        "unknown"
       ]
     },
     "CatalogIndex": {
@@ -2814,23 +2874,6 @@
       "required": [
         "label",
         "type"
-      ]
-    },
-    "ColumnType": {
-      "type": "string",
-      "enum": [
-        "bool",
-        "int",
-        "decimal",
-        "float",
-        "text",
-        "json",
-        "date",
-        "time",
-        "timestamp",
-        "uuid",
-        "bytes",
-        "unknown"
       ]
     },
     "Cell": {
@@ -3963,6 +4006,10 @@
       "description": "Typed plan produced by the engine. Model text never reaches the writer.",
       "type": "object",
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
+        },
         "table": {
           "$ref": "#/$defs/TableRef"
         },
@@ -3984,8 +4031,16 @@
             "$ref": "#/$defs/RowChange"
           }
         },
+        "filledIn": {
+          "description": "Columns that the database fills in when it adds the rows, such as the next number of a\nkey. The rows leave them out.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "sql": {
-          "description": "Runs once for each row. Its values are the new ones of that row, then its key.",
+          "description": "Runs once for each row.",
           "type": "string"
         },
         "warnings": {
@@ -4003,6 +4058,27 @@
         "rows",
         "sql",
         "warnings"
+      ]
+    },
+    "ChangeAction": {
+      "description": "What a change does to its rows. One change does one of them.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "update"
+          ]
+        },
+        {
+          "description": "The rows have no values before.",
+          "type": "string",
+          "const": "insert"
+        },
+        {
+          "description": "The rows have no values after.",
+          "type": "string",
+          "const": "delete"
+        }
       ]
     },
     "RowChange": {
@@ -4113,6 +4189,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
         },
         "rows": {
           "type": "integer",
@@ -4234,13 +4314,17 @@
               "items": {
                 "$ref": "#/$defs/ColumnEditing"
               }
+            },
+            "rows": {
+              "$ref": "#/$defs/RowEditing"
             }
           },
           "additionalProperties": false,
           "required": [
             "kind",
             "table",
-            "columns"
+            "columns",
+            "rows"
           ]
         },
         {
@@ -4292,6 +4376,88 @@
       "required": [
         "columnId",
         "nullable",
+        "choices"
+      ]
+    },
+    "RowEditing": {
+      "description": "Whether rows can be added to the table behind a result, and deleted from it.",
+      "oneOf": [
+        {
+          "description": "Every column of the table, also those the result leaves out.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "allowed"
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NewRowColumn"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "columns"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "refused"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "NewRowColumn": {
+      "description": "One column of a table, as a form for a new row asks for it.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "columnType": {
+          "$ref": "#/$defs/ColumnType"
+        },
+        "databaseType": {
+          "description": "As the database spells it.",
+          "type": "string"
+        },
+        "nullable": {
+          "type": "boolean"
+        },
+        "hasDefault": {
+          "description": "Whether the database fills it in when nothing is given.",
+          "type": "boolean"
+        },
+        "choices": {
+          "description": "See [`ColumnEditing::choices`].",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "columnType",
+        "databaseType",
+        "nullable",
+        "hasDefault",
         "choices"
       ]
     }

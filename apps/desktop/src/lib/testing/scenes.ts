@@ -1,4 +1,4 @@
-import { MirnoClient, defaults, type ProposalState } from "@mirno/contracts";
+import { MirnoClient, defaults, type ChangeAction, type ProposalState } from "@mirno/contracts";
 import type { Component } from "svelte";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -130,13 +130,22 @@ const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
 });
 
 /** A window with rows of a table that can be edited. */
-async function openRows(change?: (from: Fixture) => Fixture): Promise<void> {
+async function openRows(change?: (from: Fixture) => Fixture, table = "accounts"): Promise<void> {
   await openWindow("fresh", change);
   await press("button", "New SQL tab");
   await page.getByRole("textbox", { name: /SQL/ }).first().click();
-  await userEvent.keyboard("SELECT * FROM accounts");
+  await userEvent.keyboard(`SELECT * FROM ${table}`);
   await press("button", /Run/);
   await shows("[role='grid'] [role='gridcell']");
+}
+
+/** The form for a new row, with a value that its column does not take. */
+async function openNewRow(): Promise<void> {
+  await openRows(undefined, "events");
+  await press("button", "Add row");
+  await page.getByRole("textbox", { name: "account_id", exact: true }).fill("one");
+  await press("button", "Review row");
+  await shows("form[aria-label='New row'] [role='alert']");
 }
 
 /** Opens the project pane where the window is too narrow to keep it open. */
@@ -363,6 +372,15 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", "Fix it for me");
     await answered("Query from the agent");
   },
+  "a new row": openNewRow,
+  "new rows to approve": async () => {
+    await openWindow("preview", previewOf("insert"));
+    await shows("ul[aria-label='Values of the new rows']");
+  },
+  "rows to delete": async () => {
+    await openWindow("preview", previewOf("delete"));
+    await shows("ul[aria-label='Values of the rows to delete']");
+  },
   "a change to describe": async () => {
     await openRows();
     await press("button", "Describe a change");
@@ -404,6 +422,36 @@ export const WINDOW_SCENES: Scenes = {
   },
 };
 
+/** The preview of the sample, as if it added or deleted its rows. */
+function rowsPreviewed(action: ChangeAction, state: ProposalState): ProposalState {
+  if (state.kind !== "previewed") return state;
+  const { plan } = state;
+  const rows = plan.rows.map((row) =>
+    action === "insert" ? { ...row, key: [], before: [] } : { ...row, after: [] },
+  );
+  const filledIn = action === "insert" ? plan.keyColumns : [];
+  return { ...state, plan: { ...plan, action, rows, filledIn } };
+}
+
+function previewOf(action: ChangeAction) {
+  return ({ seed, open }: Fixture): Fixture => ({
+    open,
+    seed: {
+      ...seed,
+      proposals: (seed.proposals ?? []).map((p) => ({
+        ...p,
+        state: rowsPreviewed(action, p.state),
+      })),
+    },
+  });
+}
+
+/** The state of the previewed sample, for the review window. */
+function reviewOf(action: ChangeAction): MemoryReviewOptions {
+  const { seed } = previewOf(action)(fixture("preview"));
+  return { finds: seed.proposals![0]!.state };
+}
+
 const openReview = (options: MemoryReviewOptions) => async () => {
   const transport = createMemoryReview(options);
   await draw(ReviewApp, {
@@ -422,6 +470,8 @@ const failed: ProposalState = {
 
 export const REVIEW_SCENES: Scenes = {
   "a preview": openReview({}),
+  "new rows in the review": openReview(reviewOf("insert")),
+  "rows to delete in the review": openReview(reviewOf("delete")),
   "a preview after a test": openReview({ subject: { tests: [sampleTest()] } }),
   "a refused change": openReview({
     finds: { kind: "ineligible", reason: "accounts has a trigger." },

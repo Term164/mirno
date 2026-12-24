@@ -10,7 +10,7 @@ use mirno_core::Connector;
 use mirno_drivers::{
     CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError,
     DriverEvent, Endpoint, QueryStats, ReadQuery, Resolved, RowBatch, ServerIdentity, Session,
-    SessionRole, WriteLimits,
+    SessionRole, WriteLimits, WriteRights,
 };
 use std::{
     collections::HashMap,
@@ -119,6 +119,8 @@ pub fn column(name: &str, ty: &str) -> CatalogColumn {
         restricted: false,
         comment: None,
         choices: Vec::new(),
+        column_type: ColumnType::Unknown,
+        has_default: false,
     }
 }
 
@@ -420,6 +422,8 @@ pub struct FakeConnector {
     pub delay_ms: AtomicUsize,
     /// Which accounts for changes were looked at: the user and the password.
     pub change_checks: Mutex<Vec<(String, Option<String>)>>,
+    /// How far the account for changes was allowed to go at the last check.
+    pub change_rights: Mutex<Option<WriteRights>>,
     /// The next looks at an account for changes find this.
     pub change_refusal: Mutex<Option<DriverError>>,
 }
@@ -432,6 +436,7 @@ impl FakeConnector {
             attempts: Mutex::new(Vec::new()),
             delay_ms: AtomicUsize::new(0),
             change_checks: Mutex::default(),
+            change_rights: Mutex::default(),
             change_refusal: Mutex::default(),
         })
     }
@@ -487,6 +492,7 @@ impl Connector for FakeConnector {
         _endpoint: &Endpoint,
         _credentials: &Credentials,
         _expected: &ServerIdentity,
+        _rights: WriteRights,
         _set: ChangeSet,
         _limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, DriverError> {
@@ -498,6 +504,7 @@ impl Connector for FakeConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         _expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), DriverError> {
         let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = endpoint else {
             panic!("a file has no accounts");
@@ -506,6 +513,7 @@ impl Connector for FakeConnector {
             server.user.clone(),
             credentials.password.as_ref().map(|p| p.expose().to_owned()),
         ));
+        *self.change_rights.lock().unwrap() = Some(rights);
         self.change_refusal
             .lock()
             .unwrap()

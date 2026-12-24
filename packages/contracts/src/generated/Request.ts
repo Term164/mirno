@@ -9,6 +9,7 @@ import type { DefinedObject } from "./DefinedObject";
 import type { Dialect } from "./Dialect";
 import type { ExportFormat } from "./ExportFormat";
 import type { GrantId } from "./GrantId";
+import type { NewValue } from "./NewValue";
 import type { ProjectId } from "./ProjectId";
 import type { ProposalId } from "./ProposalId";
 import type { QueryId } from "./QueryId";
@@ -104,6 +105,8 @@ export type Request =
   | { kind: "draftChange"; connectionId: ConnectionId; title: string; sql: string }
   | { kind: "getEditing"; resultId: ResultId }
   | { kind: "draftEdits"; resultId: ResultId; edits: Array<CellEdit> }
+  | { kind: "draftNewRow"; resultId: ResultId; values: Array<NewValue> }
+  | { kind: "draftDeletion"; resultId: ResultId; rows: Array<number> }
   | { kind: "revertReceipt"; receiptId: ReceiptId }
   | { kind: "checkOutcome"; receiptId: ReceiptId }
   | { kind: "settleOutcome"; receiptId: ReceiptId; saved: boolean }

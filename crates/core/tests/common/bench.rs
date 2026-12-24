@@ -226,6 +226,42 @@ impl Bench {
             other => panic!("{other:?}"),
         }
     }
+
+    pub async fn add_row(
+        &self,
+        result: &ResultId,
+        values: &[(&str, Option<&str>)],
+    ) -> Result<Proposal, ServiceError> {
+        let request = Request::DraftNewRow {
+            result_id: result.clone(),
+            values: values
+                .iter()
+                .map(|(column, value)| NewValue {
+                    column: (*column).to_owned(),
+                    value: value.map(str::to_owned),
+                })
+                .collect(),
+        };
+        match self.h.req(request).await? {
+            Response::DraftNewRow { proposal } => Ok(proposal),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub async fn delete_rows(
+        &self,
+        result: &ResultId,
+        rows: &[u32],
+    ) -> Result<Proposal, ServiceError> {
+        let request = Request::DraftDeletion {
+            result_id: result.clone(),
+            rows: rows.to_vec(),
+        };
+        match self.h.req(request).await? {
+            Response::DraftDeletion { proposal } => Ok(proposal),
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 pub fn preview_id(proposal: &Proposal) -> PreviewId {

@@ -8,9 +8,10 @@ use crate::{
     util::{Guard, stamp},
 };
 use mirno_contracts::{
-    Actor, ErrorCode, NextAction, Proposal, ProposalState, ReceiptId, ServiceError,
+    Actor, Environment, ErrorCode, NextAction, Proposal, ProposalState, ReceiptId, ServiceError,
 };
-use mirno_drivers::{ChangeWriter, CommitOutcome, NotApplied, WriteLimits};
+use mirno_drivers::{ChangeSet, ChangeWriter, CommitOutcome, NotApplied, WriteLimits, WriteRights};
+use mirno_policy::EnvironmentRules;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -22,6 +23,7 @@ fn not_applied(preview: &Preview, why: NotApplied) -> ProposalState {
         error: ServiceError::new(ErrorCode::Conflict, message)
             .with_action(NextAction::RefreshPreview),
     };
+    let nothing = words::nothing_done(preview.set.action);
     match why {
         NotApplied::Conflict(rows) => {
             match words::differences(&preview.set, rows, preview.reverts.is_some()) {
@@ -29,11 +31,11 @@ fn not_applied(preview: &Preview, why: NotApplied) -> ProposalState {
                     summary: found.summary,
                     rows: found.rows,
                 },
-                None => conflict("The rows changed since the review. No rows were updated.".into()),
+                None => conflict(format!("The rows changed since the review. {nothing}")),
             }
         }
         NotApplied::TableChanged => conflict(format!(
-            "The table {} was altered since the review. No rows were updated.",
+            "The table {} was altered since the review. {nothing}",
             preview.set.table.name
         )),
         NotApplied::Failed(error) => ProposalState::Failed {
@@ -42,7 +44,26 @@ fn not_applied(preview: &Preview, why: NotApplied) -> ProposalState {
     }
 }
 
+pub(crate) fn write_rights(environment: Environment) -> WriteRights {
+    if EnvironmentRules::of(environment).adds_and_deletes_rows {
+        WriteRights::EveryRow
+    } else {
+        WriteRights::UpdateRows
+    }
+}
+
+/// A writer that wrote everything and has not committed, with the change as it was made.
+struct Written {
+    writer: Box<dyn ChangeWriter>,
+    set: ChangeSet,
+}
+
 impl ConnRuntime {
+    /// What a change may do here. The account for changes may do no more than that either.
+    pub(crate) fn write_rights(&self) -> WriteRights {
+        write_rights(self.seed.environment)
+    }
+
     /// A change is for the connection as it was reviewed, and only while the person uses it.
     fn accepts_writes(&self) -> Result<(), ServiceError> {
         if self.is_retired() {
@@ -79,7 +100,7 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let started = Instant::now();
         let (outcome, written_down) = match self.write_rows(preview).await {
-            Ok(writer) => self.commit(request_id, proposal, preview, writer).await,
+            Ok(written) => self.commit(request_id, proposal, preview, written).await,
             Err(state) => {
                 let outcome = Outcome::NotCommitted(match &state {
                     ProposalState::Failed { error } => error.code,
@@ -103,7 +124,7 @@ impl Service {
     }
 
     /// Opens the writer and lets it write everything. The transaction is open afterwards.
-    async fn write_rows(&self, preview: &Preview) -> Result<Box<dyn ChangeWriter>, ProposalState> {
+    async fn write_rows(&self, preview: &Preview) -> Result<Written, ProposalState> {
         let failed = |error| ProposalState::Failed { error };
         let rt = &preview.rt;
         rt.accepts_writes().map_err(failed)?;
@@ -119,16 +140,17 @@ impl Service {
                 &endpoint,
                 &credentials,
                 &preview.identity,
+                rt.write_rights(),
                 preview.set.clone(),
                 self.write_limits(),
             )
             .await;
         let mut writer = opened.map_err(|error| failed(error.into()))?;
-        writer
+        let set = writer
             .apply()
             .await
             .map_err(|why| not_applied(preview, why))?;
-        Ok(writer)
+        Ok(Written { writer, set })
     }
 
     /// The last step. Dropping the writer before `commit` is called undoes everything. Says what
@@ -138,10 +160,10 @@ impl Service {
         request_id: &str,
         proposal: &Proposal,
         preview: &Preview,
-        mut writer: Box<dyn ChangeWriter>,
+        Written { mut writer, set }: Written,
     ) -> (Outcome, Result<(), ServiceError>) {
         let kept = match preview.rt.accepts_writes() {
-            Ok(()) => self.journal(proposal, preview).await.map_err(|_| {
+            Ok(()) => self.journal(proposal, preview, set).await.map_err(|_| {
                 ServiceError::new(
                     ErrorCode::SecureStorageUnavailable,
                     "Mirno could not keep the way back, so it did not make the change.",

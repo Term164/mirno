@@ -1,4 +1,4 @@
-use crate::{Target, contract};
+use crate::{ColumnType, Target, contract};
 
 contract! {
     #[derive(Eq)]
@@ -16,6 +16,12 @@ contract! {
         /// or the list of a CHECK. Empty when it takes others, or when they are not known.
         #[serde(default)]
         pub choices: Vec<String>,
+        #[serde(default)]
+        pub column_type: ColumnType,
+        /// Whether the database fills the column in when a new row leaves it out: a default, or the
+        /// next number of a key.
+        #[serde(default)]
+        pub has_default: bool,
     }
 }
 

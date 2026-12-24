@@ -7,12 +7,14 @@
 
 use crate::{restricted::RestrictedColumns, util::same_ignoring_case};
 use mirno_contracts::{AccessScript, CatalogTable, Dialect, RelationKind, defaults::Setup};
+use mirno_drivers::WriteRights;
 
 /// What the new account is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Purpose {
     Read,
-    Change,
+    /// Within these rights.
+    Change(WriteRights),
 }
 
 impl Purpose {
@@ -20,13 +22,17 @@ impl Purpose {
         match self {
             Self::Read => &["SELECT"],
             // Mirno finds and compares the rows it updates with the same account.
-            Self::Change => &["SELECT", "UPDATE"],
+            Self::Change(_) => &["SELECT", "UPDATE"],
         }
     }
 
-    /// The rights on whole tables, as a `GRANT` lists them.
+    /// The rights on whole tables, as a `GRANT` lists them. Only there are rows added or deleted,
+    /// never in a table that has a restricted column.
     fn on_tables(self) -> String {
-        self.rights().join(", ")
+        match self {
+            Self::Change(WriteRights::EveryRow) => "SELECT, INSERT, UPDATE, DELETE".to_owned(),
+            _ => self.rights().join(", "),
+        }
     }
 
     /// The rights on `columns`, which are quoted.
@@ -92,7 +98,7 @@ fn has_restricted_table(input: &ScriptInput<'_>, table: &str) -> bool {
 fn script_user(input: &ScriptInput<'_>) -> String {
     let name = match input.purpose {
         Purpose::Read => &input.limits.script_user,
-        Purpose::Change => &input.limits.script_change_user,
+        Purpose::Change(_) => &input.limits.script_change_user,
     };
     let is_free = |name: &str| {
         let mut known = input.known_users.iter();
@@ -131,7 +137,7 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
             input.limits.script_password_placeholder,
             match input.purpose {
                 Purpose::Read => "",
-                Purpose::Change => " as the account for changes",
+                Purpose::Change(_) => " as the account for changes",
             }
         ),
     ];
@@ -158,6 +164,12 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
                     .into_iter()
                     .map(|g| g.postgres(input.purpose, &schema, &role)),
             );
+            if input.purpose == Purpose::Change(WriteRights::EveryRow) {
+                // A key that a sequence numbers takes its next number with this.
+                statements.push(format!(
+                    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {role};"
+                ));
+            }
             notes.push(
                 "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC."
                     .to_owned(),
@@ -278,6 +290,12 @@ fn grants(
         }.to_owned());
         return Ok(vec![Grant::Everything]);
     }
+    if input.purpose == Purpose::Change(WriteRights::EveryRow) {
+        notes.push(
+            "Mirno does not add or delete rows of a table that has a restricted column, so the account gets no right to."
+                .to_owned(),
+        );
+    }
     if tables.is_empty() {
         return Err(
             "The checked account sees no tables in this schema, so there is nothing to list. Check again with an account that can read the table definitions."
@@ -318,7 +336,7 @@ fn grants(
         "Each table that has a restricted column gets a column list without it. Tables created later need another grant."
             .to_owned(),
     );
-    if input.purpose == Purpose::Change && input.dialect == Dialect::Mysql {
+    if matches!(input.purpose, Purpose::Change(_)) && input.dialect == Dialect::Mysql {
         if !out.iter().any(|grant| matches!(grant, Grant::Table(_))) {
             return Err(
                 "Every table has a restricted column, and on MySQL Mirno does not change such a table."

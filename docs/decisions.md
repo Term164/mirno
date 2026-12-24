@@ -477,5 +477,17 @@ How it works is in [Changing data](changes.md).
   Why: Mirno cannot add to a statement of someone else without the risk of changing its meaning. (2026-12-24)
 - A connection URL can be pasted as the host. A URL that asks for no encryption gets it only for this computer, and one that cannot be read is refused without repeating it.
   Why: Hosting services hand out URLs. They hold a password, and a setting in one must not weaken a connection unseen. (2026-12-24)
-- A review is offered for an `UPDATE` only.
-  Why: Mirno offered it for an `INSERT` and refused after the click. (2026-12-24)
+- A review is offered for statements that change rows, and not for those that change definitions.
+  Why: Mirno offered it for statements it could never apply, and refused after the click. (2026-12-24)
+- Rows can be added and deleted on Local connections only, with the review and the way back of an update. A Sandbox and a production dump do not count as Local.
+  Why: The brief allows wider changes for local development, and nothing wider for production before separate safety tests. For the two others it says nothing, so they stay as they were. (2026-12-24)
+- A row is deleted only when it can be put back exactly and no other row refers to it. A table with a restricted column keeps its rows.
+  Why: A way back that restores less than was there is no way back, and a cascade would delete rows that nobody reviewed. (2026-12-24)
+- What the database fills in for a new row is read back before the commit and kept as part of the change.
+  Why: The key and the time are only known then. Without them a revert, or a check after a lost answer, could not find the row. (2026-12-24)
+- The account for changes may add and delete rows only on a Local connection. Elsewhere an account that can is still refused.
+  Why: The server is the last thing that stops a mistake of Mirno, so the account gets no right that the connection cannot use. (2026-12-24)
+- On SQLite the read session allows the functions that a table calls for its defaults, such as `randomblob`. The SQL check still refuses them in a statement.
+  Why: SQLite reports them on every read of such a table, so Mirno could not open a table with `DEFAULT CURRENT_TIMESTAMP` at all. (2026-12-24)
+- A table from the Explorer reads its rows again after a change. Other results say that they are from before it.
+  Why: A row that was just added was missing from its own table. A result of someone's own SQL is evidence of that moment and is not replaced unasked. (2026-12-24)

@@ -3,12 +3,16 @@
 //! [`Engine`] with its fixture and its dialect, and runs the scenarios under its own test names
 //! with [`scenarios!`]. What only one engine does is in the file of that engine.
 
+mod rows;
+
+pub use rows::*;
+
 use crate::common::proxy::{Line, Proxy};
-use mirno_contracts::{Cell, Dialect};
+use mirno_contracts::{Cell, ChangeAction, Dialect};
 use mirno_drivers::{
     ChangeRequest, ChangeSet, ChangeWriter, CommitOutcome, Compared, Credentials, DriverError,
     Endpoint, NotApplied, ReadScope, Resolved, RowState, ServerIdentity, Session, StoredValue,
-    WriteLimits, check_writer, open_writer,
+    WriteLimits, WriteRights, check_writer, open_writer,
 };
 use mirno_fixtures::Login;
 use std::{
@@ -28,6 +32,14 @@ pub fn request(dialect: Dialect, text: &str) -> ChangeRequest {
         rows_max: 100,
         value_max_bytes: VALUE_MAX,
         timeout: Duration::from_secs(5),
+    }
+}
+
+/// No more than the change needs.
+pub fn rights_for(set: &ChangeSet) -> WriteRights {
+    match set.action {
+        ChangeAction::Update => WriteRights::UpdateRows,
+        ChangeAction::Insert | ChangeAction::Delete => WriteRights::EveryRow,
     }
 }
 
@@ -57,7 +69,10 @@ pub trait Engine: Sized {
     const RESTORE_ROW_118: &'static str;
 
     async fn new() -> Self;
+    /// The account for changes, which only updates rows.
     fn writer_login(&self) -> &Login;
+    /// One that adds and deletes rows as well.
+    fn row_login(&self) -> &Login;
     async fn reader(&self) -> Box<dyn Session>;
     fn endpoint(&self, login: &Login, port: Option<u16>) -> Endpoint;
     fn credentials(&self, login: &Login) -> Credentials;
@@ -77,6 +92,8 @@ pub trait Engine: Sized {
     fn refused_changes() -> &'static [(&'static str, &'static str)];
     /// Changes of `kinds` to a value that its column would not take, and a part of the reason.
     fn refused_values() -> &'static [(&'static str, &'static str)];
+    /// Rows that are not added or deleted, and a part of the reason.
+    fn refused_rows() -> &'static [(&'static str, &'static str)];
     /// Prepares what [`Self::rule_breaks`] needs.
     async fn prepare_rules(&self);
     /// Changes that break a rule of the table, a part of the reason that tells which rule, and a
@@ -140,6 +157,7 @@ pub trait Engine: Sized {
             &self.endpoint(login, None),
             &self.credentials(login),
             &self.identity().await,
+            rights_for(set),
             set.clone(),
             limits,
         )
@@ -147,9 +165,16 @@ pub trait Engine: Sized {
     }
 
     async fn writer(&self, set: &ChangeSet) -> Box<dyn ChangeWriter> {
-        self.open_as(self.writer_login(), set, Self::LIMITS)
+        self.open_as(self.login_for(set), set, Self::LIMITS)
             .await
             .unwrap()
+    }
+
+    fn login_for(&self, set: &ChangeSet) -> &Login {
+        match rights_for(set) {
+            WriteRights::UpdateRows => self.writer_login(),
+            WriteRights::EveryRow => self.row_login(),
+        }
     }
 
     async fn check(&self, login: &Login) -> Result<(), DriverError> {
@@ -157,6 +182,7 @@ pub trait Engine: Sized {
             &self.endpoint(login, None),
             &self.credentials(login),
             &self.identity().await,
+            WriteRights::UpdateRows,
         )
         .await
     }
@@ -198,11 +224,12 @@ pub trait Engine: Sized {
         set: &ChangeSet,
         limits: WriteLimits,
     ) -> Box<dyn ChangeWriter> {
-        let login = self.writer_login();
+        let login = self.login_for(set);
         open_writer(
             &self.endpoint(login, Some(proxy.port)),
             &self.credentials(login),
             &self.identity().await,
+            rights_for(set),
             set.clone(),
             limits,
         )
@@ -367,7 +394,7 @@ pub async fn of_two_approvals_of_the_same_rows_one_wins<E: Engine>() {
     ];
     let [first, second] = &mut writers;
     let both = async |writer: &mut Box<dyn ChangeWriter>| match writer.apply().await {
-        Ok(()) => writer.commit().await == CommitOutcome::Committed,
+        Ok(_) => writer.commit().await == CommitOutcome::Committed,
         Err(NotApplied::Conflict(_)) => false,
         Err(other) => panic!("{other:?}"),
     };
@@ -419,6 +446,7 @@ pub async fn a_writer_of_another_database_is_refused<E: Engine>() {
         &other.endpoint(login, None),
         &other.credentials(login),
         &one.identity().await,
+        WriteRights::UpdateRows,
         set,
         E::LIMITS,
     )

@@ -1,6 +1,6 @@
 use crate::{
     ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError, Endpoint, Resolved,
-    WriteLimits,
+    WriteLimits, WriteRights,
 };
 use async_trait::async_trait;
 use mirno_contracts::{
@@ -257,21 +257,23 @@ pub async fn connect(
 ///
 /// # Errors
 /// Fails when the engine has no writer, the database is another one or cannot be written, or the
-/// account can do more than change rows.
+/// change or the account can do more than `rights` allows.
 pub async fn open_writer(
     endpoint: &Endpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
     set: ChangeSet,
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
+    rights.cover(set.action)?;
     match endpoint {
         Endpoint::Sqlite { path } => crate::sqlite::open_writer(path, expected, set, limits).await,
         Endpoint::Postgres(server) => {
-            crate::postgres::open_writer(server, credentials, expected, set, limits).await
+            crate::postgres::open_writer(server, credentials, expected, rights, set, limits).await
         }
         Endpoint::Mysql(server) => {
-            crate::mysql::open_writer(server, credentials, expected, set, limits).await
+            crate::mysql::open_writer(server, credentials, expected, rights, set, limits).await
         }
     }
 }
@@ -285,14 +287,17 @@ pub async fn check_writer(
     endpoint: &Endpoint,
     credentials: &Credentials,
     expected: &ServerIdentity,
+    rights: WriteRights,
 ) -> Result<(), DriverError> {
     match endpoint {
         // A file has no accounts.
         Endpoint::Sqlite { .. } => Ok(()),
         Endpoint::Postgres(server) => {
-            crate::postgres::check_writer(server, credentials, expected).await
+            crate::postgres::check_writer(server, credentials, expected, rights).await
         }
-        Endpoint::Mysql(server) => crate::mysql::check_writer(server, credentials, expected).await,
+        Endpoint::Mysql(server) => {
+            crate::mysql::check_writer(server, credentials, expected, rights).await
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { RowChange } from "@mirno/contracts";
+  import type { ChangeAction, RowChange } from "@mirno/contracts";
   import { ArrowRight } from "@lucide/svelte";
   import { displayCell } from "../format/cell";
   import { exact, inert } from "../format/inert";
@@ -7,34 +7,61 @@
 
   /**
    * What a change does, to read at a glance: each row by its key, and each value with the one that
-   * takes its place. Many rows are folded, and one press lists them all.
+   * takes its place. A row that is added or deleted has one value for each column. Many rows are
+   * folded, and one press lists them all.
    */
   interface Props {
+    action: ChangeAction;
     rows: readonly RowChange[];
     /** How many rows are listed at first. */
     max: number;
   }
 
-  let { rows, max }: Props = $props();
+  let { action, rows, max }: Props = $props();
+
+  const LABELS: Partial<Record<ChangeAction, string>> & { update: string } = {
+    update: "Old and new values",
+    insert: "Values of the new rows",
+    delete: "Values of the rows to delete",
+  };
 
   let all = $state(false);
   const listed = $derived(all ? rows : rows.slice(0, max));
   const left = $derived(rows.length - listed.length);
+  const oneSided = (row: RowChange) =>
+    action === "insert" ? row.after : action === "delete" ? row.before : [];
   const shown = (row: RowChange, side: "before" | "after", column: string) => {
     const cell = findNamed(row[side], column);
     return cell ? displayCell(cell) : null;
   };
 </script>
 
-<ul class="changes" aria-label="Old and new values">
+<ul class="changes" aria-label={LABELS[action] ?? LABELS.update}>
   {#each listed as row, index (index)}
     <li>
-      <p class="key">
-        {#each row.key as { column, value } (column)}
-          <span>{inert(column)} {exact(displayCell(value).text)}</span>
-        {/each}
-      </p>
-      {#each row.after as { column } (column)}
+      {#if row.key.length > 0}
+        <p class="key">
+          {#each row.key as { column, value } (column)}
+            <span>{inert(column)} {exact(displayCell(value).text)}</span>
+          {/each}
+        </p>
+      {/if}
+      {#each oneSided(row) as { column, value } (column)}
+        {const only = $derived(displayCell(value))}
+        <p class="value">
+          <span class="name">{inert(column)}</span>
+          <span
+            class={[
+              "text",
+              action === "delete" ? "before" : "after",
+              only.kind === "null" && "null",
+            ]}
+          >
+            {exact(only.text)}
+          </span>
+        </p>
+      {/each}
+      {#each action === "update" ? row.after : [] as { column } (column)}
         {const before = $derived(shown(row, "before", column))}
         {const after = $derived(shown(row, "after", column))}
         {const same = $derived(staysAsItIs(row, column))}

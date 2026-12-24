@@ -5,6 +5,7 @@
   import { useApp } from "../context";
   import { canDescribeChange } from "../lib/ask-about";
   import { dateGroup } from "../lib/dates";
+  import { newRowColumns } from "../lib/state/new-row.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import ResultDetails from "./ResultDetails.svelte";
@@ -21,6 +22,15 @@
   const describes = $derived(
     canDescribeChange(tab, app.connection(tab.connectionId), canBeAsked(app.providers.selected)),
   );
+  const addsRows = $derived(newRowColumns(tab, app.connection(tab.connectionId)) !== null);
+
+  /** One of the two at a time. A row that was begun is kept for when the person comes back. */
+  function toggle(part: "row" | "change"): void {
+    const [row, change] = [tab.newRow.open, tab.describingChange];
+    tab.newRow.open = part === "row" && !row;
+    tab.describingChange = part === "change" && !change;
+  }
+
   const truncation = $derived(result?.summary?.truncated ?? null);
 
   const views: { id: ResultView; label: string }[] = [
@@ -82,12 +92,22 @@
     {/if}
     {#if ranEarlier}<span aria-hidden="true">·</span><span>{ranEarlier}</span>{/if}
     <ResultDetails {tab} />
+    {#if addsRows}
+      <button
+        type="button"
+        class="m-btn small"
+        aria-expanded={tab.newRow.open}
+        onclick={() => toggle("row")}
+      >
+        Add row
+      </button>
+    {/if}
     {#if describes}
       <button
         type="button"
         class="m-btn small"
         aria-expanded={tab.describingChange}
-        onclick={() => (tab.describingChange = !tab.describingChange)}
+        onclick={() => toggle("change")}
       >
         Describe a change
       </button>

@@ -85,6 +85,12 @@ pub(super) struct Column {
     pub generated: bool,
     /// `ON UPDATE CURRENT_TIMESTAMP`: the server sets it whenever another column changes.
     pub stamped: bool,
+    /// Whether the server fills it in when a new row leaves it out.
+    pub has_default: bool,
+    /// `AUTO_INCREMENT`: the server gives the next number and says which.
+    pub numbered: bool,
+    /// Whether a new row that leaves it out gets the time of day.
+    from_clock: bool,
     data_type: String,
     /// `None` for a type that changes do not cover.
     kind: Option<Kind>,
@@ -93,7 +99,7 @@ pub(super) struct Column {
 /// The columns of [`Column::read`], in its order.
 pub(super) const COLUMNS_SQL: &str = "SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE, IS_NULLABLE, \
      CHARACTER_SET_NAME, COLLATION_NAME, EXTRA, GENERATION_EXPRESSION, PRIVILEGES, \
-     CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION \
+     CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, NUMERIC_SCALE, DATETIME_PRECISION, COLUMN_DEFAULT \
      FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
      ORDER BY ORDINAL_POSITION";
 
@@ -108,6 +114,9 @@ impl Column {
             readable: true,
             generated: false,
             stamped: false,
+            has_default: false,
+            numbered: false,
+            from_clock: false,
             data_type: "varchar".to_owned(),
             kind: None,
         }
@@ -115,14 +124,24 @@ impl Column {
 
     pub(super) fn read(row: &Row) -> Self {
         let data_type = text(row, 1).to_ascii_lowercase();
-        let extra = text(row, 6);
+        let extra = text(row, 6).to_ascii_lowercase();
+        let default = opt_text(row, 13);
+        let numbered = extra.contains("auto_increment");
         Self {
             name: text(row, 0),
             described: (2..=7).map(|at| text(row, at)).collect(),
             nullable: text(row, 3) == "YES",
             readable: text(row, 8).split(',').any(|right| right == "select"),
             generated: !text(row, 7).is_empty(),
-            stamped: extra.to_ascii_lowercase().contains("on update"),
+            stamped: extra.contains("on update"),
+            from_clock: extra.contains("default_generated")
+                && default.as_deref().is_some_and(|default| {
+                    default
+                        .to_ascii_uppercase()
+                        .starts_with("CURRENT_TIMESTAMP")
+                }),
+            has_default: default.is_some() || numbered,
+            numbered,
             kind: Kind::of(&data_type, row),
             data_type,
         }
@@ -146,6 +165,13 @@ impl Column {
                     | Kind::Timestamp(_)
             )
         ) && self.data_type != "bit"
+    }
+
+    /// Whether the preview has to say what the default of this column is. A `DATETIME` has no time
+    /// zone, so its default depends on the session that adds the row, and that of this driver is
+    /// not that of other programs. See [`Self::stamp`].
+    pub(super) fn default_is_stamped(&self) -> bool {
+        self.from_clock && matches!(self.kind, Some(Kind::DateTime(_)))
     }
 
     /// What the server would set the column to, had it been left to it. A `DATETIME` has no time

@@ -14,7 +14,13 @@ import {
 } from "./announce";
 import { trackPointer } from "../drag";
 import { copyText } from "../format/cell";
-import { fieldText, whyNot, withLineBreaksOf, type GridEditing } from "./edits.svelte";
+import {
+  fieldText,
+  whyNot,
+  whyNotDeleted,
+  withLineBreaksOf,
+  type GridEditing,
+} from "./edits.svelte";
 import { gridCommand, stopsPropagation, type GridCommand } from "./keys";
 import {
   boundsOf,
@@ -112,6 +118,8 @@ export class GridController {
   editor = $state.raw<OpenEditor | null>(null);
   /** The cell the person tried to edit and could not. */
   #refused = $state.raw<CellPosition | null>(null);
+  /** Why the rows the person wanted to delete stay. */
+  #rowsRefused = $state<string | null>(null);
   announcement = $state("");
   /** What just happened, for people who see the screen. It goes again after a moment. */
   notice = $state("");
@@ -182,11 +190,11 @@ export class GridController {
   cols = $derived(columnWindow(this.starts, this.scrollLeft, this.bodyW, settings.overscanCols));
   bounds = $derived(this.selection ? boundsOf(this.selection) : null);
   focusCell = $derived(this.selection?.focus ?? null);
-  /** Why that cell cannot be edited. */
+  /** Why that cell cannot be edited, or the rows not be deleted. */
   refusal = $derived(
     this.#refused && this.editing
       ? whyNot(this.editing.rules, this.#refused.col, this.cellAt(this.#refused).stored)
-      : null,
+      : this.#rowsRefused,
   );
   /** The row of the open editor in the grid as it is sorted and filtered now. */
   editorRow = $derived.by(() => {
@@ -265,6 +273,7 @@ export class GridController {
         this.editor = null;
         this.menu = null;
         this.#refused = null;
+        this.#rowsRefused = null;
         this.#takeFilter();
         this.#userSized = false;
         // Other rows of a table are read from the top.
@@ -398,6 +407,7 @@ export class GridController {
   #select(anchor: CellPosition, focus: CellPosition): void {
     this.selection = { anchor, focus };
     this.#refused = null;
+    this.#rowsRefused = null;
   }
 
   #lastCol(): number {
@@ -698,6 +708,25 @@ export class GridController {
       edited,
       choices: this.choicesOf(at.col),
     };
+  }
+
+  /** How many rows are selected, whichever of their cells are. */
+  selectedRows = $derived(this.bounds ? this.bounds.bottom - this.bounds.top + 1 : 0);
+
+  /** Asks for the deletion of the selected rows, or says why they stay. */
+  deleteRows(): void {
+    const { editing, bounds } = this;
+    if (!editing?.onDelete || !bounds) return;
+    this.#refused = null;
+    this.#rowsRefused = whyNotDeleted(editing);
+    if (this.#rowsRefused !== null) {
+      this.announcement = this.#rowsRefused;
+      return;
+    }
+    const rows = Array.from({ length: this.selectedRows }, (_, at) =>
+      viewRow(this.view, bounds.top + at),
+    );
+    editing.onDelete(rows);
   }
 
   /** Sets a cell to a value as the field gives it, NULL is `null`, and says what came of it. */

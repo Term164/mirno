@@ -65,7 +65,7 @@
       <p class="hint">Shown in the tab beside this conversation.</p>
     {:else}
       {#if plan}
-        <ChangedValues rows={plan.rows} max={defaults.changeTab.rowsListed} />
+        <ChangedValues action={plan.action} rows={plan.rows} max={defaults.changeTab.rowsListed} />
       {:else}
         <SqlView
           sql={proposal.proposedSql}

@@ -26,7 +26,7 @@ export class ProposalsState {
   readonly #host: Host;
   /** The receipt an action is running for, so its buttons wait. */
   working = $state<ReceiptId | null>(null);
-  /** A test is being drafted, so a second click does not start another. */
+  /** A test or a deletion is being drafted, so a second click does not start another. */
   drafting = $state(false);
   /** The change whose review was asked for and has not opened, or waits for the system dialog. */
   reviewing = $state<ProposalId | null>(null);
@@ -173,6 +173,36 @@ export class ProposalsState {
   async proposeEdits(result: ResultSet): Promise<void> {
     const proposal = await result.cells.propose(this.#host.client);
     if (proposal) await this.#review(proposal);
+  }
+
+  /** Shows the review of the row written for the table in front. A refusal is said beside its fields. */
+  async proposeRow(tab: Pick<QueryTab, "activeResult" | "newRow">): Promise<void> {
+    const resultId = tab.activeResult?.resultId;
+    if (!resultId) return;
+    const proposal = await tab.newRow.propose(this.#host.client, resultId);
+    if (proposal) await this.#review(proposal);
+  }
+
+  /** Shows the review of deleting these rows of a result. They stay until it is approved. */
+  async proposeDeletion(
+    { resultId }: Pick<ResultSet, "resultId">,
+    rows: readonly number[],
+  ): Promise<void> {
+    if (!resultId || this.drafting) return;
+    this.drafting = true;
+    try {
+      const { client } = this.#host;
+      const { proposal } = await client.request({
+        kind: "draftDeletion",
+        resultId,
+        rows: [...rows],
+      });
+      await this.#review(proposal);
+    } catch (error) {
+      this.#host.report(error);
+    } finally {
+      this.drafting = false;
+    }
   }
 
   /** Drafts the way back from a receipt and shows its review. */

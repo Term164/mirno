@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use mirno_core::{Connector, DriverConnector};
 use mirno_drivers::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, Endpoint, NotApplied,
-    ServerIdentity, Session, SessionRole, WriteLimits,
+    ServerIdentity, Session, SessionRole, WriteLimits, WriteRights,
 };
 use std::{
     path::{Path, PathBuf},
@@ -75,7 +75,7 @@ struct FaultyWriter {
 
 #[async_trait]
 impl ChangeWriter for FaultyWriter {
-    async fn apply(&mut self) -> Result<(), NotApplied> {
+    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
         self.inner.apply().await
     }
 
@@ -122,12 +122,20 @@ impl Connector for FileConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, DriverError> {
         self.writers.fetch_add(1, Ordering::SeqCst);
         let inner = DriverConnector
-            .open_writer(&self.at(endpoint), credentials, expected, set, limits)
+            .open_writer(
+                &self.at(endpoint),
+                credentials,
+                expected,
+                rights,
+                set,
+                limits,
+            )
             .await?;
         Ok(match *self.fault.lock().unwrap() {
             Some(fault) => Box::new(FaultyWriter {
@@ -144,9 +152,10 @@ impl Connector for FileConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), DriverError> {
         DriverConnector
-            .check_writer(&self.at(endpoint), credentials, expected)
+            .check_writer(&self.at(endpoint), credentials, expected, rights)
             .await
     }
 

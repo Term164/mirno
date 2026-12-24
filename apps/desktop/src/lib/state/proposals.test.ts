@@ -93,7 +93,7 @@ describe("proposals", () => {
     tab.setSql("SELECT 1");
     await app.proposals.propose(tab);
     expect(app.proposals.list).toHaveLength(1);
-    expect(app.railError?.message).toMatch(/no UPDATE at the cursor/);
+    expect(app.railError?.message).toMatch(/no change of rows at the cursor/);
   });
 
   it("drafts edited cells as one change, opens its review and lets go of them", async () => {
@@ -131,6 +131,62 @@ describe("proposals", () => {
     expect(app.proposals.list).toHaveLength(0);
     result.cells.discard();
     expect([result.cells.edits.count, result.cells.error]).toEqual([0, null]);
+  });
+
+  it("drafts a new row from the values that were written and lets go of the form", async () => {
+    const { app, reviewed } = await started("fresh");
+    const { tab, result } = await ran(app, "SELECT * FROM events");
+    await result.cells.check(app.client);
+    tab.newRow.open = true;
+    tab.newRow.set("account_id", "one");
+    tab.newRow.set("kind", "");
+    await app.proposals.proposeRow(tab);
+    expect(tab.newRow.error?.message).toBe("account_id: Write a whole number.");
+    expect(app.proposals.list).toHaveLength(0);
+    expect(tab.newRow.open).toBe(true);
+    tab.newRow.set("account_id", "7");
+    await app.proposals.proposeRow(tab);
+    expect(tab.newRow.error?.message).toMatch(/^occurred_at, payload need a value/);
+    tab.newRow.set("occurred_at", "2026-12-24");
+    tab.newRow.set("payload", "{}");
+    // A double click asks once.
+    await Promise.all([app.proposals.proposeRow(tab), app.proposals.proposeRow(tab)]);
+    expect(app.proposals.list).toHaveLength(1);
+    expect(app.proposals.list[0]).toMatchObject({
+      title: "Add a row to events",
+      proposedSql:
+        'INSERT INTO "events" ("account_id", "kind", "occurred_at", "payload")\n' +
+        "VALUES (7, '', '2026-12-24', '{}')",
+    });
+    expect(reviewed()).toEqual([app.proposals.list[0]!.id]);
+    expect([tab.newRow.open, tab.newRow.values.size]).toEqual([false, 0]);
+  });
+
+  it("drafts the deletion of rows, and says why when the service refuses it", async () => {
+    const { app, reviewed } = await started("fresh");
+    const { result } = await ran(app, "SELECT * FROM events");
+    await app.proposals.proposeDeletion(result, [1, 0]);
+    expect(app.proposals.list[0]).toMatchObject({
+      title: "Delete 2 rows from events",
+      proposedSql: 'DELETE FROM "events"\nWHERE "id" IN (9000, 9001)',
+    });
+    expect(reviewed()).toEqual([app.proposals.list[0]!.id]);
+    const { result: accounts } = await ran(app, "SELECT * FROM accounts");
+    await app.proposals.proposeDeletion(accounts, [0]);
+    expect(app.proposals.list).toHaveLength(1);
+    expect(app.railError?.message).toMatch(/restricted column/);
+  });
+
+  it("asks before a tab closes over a row that was not proposed", async () => {
+    const { app } = await started("fresh");
+    const { tab } = await ran(app, "SELECT * FROM events");
+    tab.newRow.set("kind", "signup");
+    expect(await tab.requestClose()).toBe("kept");
+    expect(tab.closing.problem).toContain("Not proposed yet: a new row.");
+    tab.newRow.set("kind", "login");
+    expect(tab.closing.problem).toBeNull();
+    expect(await tab.requestClose()).toBe("kept");
+    expect(await tab.requestClose()).toBe("closed");
   });
 
   it("asks again whether cells can be edited after it could not find out", async () => {

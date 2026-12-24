@@ -1,6 +1,7 @@
 import {
   defaults,
   type ChartSpec,
+  type NewValue,
   type QueryParam,
   type Request,
   type RequestKind,
@@ -84,6 +85,8 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   draftChange: "step",
   getEditing: "step",
   draftEdits: "step",
+  draftNewRow: "step",
+  draftDeletion: "step",
   revertReceipt: "step",
   checkOutcome: "step",
   settleOutcome: "step",
@@ -105,6 +108,7 @@ const SLOW_ENOUGH = 400;
 const SETTLE_MS = 50;
 
 const ACCOUNTS = "SELECT * FROM accounts ORDER BY id";
+const EVENTS = "SELECT * FROM events ORDER BY id";
 
 /** Edited cells by row and column. Both services have to write, or refuse, them the same way. */
 const statement = (sql: string, params: QueryParam[] = []): Subject => ({
@@ -171,6 +175,52 @@ function withoutKeys(sql: string): string {
     return `#${seen.indexOf(key)}`;
   });
 }
+
+/** Rows for the table events. Both services have to write, or refuse, them the same way. */
+const NEW_ROWS: { name: string; values: NewValue[] }[] = [
+  {
+    name: "add a row",
+    values: [
+      { column: "account_id", value: " 1 " },
+      { column: "kind", value: "it's new" },
+      { column: "occurred_at", value: "2026-12-22T09:00:00Z" },
+      { column: "payload", value: "{}" },
+    ],
+  },
+  { name: "add a row without a value", values: [] },
+  { name: "add a row that lacks values", values: [{ column: "kind", value: "x" }] },
+  {
+    name: "add a row that lacks one value",
+    values: ["account_id", "kind", "occurred_at"].map((column) => ({ column, value: "1" })),
+  },
+  { name: "add a row with a NULL that is not taken", values: [{ column: "kind", value: null }] },
+  { name: "add a row with a text for a number", values: [{ column: "account_id", value: "one" }] },
+  { name: "add a row with nothing for a number", values: [{ column: "account_id", value: "" }] },
+  { name: "add a row with an unknown column", values: [{ column: "nothing", value: "x" }] },
+  {
+    name: "add a row with a column twice",
+    values: [
+      { column: "kind", value: "a" },
+      { column: "kind", value: "b" },
+    ],
+  },
+];
+const DELETIONS: { name: string; rows: number[] }[] = [
+  { name: "delete a row", rows: [0] },
+  { name: "delete rows", rows: [2, 0, 2] },
+  { name: "delete no row", rows: [] },
+  { name: "delete a row that is not there", rows: [1_000_000] },
+  {
+    name: "delete too many rows",
+    rows: Array.from({ length: defaults.changes.rowsMax + 1 }, (_, row) => row),
+  },
+];
+
+/** What a drafted change says, without the keys of the rows, which differ between the samples. */
+const wording = (r: Response): unknown =>
+  "proposal" in r
+    ? [r.proposal.title, r.proposal.intent, withoutKeys(r.proposal.proposedSql)]
+    : null;
 
 function chartOf(column: string): ChartSpec {
   return {
@@ -423,6 +473,7 @@ export const STEPS: Step[] = [
         ? [
             r.editing.table.name,
             r.editing.columns.map((column) => [column.nullable, column.readOnly, column.choices]),
+            r.editing.rows,
           ]
         : r,
   },
@@ -437,11 +488,58 @@ export const STEPS: Step[] = [
         value,
       })),
     }),
-    exact: (r) =>
-      r.kind === "draftEdits"
-        ? [r.proposal.title, r.proposal.intent, withoutKeys(r.proposal.proposedSql)]
-        : null,
+    exact: wording,
   })),
+  {
+    name: "create a query of a table whose rows can go",
+    request: () => ({
+      kind: "createArtifact",
+      connectionId: LOCAL,
+      threadId: null,
+      title: "Events",
+      sql: EVENTS,
+      params: [],
+    }),
+    capture: keep("events", (r) => (r.kind === "createArtifact" ? r.artifact.id : undefined)),
+  },
+  {
+    name: "run a query of a table whose rows can go",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "events"),
+      sql: EVENTS,
+      params: [],
+    }),
+    capture: (_response, context, events) => {
+      for (const event of events)
+        if (event.kind === "query" && event.event.kind === "started")
+          context.ids["eventRows"] = event.event.resultId;
+    },
+    settleMs: SLOW_ENOUGH,
+  },
+  {
+    name: "ask what a new row of a table can have",
+    request: (c) => ({ kind: "getEditing", resultId: id(c, "eventRows") }),
+    exact: (r) => (r.kind === "getEditing" && r.editing.kind === "editable" ? r.editing.rows : r),
+  },
+  ...NEW_ROWS.map(({ name, values }): Step => ({
+    name,
+    request: (c) => ({ kind: "draftNewRow", resultId: id(c, "eventRows"), values }),
+    exact: wording,
+  })),
+  ...DELETIONS.map(({ name, rows }): Step => ({
+    name,
+    request: (c) => ({ kind: "draftDeletion", resultId: id(c, "eventRows"), rows }),
+    exact: wording,
+  })),
+  {
+    name: "add a row to a table with a restricted column",
+    request: (c) => ({ kind: "draftNewRow", resultId: id(c, "accountRows"), values: [] }),
+  },
+  {
+    name: "delete a row of a table with a restricted column",
+    request: (c) => ({ kind: "draftDeletion", resultId: id(c, "accountRows"), rows: [0] }),
+  },
   {
     name: "set a chart",
     request: (c) => ({
@@ -802,6 +900,14 @@ export const STEPS: Step[] = [
   {
     name: "ask whether an unknown result can be edited",
     request: () => ({ kind: "getEditing", resultId: MISSING }),
+  },
+  {
+    name: "add a row to an unknown result",
+    request: () => ({ kind: "draftNewRow", resultId: MISSING, values: [] }),
+  },
+  {
+    name: "delete rows of an unknown result",
+    request: () => ({ kind: "draftDeletion", resultId: MISSING, rows: [0] }),
   },
   {
     name: "edit an unknown result",

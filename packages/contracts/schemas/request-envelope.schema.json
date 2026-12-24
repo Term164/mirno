@@ -1154,6 +1154,58 @@
           ]
         },
         {
+          "description": "Keeps a new row for the table behind a result as a draft of a change. Nothing runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftNewRow"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "values": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NewValue"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "values"
+          ]
+        },
+        {
+          "description": "Keeps the deletion of rows of a result as a draft of one change, by their keys as in\n`DraftEdits`. The rows are counted from zero. Nothing runs.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "draftDeletion"
+            },
+            "resultId": {
+              "type": "string"
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "resultId",
+            "rows"
+          ]
+        },
+        {
           "description": "Drafts the way back from a receipt. It needs a review like any other change.",
           "type": "object",
           "properties": {
@@ -1828,6 +1880,25 @@
       "required": [
         "row",
         "columnId"
+      ]
+    },
+    "NewValue": {
+      "description": "The value of one column of a new row, as a person typed it. No value is NULL. A column that\nis left out gets what the database fills in.",
+      "type": "object",
+      "properties": {
+        "column": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "column"
       ]
     }
   }

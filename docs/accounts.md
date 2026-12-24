@@ -106,6 +106,10 @@ GRANT SELECT ON performance_schema.metadata_locks TO 'mirno_writer'@<CLIENT_HOST
 
 On MySQL a table with a restricted column can be read but not changed. [Why](changes.md#triggers-on-mysql).
 
+## Accounts for a Local connection
+
+On a Local connection Mirno also [adds and deletes rows](changes.md#adding-and-deleting-rows), so its script for changes gives `SELECT, INSERT, UPDATE, DELETE` in place of `SELECT, UPDATE`. On PostgreSQL it adds `GRANT USAGE ON ALL SEQUENCES`, which a numbered key needs for its next number. On any other connection an account with these rights is refused.
+
 ## When the check refuses the account
 
 | Mirno says                                                                     | What helps                                                                                                                                                                                                                                                                                                            |

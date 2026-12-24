@@ -159,12 +159,14 @@ pub(super) fn close(
 }
 
 impl Service {
-    /// Keeps the pending receipt and the way back, on the disk itself. Nothing may be committed
+    /// Keeps the pending receipt and the way back of the change that was `made`, on the disk itself.
+    /// It has the keys that the database gave to rows that were added. Nothing may be committed
     /// before this returned.
     pub(super) async fn journal(
         &self,
         proposal: &Proposal,
         preview: &Preview,
+        made: ChangeSet,
     ) -> Result<ReceiptId, ServiceError> {
         let days = self.changes.limits.retention_days;
         let expires_at = stamp(self.clock.now() + Span::days(i64::from(days)));
@@ -173,7 +175,8 @@ impl Service {
             proposal_id: proposal.id.clone(),
             target: proposal.target.clone(),
             title: proposal.title.clone(),
-            rows: u32::try_from(preview.set.rows.len()).unwrap_or(u32::MAX),
+            action: made.action,
+            rows: u32::try_from(made.rows.len()).unwrap_or(u32::MAX),
             state: ReceiptState::Pending,
             committed_at: None,
             recovery: RecoveryCoverage::Revert {
@@ -188,7 +191,7 @@ impl Service {
             expires_at,
             content: WayBack {
                 database: preview.identity.fingerprint.clone(),
-                set: preview.set.clone(),
+                set: made,
             },
         };
         let id = receipt.id.clone();
@@ -316,5 +319,24 @@ mod tests {
         );
         let read: WayBack = serde_json::from_str(&marked).unwrap();
         assert_eq!(serde_json::to_string(&read).unwrap(), marked);
+        // Rows that were added or deleted. An update is kept without either word.
+        let deleted = [
+            r#"{"database":"f","set":{"action":"delete","table":{"schema":"main","name":"people"},"#,
+            r#""keyColumns":["id"],"changedColumns":["a"],"rows":[{"#,
+            r#""key":[{"t":"integer","v":7}],"before":[{"t":"null"}],"after":[],"#,
+            r#""digestBefore":"d1","digestAfter":"gone"}],"#,
+            r#""sql":"DELETE FROM people WHERE id = ?","#,
+            r#""inverseSql":"INSERT INTO people (id, a) VALUES (?, ?)","definition":"d3"}}"#,
+        ]
+        .concat();
+        let read: WayBack = serde_json::from_str(&deleted).unwrap();
+        assert_eq!(serde_json::to_string(&read).unwrap(), deleted);
+        let back = serde_json::to_string(&read.set.inverse()).unwrap();
+        assert!(back.starts_with(r#"{"action":"insert""#), "{back}");
+        assert!(back.contains(r#""digestBefore":"gone""#), "{back}");
+        assert!(
+            back.contains(r#""inverseSql":"DELETE FROM people"#),
+            "{back}"
+        );
     }
 }

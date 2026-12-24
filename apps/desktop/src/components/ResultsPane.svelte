@@ -14,8 +14,10 @@
   import { isPart, pagerOf, sortable, type TableLook } from "../lib/table-look";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import { newRowColumns } from "../lib/state/new-row.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import { suggestChart } from "../lib/suggest";
+  import AddRow from "./AddRow.svelte";
   import AgentAnswer from "./AgentAnswer.svelte";
   import ChangeAsk from "./ChangeAsk.svelte";
   import ChartAsk from "./ChartAsk.svelte";
@@ -67,6 +69,7 @@
       (tab.runError === null && result === null ? version === null : fixableProblem(tab) !== null),
   );
   const describing = $derived(tab.describingChange && canDescribeChange(tab, connection, agent));
+  const rowColumns = $derived(tab.newRow.open ? newRowColumns(tab, connection) : null);
   /** The agent's question field says what to do in an empty tab. */
   const untouched = $derived(asksQuery && version === null && !tab.runError && !tab.isCopy);
 
@@ -83,7 +86,11 @@
   /** Rows that are still coming in, or stopped half way, are only read. */
   const editing = $derived(
     result?.status === "ready"
-      ? { rules: result.cells.rules, edits: result.cells.edits }
+      ? {
+          rules: result.cells.rules,
+          edits: result.cells.edits,
+          onDelete: (rows: readonly number[]) => void app.proposals.proposeDeletion(result, rows),
+        }
       : undefined,
   );
   $effect(() => {
@@ -117,6 +124,24 @@
     };
   });
 
+  const changedSince = $derived(
+    connection
+      ? changeSince(app.proposals.receipts, connection.id, result?.summary?.executedAt ?? null)
+      : null,
+  );
+  // A table that was opened from the explorer shows its rows as they are after a change. Rows that
+  // SQL of a person gave, or that are being edited, stay as they were read, and a notice says so.
+  $effect(() => {
+    if (!changedSince || !version || tab.busy || connection?.status.kind !== "connected") return;
+    if (result?.status !== "ready" || result.cells.edits.count > 0) return;
+    if (tab.readAgainAfter === changedSince.at || !sameStatement(version.sql, tab.sql)) return;
+    const shown = tableOfStatement(app, tab, version);
+    if (!shown) return;
+    // Once for each change, also when the clock of the server is ahead.
+    tab.readAgainAfter = changedSince.at;
+    void lookAgain(app, tab, shown.table, shown.look);
+  });
+
   const runName = $derived(connection ? `Run on ${connection.name}` : "Run");
 
   const notices = $derived(
@@ -124,9 +149,7 @@
       view: tab.view,
       runError: tab.runError,
       canPropose: tab.writeAtCaret !== null,
-      changedSince: connection
-        ? changeSince(app.proposals.receipts, connection.id, result?.summary?.executedAt ?? null)
-        : null,
+      changedSince,
       connection: connection ? { name: connection.name, status: connection.status.kind } : null,
       isCopy: tab.isCopy,
       version: version?.version ?? null,
@@ -197,8 +220,11 @@
         {#if describing}
           <ChangeAsk {tab} />
         {/if}
+        {#if rowColumns}
+          <AddRow {tab} columns={rowColumns} />
+        {/if}
         {#if showsGrid(result)}
-          <div class={["grid", describing && "below"]}>
+          <div class={["grid", (describing || rowColumns) && "below"]}>
             <ResultGrid
               columns={result.columns}
               source={result.rows}

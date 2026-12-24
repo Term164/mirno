@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { placeLabel, presentTarget } from "../src/format/target";
 import {
   approveLabel,
-  changeVerb,
+  changedRows,
+  filledInSentence,
   daysInWords,
   recoverySentence,
   reviewColumns,
   reviewHeading,
+  reviewWords,
 } from "../src/format/review";
 import type { ChangePlan } from "@mirno/contracts";
 
@@ -63,6 +65,8 @@ describe("target grammar", () => {
 
 describe("review copy", () => {
   const plan = {
+    action: "update",
+    filledIn: [],
     table: { schema: "core", name: "accounts" },
     keyColumns: ["id"],
     changedColumns: ["status"],
@@ -72,10 +76,35 @@ describe("review copy", () => {
   } as unknown as ChangePlan;
 
   it("words the heading and the final action from the plan", () => {
-    expect(changeVerb(plan.sql)).toBe("Update");
-    expect(approveLabel(3)).toBe("Approve 3 updates once");
-    expect(approveLabel(1)).toBe("Approve 1 update once");
+    const one = plan.rows.slice(0, 1);
+    expect(approveLabel(plan)).toBe("Approve 3 updates once");
+    expect(approveLabel({ ...plan, rows: one })).toBe("Approve 1 update once");
+    expect(changedRows(plan)).toBe("3 rows in accounts");
     expect(reviewHeading(plan, "Production")).toBe("Update 3 rows in accounts on Production?");
+  });
+
+  it("says when rows are added or deleted, and what the database fills in", () => {
+    const added = { ...plan, action: "insert" as const, rows: plan.rows.slice(0, 1) };
+    expect(reviewHeading(added, "Local")).toBe("Add 1 row to accounts on Local?");
+    expect(approveLabel(added)).toBe("Approve 1 new row once");
+    expect(changedRows(added)).toBe("1 new row in accounts");
+    const deleted = { ...plan, action: "delete" as const };
+    expect(reviewHeading(deleted, "Local")).toBe("Delete 3 rows from accounts on Local?");
+    expect(approveLabel(deleted)).toBe("Approve 3 deletions once");
+    expect(changedRows(deleted)).toBe("3 rows to delete in accounts");
+    expect(filledInSentence(plan)).toBeNull();
+    expect(filledInSentence({ filledIn: ["id", "created_at"] })).toBe(
+      "The database fills in id and created_at.",
+    );
+  });
+
+  it("shows the values of a new row, which has none before", () => {
+    const cell = (column: string) => ({ column, value: { t: "null" as const } });
+    const rows = [{ key: [cell("id")], before: [], after: [cell("name")], alsoChanged: [] }];
+    const headers = (action: "insert" | "update") =>
+      reviewColumns(rows, reviewWords(action)).map((c) => c.header);
+    expect(headers("insert")).toEqual(["id", "New name"]);
+    expect(headers("update")).toEqual(["id", "Current name", "Proposed name"]);
   });
 
   it("names both values of each changed column after the key", () => {

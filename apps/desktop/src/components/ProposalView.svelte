@@ -8,9 +8,10 @@
     SqlView,
     StateNotice,
     TargetBadge,
+    changedRows,
+    filledInSentence,
     formatUtc,
     inert,
-    pluralRows,
     receiptCopy,
     type NoticeAction,
   } from "@mirno/views";
@@ -65,6 +66,7 @@
   const copied = new CopyFeedback();
   /** The rows of the change, for as long as its preview is kept. */
   const plan = $derived(current?.kind === "previewed" ? current.plan : null);
+  const filledIn = $derived(plan && filledInSentence(plan));
   /** Without its rows, only the SQL says what the change does. */
   let sqlChosen = $state<boolean | null>(null);
   const sqlShown = $derived(sqlChosen ?? plan === null);
@@ -120,7 +122,7 @@
     {:else}
       <!-- The name of the change is the title of the window, so it is not repeated here. -->
       <header>
-        {#if plan}<h2>{pluralRows(plan.rows.length)} in {inert(plan.table.name)}</h2>{/if}
+        {#if plan}<h2>{changedRows(plan)}</h2>{/if}
         {#if proposal.intent && !byPerson}<p>{proposal.intent}</p>{/if}
         <p class="meta">
           Proposed by {actorLabel(proposal.actor, providerName)} · {formatUtc(proposal.createdAt)}
@@ -143,7 +145,8 @@
       {/if}
 
       {#if plan}
-        <ChangedValues rows={plan.rows} max={defaults.changeTab.rowsListed} />
+        <ChangedValues action={plan.action} rows={plan.rows} max={defaults.changeTab.rowsListed} />
+        {#if filledIn}<p class="hint">{filledIn}</p>{/if}
         {#each plan.warnings as warning (warning)}
           <StateNotice tone="review" compact title={inert(warning)} />
         {/each}

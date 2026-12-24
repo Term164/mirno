@@ -117,6 +117,8 @@ fn column(name: &str, database_type: &str, key: bool) -> CatalogColumn {
         restricted: false,
         comment: None,
         choices: Vec::new(),
+        column_type: mirno_contracts::ColumnType::Unknown,
+        has_default: false,
     }
 }
 

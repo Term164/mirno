@@ -326,11 +326,12 @@ impl mirno_core::Connector for Spy {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &mirno_drivers::ServerIdentity,
+        rights: mirno_drivers::WriteRights,
         set: mirno_drivers::ChangeSet,
         limits: mirno_drivers::WriteLimits,
     ) -> Result<Box<dyn mirno_drivers::ChangeWriter>, mirno_drivers::DriverError> {
         mirno_core::DriverConnector
-            .open_writer(endpoint, credentials, expected, set, limits)
+            .open_writer(endpoint, credentials, expected, rights, set, limits)
             .await
     }
 
@@ -339,9 +340,10 @@ impl mirno_core::Connector for Spy {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &mirno_drivers::ServerIdentity,
+        rights: mirno_drivers::WriteRights,
     ) -> Result<(), mirno_drivers::DriverError> {
         mirno_core::DriverConnector
-            .check_writer(endpoint, credentials, expected)
+            .check_writer(endpoint, credentials, expected, rights)
             .await
     }
 

@@ -2,7 +2,7 @@
 //!
 //! Row counts come only from `sqlite_stat1` when `ANALYZE` has been run. The driver never counts rows.
 
-use super::ddl;
+use super::{ddl, value::column_type};
 use crate::cells::bounded_choices;
 use mirno_contracts::{
     CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, DefinedObject,
@@ -203,14 +203,30 @@ fn approximate_rows(db: &Connection) -> rusqlite::Result<HashMap<String, u64>> {
     Ok(counts)
 }
 
+/// The key column that SQLite gives the next number when a new row leaves it out. That is only the
+/// one column that is another name for the number of the row.
+pub(super) fn numbered_key(db: &Connection, table: &str) -> rusqlite::Result<Option<String>> {
+    db.query_row(
+        "SELECT max(c.name) FROM pragma_table_list AS t, pragma_table_xinfo(t.name) AS c \
+         WHERE t.schema = 'main' AND t.name = ?1 COLLATE NOCASE AND t.wr = 0 AND c.pk > 0 \
+         HAVING count(*) = 1 AND max(upper(c.type)) = 'INTEGER'",
+        params![table],
+        |row| row.get(0),
+    )
+    .optional()
+    .map(Option::flatten)
+}
+
 fn columns(
     db: &Connection,
     table: &str,
     comments: &HashMap<String, String>,
 ) -> rusqlite::Result<Vec<CatalogColumn>> {
     let mut statement = db.prepare(
-        "SELECT name, type, \"notnull\", pk, hidden FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid",
+        "SELECT name, type, \"notnull\", pk, hidden, dflt_value IS NOT NULL \
+         FROM pragma_table_xinfo(?1) WHERE hidden != 1 ORDER BY cid",
     )?;
+    let numbered = numbered_key(db, table)?;
     let mut rows = statement.query(params![table])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
@@ -220,6 +236,8 @@ fn columns(
         let pk: i64 = row.get(3)?;
         let hidden: i64 = row.get(4)?;
         out.push(CatalogColumn {
+            column_type: column_type(Some(&declared)),
+            has_default: row.get(5)? || numbered.as_ref() == Some(&name),
             comment: comments.get(&name.to_lowercase()).cloned(),
             name,
             database_type: declared,

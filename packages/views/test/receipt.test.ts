@@ -4,7 +4,14 @@ import { receiptCopy } from "../src/format/receipt";
 import { reviewTone } from "../src/format/review";
 
 const receipt = (state: string, extra: Record<string, unknown> = {}): Receipt =>
-  ({ state, rows: 2, reverts: null, committedAt: null, ...extra }) as unknown as Receipt;
+  ({
+    state,
+    action: "update",
+    rows: 2,
+    reverts: null,
+    committedAt: null,
+    ...extra,
+  }) as unknown as Receipt;
 
 describe("receipt wording", () => {
   it("says saved only for a committed change", () => {
@@ -35,6 +42,18 @@ describe("receipt wording", () => {
     expect(title).toBe("The outcome is unknown");
     expect(body).toContain("2 rows with the new values, 1 row with the old values.");
     expect(body).not.toMatch(/saved|neither/i);
+  });
+
+  it("says whether rows were added or deleted, and where they are now", () => {
+    const evidence = { checkedAt: "2026-12-23T10:00:00Z", newValues: 2, oldValues: 1, other: 1 };
+    const body = (state: string, action: string) =>
+      receiptCopy(receipt(state, { action, evidence }), "Local").body;
+    expect(body("committed", "insert")).toBe("Added 2 rows in Local.");
+    expect(body("committed", "delete")).toBe("Deleted 2 rows in Local.");
+    expect(body("unknown", "insert")).toContain(
+      "2 rows there as added, 1 row not there, 1 row there with other values.",
+    );
+    expect(body("unknown", "delete")).toContain("2 rows gone, 1 row there as before");
   });
 
   it("treats a state from a newer service as not confirmed", () => {

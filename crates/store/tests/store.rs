@@ -701,6 +701,7 @@ fn receipt(id: &str) -> Receipt {
         proposal_id: "prp".into(),
         target: proposal("prp").target,
         title: "T".into(),
+        action: mirno_contracts::ChangeAction::Update,
         rows: 3,
         state: ReceiptState::Pending,
         committed_at: None,

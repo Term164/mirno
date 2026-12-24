@@ -2,6 +2,7 @@
 
 use crate::{
     ChangeLogin, Service,
+    changes::write_rights,
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     runtime::default_schema,
@@ -19,6 +20,7 @@ use mirno_contracts::{
 };
 use mirno_drivers::{
     Credentials, DriverError, Endpoint, FailureCategory, ServerIdentity, Session, SessionRole,
+    WriteRights,
 };
 use std::{
     sync::{Arc, Mutex, PoisonError},
@@ -223,8 +225,10 @@ impl Service {
                 limits: &self.setup.limits,
             })
         };
-        let (access_script, change_script) =
-            (script_for(Purpose::Read), script_for(Purpose::Change));
+        let (access_script, change_script) = (
+            script_for(Purpose::Read),
+            script_for(Purpose::Change(write_rights(valid.environment))),
+        );
         CheckReport {
             outcome: progress.outcome,
             steps: progress.steps,
@@ -289,6 +293,7 @@ impl Service {
                 &endpoint.for_user(&login.user),
                 &credentials,
                 session.identity(),
+                write_rights(valid.environment),
                 found,
             )
             .await;
@@ -302,13 +307,15 @@ impl Service {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         found: &Findings,
     ) {
         found.begin(CheckStepKind::ChangeAccount);
         let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
         let checked = tokio::time::timeout(
             timeout,
-            self.connector.check_writer(endpoint, credentials, expected),
+            self.connector
+                .check_writer(endpoint, credentials, expected, rights),
         )
         .await;
         let problem = match checked {

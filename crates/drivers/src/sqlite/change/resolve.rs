@@ -7,16 +7,16 @@ use super::super::{
 };
 use super::{
     quoted,
-    rows::{Found, RowReader, Scratch, owned, stored},
-    shape::Shape,
+    rows::{Found, RowReader, Scratch, bound, owned, stored},
+    shape::{Referrer, Shape},
 };
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue,
-    change::common::{Facts, count_fits},
+    change::common::{Facts, Unfit, count_fits, deleted_row, new_row, picked},
     messages::change as say,
 };
-use mirno_contracts::ErrorCode;
-use rusqlite::{Connection, types::Value};
+use mirno_contracts::{ChangeAction, ErrorCode};
+use rusqlite::{Connection, params_from_iter, types::Value};
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -26,6 +26,242 @@ use std::{
 struct Matched {
     key: Vec<Value>,
     values: Vec<Value>,
+}
+
+const KEY_UNFIT: &str = "A row has a key that is missing, binary or not a whole number or text, so it cannot be named for certain.";
+
+/// One look at what a change means.
+struct Look<'a> {
+    ctx: &'a Ctx,
+    db: &'a Connection,
+    request: &'a ChangeRequest,
+    deadline: Instant,
+}
+
+/// What stands for a change once its rows are known.
+fn ready(
+    shape: Shape,
+    facts: impl FnOnce(&Shape) -> Facts,
+    rows: Vec<ChangedRow>,
+    unchanged: u32,
+) -> Resolved {
+    let booleans = shape.booleans();
+    let mut resolved = facts(&shape).resolve(rows, unchanged, Vec::new());
+    if let Resolved::Ready { set, .. } = &mut resolved {
+        set.booleans = booleans;
+    }
+    resolved
+}
+
+impl Look<'_> {
+    fn engine(&self, error: &rusqlite::Error) -> DriverError {
+        self.ctx.map_error(error)
+    }
+
+    /// As a person is shown them. `None` when one cannot be shown in full.
+    fn show<'v>(&self, values: impl IntoIterator<Item = &'v Value>) -> Option<Vec<StoredValue>> {
+        values
+            .into_iter()
+            .map(|value| stored(value, self.request.value_max_bytes))
+            .collect()
+    }
+
+    fn key(&self, key: &[Value]) -> Option<Vec<StoredValue>> {
+        self.show(key).filter(|key| key.iter().all(identifies))
+    }
+
+    fn matched(&self, leading: &[String]) -> Result<Result<Vec<Matched>, Unfit>, DriverError> {
+        let matched = self
+            .ctx
+            .matched_rows(self.db, self.request, leading, self.deadline)?;
+        Ok(count_fits(matched.len(), self.request.rows_max).map(|()| matched))
+    }
+
+    fn at_update(&self, shape: Shape) -> Result<Resolved, DriverError> {
+        let engine = |error: rusqlite::Error| self.engine(&error);
+        let names = self.request.statement.columns();
+        let changed = match shape.changeable(self.db, &names).map_err(engine)? {
+            Ok(changed) => changed,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let matched = match self.matched(&shape.key_names())? {
+            Ok(matched) => matched,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let scratch = Scratch::new(&shape.affinities(&changed)).map_err(engine)?;
+        let mut reader = RowReader::new(self.db, &shape).map_err(engine)?;
+        let mut rows: Vec<ChangedRow> = Vec::with_capacity(matched.len());
+        let mut unchanged = 0;
+        for Matched { key, values } in matched {
+            let Some(key) = self.key(&key) else {
+                return Ok(Resolved::refused(KEY_UNFIT));
+            };
+            let Found::One(row) = reader.read(&key).map_err(engine)? else {
+                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
+            };
+            let values = scratch.settle(values).map_err(engine)?;
+            let print_before = row.print();
+            let print_after = row.print_with(changed.positions(), &values);
+            if print_before == print_after {
+                unchanged += 1;
+                continue;
+            }
+            let before = self.show(row.picked(changed.positions()));
+            let (Some(before), Some(after)) = (before, self.show(&values)) else {
+                return Ok(Resolved::refused(self.not_shown()));
+            };
+            rows.push(ChangedRow {
+                key,
+                before,
+                after,
+                digest_before: print_before.digest,
+                digest_after: print_after.digest,
+                columns_before: print_before.columns,
+                columns_after: print_after.columns,
+            });
+        }
+        drop(reader);
+        let facts = |shape: &Shape| Facts {
+            action: ChangeAction::Update,
+            sql: shape.update_row(&changed),
+            inverse_sql: None,
+            key_columns: shape.key_names(),
+            changed_columns: shape.chosen_names(&changed),
+            filled_in: Vec::new(),
+            definition: shape.definition.clone(),
+            table: shape.table.clone(),
+            compared_columns: Vec::new(),
+        };
+        Ok(ready(shape, facts, rows, unchanged))
+    }
+
+    fn not_shown(&self) -> String {
+        format!(
+            "A value that would change is binary or longer than {} bytes, so it cannot be shown in full.",
+            self.request.value_max_bytes
+        )
+    }
+
+    /// Rows that go are kept whole, and nothing may go or change along with them.
+    fn at_delete(&self, shape: Shape) -> Result<Resolved, DriverError> {
+        let engine = |error: rusqlite::Error| self.engine(&error);
+        let matched = match self.matched(&shape.key_names())? {
+            Ok(matched) => matched,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let rest = shape.rest();
+        let mut reader = RowReader::new(self.db, &shape).map_err(engine)?;
+        let mut rows = Vec::with_capacity(matched.len());
+        for Matched { key, .. } in matched {
+            let Some(key) = self.key(&key) else {
+                return Ok(Resolved::refused(KEY_UNFIT));
+            };
+            let Found::One(row) = reader.read(&key).map_err(engine)? else {
+                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
+            };
+            let Some(before) = self.show(row.picked(rest.positions())) else {
+                return Ok(Resolved::refused(say::not_put_back(
+                    self.request.value_max_bytes,
+                )));
+            };
+            rows.push(deleted_row(key, before, row.print()));
+        }
+        drop(reader);
+        // Rows of the same table can go in the same change, children first. The writer sees that.
+        for referrer in shape.referrers(self.db).map_err(engine)? {
+            if !referrer.own && refers(self.db, &referrer, &rows).map_err(engine)? {
+                return Ok(Resolved::refused(say::rows_refer(&referrer.table)));
+            }
+        }
+        let facts = |shape: &Shape| Facts {
+            action: ChangeAction::Delete,
+            sql: shape.delete_row(),
+            inverse_sql: Some(shape.insert_row(&[])),
+            key_columns: shape.key_names(),
+            changed_columns: shape.chosen_names(&rest),
+            filled_in: Vec::new(),
+            definition: shape.definition.clone(),
+            table: shape.table.clone(),
+            compared_columns: Vec::new(),
+        };
+        Ok(ready(shape, facts, rows, 0))
+    }
+
+    fn at_insert(&self, shape: Shape) -> Result<Resolved, DriverError> {
+        let engine = |error: rusqlite::Error| self.engine(&error);
+        let adding = match shape.adding(&self.request.statement.columns()) {
+            Ok(adding) => adding,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        // A new row starts with its place, where another one starts with its key.
+        let matched = match self.matched(&["place".to_owned()])? {
+            Ok(matched) => matched,
+            Err(unfit) => return Ok(unfit.into()),
+        };
+        let scratch = Scratch::new(&shape.affinities(&adding.given)).map_err(engine)?;
+        let mut reader = RowReader::new(self.db, &shape).map_err(engine)?;
+        let given = shape.chosen_names(&adding.given);
+        let (keys, rest) = (shape.key_names(), shape.chosen_names(&shape.rest()));
+        let mut rows = Vec::with_capacity(matched.len());
+        for Matched { values, .. } in matched {
+            let values = scratch.settle(values).map_err(engine)?;
+            let Some(values) = self.show(&values) else {
+                return Ok(Resolved::refused(self.not_shown()));
+            };
+            if shape.missing(&adding.given, |at| values[at] == StoredValue::Null) {
+                return Ok(Resolved::refused(say::BREAKS_NOT_NULL));
+            }
+            let key = picked(&keys, &given, &values);
+            // The database gives the others, and says which.
+            let given_keys = || {
+                keys.iter()
+                    .zip(&key)
+                    .filter(|(name, _)| !adding.filled_in.contains(name))
+                    .map(|(_, value)| value)
+            };
+            if !given_keys().all(identifies) {
+                return Ok(Resolved::refused(KEY_UNFIT));
+            }
+            if shape.is_numbered() && given_keys().any(|v| !matches!(v, StoredValue::Integer(_))) {
+                return Ok(Resolved::refused(say::NOT_OF_TYPE));
+            }
+            let is_known = given_keys().count() == keys.len();
+            if is_known && !matches!(reader.read(&key).map_err(engine)?, Found::Gone) {
+                return Ok(Resolved::refused(say::KEY_TAKEN));
+            }
+            rows.push(new_row(key, picked(&rest, &given, &values)));
+        }
+        drop(reader);
+        let facts = |shape: &Shape| Facts {
+            action: ChangeAction::Insert,
+            sql: shape.insert_row(&adding.filled_in),
+            inverse_sql: Some(shape.delete_row()),
+            key_columns: keys,
+            changed_columns: rest,
+            filled_in: adding.filled_in,
+            definition: shape.definition.clone(),
+            table: shape.table.clone(),
+            compared_columns: Vec::new(),
+        };
+        Ok(ready(shape, facts, rows, 0))
+    }
+}
+
+/// Whether a row of the table with the foreign key refers to one of `rows`.
+pub(super) fn refers(
+    db: &Connection,
+    referrer: &Referrer,
+    rows: &[ChangedRow],
+) -> rusqlite::Result<bool> {
+    let mut question = db.prepare(&referrer.sql)?;
+    for row in rows {
+        if question.query_row(params_from_iter(row.key.iter().map(bound)), |row| {
+            row.get(0)
+        })? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Ctx {
@@ -55,7 +291,7 @@ impl Ctx {
             if shape.definition != set.definition {
                 return Ok(Compared::TableChanged);
             }
-            let Ok(changed) = shape.changeable(db, &set.changed_columns).map_err(engine)? else {
+            let Some(changed) = shape.columns_of(db, set).map_err(engine)? else {
                 return Ok(Compared::TableChanged);
             };
             RowReader::new(db, &shape)
@@ -99,84 +335,21 @@ impl Ctx {
         deadline: Instant,
     ) -> Result<Resolved, DriverError> {
         let engine = |error: rusqlite::Error| self.map_error(&error);
-        let statement = &request.statement;
-        let shape = match Shape::load(db, &statement.table).map_err(engine)? {
+        let shape = match Shape::load(db, &request.statement.table).map_err(engine)? {
             Ok(shape) => shape,
             Err(unfit) => return Ok(unfit.into()),
         };
-        let names: Vec<String> = statement
-            .assignments
-            .iter()
-            .map(|(name, _)| name.clone())
-            .collect();
-        let changed = match shape.changeable(db, &names).map_err(engine)? {
-            Ok(changed) => changed,
-            Err(unfit) => return Ok(unfit.into()),
+        let look = Look {
+            ctx: self,
+            db,
+            request,
+            deadline,
         };
-        let matched = self.matched_rows(db, request, &shape.key_names(), deadline)?;
-        if let Err(unfit) = count_fits(matched.len(), request.rows_max) {
-            return Ok(unfit.into());
+        match request.statement.action() {
+            ChangeAction::Update => look.at_update(shape),
+            ChangeAction::Insert => look.at_insert(shape),
+            ChangeAction::Delete => look.at_delete(shape),
         }
-        let scratch = Scratch::new(&shape.affinities(&changed)).map_err(engine)?;
-        let mut reader = RowReader::new(db, &shape).map_err(engine)?;
-        let show = |values: &[&Value]| -> Option<Vec<StoredValue>> {
-            values
-                .iter()
-                .map(|value| stored(value, request.value_max_bytes))
-                .collect()
-        };
-        let mut rows: Vec<ChangedRow> = Vec::with_capacity(matched.len());
-        let mut unchanged = 0;
-        for Matched { key, values } in matched {
-            let Some(key) =
-                show(&key.iter().collect::<Vec<_>>()).filter(|key| key.iter().all(identifies))
-            else {
-                return Ok(Resolved::refused(
-                    "A row has a key that is missing, binary or not a whole number or text, so it cannot be named for certain.",
-                ));
-            };
-            let Found::One(row) = reader.read(&key).map_err(engine)? else {
-                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
-            };
-            let values = scratch.settle(values).map_err(engine)?;
-            let before = row.picked(changed.positions());
-            let after: Vec<&Value> = values.iter().collect();
-            let print_before = row.print();
-            let print_after = row.print_with(changed.positions(), &values);
-            if print_before == print_after {
-                unchanged += 1;
-                continue;
-            }
-            let (Some(before), Some(after)) = (show(&before), show(&after)) else {
-                return Ok(Resolved::refused(format!(
-                    "A value that would change is binary or longer than {} bytes, so it cannot be shown in full.",
-                    request.value_max_bytes
-                )));
-            };
-            rows.push(ChangedRow {
-                key,
-                before,
-                after,
-                digest_before: print_before.digest,
-                digest_after: print_after.digest,
-                columns_before: print_before.columns,
-                columns_after: print_after.columns,
-            });
-        }
-        let booleans = shape.booleans();
-        let facts = Facts {
-            sql: shape.update_row(&changed),
-            key_columns: shape.key_names(),
-            changed_columns: shape.chosen_names(&changed),
-            definition: shape.definition,
-            table: shape.table,
-            compared_columns: Vec::new(),
-        };
-        let mut resolved = facts.resolve(rows, unchanged, Vec::new());
-        if let Resolved::Ready { set, .. } = &mut resolved {
-            set.booleans = booleans;
-        }
-        Ok(resolved)
     }
 
     /// Runs the conditions and new values of the change, which are text of a caller, under the

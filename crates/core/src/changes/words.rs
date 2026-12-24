@@ -2,12 +2,13 @@
 //! go only into a proposal, which is sealed, and never into an error or a log.
 
 use crate::util::shorten;
-use mirno_contracts::{Cell, ChangePlan, NamedCell, RowChange};
+use mirno_contracts::{Cell, ChangeAction, ChangePlan, NamedCell, RowChange};
 use mirno_drivers::{ChangeSet, ChangedRow, RowNow, RowState, StoredValue};
 
 /// A key longer than this is cut in a sentence. The rows below it show it in full.
 const KEY_MAX_CHARS: usize = 60;
 
+/// Leaves out what only the database will fill in.
 fn named(
     set: &ChangeSet,
     columns: &[String],
@@ -17,6 +18,7 @@ fn named(
         .iter()
         .cloned()
         .zip(values)
+        .filter(|(column, _)| !set.filled_in.contains(column))
         .map(|(column, value)| NamedCell {
             value: set.typed(&column, value),
             column,
@@ -42,9 +44,11 @@ pub(super) fn row_changes(set: &ChangeSet) -> Vec<RowChange> {
 
 pub(super) fn plan(set: &ChangeSet, warnings: Vec<String>) -> ChangePlan {
     ChangePlan {
+        action: set.action,
         table: set.table.clone(),
         key_columns: set.key_columns.clone(),
         changed_columns: set.changed_columns.clone(),
+        filled_in: set.filled_in.clone(),
         rows: row_changes(set),
         sql: set.sql.clone(),
         warnings,
@@ -56,6 +60,14 @@ pub(super) fn count_rows(count: usize) -> String {
     match count {
         1 => "1 row".to_owned(),
         many => format!("{many} rows"),
+    }
+}
+
+pub(super) fn nothing_done(action: ChangeAction) -> &'static str {
+    match action {
+        ChangeAction::Update => "No rows were updated.",
+        ChangeAction::Insert => "No rows were added.",
+        ChangeAction::Delete => "No rows were deleted.",
     }
 }
 
@@ -95,12 +107,17 @@ pub(super) fn differences(
         .collect();
     let (first, first_now) = differing.first()?;
     let table = &set.table.name;
-    let since = if is_revert {
-        "after this update"
-    } else {
-        "since the review"
+    let since = match (is_revert, set.action) {
+        (false, _) => "since the review",
+        (true, ChangeAction::Delete) => "after this change added it",
+        (true, _) => "after this update",
     };
-    let what = if differing.len() == 1 {
+    let what = if set.action == ChangeAction::Insert {
+        match differing.len() {
+            1 => format!("Row {} of {table} exists already.", key_text(first)),
+            many => format!("{} of {table} exist already.", count_rows(many)),
+        }
+    } else if differing.len() == 1 {
         let key = key_text(first);
         if first_now.values.is_none() {
             format!("Row {key} of {table} was deleted {since}.")
@@ -109,14 +126,16 @@ pub(super) fn differences(
         }
     } else {
         format!(
-            "{} of {table} changed {since}.",
-            count_rows(differing.len())
+            "{} of {table} changed {}.",
+            count_rows(differing.len()),
+            since.replace(" it", " them")
         )
     };
+    let result = nothing_done(set.action);
     let result = if is_revert {
-        "The revert is paused. No rows were updated."
+        format!("The revert is paused. {result}")
     } else {
-        "No rows were updated."
+        result.to_owned()
     };
     let rows = differing
         .into_iter()

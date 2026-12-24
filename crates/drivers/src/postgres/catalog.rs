@@ -10,14 +10,18 @@
 use super::{
     error::{Failed, unexpected},
     limits,
+    value::column_type,
 };
 use crate::{cells::bounded_choices, limits::MAX_COLUMN_CHOICES};
 use mirno_contracts::{
-    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect,
-    RelationKind,
+    CatalogCheck, CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, ColumnType,
+    Dialect, RelationKind,
 };
 use std::collections::HashMap;
-use tokio_postgres::{Row, Transaction, types::ToSql};
+use tokio_postgres::{
+    Row, Transaction,
+    types::{ToSql, Type},
+};
 
 /// A schema `n` that does not belong to the server.
 pub(super) const NOT_SYSTEM: &str = "n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'";
@@ -50,7 +54,8 @@ fn columns() -> String {
                  FROM pg_catalog.pg_index i WHERE i.indrelid = a.attrelid AND i.indisprimary),
                 d.description,
                 ARRAY(SELECT e.enumlabel::text FROM pg_catalog.pg_enum e
-                      WHERE e.enumtypid = a.atttypid ORDER BY e.enumsortorder LIMIT {labels})
+                      WHERE e.enumtypid = a.atttypid ORDER BY e.enumsortorder LIMIT {labels}),
+                a.atttypid, a.atthasdef OR a.attidentity <> ''
          FROM pg_catalog.pg_attribute a
          JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
          JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -217,6 +222,10 @@ fn columns_by_relation(rows: &[Row]) -> Result<HashMap<i64, Vec<CatalogColumn>>,
             restricted: false,
             comment: get(row, 6)?,
             choices: bounded_choices(get(row, 7)?),
+            // A type of the database's own, such as an enum, is written as text.
+            column_type: Type::from_oid(get(row, 8)?)
+                .map_or(ColumnType::Text, |known| column_type(&known)),
+            has_default: get(row, 9)?,
         });
     }
     Ok(map)

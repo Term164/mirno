@@ -22,6 +22,8 @@ export function filterAnnouncement(text: string, matched: number, loaded: number
 }
 
 export const CHECKING_EDITING = "Mirno is still checking whether these rows can be edited.";
+export const EDITS_BEFORE_DELETING =
+  "Some cells here are edited. Review or discard those edits before you delete rows.";
 export const NOT_LOADED = "This row has not been loaded yet.";
 export const NOT_SHOWN_IN_FULL = "The value is not shown in full, so it cannot be edited here.";
 export const NOT_SUPPORTED = "Mirno cannot show this value, so it cannot be edited here.";
@@ -33,6 +35,10 @@ export function editAnnouncement(columnName: string, row: number, edited: boolea
   const place = `${columnName} in row ${formatCount(row)}`;
   return edited ? `${place} is edited. Nothing is saved.` : `${place} is as in the database.`;
 }
+
+/** "Delete row" and "Delete 3 rows", for the menu of a cell. */
+export const deleteLabel = (rows: number): string =>
+  rows === 1 ? "Delete row" : `Delete ${formatCount(rows)} rows`;
 
 /** "3 edited cells in 2 rows" */
 export function editedText(cells: number, rows: number): string {

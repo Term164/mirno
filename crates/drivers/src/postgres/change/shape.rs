@@ -2,10 +2,11 @@
 
 use super::super::{code_paths, error::label, run::quote_ident};
 use crate::{
+    ChangeSet,
     change::common::{Definition, Unfit},
     messages::change as say,
 };
-use mirno_contracts::{ColumnType, TableRef};
+use mirno_contracts::{ChangeAction, ColumnType, TableRef};
 use tokio_postgres::{GenericClient, Row};
 
 type Fit<T> = Result<Result<T, Unfit>, tokio_postgres::Error>;
@@ -27,6 +28,13 @@ struct Column {
     kind: Option<ColumnType>,
     /// Whether the connected account may read it.
     readable: bool,
+    not_null: bool,
+    /// Numbered by the server, which takes another number only when it is told so.
+    identity: bool,
+    /// Whether the server fills it in when a new row leaves it out.
+    has_default: bool,
+    /// Whether that runs a function of the database's own.
+    default_runs_code: bool,
 }
 
 /// An ordinary table with a primary key and nothing that changes data on its own.
@@ -41,7 +49,26 @@ pub(super) struct Shape {
 }
 
 /// Some columns of a table by position.
+#[derive(Default)]
 pub(super) struct Chosen(Vec<usize>);
+
+/// The columns of a new row.
+pub(super) struct Adding {
+    /// Those with a value in the statement, in its order.
+    pub given: Chosen,
+    /// Those the server fills in, by name.
+    pub filled_in: Vec<String>,
+}
+
+/// A foreign key to a table, as a question whether a row of another table refers to a row of it.
+pub(super) struct Referrer {
+    /// As people read it.
+    pub table: String,
+    /// Whether it is the same table.
+    pub own: bool,
+    /// Takes the key of the row.
+    pub sql: String,
+}
 
 /// Everything about the table itself. The first column names what rules it out, if anything does.
 fn relation_sql() -> String {
@@ -89,7 +116,23 @@ fn relation_sql() -> String {
 }
 
 /// The columns, each with the type under its domains.
-const COLUMNS_SQL: &str = "
+fn columns_sql() -> String {
+    let own_code = [
+        code_paths::calls_own_code(
+            "pg_attrdef",
+            "ad",
+            "pg_catalog.pg_attrdef ad",
+            "ad.adrelid = t.attrelid AND ad.adnum = t.attnum",
+        ),
+        code_paths::calls_own_code(
+            "pg_type",
+            "dt",
+            "pg_catalog.pg_type dt",
+            "dt.oid = t.atttypid AND dt.typtype = 'd'",
+        ),
+    ]
+    .join(" OR ");
+    format!("
 WITH RECURSIVE types(attnum, depth, oid, typmod) AS (
   SELECT t.attnum, 0, t.atttypid, t.atttypmod FROM pg_catalog.pg_attribute t
   WHERE t.attrelid = $1::oid AND t.attnum > 0 AND NOT t.attisdropped
@@ -111,13 +154,18 @@ SELECT t.attname::text, t.attnum, pg_catalog.format_type(t.atttypid, t.atttypmod
                    AND e.deptype = 'e') THEN 'citext' END,
        pg_catalog.has_column_privilege(t.attrelid, t.attnum, 'SELECT'),
        t.atttypid::int8::text || ' ' || t.atttypmod::text || ' ' || t.attnotnull::text
-         || ' ' || t.attcollation::int8::text
+         || ' ' || t.attcollation::int8::text,
+       t.attnotnull, t.attidentity <> '',
+       t.atthasdef OR t.attidentity <> '' OR EXISTS (SELECT 1 FROM pg_catalog.pg_type dt
+         WHERE dt.oid = t.atttypid AND dt.typtype = 'd' AND dt.typdefault IS NOT NULL),
+       {own_code}
 FROM pg_catalog.pg_attribute t
 JOIN base b ON b.attnum = t.attnum
 JOIN pg_catalog.pg_type y ON y.oid = b.oid
 JOIN pg_catalog.pg_namespace s ON s.oid = y.typnamespace
 WHERE t.attrelid = $1::oid
-ORDER BY t.attnum";
+ORDER BY t.attnum")
+}
 
 /// The types a change covers: single values that a person can read in full.
 fn kind_of(type_name: &str) -> Option<ColumnType> {
@@ -225,7 +273,7 @@ impl Shape {
         if key.is_empty() {
             return unfit(say::no_key(&shown));
         }
-        let rows = client.query(COLUMNS_SQL, &[&oid]).await?;
+        let rows = client.query(columns_sql().as_str(), &[&oid]).await?;
         let mut definition = Definition::new(&oid.to_le_bytes());
         let mut columns = Vec::with_capacity(rows.len());
         let mut keyable = Vec::with_capacity(rows.len());
@@ -270,7 +318,128 @@ impl Shape {
             chars_max: row.try_get(4)?,
             kind: type_name.and_then(kind_of),
             readable: row.try_get(6)?,
+            not_null: row.try_get(8)?,
+            identity: row.try_get(9)?,
+            has_default: row.try_get(10)?,
+            default_runs_code: row.try_get(11)?,
         })
+    }
+
+    /// Every column besides the key, in the order of the table. Refuses a table with a row that could
+    /// not be kept whole.
+    pub(super) fn rest(&self) -> Result<Chosen, Unfit> {
+        for column in &self.columns {
+            if !column.readable {
+                return Err(Unfit(say::hidden_from_reader(&label(&column.name))));
+            }
+            if column.kind.is_none() {
+                return Err(Unfit(say::not_shown_in_full(&label(&column.name))));
+            }
+        }
+        Ok(Chosen(
+            (0..self.columns.len())
+                .filter(|position| !self.keys.contains(position))
+                .collect(),
+        ))
+    }
+
+    /// Finds the columns of new rows that have values for the columns `names`.
+    pub(super) fn adding(&self, names: &[String]) -> Result<Adding, Unfit> {
+        let given = names
+            .iter()
+            .map(|name| self.columns.iter().position(|column| column.name == *name))
+            .collect::<Option<Vec<usize>>>()
+            .ok_or_else(|| Unfit(say::NO_SUCH_COLUMN.to_owned()))?;
+        let mut filled_in = Vec::new();
+        for (position, column) in self.columns.iter().enumerate() {
+            if given.contains(&position) {
+                continue;
+            }
+            let shown = label(&column.name);
+            if column.has_default && column.default_runs_code {
+                return Err(Unfit(format!(
+                    "The default of {shown} runs a function written for this database. What it does cannot be checked, so give {shown} a value."
+                )));
+            }
+            if column.has_default {
+                filled_in.push(column.name.clone());
+            } else if column.not_null {
+                return Err(Unfit(say::needs_value(&shown)));
+            }
+        }
+        Ok(Adding {
+            given: Chosen(given),
+            filled_in,
+        })
+    }
+
+    /// Whether the column at `at` of the `chosen` ones takes no NULL.
+    pub(super) fn needs_value(&self, chosen: &Chosen, at: usize) -> bool {
+        self.columns[chosen.0[at]].not_null
+    }
+
+    /// The changed columns of a kept set, when the table still has them as it needs.
+    pub(super) async fn columns_of(
+        &self,
+        client: &impl GenericClient,
+        set: &ChangeSet,
+    ) -> Result<Option<Chosen>, tokio_postgres::Error> {
+        if set.action == ChangeAction::Update {
+            return Ok(self.changeable(client, &set.changed_columns).await?.ok());
+        }
+        let rest = self.rest().ok();
+        Ok(rest.filter(|rest| self.chosen_names(rest) == set.changed_columns))
+    }
+
+    /// Every foreign key to this table.
+    pub(super) async fn referrers(&self, client: &impl GenericClient) -> Fit<Vec<Referrer>> {
+        let columns = |table: &str, key: &str| {
+            format!(
+                "ARRAY(SELECT a.attname::text FROM pg_catalog.unnest(k.{key}) WITH ORDINALITY u(attnum, at) \
+                 JOIN pg_catalog.pg_attribute a ON a.attrelid = k.{table} AND a.attnum = u.attnum ORDER BY u.at)"
+            )
+        };
+        let sql = format!(
+            "SELECT n.nspname::text, c.relname::text, k.conrelid = k.confrelid, c.relrowsecurity, {}, {} \
+             FROM pg_catalog.pg_constraint k \
+             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             WHERE k.contype = 'f' AND k.confrelid = $1::oid AND k.conparentid = 0 ORDER BY k.oid",
+            columns("conrelid", "conkey"),
+            columns("confrelid", "confkey"),
+        );
+        let mut referrers = Vec::new();
+        for row in client.query(sql.as_str(), &[&self.oid]).await? {
+            let (schema, name): (String, String) = (row.try_get(0)?, row.try_get(1)?);
+            let own: bool = row.try_get(2)?;
+            let shown = label(&name);
+            if row.try_get::<_, bool>(3)? {
+                return unfit(format!(
+                    "{shown} refers to this table and has row security, which can hide rows from Mirno."
+                ));
+            }
+            let (there, here): (Vec<String>, Vec<String>) = (row.try_get(4)?, row.try_get(5)?);
+            let mut conditions = vec![self.key_condition_of("p.", 1)];
+            conditions.extend(there.iter().zip(&here).map(|(there, here)| {
+                format!("p.{} = c.{}", quote_ident(here), quote_ident(there))
+            }));
+            if own {
+                // A row that refers to itself goes with itself.
+                conditions.push("p.ctid <> c.ctid".to_owned());
+            }
+            referrers.push(Referrer {
+                sql: format!(
+                    "SELECT EXISTS (SELECT 1 FROM {} AS p, {}.{} AS c WHERE {})",
+                    self.quoted_table(),
+                    quote_ident(&schema),
+                    quote_ident(&name),
+                    conditions.join(" AND ")
+                ),
+                table: shown,
+                own,
+            });
+        }
+        Ok(Ok(referrers))
     }
 
     /// Finds the columns a change sets, and refuses those that identify rows here or elsewhere.
@@ -378,15 +547,17 @@ impl Shape {
     /// Finds the rows of a change and what its new values become in their columns. `values` reads
     /// the key and then the new values. For each key column it gives the text, and for each new
     /// value the text and whether it is longer than the column takes: an assignment refuses that,
-    /// where the cast here would cut it off.
+    /// where the cast here would cut it off. `leading` is how many columns of the key there are. A
+    /// new row has its place there instead.
     pub(super) fn matched_rows(
         &self,
+        leading: usize,
         chosen: &Chosen,
         values: &str,
         rows: u64,
         bytes_max: usize,
     ) -> String {
-        let keys: Vec<String> = (0..self.keys.len()).map(|at| format!("k{at}")).collect();
+        let keys: Vec<String> = (0..leading).map(|at| format!("k{at}")).collect();
         let news: Vec<String> = (0..chosen.0.len()).map(|at| format!("v{at}")).collect();
         let mut wanted: Vec<String> = keys
             .iter()
@@ -458,20 +629,78 @@ impl Shape {
         )
     }
 
+    /// Adds one row, the key first and then the other columns in the order of the table. Those the
+    /// server fills in are left out. When one of the key is among them, the row answers with its
+    /// key.
+    pub(super) fn insert_row(&self, filled_in: &[String]) -> String {
+        let rest = (0..self.columns.len()).filter(|position| !self.keys.contains(position));
+        let columns: Vec<&Column> = self
+            .keys
+            .iter()
+            .copied()
+            .chain(rest)
+            .map(|position| &self.columns[position])
+            .filter(|column| !filled_in.contains(&column.name))
+            .collect();
+        let names: Vec<String> = columns.iter().map(|c| quote_ident(&c.name)).collect();
+        let holes: Vec<String> = (1..=columns.len()).map(|at| format!("${at}")).collect();
+        let mut sql = format!(
+            "INSERT INTO {} ({}){} VALUES ({})",
+            self.quoted_table(),
+            names.join(", "),
+            overriding(columns.iter().copied()),
+            holes.join(", ")
+        );
+        let keys = self.key_names();
+        if keys.iter().any(|key| filled_in.contains(key)) {
+            let keys: Vec<String> = keys.iter().map(|key| text(&quote_ident(key))).collect();
+            sql.push_str(" RETURNING ");
+            sql.push_str(&keys.join(", "));
+        }
+        sql
+    }
+
+    /// See [`overriding`].
+    pub(super) fn overriding(&self, chosen: &Chosen) -> &'static str {
+        overriding(chosen.0.iter().map(|&position| &self.columns[position]))
+    }
+
+    /// Deletes one row by its key.
+    pub(super) fn delete_row(&self) -> String {
+        format!(
+            "DELETE FROM {} WHERE {}",
+            self.quoted_table(),
+            self.key_condition(1)
+        )
+    }
+
     fn key_condition(&self, first: usize) -> String {
+        self.key_condition_of("", first)
+    }
+
+    fn key_condition_of(&self, table: &str, first: usize) -> String {
         let parts: Vec<String> = self
             .keys
             .iter()
             .enumerate()
             .map(|(at, &position)| {
                 format!(
-                    "{} = ${}",
+                    "{table}{} = ${}",
                     quote_ident(&self.columns[position].name),
                     first + at
                 )
             })
             .collect();
         parts.join(" AND ")
+    }
+}
+
+/// What an INSERT says to write a number of its own into a column that the server numbers.
+fn overriding<'a>(mut columns: impl Iterator<Item = &'a Column>) -> &'static str {
+    if columns.any(|column| column.identity) {
+        " OVERRIDING SYSTEM VALUE"
+    } else {
+        ""
     }
 }
 
@@ -512,6 +741,10 @@ mod tests {
             chars_max: None,
             kind: Some(ColumnType::Text),
             readable: true,
+            not_null: false,
+            identity: false,
+            has_default: false,
+            default_runs_code: false,
         }
     }
 

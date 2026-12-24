@@ -1,45 +1,94 @@
 import {
   unknownKind,
+  type ChangeAction,
   type ChangePlan,
   type Environment,
   type NamedCell,
   type RecoveryCoverage,
   type RowChange,
 } from "@mirno/contracts";
+import { inert } from "./inert";
 
-export type ChangeVerb = "Update" | "Delete" | "Insert" | "Change";
-
-/** First keyword of the statement. The engine owns the real classification; this only words the copy. */
-export function changeVerb(sql: string): ChangeVerb {
-  const first = /^\s*(?:--[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*([A-Za-z]+)/
-    .exec(sql)?.[1]
-    ?.toUpperCase();
-  switch (first) {
-    case "UPDATE":
-      return "Update";
-    case "DELETE":
-      return "Delete";
-    case "INSERT":
-    case "REPLACE":
-      return "Insert";
-    default:
-      return "Change";
-  }
+interface ActionWords {
+  verb: string;
+  /** What stands between the rows and their table. */
+  into: string;
+  /** What one approval of one row, and of many, is for. */
+  one: string;
+  many: string;
+  /** What its rows are called, one and many. */
+  row: readonly [string, string];
+  /** What a receipt says was done. */
+  done: string;
 }
+
+const UPDATE: ActionWords = {
+  verb: "Update",
+  into: "in",
+  one: "update",
+  many: "updates",
+  row: ["row", "rows"],
+  done: "Changed",
+};
+const ACTIONS: Record<ChangeAction, ActionWords> = {
+  update: UPDATE,
+  insert: {
+    verb: "Add",
+    into: "to",
+    one: "new row",
+    many: "new rows",
+    row: ["new row", "new rows"],
+    done: "Added",
+  },
+  delete: {
+    verb: "Delete",
+    into: "from",
+    one: "deletion",
+    many: "deletions",
+    row: ["row to delete", "rows to delete"],
+    done: "Deleted",
+  },
+};
+
+/** The words for what a change does. One that this window does not know is a change of rows. */
+export const actionWords = (action: ChangeAction): ActionWords =>
+  (ACTIONS as Partial<typeof ACTIONS>)[action] ?? unknownKind(action as never, UPDATE, "change");
 
 export function pluralRows(count: number): string {
   return `${count} ${count === 1 ? "row" : "rows"}`;
 }
 
 export function reviewHeading(plan: ChangePlan, place: string): string {
-  const verb = changeVerb(plan.sql);
-  return `${verb} ${pluralRows(plan.rows.length)} in ${plan.table.name} on ${place}?`;
+  const { verb, into } = actionWords(plan.action);
+  return `${verb} ${pluralRows(plan.rows.length)} ${into} ${plan.table.name} on ${place}?`;
+}
+
+/** Which rows a change is about, above the list of them. */
+export function changedRows({ action, rows, table }: ChangePlan): string {
+  const { row } = actionWords(action);
+  return `${rows.length} ${row[rows.length === 1 ? 0 : 1]} in ${inert(table.name)}`;
 }
 
 /** The words of the button that asks for an approval. */
-export function approveLabel(rows: number): string {
-  return `Approve ${rows} ${rows === 1 ? "update" : "updates"} once`;
+export function approveLabel({ action, rows }: Pick<ChangePlan, "action" | "rows">): string {
+  const { one, many } = actionWords(action);
+  return `Approve ${rows.length} ${rows.length === 1 ? one : many} once`;
 }
+
+/** What the values in the review are called. A new row has none before, a deleted one none after. */
+export function reviewWords(action: ChangeAction): ValueWords {
+  if (action === "insert") return { after: "New" };
+  if (action === "delete") return { before: "Current" };
+  return { before: "Current", after: "Proposed" };
+}
+
+/** What the database adds to new rows by itself. Null when it adds nothing. */
+export function filledInSentence({ filledIn }: Pick<ChangePlan, "filledIn">): string | null {
+  if (filledIn.length === 0) return null;
+  return `The database fills in ${LIST.format(filledIn.map(inert))}.`;
+}
+
+const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 
 const WORDS = [
   "zero",
@@ -82,10 +131,10 @@ export interface ReviewColumn {
   column: string;
 }
 
-/** What the two values of a changed column are called. */
+/** What the two values of a changed column are called. A side without a word is not shown. */
 export interface ValueWords {
-  before: string;
-  after: string;
+  before?: string;
+  after?: string;
   /** What it means when both values of a row are the same, where that needs a word. */
   same?: string;
 }
@@ -100,19 +149,12 @@ export function reviewColumns(rows: readonly RowChange[], words: ValueWords): Re
     role: "key",
     column,
   }));
-  for (const { column } of first.before) {
-    columns.push({
-      id: `before:${column}`,
-      header: `${words.before} ${column}`,
-      role: "before",
-      column,
-    });
-    columns.push({
-      id: `after:${column}`,
-      header: `${words.after} ${column}`,
-      role: "after",
-      column,
-    });
+  // A row that is added has no values before.
+  for (const { column } of first.before.length > 0 ? first.before : first.after) {
+    for (const role of ["before", "after"] as const) {
+      if (words[role] === undefined) continue;
+      columns.push({ id: `${role}:${column}`, header: `${words[role]} ${column}`, role, column });
+    }
   }
   return columns;
 }

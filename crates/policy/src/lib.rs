@@ -74,20 +74,37 @@ pub fn classify_read(dialect: Dialect, sql: &str) -> Result<ReadStatement, Servi
     read::classify_read(dialect, sql)
 }
 
-/// One UPDATE taken apart. Its texts are written out of the parsed statement and hold together
-/// only inside [`ChangeStatement::values_query`].
+/// One change of the rows of one table, taken apart. Its texts are written out of the parsed
+/// statement and hold together only inside [`ChangeStatement::values_query`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeStatement {
     /// Schema is empty when the text did not name one.
     pub table: TableRef,
     /// The table as the statement names it, with its alias.
     pub source: String,
-    /// Column names and the SQL of their new values, in order. No column appears twice.
-    pub assignments: Vec<(String, String)>,
-    pub condition: Option<String>,
+    pub change: StatedChange,
 }
 
-/// Accepts exactly one UPDATE of one table whose conditions and new values pass
+/// What a [`ChangeStatement`] does to its table.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatedChange {
+    Update {
+        /// Column names and the SQL of their new values, in order. No column appears twice.
+        assignments: Vec<(String, String)>,
+        condition: Option<String>,
+    },
+    Insert {
+        /// Never empty. No column appears twice.
+        columns: Vec<String>,
+        /// The SQL of the values, for each row one of each column. Never empty.
+        rows: Vec<Vec<String>>,
+    },
+    Delete {
+        condition: Option<String>,
+    },
+}
+
+/// Accepts exactly one UPDATE, INSERT or DELETE of one table whose conditions and new values pass
 /// [`classify_read`]. The statement itself is never run.
 ///
 /// # Errors
@@ -180,17 +197,10 @@ pub fn approved_table_functions(dialect: Dialect) -> Vec<&'static str> {
 }
 
 /// Every function name the SQLite driver's authorizer allows, in sorted order. It is what
-/// [`approved_functions`] holds, less [`sqlite_policy_only_functions`], plus
-/// [`sqlite_engine_only_functions`].
+/// [`approved_functions`] holds, plus [`sqlite_engine_only_functions`].
 #[must_use]
 pub fn sqlite_engine_functions() -> Vec<&'static str> {
     sqlite_engine::engine_names()
-}
-
-/// SQLite names the policy approves and the authorizer refuses.
-#[must_use]
-pub fn sqlite_policy_only_functions() -> &'static [&'static str] {
-    sqlite_engine::POLICY_ONLY
 }
 
 /// SQLite names the authorizer allows and the policy does not approve.

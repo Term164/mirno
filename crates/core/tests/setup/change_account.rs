@@ -4,7 +4,7 @@ use crate::common::*;
 use crate::support::*;
 use mirno_contracts::*;
 use mirno_core::{SecretKey, SecretKind, SecretStore, unseal};
-use mirno_drivers::DriverError;
+use mirno_drivers::{DriverError, WriteRights};
 
 const CHANGE: &str = "S3ntinel-ch-90b2c6fa";
 
@@ -327,4 +327,28 @@ async fn a_change_is_not_looked_up_when_the_restricted_columns_cannot_be_placed(
         .unwrap_err();
     assert_eq!(error.code, ErrorCode::TimedOut);
     assert!(db.scopes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn it_may_add_and_delete_rows_only_on_a_local_connection() {
+    let h = Harness::new().await;
+    let db = add_server(&h, "db.test:5432");
+    *db.writes.lock().unwrap() = Capability::Available;
+    let p = project(&h, "Mine").await;
+    for (environment, rights) in [
+        (Environment::Local, WriteRights::EveryRow),
+        (Environment::Sandbox, WriteRights::UpdateRows),
+        (Environment::ProductionDump, WriteRights::UpdateRows),
+        (Environment::Production, WriteRights::UpdateRows),
+        (Environment::Unclassified, WriteRights::UpdateRows),
+    ] {
+        let mut d = with_account(&p, "writer");
+        d.environment = environment;
+        check(&h, d, both()).await;
+        assert_eq!(
+            h.connector.change_rights.lock().unwrap().take(),
+            Some(rights),
+            "{environment:?}"
+        );
+    }
 }

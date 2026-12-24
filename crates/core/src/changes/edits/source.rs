@@ -1,7 +1,9 @@
 //! The table behind a result: where each column of the result stands in it, and its key.
 
 use crate::util::plain_name;
-use mirno_contracts::{CatalogColumn, CatalogTable, ColumnType, ResultColumn, TableRef};
+use mirno_contracts::{
+    CatalogColumn, CatalogTable, ColumnType, NewRowColumn, ResultColumn, TableRef,
+};
 use mirno_policy::{RowOrigin, ShownColumn};
 use std::collections::HashSet;
 
@@ -22,6 +24,8 @@ pub(super) struct Source {
     pub columns: Vec<Placed>,
     /// Where the result shows the columns of the primary key, in the order of the key.
     pub key: Vec<usize>,
+    /// Every column of the table, also those that the result leaves out.
+    pub new_row: Vec<NewRowColumn>,
 }
 
 /// A column of the result, with its place in the table when it shows a column of it.
@@ -70,8 +74,8 @@ pub(super) fn places<'a>(
 
 /// What a person can pick for a column. A boolean is one in every engine, also where the database
 /// keeps it as a number.
-fn choices(shown: &ResultColumn, column: &CatalogColumn) -> Vec<String> {
-    if shown.column_type == ColumnType::Bool {
+fn choices(kind: ColumnType, column: &CatalogColumn) -> Vec<String> {
+    if kind == ColumnType::Bool {
         ["true", "false"].map(ToOwned::to_owned).to_vec()
     } else {
         column.choices.clone()
@@ -147,7 +151,9 @@ impl Source {
                         .clone(),
                     nullable: column.is_some_and(|column| column.nullable),
                     choices: match column {
-                        Some(column) if read_only.is_none() => choices(place.shown, column),
+                        Some(column) if read_only.is_none() => {
+                            choices(place.shown.column_type, column)
+                        }
                         _ => Vec::new(),
                     },
                     read_only: read_only.map(ToOwned::to_owned),
@@ -157,6 +163,18 @@ impl Source {
         Ok(Self {
             table: table.reference(),
             columns,
+            new_row: table
+                .columns
+                .iter()
+                .map(|column| NewRowColumn {
+                    name: column.name.clone(),
+                    column_type: column.column_type,
+                    database_type: column.database_type.clone(),
+                    nullable: column.nullable && column.primary_key_position.is_none(),
+                    has_default: column.has_default,
+                    choices: choices(column.column_type, column),
+                })
+                .collect(),
             key: key.iter().filter_map(|(_, at)| find(*at)).collect(),
         })
     }

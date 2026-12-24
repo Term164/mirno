@@ -364,6 +364,15 @@
             "type": "string"
           },
           "default": []
+        },
+        "columnType": {
+          "$ref": "#/$defs/ColumnType",
+          "default": "unknown"
+        },
+        "hasDefault": {
+          "description": "Whether the database fills the column in when a new row leaves it out: a default, or the\nnext number of a key.",
+          "type": "boolean",
+          "default": false
         }
       },
       "additionalProperties": false,
@@ -373,6 +382,23 @@
         "nullable",
         "generated",
         "restricted"
+      ]
+    },
+    "ColumnType": {
+      "type": "string",
+      "enum": [
+        "bool",
+        "int",
+        "decimal",
+        "float",
+        "text",
+        "json",
+        "date",
+        "time",
+        "timestamp",
+        "uuid",
+        "bytes",
+        "unknown"
       ]
     },
     "CatalogIndex": {
@@ -554,23 +580,6 @@
         "name",
         "type",
         "databaseType"
-      ]
-    },
-    "ColumnType": {
-      "type": "string",
-      "enum": [
-        "bool",
-        "int",
-        "decimal",
-        "float",
-        "text",
-        "json",
-        "date",
-        "time",
-        "timestamp",
-        "uuid",
-        "bytes",
-        "unknown"
       ]
     },
     "TruncationReason": {

@@ -120,6 +120,7 @@ fn receipt() -> Receipt {
         proposal_id: "prp".into(),
         target: target(),
         title: format!("{MARK} change"),
+        action: mirno_contracts::ChangeAction::Update,
         rows: 1,
         state: ReceiptState::Committed,
         committed_at: Some(NOW.into()),

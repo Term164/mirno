@@ -270,6 +270,8 @@ function changePlan(): ChangePlan {
     alsoChanged: [],
   });
   return {
+    action: "update",
+    filledIn: [],
     table: { schema: "core", name: "accounts" },
     keyColumns: ["id"],
     changedColumns: ["status"],
@@ -297,6 +299,7 @@ function proposal(state: Proposal["state"], id = "prp_accounts"): Proposal {
 
 function receipt(id: string, over: Pick<Receipt, "state"> & Partial<Receipt>): Receipt {
   return {
+    action: "update",
     id,
     proposalId: "prp_accounts",
     target: productionTarget,

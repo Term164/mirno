@@ -4,7 +4,7 @@ How a proposed change becomes a change in a database, and how it is undone. This
 
 ## What can be changed
 
-One `UPDATE` of ordinary columns in one table that has a primary key, on at most 100 rows. Everything else can be proposed and copied, but not applied, and the review says why:
+One `UPDATE` of ordinary columns in one table that has a primary key, on at most 100 rows. On a connection marked Local also one `INSERT` of rows or one `DELETE`, within the same limits, see [adding and deleting rows](#adding-and-deleting-rows). Everything else can be proposed and copied, but not applied, and the review says why:
 
 - the table has no primary key, or a key that is missing in a row
 - the key itself, a binary value, or a value too long to be shown in full would change
@@ -31,8 +31,8 @@ MySQL can set a column such as `updated_at` on its own whenever a row changes. T
 
 ## From draft to receipt
 
-1. **Draft.** An agent, a paired program or a person writes an `UPDATE`, or a person [edits cells](#editing-cells-in-a-result) in a result. It is kept as text and nothing runs.
-2. **Preview.** The review starts at once for a change that the person just asked for: edited cells, a statement of their own, a test or a revert. For a draft of an agent or a program the person starts it with **Review change**. How it goes on depends on the [environment](#where-a-change-is-reviewed). The SQL check takes the statement apart. Its conditions and new values are read on a read-only session, as a `SELECT`. What comes back is a change set: the exact key, old values and new values of every row, and a digest of each whole row. The proposed SQL is not used again.
+1. **Draft.** An agent, a paired program or a person writes a statement, or a person [edits cells](#editing-cells-in-a-result) in a result, fills in a new row or selects rows to delete. It is kept as text and nothing runs.
+2. **Preview.** The review starts at once for a change that the person just asked for: edited cells, a new row, rows to delete, a statement of their own, a test or a revert. For a draft of an agent or a program the person starts it with **Review change**. How it goes on depends on the [environment](#where-a-change-is-reviewed). The SQL check takes the statement apart. Its conditions and new values are read on a read-only session, as a `SELECT`. What comes back is a change set: the exact key, old values and new values of every row, and a digest of each whole row. The proposed SQL is not used again.
 3. **Approve once.** For production the review window shows the target, the rows, the old and new values, the recovery and the time left, and its button asks for a system dialog. Elsewhere the dialog comes at once. Only the dialog approves. It cannot be left out, because a window that shows text from a database or an agent must not be able to approve by itself. An answer that comes after the time is up does nothing, and Mirno says so. The service holds the change set in memory under the id of the preview. An approval takes it out, so it works once. After five minutes, or when the connection, its settings or its rules changed, it no longer works.
 4. **Write.** A second connection is opened that can write. It exists for this one change. It locks the file or the rows, checks the identity of the database and the shape of the table again, compares every row with its digest, updates each row by its key, and reads each row back. Any difference undoes all of it.
 5. **Record, then commit.** The way back and a pending receipt are written to Mirno's own encrypted file and forced to disk before the commit. If that fails, the change is rolled back.
@@ -87,37 +87,54 @@ NULL is last in the list when the column can be NULL. Typing finds a value, and 
 
 A result says at once when its table could not be changed anyway, for example because of a generated column. The rest is found in the review.
 
+## Adding and deleting rows
+
+Only on a connection marked Local. Everywhere else such a change is a proposal that can be copied, and the review says so. The brief keeps them away from production until they have safety tests of their own.
+
+**Add row** above a result opens a form with a field for each column of the table. A column that is left empty is not in the statement, so the database fills it in, or it is NULL. An empty text is a value of its own, with a button. The form names the columns that need a value, and it stays open with what was typed until the row can be proposed.
+
+**Delete row** is in the menu of a cell, for one row or all selected ones. Edited cells have to be reviewed or discarded first. Both are written as one statement, which a person can also write in a tab, and both go through the same preview, dialog and receipt as an update. In detail:
+
+- The preview of a new row shows its values and names the columns that the database fills in, such as the next number of a key or the time of day. What they became is read back before the commit and kept for the way back.
+- An `INSERT` names its columns and gives them with `VALUES`. One that takes its rows from a query is not offered.
+- The preview of a deletion reads every column of the rows, also those the result did not show. A row with a binary value or one that is too long could not be put back exactly, so it is not deleted.
+- A row that another row refers to is not deleted, whatever the table would do then. Rows that a cascade takes along would be in no review. For a row of the same table this shows only when the change is made, because both can be deleted together. Then nothing is written.
+- A table with a restricted column keeps its rows. The way back would have to hold the value that nobody may see.
+- A table with a trigger or a generated column is refused, as it is for an update.
+
+**Revert** deletes the rows that were added, if they are still as they were made, or puts the deleted ones back with their old keys, if nobody used those since.
+
 ## Undoing
 
-A receipt keeps the way back for seven days: the same kind of change set, in the other direction. **Revert** makes a new proposal from it and opens its review. If a row is no longer as the change left it, nothing is written, and the conflict shows the row with the names of the columns that changed. For a change made before Mirno kept a mark for each column, it says only that another column changed. A person can delete the way back at any time. The receipt stays.
+A receipt keeps the way back for seven days: a change set in the other direction. **Revert** makes a new proposal from it and opens its review. If a row is no longer as the change left it, nothing is written, and the conflict shows the row with the names of the columns that changed. For a change made before Mirno kept a mark for each column, it says only that another column changed. A person can delete the way back at any time. The receipt stays.
 
 What is stored has a format number. A change from a version of Mirno that this one cannot read is left out of the list and kept in the file. It cannot be reverted until a version that knows its format is used.
 
 ## When the outcome is unknown
 
-If Mirno stops, or the database does not answer, between the record and the answer to the commit, the receipt says that the outcome is unknown. Mirno never tries again and never decides by itself. If the database is only slow, its late answer settles the receipt, and until then nobody can. **Check outcome** reads the rows and counts how many hold the new values and how many the old. That is evidence, not proof, because someone else could have written the same values. A person decides, in a system dialog.
+If Mirno stops, or the database does not answer, between the record and the answer to the commit, the receipt says that the outcome is unknown. Mirno never tries again and never decides by itself. If the database is only slow, its late answer settles the receipt, and until then nobody can. **Check outcome** reads the rows and counts how many hold the new values and how many the old, or how many are there and how many are not. That is evidence, not proof, because someone else could have written the same values. A person decides, in a system dialog.
 
 At the next start, a receipt that is still pending becomes unknown. A change that was being applied and has no receipt did not reach its commit, so it is reported as not made.
 
 ## Who can do what
 
-| Surface             | Can                                                                                                          | Cannot                                 |
-| ------------------- | ------------------------------------------------------------------------------------------------------------ | -------------------------------------- |
-| Agents and programs | Draft                                                                                                        | Preview, approve, see receipts         |
-| Main window         | Draft, edit cells, start a test, discard, ask for a review, ask for a revert, an outcome check or a deletion | Approve                                |
-| Review window       | Preview, start a test, ask for the system dialog                                                             | Approve, reach any other part of Mirno |
-| System dialog       | Approve once, settle an unknown outcome, delete a way back                                                   |                                        |
+| Surface             | Can                                                                                                                               | Cannot                                 |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Agents and programs | Draft                                                                                                                             | Preview, approve, see receipts         |
+| Main window         | Draft, edit cells, add and delete rows, start a test, discard, ask for a review, ask for a revert, an outcome check or a deletion | Approve                                |
+| Review window       | Preview, start a test, ask for the system dialog                                                                                  | Approve, reach any other part of Mirno |
+| System dialog       | Approve once, settle an unknown outcome, delete a way back                                                                        |                                        |
 
 Changes are off when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
 
 ## What the write connection may do
 
-On SQLite an authorizer allows it to read, to begin and end a transaction, and to update the columns of the change in its one table. It refuses every other statement. Triggers and cascades are switched off in the engine as well, although such tables are refused before. Foreign keys are checked.
+On SQLite an authorizer allows it to read, to begin and end a transaction, and to do the one thing of the change in its one table: update its columns, add rows or delete them. It refuses every other statement. Triggers and cascades are switched off in the engine as well, although such tables are refused before. Foreign keys are checked.
 
 On PostgreSQL and MySQL the connection signs in with **another account** than the one that reads. The person adds it to the connection as the account for changes, and without it the connection only reads. Mirno signs in with it only to check the account and to make an approved change. No query of a person or an agent runs with it, and the reading account never writes.
 
 - Its password is a secret of its own in the credential store. It belongs to that user on that server, so it has to be entered again when either changes.
-- Each time it signs in, the server is asked what the account can do. It may read and update rows. It is refused when it can insert or delete rows, owns something, can create something, or has an administrative right. The setup window offers a script that makes an account with the right to read and update, and no more.
+- Each time it signs in, the server is asked what the account can do. It may read and update rows, and on a Local connection also add and delete them. It is refused when it can do more with rows than that, owns something, can create something, or has an administrative right. The setup window offers a script that makes an account with these rights, and no more. An account that can only update still works on Local, and a new row or a deletion then says which right is missing.
 - Its one transaction locks the table against alterations and the rows against other writers. It sets the reviewed values by key, with one prepared statement. On PostgreSQL it checks rules that the table checks late before the commit.
 
 It needs the main server. A copy that follows another server cannot be changed.

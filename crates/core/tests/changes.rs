@@ -304,8 +304,11 @@ async fn what_mirno_does_not_change_says_why_and_offers_no_approval() {
     let b = Bench::new().await;
     let before = b.rows(LOCAL);
     for (sql, part) in [
-        ("DELETE FROM accounts WHERE id = 104", "Only an UPDATE"),
-        ("DROP TABLE accounts", "Only an UPDATE"),
+        ("DELETE FROM accounts WHERE id = 104", "restricted column"),
+        (
+            "DROP TABLE accounts",
+            "Only an UPDATE, an INSERT or a DELETE",
+        ),
         ("UPDATE keyless SET a = 'y'", "no primary key"),
         (
             "UPDATE accounts SET recovery_code = 'x'",

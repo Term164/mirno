@@ -19,6 +19,7 @@ import { bindingsFor } from "../params";
 import { sameStatement } from "../sql";
 import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
 import { Ask } from "./ask.svelte";
+import { NewRow } from "./new-row.svelte";
 import { CloseGuard, editedVersions, type CloseOutcome } from "./close-guard.svelte";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
@@ -104,6 +105,10 @@ export class QueryTab implements TabBase {
   askedSql = $state<string | null>(null);
   /** The person wants to say what to change in the rows. */
   describingChange = $state(false);
+  /** The row the person writes for the table in front. */
+  readonly newRow = new NewRow();
+  /** The last change after which the rows were read again by themselves. */
+  readAgainAfter: string | null = null;
   /** The person came for the rows, so the SQL takes one line. */
   folded = $state(false);
   /** The person opened the editor. */
@@ -130,7 +135,7 @@ export class QueryTab implements TabBase {
     this.id = artifact.id;
     this.artifact = artifact;
     this.editor = editor;
-    this.closing = new CloseGuard(editor, this.results);
+    this.closing = new CloseGuard(editor, this.results, this.newRow);
     this.activeVersion = artifact.versions.at(-1)?.version ?? null;
     if (this.active?.chart) this.view = "chart";
   }

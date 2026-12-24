@@ -941,6 +941,10 @@
       "description": "Typed plan produced by the engine. Model text never reaches the writer.",
       "type": "object",
       "properties": {
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
+        },
         "table": {
           "$ref": "#/$defs/TableRef"
         },
@@ -962,8 +966,16 @@
             "$ref": "#/$defs/RowChange"
           }
         },
+        "filledIn": {
+          "description": "Columns that the database fills in when it adds the rows, such as the next number of a\nkey. The rows leave them out.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
         "sql": {
-          "description": "Runs once for each row. Its values are the new ones of that row, then its key.",
+          "description": "Runs once for each row.",
           "type": "string"
         },
         "warnings": {
@@ -981,6 +993,27 @@
         "rows",
         "sql",
         "warnings"
+      ]
+    },
+    "ChangeAction": {
+      "description": "What a change does to its rows. One change does one of them.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "update"
+          ]
+        },
+        {
+          "description": "The rows have no values before.",
+          "type": "string",
+          "const": "insert"
+        },
+        {
+          "description": "The rows have no values after.",
+          "type": "string",
+          "const": "delete"
+        }
       ]
     },
     "TableRef": {
@@ -1348,6 +1381,10 @@
         },
         "title": {
           "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/ChangeAction",
+          "default": "update"
         },
         "rows": {
           "type": "integer",

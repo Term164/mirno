@@ -5,13 +5,13 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequest, ConnectionId, Dialect, Environment, OutcomeEvidence, Project, ProjectId,
-    RowChange, TableRef,
+    AccessRequest, ChangeAction, ConnectionId, Dialect, Environment, OutcomeEvidence, Project,
+    ProjectId, RowChange, TableRef,
     defaults::{Changes, Grants, Limits, Pairing, Setup, defaults},
 };
 use mirno_drivers::{
     ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity, Session, SessionRole,
-    WriteLimits,
+    WriteLimits, WriteRights,
 };
 use mirno_link::Gateway;
 use std::{
@@ -156,10 +156,13 @@ pub struct ChangePrompt {
     pub endpoint_label: String,
     pub database: String,
     pub table: TableRef,
+    pub action: ChangeAction,
     /// All of them. A host shows as many as fit and says how many more there are.
     pub rows: Vec<RowChange>,
     /// What the person has to know besides the rows, such as a change without a condition.
     pub warnings: Vec<String>,
+    /// Columns of rows to add that the database fills in. The rows leave them out.
+    pub filled_in: Vec<String>,
     pub retention_days: u32,
     /// Whether this takes an earlier change back.
     pub is_revert: bool,
@@ -172,6 +175,7 @@ pub struct SettlePrompt {
     pub connection_name: String,
     pub environment: Environment,
     pub title: String,
+    pub action: ChangeAction,
     pub rows: u32,
     /// What it will count as: saved, or not saved.
     pub saved: bool,
@@ -246,6 +250,7 @@ pub trait Connector: Send + Sync {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError>;
@@ -256,6 +261,7 @@ pub trait Connector: Send + Sync {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), mirno_drivers::DriverError>;
 
     /// See [`mirno_drivers::finish_interrupted_write`].
@@ -283,10 +289,11 @@ impl Connector for DriverConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
         set: ChangeSet,
         limits: WriteLimits,
     ) -> Result<Box<dyn ChangeWriter>, mirno_drivers::DriverError> {
-        mirno_drivers::open_writer(endpoint, credentials, expected, set, limits).await
+        mirno_drivers::open_writer(endpoint, credentials, expected, rights, set, limits).await
     }
 
     async fn check_writer(
@@ -294,8 +301,9 @@ impl Connector for DriverConnector {
         endpoint: &Endpoint,
         credentials: &Credentials,
         expected: &ServerIdentity,
+        rights: WriteRights,
     ) -> Result<(), mirno_drivers::DriverError> {
-        mirno_drivers::check_writer(endpoint, credentials, expected).await
+        mirno_drivers::check_writer(endpoint, credentials, expected, rights).await
     }
 
     async fn finish_interrupted_write(

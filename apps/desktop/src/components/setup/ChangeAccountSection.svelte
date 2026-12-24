@@ -18,7 +18,7 @@
     id="setup-change-user"
     label="User name for changes"
     optional
-    hint="Use another account than the one above. It needs the right to read and update rows, and no more."
+    hint="Use another account than the one above. It needs the right to read and update rows, and on a Local connection to add and delete them."
     error={setup.problem("changeUser")}
   >
     {#snippet children({ id, describedby, invalid })}

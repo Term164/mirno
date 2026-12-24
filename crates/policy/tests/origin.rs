@@ -174,11 +174,8 @@ fn any_text_is_written_so_that_the_check_reads_it_back() {
                 .unwrap_or_else(|error| panic!("{dialect:?} {sql}: {error}"));
             assert_eq!(found.table.name, "odd `\" name");
             // What is run is written out of the parsed statement, so it has to hold the same.
-            assert!(
-                found.assignments[0].1.contains(&literal),
-                "{:?}",
-                found.assignments
-            );
+            let query = found.values_query(&[]);
+            assert!(query.contains(&literal), "{query}");
         }
         assert_eq!(text_literal(dialect, "a\0b"), None);
     }

@@ -1,6 +1,6 @@
 import type { ConnectionStatus, NextAction, ServiceError } from "@mirno/contracts";
 import { formatCount, formatUtc, pluralRows, type NoticeTone } from "@mirno/views/plain";
-import { ONLY_UPDATES } from "../statements";
+import { ONLY_ROWS } from "../statements";
 import { staleTitle, type ChangeSince } from "./stale";
 
 /** What pressing a notice button does. The pane maps each to a call, so the rule stays pure. */
@@ -97,7 +97,7 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
     add(
       "notice",
       spec("production", "This did not run", {
-        body: refusedChange ? `${runError.message} ${ONLY_UPDATES}` : runError.message,
+        body: refusedChange ? `${runError.message} ${ONLY_ROWS}` : runError.message,
         live: "alert",
         buttons: input.canPropose
           ? [{ label: "Review this change", effect: { kind: "proposeChange" }, disabled: null }]

@@ -1,13 +1,15 @@
-//! Cells that a person edited in a result, written down as one change.
+//! Cells that a person edited in a result, a row they added to its table or rows they deleted,
+//! written down as one change.
 //!
 //! The window only says which cell gets which text. Which row that is comes from the key in the
-//! rows the service kept, and which column from the statement that gave them. What comes out is an
-//! UPDATE like one a person types, so everything after it is the same.
+//! rows the service kept, and which column from the statement that gave them. What comes out is a
+//! statement like one a person types, so everything after it is the same.
 
 mod source;
 mod spell;
 mod statement;
 
+use super::preview::rows_stay;
 use crate::{
     Service,
     query::rows_gone,
@@ -16,18 +18,25 @@ use crate::{
     util::{invalid, plain_name},
 };
 use mirno_contracts::{
-    Actor, CellEdit, ColumnEditing, Dialect, ErrorCode, Proposal, RelationKind, ResultEditing,
-    ResultId, ServiceError,
+    Actor, Cell, CellEdit, ColumnEditing, ColumnType, Dialect, ErrorCode, NewValue, Proposal,
+    RelationKind, ResultEditing, ResultId, RowEditing, ServiceError,
 };
 use source::{Placed, Source};
-use statement::{EditedRow, NewValue};
-use std::{collections::BTreeMap, sync::Arc};
+use statement::{EditedRow, Spelled, Writing};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// A result whose rows are rows of one table, or why they are not.
 type Traced = Result<Source, String>;
 
 fn count(many: usize, one: &str, more: &str) -> String {
     format!("{many} {}", if many == 1 { one } else { more })
+}
+
+fn refused(reason: String) -> ServiceError {
+    ServiceError::new(ErrorCode::CapabilityDisabled, reason)
 }
 
 impl Service {
@@ -53,7 +62,13 @@ impl Service {
                         choices: placed.choices.clone(),
                     })
                     .collect(),
-                table: source.table,
+                table: source.table.clone(),
+                rows: match rows_stay(&rt, &source.table.name) {
+                    Some(reason) => RowEditing::Refused { reason },
+                    None => RowEditing::Allowed {
+                        columns: source.new_row,
+                    },
+                },
             },
         })
     }
@@ -117,21 +132,180 @@ impl Service {
         Ok(Err(reason))
     }
 
+    /// The table behind a result, read again. The key may have changed since the rows were read,
+    /// and it decides which row is meant.
+    async fn traced_for_change(
+        self: &Arc<Self>,
+        result: &ResultId,
+    ) -> Result<(Arc<ConnRuntime>, ResultMeta, Source), ServiceError> {
+        let meta = self.authorize_result(&Actor::Person, result).await?;
+        let rt = self.runtime(&meta.target.connection_id)?;
+        let source = self.trace(&rt, &meta, &[true]).await?.map_err(refused)?;
+        Ok((rt, meta, source))
+    }
+
+    /// Keeps a new row for the table behind a result as a draft. Nothing runs.
+    pub(crate) async fn draft_new_row(
+        self: &Arc<Self>,
+        result: &ResultId,
+        values: &[NewValue],
+    ) -> Result<Proposal, ServiceError> {
+        let (rt, _, source) = self.traced_for_change(result).await?;
+        if let Some(reason) = rows_stay(&rt, &source.table.name) {
+            return Err(refused(reason));
+        }
+        if values.is_empty() {
+            return Err(invalid("Give at least one column a value."));
+        }
+        let mut spelled: Vec<(String, String)> = Vec::with_capacity(values.len());
+        for NewValue { column, value } in values {
+            let known = source
+                .new_row
+                .iter()
+                .find(|known| known.name == *column)
+                .ok_or_else(|| invalid("The table has no such column any more."))?;
+            if spelled.iter().any(|(name, _)| name == column) {
+                return Err(invalid("A column can have only one value."));
+            }
+            let sql = self
+                .spelled(
+                    rt.seed.dialect,
+                    known.column_type,
+                    known.nullable,
+                    &Cell::Null,
+                    value.as_deref(),
+                )
+                .map_err(|what| invalid(format!("{}: {what}", plain_name(column))))?;
+            spelled.push((column.clone(), sql));
+        }
+        let missing: Vec<String> = source
+            .new_row
+            .iter()
+            .filter(|known| !known.nullable && !known.has_default)
+            .filter(|known| spelled.iter().all(|(name, _)| *name != known.name))
+            .map(|known| plain_name(&known.name))
+            .collect();
+        if !missing.is_empty() {
+            let (needs, them) = if missing.len() == 1 {
+                ("needs", "it")
+            } else {
+                ("need", "them")
+            };
+            return Err(invalid(format!(
+                "{} {needs} a value. The table has no default for {them}.",
+                missing.join(", ")
+            )));
+        }
+        let sql = Writing {
+            dialect: rt.seed.dialect,
+            default_schema: &rt.default_schema(),
+            source: &source,
+        }
+        .insert(&spelled);
+        mirno_policy::read_change(rt.seed.dialect, &sql)?;
+        let title = format!("Add a row to {}", plain_name(&source.table.name));
+        self.keep_draft(&rt, title, "Written by hand.".to_owned(), sql)
+            .await
+    }
+
+    /// Keeps the deletion of rows of a result as a draft. Nothing runs.
+    pub(crate) async fn draft_deletion(
+        self: &Arc<Self>,
+        result: &ResultId,
+        rows: &[u32],
+    ) -> Result<Proposal, ServiceError> {
+        let (rt, meta, source) = self.traced_for_change(result).await?;
+        if let Some(reason) = rows_stay(&rt, &source.table.name) {
+            return Err(refused(reason));
+        }
+        let rows: BTreeSet<u32> = rows.iter().copied().collect();
+        if rows.is_empty() {
+            return Err(invalid("Select the rows to delete."));
+        }
+        let most = self.changes.limits.rows_max;
+        if rows.len() > most as usize {
+            return Err(invalid(format!(
+                "One change can have at most {most} rows. Select fewer."
+            )));
+        }
+        let mut keys = Vec::with_capacity(rows.len());
+        for &index in &rows {
+            let key = self.key_of(rt.seed.dialect, &meta, &source, index)?;
+            // A row that a join shows twice is one row.
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        let sql = Writing {
+            dialect: rt.seed.dialect,
+            default_schema: &rt.default_schema(),
+            source: &source,
+        }
+        .delete(&keys);
+        mirno_policy::read_change(rt.seed.dialect, &sql)?;
+        let title = format!(
+            "Delete {} from {}",
+            count(keys.len(), "row", "rows"),
+            plain_name(&source.table.name)
+        );
+        self.keep_draft(&rt, title, "Selected by hand in a result.".to_owned(), sql)
+            .await
+    }
+
+    /// The key of one row of a result, as SQL.
+    fn key_of(
+        &self,
+        dialect: Dialect,
+        meta: &ResultMeta,
+        source: &Source,
+        index: u32,
+    ) -> Result<Vec<String>, ServiceError> {
+        let cells = self
+            .results
+            .row(&meta.result_id, index)
+            .ok_or_else(rows_gone)?;
+        let key = source.key.iter().map(|&at| spell::key(dialect, &cells[at]));
+        key.collect::<Option<_>>().ok_or_else(|| {
+            invalid(format!(
+                "Row {} has a key that cannot be written for certain, so it cannot be changed here.",
+                u64::from(index) + 1
+            ))
+        })
+    }
+
+    /// The text a person typed for a column, in place of `now`, as SQL.
+    fn spelled(
+        &self,
+        dialect: Dialect,
+        kind: ColumnType,
+        nullable: bool,
+        now: &Cell,
+        text: Option<&str>,
+    ) -> Result<String, &'static str> {
+        match text {
+            None if nullable => Ok("NULL".to_owned()),
+            None => Err("This column does not take NULL."),
+            Some(text) if text.len() > self.changes.limits.value_max_bytes => {
+                Err("The value is too long to be reviewed in full.")
+            }
+            Some(text) => spell::value(dialect, kind, now, text),
+        }
+    }
+
     /// Keeps edited cells as a draft of one change. Nothing runs.
     pub(crate) async fn draft_edits(
         self: &Arc<Self>,
         result: &ResultId,
         edits: &[CellEdit],
     ) -> Result<Proposal, ServiceError> {
-        let meta = self.authorize_result(&Actor::Person, result).await?;
-        let rt = self.runtime(&meta.target.connection_id)?;
-        // The key may have changed since the rows were read, and it decides which row is meant.
-        let source = self
-            .trace(&rt, &meta, &[true])
-            .await?
-            .map_err(|reason| ServiceError::new(ErrorCode::CapabilityDisabled, reason))?;
+        let (rt, meta, source) = self.traced_for_change(result).await?;
         let rows = self.edited_rows(&rt, &meta, &source, edits)?;
-        let sql = statement::update(rt.seed.dialect, &rt.default_schema(), &source, &rows);
+        let sql = Writing {
+            dialect: rt.seed.dialect,
+            default_schema: &rt.default_schema(),
+            source: &source,
+        }
+        .update(&rows);
         // What the review would refuse for its text is said while the edits are still there.
         mirno_policy::read_change(rt.seed.dialect, &sql)?;
 
@@ -191,14 +365,7 @@ impl Service {
                 .row(&meta.result_id, index)
                 .ok_or_else(rows_gone)?;
             let place = u64::from(index) + 1;
-            let mut key = Vec::with_capacity(source.key.len());
-            for &at in &source.key {
-                key.push(spell::key(dialect, &cells[at]).ok_or_else(|| {
-                    invalid(format!(
-                        "Row {place} has a key that cannot be written for certain, so it cannot be edited here."
-                    ))
-                })?);
-            }
+            let key = self.key_of(dialect, meta, source, index)?;
             let mut spelled = Vec::with_capacity(values.len());
             for (column, text) in values {
                 let Placed {
@@ -212,18 +379,11 @@ impl Service {
                 if let Some(reason) = read_only {
                     return Err(wrong(reason));
                 }
-                let sql = match text {
-                    None if *nullable => "NULL".to_owned(),
-                    None => return Err(wrong("This column does not take NULL.")),
-                    Some(text) if text.len() > self.changes.limits.value_max_bytes => {
-                        return Err(wrong("The value is too long to be reviewed in full."));
-                    }
-                    Some(text) => {
-                        let kind = meta.columns[column].column_type;
-                        spell::value(dialect, kind, &cells[column], text).map_err(wrong)?
-                    }
-                };
-                spelled.push(NewValue { column, sql });
+                let kind = meta.columns[column].column_type;
+                let sql = self
+                    .spelled(dialect, kind, *nullable, &cells[column], text)
+                    .map_err(wrong)?;
+                spelled.push(Spelled { column, sql });
             }
             rows.push(EditedRow {
                 key,

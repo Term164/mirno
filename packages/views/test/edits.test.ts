@@ -1,6 +1,12 @@
 import type { Cell, ResultEditing } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { CellEdits, fieldText, whyNot, withLineBreaksOf } from "../src/grid/edits.svelte";
+import {
+  CellEdits,
+  fieldText,
+  whyNot,
+  whyNotDeleted,
+  withLineBreaksOf,
+} from "../src/grid/edits.svelte";
 import { GeneratedRows } from "../src/grid/rows.svelte";
 
 const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: v.length });
@@ -65,9 +71,33 @@ describe("line breaks", () => {
   });
 });
 
+describe("why rows cannot be deleted", () => {
+  const rules = (rows: Extract<ResultEditing, { kind: "editable" }>["rows"]): ResultEditing => ({
+    kind: "editable",
+    table: { schema: "main", name: "people" },
+    columns: [],
+    rows,
+  });
+
+  it("says what the service says, and waits for edited cells", () => {
+    const edits = new CellEdits();
+    const allowed = rules({ kind: "allowed", columns: [] });
+    expect(whyNotDeleted({ rules: allowed, edits })).toBeNull();
+    expect(whyNotDeleted({ rules: null, edits })).toMatch(/still checking/);
+    expect(whyNotDeleted({ rules: { kind: "readOnly", reason: "No key." }, edits })).toBe(
+      "No key.",
+    );
+    const refused = rules({ kind: "refused", reason: "Only on Local." });
+    expect(whyNotDeleted({ rules: refused, edits })).toBe("Only on Local.");
+    edits.set(0, 0, "b", text("a"));
+    expect(whyNotDeleted({ rules: allowed, edits })).toMatch(/Review or discard/);
+  });
+});
+
 describe("why a cell cannot be edited", () => {
   const rules: ResultEditing = {
     kind: "editable",
+    rows: { kind: "allowed", columns: [] },
     table: { schema: "main", name: "t" },
     columns: [
       { columnId: "a", nullable: true, readOnly: null, choices: [] },

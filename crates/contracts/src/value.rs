@@ -64,9 +64,9 @@ impl Cell {
 }
 
 contract! {
-    #[derive(Eq, Copy, Hash)]
+    #[derive(Eq, Copy, Hash, Default)]
     #[serde(rename_all = "camelCase")]
-    pub enum ColumnType { Bool, Int, Decimal, Float, Text, Json, Date, Time, Timestamp, Uuid, Bytes, Unknown }
+    pub enum ColumnType { Bool, Int, Decimal, Float, Text, Json, Date, Time, Timestamp, Uuid, Bytes, #[default] Unknown }
 }
 
 contract! {

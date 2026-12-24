@@ -5,9 +5,13 @@ import { listOf } from "../text";
 import type { CellEditing } from "./cell-editing.svelte";
 import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
 import type { EditorDocument } from "./editor.svelte";
+import type { NewRow } from "./new-row.svelte";
 
 /** How a request to close a tab ended. `kept` means the tab stays, and says why. */
 export type CloseOutcome = "closed" | "kept" | "ignored";
+
+/** An edited cell, or the name or value of a column of a new row. */
+type Typed = EditedCell | string | null;
 
 type Results = ReadonlyMap<number, { cells: Pick<CellEditing, "edits"> }>;
 
@@ -23,19 +27,21 @@ export function editedVersions(results: Results): { version: number; text: strin
 
 /**
  * Whether a query tab may close. Closing stores the text first and keeps the tab while edited cells
- * are not proposed. Either way the person can drop it by closing again, so a tab always closes.
+ * or a new row are not proposed. Either way the person can drop it by closing again, so a tab always closes.
  */
 export class CloseGuard {
   readonly #editor: EditorDocument;
   readonly #results: Results;
   /** Closing saves the text first. When that fails, closing again drops it. */
   state = $state<CloseState>("open");
-  /** The edited cells that kept the tab open, and the sentence that says so. */
-  #refusedOver = $state.raw<{ message: string; edits: readonly EditedCell[] } | null>(null);
+  /** What kept the tab open, and the sentence that says so. */
+  #refusedOver = $state.raw<{ message: string; typed: readonly Typed[] } | null>(null);
+  readonly #newRow: Pick<NewRow, "values">;
 
-  constructor(editor: EditorDocument, results: Results) {
+  constructor(editor: EditorDocument, results: Results, newRow: Pick<NewRow, "values">) {
     this.#editor = editor;
     this.#results = results;
+    this.#newRow = newRow;
   }
 
   advance(event: CloseEvent): CloseAction {
@@ -44,23 +50,24 @@ export class CloseGuard {
     return step.action;
   }
 
-  /** Edited cells that were not proposed yet. They are kept nowhere but in the tab. */
-  #unproposed(): readonly EditedCell[] {
-    return [...this.#results.values()].flatMap(({ cells }) => cells.edits.list());
+  /** Edited cells and a new row that were not proposed yet. They are kept nowhere but in the tab. */
+  #unproposed(): readonly Typed[] {
+    const edits = [...this.#results.values()].flatMap(({ cells }) => cells.edits.list());
+    return [...edits, ...[...this.#newRow.values].flat()];
   }
 
-  #isAbout(edits: readonly EditedCell[]): boolean {
+  #isAbout(typed: readonly Typed[]): boolean {
     const now = this.#unproposed();
-    return now.length === edits.length && now.every((cell, at) => cell === edits[at]);
+    return now.length === typed.length && now.every((one, at) => one === typed[at]);
   }
 
-  /** Why the last close did not happen, for as long as the edited cells it is about are the same. */
+  /** Why the last close did not happen, for as long as what was typed is the same. */
   get problem(): string | null {
     const refused = this.#refusedOver;
-    return refused && this.#isAbout(refused.edits) ? refused.message : null;
+    return refused && this.#isAbout(refused.typed) ? refused.message : null;
   }
 
-  /** Whether closing was refused before. Cells that were edited since start this over. */
+  /** Whether closing was refused before. What was typed since starts this over. */
   hasRefused(): boolean {
     if (this.#refusedOver && this.problem === null) {
       this.#refusedOver = null;
@@ -83,10 +90,11 @@ export class CloseGuard {
       return false;
     }
     const edited = editedVersions(this.#results);
-    if (edited.length === 0) return true;
     const parts = edited.map(({ version, text }) => `${text} of version ${version}`);
+    if (this.#newRow.values.size > 0) parts.push("a new row");
+    if (parts.length === 0) return true;
     const message = `Not proposed yet: ${listOf(parts)}. ${how}`;
-    this.#refusedOver = { message, edits: this.#unproposed() };
+    this.#refusedOver = { message, typed: this.#unproposed() };
     this.#refuse(message);
     return false;
   }
