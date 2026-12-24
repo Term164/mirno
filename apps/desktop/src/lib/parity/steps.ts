@@ -208,12 +208,18 @@ export const STEPS: Step[] = [
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: true }),
   },
   {
-    name: "read the code of a view",
+    name: "read the code of a trigger",
     request: () => ({
       kind: "getDefinition",
       connectionId: LOCAL,
-      object: { kind: "view", schema: "main", name: "signup_comparison" },
+      object: {
+        kind: "trigger",
+        schema: "main",
+        table: "audited_settings",
+        name: "audited_settings_changed",
+      },
     }),
+    exact: (r) => (r.kind === "getDefinition" ? r.definition : undefined),
   },
   {
     name: "read the code of a view that does not exist",

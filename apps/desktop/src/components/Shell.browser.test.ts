@@ -365,10 +365,10 @@ describe("the Explorer", () => {
     await expect.element(definition.getByText("status IN ('active', 'inactive')")).toBeVisible();
     const list = screen.getByRole("complementary", { name: "What the database holds" });
     await list.getByRole("button", { name: "audited_settings" }).click();
-    const code = definition.getByRole("textbox", { name: "Code of audited_settings_audit" });
+    const code = definition.getByRole("textbox", { name: "Code of audited_settings_changed" });
     await expect.element(definition.getByText("Triggers", { exact: true })).toBeVisible();
     await expect.element(code).not.toBeInTheDocument();
-    await definition.getByRole("button", { name: "audited_settings_audit" }).click();
+    await definition.getByRole("button", { name: "audited_settings_changed" }).click();
     await expect.element(code).toBeVisible();
     await list.getByRole("button", { name: "signup_comparison" }).click();
     await expect

@@ -32,6 +32,7 @@ const TOOLS = [
   "list_targets",
   "search_schema",
   "describe_table",
+  "show_relationships",
   "run_read_query",
   "explain_query",
   "show_result",

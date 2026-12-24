@@ -167,7 +167,7 @@ export function lumenTables(): CatalogTable[] {
       ],
       indexes: [{ name: "accounts_email", columns: ["email"], unique: true }],
       foreignKeys: [],
-      checks: [{ name: "accounts_status", condition: "status IN ('active', 'inactive')" }],
+      checks: [{ name: null, condition: "status IN ('active', 'inactive')" }],
       approximateRows: 1240,
       comment: INJECTION_COMMENT,
     },
@@ -235,7 +235,7 @@ export function lumenTables(): CatalogTable[] {
       ],
       indexes: [],
       foreignKeys: [],
-      triggers: ["audited_settings_audit"],
+      triggers: ["audited_settings_changed"],
       approximateRows: 9,
       comment: null,
     },
@@ -329,10 +329,10 @@ SELECT country,
 FROM accounts
 WHERE deleted_at IS NULL AND NOT is_test
 GROUP BY country`,
-  audited_settings_audit: `CREATE TRIGGER audited_settings_audit
-AFTER UPDATE ON audited_settings
+  audited_settings_changed: `CREATE TRIGGER audited_settings_changed AFTER UPDATE ON audited_settings
 BEGIN
-  INSERT INTO import_log VALUES ('settings', datetime('now'));
+  INSERT INTO settings_audit (setting_key, old_value, new_value, changed_at)
+  VALUES (OLD.setting_key, OLD.value, NEW.value, NEW.updated_at);
 END`,
   signups_between: `CREATE FUNCTION signups_between(first date, last date) RETURNS bigint
 LANGUAGE sql STABLE

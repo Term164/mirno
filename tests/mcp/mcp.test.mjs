@@ -69,7 +69,7 @@ describe("handshake and listing", () => {
       const { process, info } = await start({ protocolVersion });
       assert.equal(info.protocolVersion, protocolVersion);
       const tools = await process.request("tools/list");
-      assert.equal(tools.result.tools.length, 9);
+      assert.equal(tools.result.tools.length, 10);
     }
   });
 
@@ -86,6 +86,7 @@ describe("handshake and listing", () => {
       "read_view",
       "run_read_query",
       "search_schema",
+      "show_relationships",
       "show_result",
     ]);
     for (const tool of result.tools) {
@@ -366,7 +367,7 @@ describe("malformed input", () => {
     const ping = await process.request("ping");
     assert.deepEqual(ping.result, {});
     const tools = await process.request("tools/list");
-    assert.equal(tools.result.tools.length, 9);
+    assert.equal(tools.result.tools.length, 10);
   });
 });
 

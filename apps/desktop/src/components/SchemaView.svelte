@@ -40,7 +40,7 @@
 <div class="schema">
   <aside class="list" aria-label="What the database holds" bind:this={list}>
     {#each groups as group (group.label)}
-      <h3>{group.label}</h3>
+      <h2>{group.label}</h2>
       <ul>
         {#each group.entries as entry (entry.id)}
           <li>
@@ -116,14 +116,14 @@
     padding: 8px;
     border-right: 1px solid var(--mirno-rule);
   }
-  .list h3 {
+  .list h2 {
     margin: 0;
     padding: 12px 8px 4px;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     font-weight: 600;
   }
-  .list h3:first-child {
+  .list h2:first-child {
     padding-top: 4px;
   }
   ul {
