@@ -3,6 +3,7 @@ import {
   type ArtifactVersion,
   type Cell,
   type CellEdit,
+  type ColumnType,
   type Connection,
   type ResultEditing,
 } from "@mirno/contracts";
@@ -12,6 +13,13 @@ import { Failure } from "./failure";
 import type { MemoryState } from "./state";
 
 const invalid = (message: string) => new Failure({ code: "INVALID_REQUEST", message });
+
+const rowsGone = () =>
+  new Failure({
+    code: "RESULT_EXPIRED",
+    message: "Those rows are no longer kept in memory. Run the query again to see them.",
+    nextAction: "runAgain",
+  });
 
 const expired = () =>
   new Failure({
@@ -76,10 +84,34 @@ export function editingOf(state: MemoryState, resultId: string): ResultEditing {
   };
 }
 
-const literal = (value: string | null): string =>
-  value === null ? "NULL" : `'${value.replaceAll("'", "''")}'`;
+const literal = (value: string): string => `'${value.replaceAll("'", "''")}'`;
 
-/** One UPDATE for each edited row. The real service writes a single statement for all of them. */
+/** What stands for a value of this type in a statement. */
+function spelled(type: ColumnType | undefined, value: string): string {
+  if (type !== "int") return literal(value);
+  if (!/^[-+]?\d+$/.test(value.trim())) throw new Error("Write a whole number.");
+  return value.trim();
+}
+
+interface EditedRow {
+  condition: string;
+  key: string[];
+  /** The new values by the place of their column in the result. */
+  values: Map<number, string>;
+}
+
+/** The new value of one column in every edited row. A row that gets none keeps its own. */
+function assignment(column: string, at: number, rows: readonly EditedRow[]): string {
+  const [first, ...others] = rows.map((row) => row.values.get(at));
+  if (first !== undefined && others.every((value) => value === first))
+    return `${column} = ${first}`;
+  const cases = rows
+    .filter((row) => row.values.has(at))
+    .map((row) => `\n      WHEN ${row.condition} THEN ${row.values.get(at)}`);
+  return `${column} = CASE${cases.join("")}\n      ELSE ${column}\n    END`;
+}
+
+/** One statement for all edited cells, as the real service writes it. The parity check compares. */
 export function changeOf(
   state: MemoryState,
   resultId: string,
@@ -88,50 +120,74 @@ export function changeOf(
   const editing = editingOf(state, resultId);
   if (editing.kind === "readOnly")
     throw new Failure({ code: "CAPABILITY_DISABLED", message: editing.reason });
-  if (edits.length === 0) throw invalid("There is no edited cell to propose.");
   const { version, connection, pages } = shownBy(state, resultId);
-  const rows = pages.flat();
   const columns = version.result?.columns ?? [];
-  const byRow = new Map<number, CellEdit[]>();
-  for (const edit of edits) byRow.set(edit.row, [...(byRow.get(edit.row) ?? []), edit]);
+  const name = (at: number) => columns[at]?.name ?? "";
+  const quoted = (text: string) => quoteIdentifier(connection.dialect, text);
+
+  const byRow = new Map<number, Map<number, string | null>>();
+  for (const edit of edits) {
+    const at = columns.findIndex((column) => column.id === edit.columnId);
+    if (at < 0) throw invalid("That column is not part of the result.");
+    const row = byRow.get(edit.row) ?? new Map<number, string | null>();
+    if (row.has(at)) throw invalid("A cell can have only one new value.");
+    byRow.set(edit.row, row.set(at, edit.value));
+  }
+  if (byRow.size === 0) throw invalid("There is no edited cell to propose.");
   const most = defaults.changes.rowsMax;
   if (byRow.size > most)
     throw invalid(`One change can have at most ${most} rows. Discard some of the edits.`);
-  const quoted = (name: string) => quoteIdentifier(connection.dialect, name);
-  const nameOf = (id: string) => columns.find((c) => c.id === id)?.name ?? id;
-  const statements = [...byRow].map(([row, cells]) => {
-    const stored = rows[row];
-    if (!stored) throw expired();
-    const set = cells.map((edit) => {
-      const at = columns.findIndex((c) => c.id === edit.columnId);
+
+  const table = lumenTables().find((t) => t.name === editing.table.name);
+  const key = (table?.columns ?? [])
+    .filter((column) => column.primaryKeyPosition !== null)
+    .map((column) => columns.findIndex((shown) => shown.name === column.name));
+  const stored = pages.flat();
+  const inOrder = <T>(entries: Iterable<[number, T]>) => [...entries].sort(([a], [b]) => a - b);
+  const rows = inOrder(byRow).map(([index, values]): EditedRow => {
+    const cells = stored[index];
+    if (!cells) throw rowsGone();
+    const own = key.map((at) => {
+      const cell = cells[at];
+      return spelled(columns[at]?.type, cell && "v" in cell ? String(cell.v) : "");
+    });
+    const next = inOrder(values).map(([at, value]): [number, string] => {
+      const wrong = (what: string) => invalid(`Row ${index + 1}, ${name(at)}: ${what}`);
       const rule = editing.columns[at];
-      const type = columns[at]?.type;
-      if (!rule) throw invalid("That column is not part of the result.");
-      const wrong = (what: string) => invalid(`Row ${row + 1}, ${nameOf(edit.columnId)}: ${what}`);
-      if (rule.readOnly !== null) throw wrong(rule.readOnly);
-      if (edit.value === null && !rule.nullable) throw wrong("This column does not take NULL.");
-      if (type === "int" && edit.value !== null && !/^\s*[-+]?\d+\s*$/.test(edit.value))
-        throw wrong("Write a whole number.");
-      return `${quoted(nameOf(edit.columnId))} = ${literal(edit.value)}`;
+      if (rule?.readOnly) throw wrong(rule.readOnly);
+      if (value === null) {
+        if (!rule?.nullable) throw wrong("This column does not take NULL.");
+        return [at, "NULL"];
+      }
+      try {
+        return [at, spelled(columns[at]?.type, value)];
+      } catch (error) {
+        throw wrong((error as Error).message);
+      }
     });
-    const where = columns.flatMap((column, at) => {
-      const inKey = lumenTables()
-        .find((t) => t.name === editing.table.name)
-        ?.columns.some((c) => c.name === column.name && c.primaryKeyPosition !== null);
-      const cell = stored[at];
-      if (!inKey || !cell || !("v" in cell)) return [];
-      const value = cell.t === "int" ? cell.v : literal(String(cell.v));
-      return [`${quoted(column.name)} = ${value}`];
-    });
-    return `UPDATE ${quoted(editing.table.name)}\nSET ${set.join(",\n    ")}\nWHERE ${where.join(" AND ")}`;
+    return {
+      condition: key.map((at, k) => `${quoted(name(at))} = ${own[k]}`).join(" AND "),
+      key: own,
+      values: new Map(next),
+    };
   });
-  const names = new Set(edits.map((edit) => nameOf(edit.columnId)));
-  const what = names.size === 1 ? [...names][0] : `${names.size} columns`;
+
+  const edited = [...new Set(rows.flatMap((row) => [...row.values.keys()]))].sort((a, b) => a - b);
+  const [only] = rows;
+  const condition =
+    rows.length === 1
+      ? only?.condition
+      : key.length === 1
+        ? `${quoted(name(key[0] ?? 0))} IN (${rows.map((row) => row.key[0]).join(", ")})`
+        : rows.map((row) => `(${row.condition})`).join("\n   OR ");
+  const set = edited.map((at) => assignment(quoted(name(at)), at, rows));
+  const what =
+    edited.length === 1 ? `Change ${name(edited[0] ?? 0)}` : `Change ${edited.length} columns`;
   const count = (many: number, one: string) => `${many} ${one}${many === 1 ? "" : "s"}`;
   return {
     connection,
-    title: `Change ${what} in ${editing.table.name}`,
-    intent: `Edited by hand in a result: ${count(edits.length, "cell")} in ${count(byRow.size, "row")}.`,
-    sql: statements.join(";\n"),
+    title: `${what} in ${editing.table.name}`,
+    intent: `Edited by hand in a result: ${count(edits.length, "cell")} in ${count(rows.length, "row")}.`,
+    sql: `UPDATE ${quoted(editing.table.name)}\nSET ${set.join(",\n    ")}\nWHERE ${condition}`,
   };
 }
