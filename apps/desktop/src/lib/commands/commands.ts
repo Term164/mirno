@@ -148,7 +148,7 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       },
     }),
     proposeChange: define("proposeChange", {
-      label: "Propose this change",
+      label: "Review this change",
       disabled: tab ? (tab.writeAtCaret ? undefined : NO_CHANGE_AT_CARET) : NO_TAB,
       run: () => {
         if (tab) return ctx.proposeChange(tab);

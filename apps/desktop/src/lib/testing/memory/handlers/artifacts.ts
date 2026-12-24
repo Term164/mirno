@@ -1,7 +1,7 @@
-import type { SavedQuery } from "@mirno/contracts";
+import type { Cell, SavedQuery } from "@mirno/contracts";
 import { analyze } from "../analyze";
 import { keptPages, shownBy } from "../edits";
-import { Failure } from "../failure";
+import { Failure, sleep } from "../failure";
 import type { Handlers } from "./types";
 
 const PLAN_NOTE = "This is a plan estimate. The query was not run and nothing was measured.";
@@ -10,13 +10,18 @@ export const artifactHandlers = {
   listArtifacts: (service, request) => ({
     kind: "listArtifacts",
     artifacts: [...service.artifacts.values()].filter(
-      (a) => a.target.projectId === request.projectId,
+      (a) => a.target.projectId === request.projectId && !service.closedArtifacts.has(a.id),
     ),
   }),
   getArtifact: (service, request) => ({
     kind: "getArtifact",
     artifact: service.artifactOf(request.artifactId),
   }),
+  openArtifact: (service, request) => {
+    const artifact = service.artifactOf(request.artifactId);
+    service.closedArtifacts.delete(artifact.id);
+    return { kind: "openArtifact", artifact };
+  },
   createArtifact: (service, request) => ({
     kind: "createArtifact",
     artifact: service.createArtifact(
@@ -61,10 +66,18 @@ export const artifactHandlers = {
     );
     return { kind: "copyArtifact", artifact: copy };
   },
-  closeArtifact: () => ({ kind: "closeArtifact" }),
+  closeArtifact: (service, request) => {
+    service.closedArtifacts.add(service.artifactOf(request.artifactId).id);
+    return { kind: "closeArtifact" };
+  },
   analyzeSql: (_service, request) => ({ kind: "analyzeSql", statements: analyze(request.sql) }),
   runArtifact: async (service, request) => {
     const artifact = service.artifactOf(request.artifactId);
+    if (service.closedArtifacts.has(artifact.id))
+      throw new Failure({
+        code: "CONFLICT",
+        message: "This tab is closed. Reopen it to run it.",
+      });
     const { queryId, version } = await service.queries.runQuery(
       artifact,
       request.sql,
@@ -100,6 +113,23 @@ export const artifactHandlers = {
       code: "RESULT_EXPIRED",
       message: "This value is too long to show in full. Select a part of it in the query.",
     });
+  },
+  saveResult: async (service, request) => {
+    const { pages, title } = shownBy(service, request.resultId);
+    if (service.options.confirmDelayMs > 0) await sleep(service.options.confirmDelayMs);
+    if (service.options.confirmChoice === "cancel") return { kind: "saveResult", saved: null };
+    const cells = pages.flat(2);
+    const whole = (cell: Cell) =>
+      cell.t !== "bytes" && cell.t !== "unsupported" && !(cell.t === "text" && cell.truncated);
+    const name = title.replace(/[^\p{L}\p{N}_-]+/gu, " ").trim() || "result";
+    return {
+      kind: "saveResult",
+      saved: {
+        name: `${name}.${request.format === "json" ? "json" : "csv"}`,
+        rows: pages.flat().length,
+        notWhole: cells.filter((cell) => !whole(cell)).length,
+      },
+    };
   },
   explainArtifact: (service, request) => {
     const artifact = service.artifactOf(request.artifactId);

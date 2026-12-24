@@ -81,6 +81,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: An agent can call several tools at once. A second card could wait where nobody looks. (2026-12-23)
 - A change is approved outside the window. The shared review card can show a change and send it back, and has no approval.
   Why: The card had a mode for approving, although a renderer must never approve. In the review window its button asks for the system dialog. (2026-12-23)
+- A change that a person just asked for opens its review at once. Its tab says where it stands and shows no second preview, and the review window closes after a change was saved.
+  Why: The same rows stood in the tab, in the review window and in the system dialog. The brief asks for the last two: a separate review and a native confirmation. (2026-12-24)
 
 ## Database drivers
 
@@ -325,14 +327,39 @@ How it works is in [Changing data](changes.md).
   Why: Following the system keeps working with any theme. (2026-12-24)
 - A theme is copied as JSON, not saved as a file.
   Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
+- Rows are saved as a file by the service, from the rows it kept. A window names a result and a format. The person names the file in a system dialog, and the window is told its name without the folder.
+  Why: The window keeps having no right to write files, and it cannot put anything else in one. (2026-12-24)
+- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. JSON keeps every digit of a number.
+  Why: One file cannot be both exact and safe to open in a spreadsheet. (2026-12-24)
+- A file is written at the chosen place itself, without a second file beside it.
+  Why: The system dialog allows the one file that was picked. On a Mac another one in the same folder can make the system ask. (2026-12-24)
 - The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.
   Why: The inspector opens under the grid and hid the value it shows. A row that a person scrolled away from must not jump back. (2026-12-24)
 - The tab strip ends with a list of all open tabs. Its button says "new" when a tab that is out of view has a result nobody has looked at.
   Why: A strip that scrolls hides tabs, and a result that arrives in the background must be found without scrolling. (2026-12-24)
 - A question goes to the connection of the tab in front, for a change as for a query. The default for new tabs counts only when the tab names none.
   Why: With a change on Production in front, the pane named another database than the window did. Reading is still asked for per connection. (2026-12-24)
+- Showing a closed tab again is a request of its own, `openArtifact`. Reading a tab changes nothing.
+  Why: The window brought tabs back without telling the service, which then refused to run them. (2026-12-24)
+- Deleting a thread leaves its open tabs open.
+  Why: They stayed on the screen but could not run, and were gone after a restart, with any SQL written in them. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
+
+## The website
+
+- The website is one page, written into its file when it is built, in `apps/site`. It uses the tokens and parts of `packages/views`, and it can be read without scripts.
+  Why: A page of its own would drift from the app. Files alone can be served by any host. (2026-12-24)
+- One setting, `repository.public` in `config/site.json`, turns on every link to the repository, the commands to build Mirno and the list of documents.
+  Why: The repository is private until the site goes live. Links that lead nowhere must not be shown, and must not be forgotten either. (2026-12-24)
+- The site is made for Cloudflare. The repository has the headers, and nothing that publishes it.
+  Why: The owner chose the host and has the domain. Publishing is a step of its own that a person takes. (2026-12-24)
+- The site presents Codex as working. [`docs/capabilities.md`](capabilities.md) keeps saying that no real answer was seen.
+  Why: The owner will test Codex before the site goes live. That test is on the list in the [README of the site](../apps/site/README.md). (2026-12-24)
+- The site follows the light or dark setting of the system and has no switch. It stores nothing and asks no other host for anything.
+  Why: A switch would have to be remembered. A site about care with data should not collect any. (2026-12-24)
+- The pictures of the README and of the website come from one script that uses the real app. The numbers and versions on the site are compared with the documents in a test.
+  Why: A drawn picture or a copied number can show something the app does not do. (2026-12-24)
 
 ## Development and tests
 
@@ -354,6 +381,8 @@ How it works is in [Changing data](changes.md).
   Why: Every test run rewrote 124 tracked files without formatting. (2026-12-22)
 - `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers, with the words of an error. A new kind of request does not compile until it has a step there or a reason to have none.
   Why: Tests against a stand-in prove nothing once the stand-in behaves differently. (2026-12-22)
+- In the view for other programs, the class that keeps a component's styles to itself is named after the path of its file in the repository.
+  Why: Svelte names it after the path from the folder the build is started in, or after the whole path. The built file is committed and compared, and was stale in every checkout but one. (2026-12-24)
 - The list of all contract types is generated with them.
   Why: It was written by hand, with a script that checked it. (2026-12-24)
 - What Tauri's own file repeats from `config/defaults.json` is compared in a test.

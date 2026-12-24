@@ -64,13 +64,13 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 - An audit of the code on 2026-12-24 found five faults and six places that were hard to maintain. All are fixed. What was decided is in [`docs/decisions.md`](docs/decisions.md). In the macOS app on the same day, an approval that was pressed after the question had run out changed nothing, and Mirno said why.
 - Of the six fixes before that audit, the whole focus frames of the table were seen in the macOS app. Covered by tests but not seen there: a change whose connection was removed, a preview that expires in the main window, the name of a MySQL database in the system dialog, the focus in the project menu, and the words of the removal dialog.
 
-| Part of M4                        | State                                                                                        |
-| --------------------------------- | -------------------------------------------------------------------------------------------- |
-| Review, approval and receipts     | Works on SQLite, PostgreSQL and MySQL                                                        |
-| Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                        |
-| A person writes the change        | As an `UPDATE` in a tab, or by editing cells of a result. Both with Propose change.          |
-| An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits. |
-| Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                        |
+| Part of M4                        | State                                                                                                              |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Review, approval and receipts     | Works on SQLite, PostgreSQL and MySQL                                                                              |
+| Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                                              |
+| A person writes the change        | As an `UPDATE` in a tab, or by editing cells of a result. Both with Review change, which opens the review at once. |
+| An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits.                       |
+| Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                                              |
 
 **M5 · Release candidate.** "Platform packaging, accessibility, performance, documentation, license review. Matrix and known limitations published internally, no untested production write pathway enabled." In progress.
 
@@ -82,6 +82,7 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | Packaging      | Not started                                                                                                                                                                                                                                                             |
 | Documentation  | What works on each database and the known limits, accounts, backup and recovery, a demo and the threat model are written. The demo, a lost key and its recovery were tried in the browser on 2026-12-24. The [list of documents](README.md#documents) is in the README. |
 | License review | What ships was checked and nothing stands in the way of paid builds. The notices are in the app, and each merge checks them. The terms themselves wait for the owner and a lawyer. See [`docs/licenses.md`](docs/licenses.md).                                          |
+| Website        | Built in `apps/site` and not published. What has to happen first is in [its README](apps/site/README.md).                                                                                                                                                               |
 
 ## Known gaps
 

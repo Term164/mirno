@@ -4,12 +4,13 @@
 //! nothing else. It loads the same bundle as the main window with `?surface=setup`, which is how
 //! the page knows which surface it is. The window is created here, never by the webview.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ProposalId, ServiceError};
 use mirno_core::{SetupHost, SetupTarget};
-use rfd::AsyncFileDialog;
+use rfd::{AsyncFileDialog, FileHandle};
 use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::oneshot;
 
@@ -65,13 +66,16 @@ impl<R: Runtime> NativeSetupHost<R> {
 
     /// Shows a file dialog over a window. `None` when the person closes it. `opened` runs once
     /// the dialog is on screen.
-    async fn pick(
+    async fn pick<F>(
         &self,
         window: &'static str,
         no_window: &'static str,
-        prepared: impl FnOnce(AsyncFileDialog) -> AsyncFileDialog + Send + 'static,
+        show: impl FnOnce(AsyncFileDialog) -> F + Send + 'static,
         opened: fn(),
-    ) -> Result<Option<PathBuf>, ServiceError> {
+    ) -> Result<Option<PathBuf>, ServiceError>
+    where
+        F: Future<Output = Option<FileHandle>> + Send + 'static,
+    {
         let parent = self
             .app
             .get_webview_window(window)
@@ -80,7 +84,7 @@ impl<R: Runtime> NativeSetupHost<R> {
         // Same pattern as the confirmation dialogs: build on the main thread, wait elsewhere.
         self.app
             .run_on_main_thread(move || {
-                let picked = prepared(AsyncFileDialog::new().set_parent(&parent)).pick_file();
+                let picked = show(AsyncFileDialog::new().set_parent(&parent));
                 opened();
                 std::thread::spawn(move || {
                     let handle = tauri::async_runtime::block_on(picked);
@@ -135,6 +139,7 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
                 Some(extensions) => dialog.add_filter("Supported files", extensions),
                 None => dialog,
             }
+            .pick_file()
         };
         self.pick(
             SETUP_WINDOW,
@@ -159,12 +164,35 @@ impl<R: Runtime> SetupHost for NativeSetupHost<R> {
                 Some(folder) => dialog.set_directory(folder),
                 None => dialog,
             }
+            .pick_file()
         };
         self.pick(
             MAIN_WINDOW,
             "Open the main window to choose a program.",
             prepared,
             keep_links,
+        )
+        .await
+    }
+
+    async fn choose_save_path(&self, name: &str) -> Result<Option<PathBuf>, ServiceError> {
+        let name = name.to_owned();
+        let show = move |dialog: AsyncFileDialog| {
+            let ending = Path::new(&name).extension().and_then(OsStr::to_str);
+            let dialog = match ending {
+                Some(ending) => dialog.add_filter(ending.to_uppercase(), &[ending]),
+                None => dialog,
+            };
+            dialog
+                .set_title("Save the rows as a file")
+                .set_file_name(&name)
+                .save_file()
+        };
+        self.pick(
+            MAIN_WINDOW,
+            "Open the main window to save a file.",
+            show,
+            || {},
         )
         .await
     }

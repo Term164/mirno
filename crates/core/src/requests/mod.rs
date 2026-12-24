@@ -130,6 +130,9 @@ impl Service {
             Request::GetArtifact { artifact_id } => Response::GetArtifact {
                 artifact: self.load_artifact(&artifact_id).await?,
             },
+            Request::OpenArtifact { artifact_id } => Response::OpenArtifact {
+                artifact: self.open_artifact(&artifact_id).await?,
+            },
             Request::CreateArtifact {
                 connection_id,
                 thread_id,
@@ -226,6 +229,9 @@ impl Service {
                 column_id,
             } => Response::GetCellValue {
                 value: self.fetch_cell_value(&result_id, row, &column_id).await?,
+            },
+            Request::SaveResult { result_id, format } => Response::SaveResult {
+                saved: self.save_result(request_id, &result_id, format).await?,
             },
 
             // Access

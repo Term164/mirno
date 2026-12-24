@@ -1,4 +1,4 @@
-import type { Cell, ChangePlan, ResultColumn } from "@mirno/contracts";
+import { MirnoError, type Cell, type ChangePlan, type ResultColumn } from "@mirno/contracts";
 import {
   CellEdits,
   CellInspector,
@@ -59,15 +59,6 @@ describe("TargetBadge", () => {
 });
 
 describe("ChangeReviewCard", () => {
-  it("has no default between approving and inspecting", () => {
-    type WithoutReview = Omit<ComponentProps<typeof ChangeReviewCard>, "review">;
-    // svelte-check fails here when the review choice becomes optional again.
-    const missing = (props: WithoutReview): ComponentProps<typeof ChangeReviewCard> =>
-      // @ts-expect-error The review choice is required.
-      props;
-    expect(typeof missing).toBe("function");
-  });
-
   const long = (letter: string) => `${letter.repeat(300)}  end-${letter}`;
   const value = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
   const plan = {
@@ -97,7 +88,8 @@ describe("ChangeReviewCard", () => {
       plan,
       recovery: { kind: "none", reason: "Test." },
       secondsRemaining: null,
-      review: { mode: "inspect" },
+      waiting: false,
+      onAsk: () => undefined,
       onCancel: () => undefined,
     });
     await screen.getByRole("button", { name: "View SQL" }).click();
@@ -153,7 +145,7 @@ describe("ResultGrid clipboard", () => {
     const result = await copied([sheetRow("=1+1", "-3"), sheetRow("plain", "5")]);
     expect(result.text).toBe("=1+1\t-3\nplain\t5");
     expect(result.notice).toMatch(/spreadsheet may run it as a formula/);
-    expect(result.notice).toMatch(/Copy for spreadsheets/);
+    expect(result.notice).toMatch(/Copy selection for spreadsheets/);
   });
 
   it("stays quiet when only typed numbers are negative", async () => {
@@ -162,7 +154,7 @@ describe("ResultGrid clipboard", () => {
     expect(result.notice).not.toMatch(/formula/);
   });
 
-  it("offers a separate action that prefixes risky text and leaves numbers alone", async () => {
+  it("copies the whole table, prefixes risky text and leaves numbers alone", async () => {
     const written: string[] = [];
     const original = navigator.clipboard.writeText.bind(navigator.clipboard);
     Object.defineProperty(navigator.clipboard, "writeText", {
@@ -176,11 +168,9 @@ describe("ResultGrid clipboard", () => {
         source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
         label: "Sheet rows",
       });
-      const button = screen.getByRole("button", { name: "Copy for spreadsheets" });
-      await expect.element(button).toBeDisabled();
-      await screen.getByRole("grid").click();
-      await userEvent.keyboard("{Control>}a{/Control}");
-      await button.click();
+      // No Export where the page cannot save a file.
+      expect(screen.getByRole("button", { name: "Export" }).elements()).toHaveLength(0);
+      await screen.getByRole("button", { name: "Copy table" }).click();
       await vi.waitFor(() => expect(written).toHaveLength(1));
       expect(written).toEqual(["name\tgain\n'=1+1\t-3\n'@home\t5"]);
     } finally {
@@ -189,6 +179,71 @@ describe("ResultGrid clipboard", () => {
         value: original,
       });
     }
+  });
+});
+
+describe("ResultGrid export", () => {
+  const rows: Cell[][] = [[{ t: "int", v: "1" }], [{ t: "int", v: "2" }]];
+  const grid = (save: ComponentProps<typeof ResultGrid>["save"], more = {}) =>
+    render(ResultGrid, {
+      columns: [{ id: "n", name: "n", type: "int", databaseType: "INTEGER" }],
+      source: new GeneratedRows(rows.length, (i) => rows[i] as Cell[]),
+      label: "Numbers",
+      save,
+      ...more,
+    });
+  const choose = async (name: string) => {
+    await page.getByRole("button", { name: "Export" }).click();
+    await page.getByRole("menuitem", { name }).click();
+  };
+
+  it("asks for the format, says what was saved and what the file does not hold", async () => {
+    const asked: string[] = [];
+    await grid(
+      async (format) => {
+        asked.push(format);
+        return { name: "numbers.json", rows: 2, notWhole: 1 };
+      },
+      { truncated: "rowLimit" },
+    );
+    await choose("Save as JSON…");
+    await expect
+      .element(page.getByText("Saved 2 rows as numbers.json", { exact: true }))
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("alert"))
+      .toHaveTextContent(
+        "The file has the rows shown here. The query has more. 1 value is not whole in the file: very long text is cut, and binary values are only described.",
+      );
+    expect(asked).toEqual(["json"]);
+    await expect.element(page.getByRole("button", { name: "Export" })).toHaveFocus();
+  });
+
+  it("says nothing when the person closed the dialog, and why when it failed", async () => {
+    const answers = [
+      () => Promise.resolve(null),
+      () =>
+        Promise.reject(
+          new MirnoError({ code: "INVALID_REQUEST", message: "Mirno may not write there." }),
+        ),
+    ];
+    await grid(() => answers.shift()!());
+    await choose("Save as CSV…");
+    await expect.element(page.getByRole("button", { name: "Export" })).toBeEnabled();
+    expect(page.getByRole("alert").elements()).toHaveLength(0);
+    await choose("Save as CSV…");
+    await expect.element(page.getByRole("alert")).toHaveTextContent("Mirno may not write there.");
+  });
+
+  it("waits until every row is there, and closes its menu with a second press", async () => {
+    const screen = await grid(() => Promise.resolve(null), { unfinished: true });
+    const button = page.getByRole("button", { name: "Export" });
+    await expect.element(button).toBeDisabled();
+    await screen.rerender({ unfinished: false });
+    await button.click();
+    await expect.element(page.getByRole("menu", { name: "Export" })).toBeVisible();
+    await button.click();
+    expect(page.getByRole("menu").elements()).toHaveLength(0);
   });
 });
 

@@ -1,5 +1,6 @@
 packages:
   - apps/desktop
+  - apps/site
   - packages/*
 
 # Packages that more than one part of the workspace uses. They have one version, set here.

@@ -127,6 +127,16 @@ impl Service {
         Ok(artifact)
     }
 
+    /// The person opened the tab, also one they closed before. From here on it runs again, and it
+    /// is among the open ones after a restart.
+    pub(super) async fn open_artifact(&self, id: &ArtifactId) -> Result<Artifact, ServiceError> {
+        let artifact = self.load_artifact(id).await?;
+        let key = id.clone();
+        self.db(move |db| db.set_artifact_closed(&key, false))
+            .await?;
+        Ok(artifact)
+    }
+
     pub(super) async fn close_artifact(&self, id: ArtifactId) -> Result<(), ServiceError> {
         let artifact = self.load_artifact(&id).await?;
         if let Ok(rt) = self.runtime(&artifact.target.connection_id) {

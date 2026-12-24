@@ -75,6 +75,9 @@ export const threadHandlers = {
     if (service.agent.activeTurn(request.threadId))
       throw busy("The agent is still answering in this thread. Stop it first.");
     service.threads = service.threads.filter((t) => t.id !== request.threadId);
+    for (const artifact of service.artifacts.values())
+      if (artifact.threadId === request.threadId)
+        service.artifacts.set(artifact.id, { ...artifact, threadId: null });
     return { kind: "deleteThread" };
   },
   sendPrompt: (service, request) => {

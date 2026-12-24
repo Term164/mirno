@@ -1,0 +1,207 @@
+@import "@mirno/views/fonts.css";
+@import "@mirno/views/theme.css";
+
+:root {
+  --site-gutter: 48px;
+  --site-ground: var(--mirno-canvas);
+}
+
+/* In the dark the fixed sea and the canvas are nearly the same, so the page is all sea. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --site-ground: var(--mirno-deep-water);
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: var(--site-ground);
+  color: var(--mirno-ink);
+  font-family: var(--mirno-font-sans);
+  font-size: var(--mirno-text-body-site);
+  line-height: var(--mirno-leading-body-site);
+}
+
+h1,
+h2,
+h3,
+p,
+figure,
+ul,
+ol {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-family: var(--mirno-font-display);
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+h2 {
+  font-size: clamp(32px, 3.6vw, 46px);
+  line-height: 1.1;
+  letter-spacing: var(--mirno-tracking-section);
+}
+
+h3 {
+  font-size: inherit;
+}
+
+/* About 62 characters. `ch` would be the width of a zero, which is wider than most. */
+p {
+  max-width: 31em;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--mirno-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+button {
+  font: inherit;
+}
+
+:focus-visible {
+  outline: var(--mirno-ring) solid var(--mirno-accent);
+  outline-offset: 3px;
+  border-radius: var(--mirno-radius-control);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+th,
+td {
+  padding: var(--mirno-space-3);
+  border-bottom: 1px solid var(--mirno-rule);
+  text-align: left;
+  vertical-align: top;
+}
+
+th {
+  font-weight: 600;
+}
+
+/* The sea of the first screen and the last. Its colours are those of the dark theme. */
+.sea {
+  background: var(--mirno-deep-water);
+  color: var(--mirno-ink);
+}
+
+.wide {
+  width: min(1200px, 100% - 2 * var(--site-gutter));
+  margin-inline: auto;
+}
+
+.section {
+  padding-top: clamp(72px, 9vw, 128px);
+}
+
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-content: start;
+}
+
+.halves {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--mirno-space-6) 72px;
+  align-items: start;
+}
+
+.quiet {
+  color: var(--mirno-muted);
+}
+
+/* A table with one row for each subject. On a phone each row becomes a short list. */
+.facts th:first-child {
+  padding-left: 0;
+}
+
+.facts thead th {
+  color: var(--mirno-muted);
+  font-size: 15px;
+}
+
+.facts .label {
+  display: none;
+}
+
+@media (max-width: 1023px) {
+  :root {
+    --site-gutter: 32px;
+  }
+
+  .halves {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 767px) {
+  :root {
+    --site-gutter: 20px;
+  }
+
+  .facts,
+  .facts tbody,
+  .facts tr,
+  .facts tbody th,
+  .facts td {
+    display: block;
+  }
+
+  .facts thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .facts tr {
+    padding-block: var(--mirno-space-4);
+    border-bottom: 1px solid var(--mirno-rule);
+  }
+
+  .facts tbody th,
+  .facts td {
+    padding: 2px 0;
+    border: 0;
+  }
+
+  .facts .label {
+    display: inline;
+    color: var(--mirno-muted);
+  }
+}

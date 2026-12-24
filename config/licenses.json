@@ -19,7 +19,7 @@
   "sourceOffered": ["MPL-2.0"],
   "programs": {
     "crates": ["mirno-desktop", "mirno-mcp"],
-    "windows": ["apps/desktop", "packages/mcp-view"],
+    "windows": ["apps/desktop", "apps/site", "packages/mcp-view"],
     "targets": [
       "aarch64-apple-darwin",
       "x86_64-apple-darwin",

@@ -9,6 +9,7 @@ mod clock;
 mod config;
 mod events;
 mod explain;
+mod export;
 mod publish;
 mod query;
 mod requests;

@@ -239,7 +239,7 @@ export class QueryTabs {
     let tab = workspace.tabs.find(artifactId);
     if (!tab) {
       try {
-        const response = await this.#host.client.request({ kind: "getArtifact", artifactId });
+        const response = await this.#host.client.request({ kind: "openArtifact", artifactId });
         tab = this.openArtifact(workspace, response.artifact, true);
       } catch (error) {
         this.#host.report(error);

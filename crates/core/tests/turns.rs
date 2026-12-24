@@ -219,7 +219,7 @@ async fn a_failing_provider_marks_the_turn_failed_with_a_notice() {
 }
 
 #[tokio::test]
-async fn pinned_and_older_threads_can_be_edited_and_deleting_keeps_artifacts_closed() {
+async fn pinned_and_older_threads_can_be_edited_and_deleting_one_keeps_its_open_tabs() {
     let mut h = Harness::new().await;
     *h.provider.script.lock().unwrap() = script(|_, tools, _, _| {
         Box::pin(async move {
@@ -289,7 +289,7 @@ async fn pinned_and_older_threads_can_be_edited_and_deleting_keeps_artifacts_clo
     else {
         panic!()
     };
-    assert!(artifacts.is_empty(), "closed artifacts are not open tabs");
+    assert_eq!(artifacts.len(), 2, "the tabs outlive their thread");
     let Response::GetArtifact { artifact } = h
         .req(Request::GetArtifact {
             artifact_id: kept[0].clone(),
@@ -301,8 +301,8 @@ async fn pinned_and_older_threads_can_be_edited_and_deleting_keeps_artifacts_clo
     };
     assert_eq!(artifact.thread_id, None);
     assert_eq!(artifact.versions.len(), 1);
-    let error = h.run(&kept[0], "select 1").await.unwrap_err();
-    assert_eq!(error.code, ErrorCode::Conflict);
+    let sql = &artifact.draft_sql;
+    h.run(&kept[0], sql).await.unwrap();
 }
 
 #[tokio::test]

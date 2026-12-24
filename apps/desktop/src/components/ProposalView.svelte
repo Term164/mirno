@@ -1,7 +1,6 @@
 <script lang="ts">
   import type { ReceiptId } from "@mirno/contracts";
   import {
-    ChangeReviewCard,
     ReceiptCard,
     RowChanges,
     SqlView,
@@ -19,7 +18,6 @@
     RECEIPT_ACTION_LABELS,
     RECEIPT_ACTION_NOTES,
     canDiscard,
-    cardOf,
     changeStatus,
     changesOff,
     conflictWords,
@@ -30,13 +28,8 @@
     type ReceiptAction,
     receiptOf,
   } from "../lib/rules/proposal-state";
-  import { secondsLeft, stateAt } from "../lib/rules/preview";
-  import {
-    copyTargets,
-    meantFor,
-    proposalCard,
-    showsProposedSql,
-  } from "../lib/rules/proposal-view";
+  import { stateAt } from "../lib/rules/preview";
+  import { copyTargets, meantFor } from "../lib/rules/proposal-view";
   import { useApp } from "../context";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
 
@@ -53,17 +46,11 @@
   const connection = $derived(app.connection(proposal?.target.connectionId));
   const state = $derived(proposal ? stateAt(proposal.state, app.clock.now) : undefined);
   const receipt = $derived(proposal ? receiptOf(proposal, app.proposals.receipts) : null);
-  const secondsRemaining = $derived(secondsLeft(state, app.clock.now));
   const notice = $derived(
     connection ? proposalNotice(state, connection.name, !!proposal?.reverts) : null,
   );
   const removed = $derived(removedNotice(receipt !== null));
   const off = $derived(connection ? changesOff(connection) : null);
-  const card = $derived(
-    proposal && state
-      ? proposalCard(state, receipt, { connection: connection !== null, project: !!app.project })
-      : null,
-  );
   const copied = new CopyFeedback();
 
   const run: Record<ReceiptAction, (id: ReceiptId) => Promise<void>> = {
@@ -137,7 +124,7 @@
       </div>
     {/if}
 
-    {#if card === "removed"}
+    {#if !connection}
       <StateNotice tone={removed.tone} title={removed.title} body={removed.body} />
       {#if receipt}
         <StateNotice
@@ -146,23 +133,7 @@
           actions={[...receiptButtons, ...quietReceiptButtons]}
         />
       {/if}
-    {:else if card === "review" && state?.kind === "previewed" && connection && app.project}
-      <ChangeReviewCard
-        projectName={app.project.name}
-        environment={connection.environment}
-        connectionName={connection.name}
-        endpoint={connection.endpoint}
-        database={proposal.target.database}
-        server={state.server}
-        dialect={connection.dialect}
-        plan={state.plan}
-        recovery={state.recovery}
-        {secondsRemaining}
-        review={{ mode: "inspect", onOpenReview: () => void app.proposals.openReview(proposal.id) }}
-        cancelLabel="Discard"
-        onCancel={() => void app.proposals.discard(proposal.id)}
-      />
-    {:else if card === "receipt" && receipt && connection}
+    {:else if receipt}
       <ReceiptCard
         {receipt}
         environment={connection.environment}
@@ -172,7 +143,7 @@
         actions={receiptButtons}
         quietActions={quietReceiptButtons}
       />
-    {:else if card === "notice" && notice}
+    {:else if notice}
       <StateNotice tone={notice.tone} title={notice.title} body={notice.body} live={notice.live} />
     {/if}
 
@@ -180,7 +151,7 @@
       <RowChanges rows={state.rows} words={conflictWords(proposal)} label="Rows that differ" />
     {/if}
 
-    {#if connection && state && cardOf(state, receipt) !== "review" && isReviewable(state)}
+    {#if connection && state && isReviewable(state)}
       {#if off}
         <StateNotice tone="review" compact title="Mirno cannot apply this change" body={off} />
       {/if}
@@ -191,7 +162,7 @@
             class="m-btn primary"
             onclick={() => void app.proposals.openReview(proposal.id)}
           >
-            Open review window
+            Review change
           </button>
         {/if}
         {#if canDiscard(state)}
@@ -206,7 +177,7 @@
       </div>
     {/if}
 
-    {#if proposal.proposedSql && state && showsProposedSql(connection !== null, state)}
+    {#if proposal.proposedSql}
       <div class="row">
         <h3>{receipt ? "SQL" : "Proposed SQL"}</h3>
         <button

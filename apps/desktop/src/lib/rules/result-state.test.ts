@@ -87,7 +87,7 @@ describe("resultNotices", () => {
     const runError = { message: "This connection only reads.", nextAction: "editSql" as const };
     const refused = resultNotices(base({ runError, canPropose: true }))[0];
     expect(refused?.spec.buttons).toEqual([
-      { label: "Propose this change", effect: { kind: "proposeChange" }, disabled: null },
+      { label: "Review this change", effect: { kind: "proposeChange" }, disabled: null },
     ]);
     expect(resultNotices(base({ runError }))[0]?.spec.buttons).toEqual([]);
   });

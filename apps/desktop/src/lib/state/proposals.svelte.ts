@@ -117,9 +117,14 @@ export class ProposalsState {
   }
 
   async copy(proposalId: ProposalId, connectionId: ConnectionId): Promise<void> {
-    await this.#show(async (client) =>
-      client.request({ kind: "copyProposal", proposalId, connectionId }),
-    );
+    try {
+      const { client } = this.#host;
+      this.#open(
+        (await client.request({ kind: "copyProposal", proposalId, connectionId })).proposal,
+      );
+    } catch (error) {
+      this.#host.report(error);
+    }
   }
 
   /** Drafts the change for a production dump and shows its review. Production is not touched. */
@@ -128,9 +133,9 @@ export class ProposalsState {
     this.drafting = true;
     try {
       const { client } = this.#host;
-      const { proposal } = await client.request({ kind: "testOnDump", proposalId, connectionId });
-      this.#open(proposal);
-      await this.openReview(proposal.id);
+      await this.#review(
+        (await client.request({ kind: "testOnDump", proposalId, connectionId })).proposal,
+      );
     } catch (error) {
       this.#host.report(error);
     } finally {
@@ -138,28 +143,33 @@ export class ProposalsState {
     }
   }
 
-  /** Keeps the statement at the caret as a draft, from the text as it is now. Nothing runs. */
+  /** Keeps the statement at the caret, from the text as it is now, as a change and shows its review. */
   async propose(tab: Pick<QueryTab, "connectionId" | "currentWrite">): Promise<void> {
     const { connectionId } = tab;
-    await this.#show(async (client) => {
+    try {
       const sql = await tab.currentWrite();
       if (sql === null) throw NOTHING_TO_PROPOSE;
-      return client.request({ kind: "draftChange", connectionId, title: changeTitle(sql), sql });
-    });
+      const title = changeTitle(sql);
+      const { client } = this.#host;
+      await this.#review(
+        (await client.request({ kind: "draftChange", connectionId, title, sql })).proposal,
+      );
+    } catch (error) {
+      this.#host.report(error);
+    }
   }
 
-  /** Shows the edited cells of a result as a draft of one change. The reason a refusal gives stays with them. */
+  /** Shows the review of the edited cells of a result as one change. The reason a refusal gives stays with them. */
   async proposeEdits(result: ResultSet): Promise<void> {
     const proposal = await result.cells.propose(this.#host.client);
-    if (proposal) this.#open(proposal);
+    if (proposal) await this.#review(proposal);
   }
 
-  /** Drafts the way back from a receipt and shows it. It needs its own review. */
+  /** Drafts the way back from a receipt and shows its review. */
   async revert(receiptId: ReceiptId): Promise<void> {
     await this.#onReceipt(receiptId, async () => {
       const { client } = this.#host;
-      const { proposal } = await client.request({ kind: "revertReceipt", receiptId });
-      this.#open(proposal);
+      await this.#review((await client.request({ kind: "revertReceipt", receiptId })).proposal);
     });
   }
 
@@ -199,12 +209,13 @@ export class ProposalsState {
     }
   }
 
-  async #show(make: (client: StateHost["client"]) => Promise<{ proposal: Proposal }>) {
-    try {
-      this.#open((await make(this.#host.client)).proposal);
-    } catch (error) {
-      this.#host.report(error);
-    }
+  /**
+   * A person asked for this change just now, so its review opens at once. The tab behind it keeps
+   * the change when the review is closed, and shows the receipt.
+   */
+  async #review(proposal: Proposal): Promise<void> {
+    this.#open(proposal);
+    await this.openReview(proposal.id);
   }
 
   /** In its own project, also when the person went to another one meanwhile. */

@@ -1,9 +1,11 @@
 import {
   toServiceError,
   type ChartSpec,
+  type ExportFormat,
   type MirnoClient,
   type QueryId,
   type QueryParam,
+  type SavedFile,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { bindingsFor } from "../params";
@@ -294,6 +296,13 @@ export class QueryRunner {
     if (!resultId || columnId === undefined) throw new Error("Run the query again to read it.");
     const response = await this.#client.request({ kind: "getCellValue", resultId, row, columnId });
     return response.value;
+  }
+
+  /** Asks where to save every row as a file. Null when the person closed the dialog. */
+  async saveResult(result: ResultSet, format: ExportFormat): Promise<SavedFile | null> {
+    const { resultId } = result;
+    if (!resultId) throw new Error("Run the query again to save its rows.");
+    return (await this.#client.request({ kind: "saveResult", resultId, format })).saved;
   }
 
   /** Stops the page fetches of a tab that leaves the screen. */

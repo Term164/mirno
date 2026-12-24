@@ -375,3 +375,61 @@ async fn an_identity_that_could_not_be_saved_blocks_until_it_can() {
     let seen = watch_query(&mut h.rx, Some(&h.session), &query, true).await;
     assert!(matches!(seen.terminals[..], [QueryEvent::Finished { .. }]));
 }
+
+/// The person closed a tab and opened it again from its thread.
+#[tokio::test]
+async fn a_closed_tab_runs_only_once_it_is_open_again_and_then_stays_open() {
+    let sql = "select id from events";
+    let h = Harness::new().await;
+    let id = h.artifact(LOCAL).await.id;
+    let close = Request::CloseArtifact {
+        artifact_id: id.clone(),
+    };
+    h.req(close).await.unwrap();
+    let refused = h.run(&id, sql).await.unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Conflict);
+    assert!(!open_tabs(&h).await.contains(&id));
+
+    let open = Request::OpenArtifact {
+        artifact_id: id.clone(),
+    };
+    let Response::OpenArtifact { artifact } = h.req(open).await.unwrap() else {
+        panic!()
+    };
+    assert_eq!(artifact.id, id);
+    h.run(&id, sql).await.unwrap();
+    let h = h.restart().await;
+    assert!(open_tabs(&h).await.contains(&id));
+}
+
+/// The tab is still on the screen, perhaps with SQL the person wrote.
+#[tokio::test]
+async fn an_open_tab_outlives_the_thread_it_came_from() {
+    let h = Harness::new().await;
+    let thread = h.thread().await;
+    let create = Request::CreateArtifact {
+        connection_id: LOCAL.into(),
+        thread_id: Some(thread.clone()),
+        title: "From a thread".into(),
+        sql: "select id from events".into(),
+        params: vec![],
+    };
+    let Response::CreateArtifact { artifact } = h.req(create).await.unwrap() else {
+        panic!()
+    };
+    let delete = Request::DeleteThread { thread_id: thread };
+    h.req(delete).await.unwrap();
+    h.run(&artifact.id, &artifact.draft_sql).await.unwrap();
+    let h = h.restart().await;
+    assert!(open_tabs(&h).await.contains(&artifact.id));
+}
+
+async fn open_tabs(h: &Harness) -> Vec<ArtifactId> {
+    let list = Request::ListArtifacts {
+        project_id: PROJECT.into(),
+    };
+    let Response::ListArtifacts { artifacts } = h.req(list).await.unwrap() else {
+        panic!()
+    };
+    artifacts.into_iter().map(|a| a.id).collect()
+}

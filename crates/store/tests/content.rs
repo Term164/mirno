@@ -261,7 +261,7 @@ fn without_a_credential_store_nothing_reaches_the_disk_and_nothing_is_lost() {
             assert_eq!(db.list_threads(&"prj".into(), Some("only"))?.len(), 1);
             db.delete_thread(&"thr".into())?;
             assert!(db.list_messages(&"thr".into())?.is_empty());
-            assert!(db.is_artifact_closed(&"art".into())?);
+            assert!(!db.is_artifact_closed(&"art".into())?);
             // Connections and projects are not content and are still kept.
             db.upsert_project(&Project {
                 id: "prj_two".into(),

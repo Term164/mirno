@@ -1,0 +1,30 @@
+{
+  "name": "@mirno/site",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "The website, mirno.dev. Builds to plain files.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "share": "node scripts/share.mjs"
+  },
+  "dependencies": {
+    "@mirno/contracts": "workspace:*",
+    "@mirno/views": "workspace:*"
+  },
+  "devDependencies": {
+    "@sveltejs/ts-content-mapper": "catalog:",
+    "@sveltejs/vite-plugin-svelte": "catalog:",
+    "axe-core": "catalog:",
+    "playwright": "catalog:",
+    "svelte": "catalog:",
+    "svelte-check": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}
