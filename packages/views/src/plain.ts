@@ -40,3 +40,26 @@ export { receiptCopy } from "./format/receipt";
 export { editedText } from "./grid/announce";
 export { EDIT_KEY, keyHelp, keyHelpLines, keyShortcuts } from "./grid/keys";
 export type { NoticeAction, NoticeTone } from "./components/notice";
+export {
+  SYNTAX_COLORS,
+  THEME_COLORS,
+  TONES,
+  syntaxColor,
+  type Hex,
+  type SyntaxColor,
+  type Theme,
+  type ThemeColor,
+  type ThemeKind,
+  type Tone,
+} from "./theme/model";
+export { BUILT_IN_THEMES, ownTheme } from "./theme/themes";
+export { problemText, themeProblems, type ThemeProblem } from "./theme/check";
+export { THEME_PROPERTIES, themeProperties } from "./theme/css";
+export {
+  isCustomTheme,
+  parseThemeFile,
+  readTheme,
+  themeFile,
+  themeFileText,
+  type ThemeFileResult,
+} from "./theme/file";

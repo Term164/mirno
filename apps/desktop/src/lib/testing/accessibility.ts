@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { defaultLayout } from "../layout";
 import { prefs } from "../prefs.svelte";
+import { ownTheme } from "@mirno/views/plain";
 import type { Scenes } from "./scenes";
 
 const STANDARDS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"];
@@ -181,18 +182,28 @@ export interface Screen {
   width: number;
   height: number;
   theme: "light" | "dark";
+  /** The id of a theme of that kind. Mirno's own without it. */
+  palette?: string;
 }
 
 /** Opens every scene on a screen of this kind and expects nothing to be wrong with it. */
-export function checkScenes(scenes: Scenes, { width, height, theme }: Screen): void {
+export function checkScenes(scenes: Scenes, { width, height, theme, palette }: Screen): void {
+  const own = ownTheme(theme).id;
   beforeEach(async () => {
     await page.viewport(width, height);
     prefs.setTheme(theme);
+    prefs.setThemeFor(theme, palette ?? own);
     prefs.setLayout(defaultLayout());
   });
   afterEach(() => {
+    prefs.setThemeFor(theme, own);
     prefs.setTheme("system");
     prefs.setLayout(defaultLayout());
+  });
+
+  // A name that is misspelt would otherwise test Mirno's own colours and pass.
+  it("shows the theme it is meant to", () => {
+    expect(document.documentElement.getAttribute("data-theme-id")).toBe(palette ?? own);
   });
 
   it.each(Object.keys(scenes))("%s", async (name) => {

@@ -91,7 +91,8 @@
     padding: 8px 8px 8px 20px;
     border-bottom: 1px solid var(--mirno-rule);
   }
-  :global(.settings-dialog .title) {
+  /* Only the dialog's own title. A notice in a section has a title too. */
+  :global(.settings-dialog > header > .title) {
     font-size: var(--mirno-text-heading);
     font-weight: 700;
   }

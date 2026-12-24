@@ -15,8 +15,11 @@ export function needsSource(rules, license) {
   return !allowed(license, (name) => accepts(rules)(name) && !rules.sourceOffered.includes(name));
 }
 
-/** Everything that stands in the way of shipping, each as a sentence. */
-export function problemsOf(rules, { crates, packages, toolchain }) {
+/**
+ * Everything that stands in the way of shipping, each as a sentence. `source` gives the text of a
+ * file of ours, or null when there is none. It is asked only for what was copied into such a file.
+ */
+export function problemsOf(rules, { crates, packages, toolchain, source = () => null }) {
   const problems = [];
   const all = [...crates, ...packages];
   const named = (name) => all.filter((item) => item.name === name);
@@ -53,6 +56,14 @@ export function problemsOf(rules, { crates, packages, toolchain }) {
     if (follows.toolchain) {
       if (version !== toolchain)
         problems.push(`${name} is noted as ${version}, and the toolchain is ${toolchain}.`);
+    } else if (follows.file) {
+      // Values that were copied into a file of ours. The file says which version they are.
+      const text = source(follows.file);
+      if (text === null) problems.push(`${name} was copied into ${follows.file}, which is gone.`);
+      else if (!text.includes(`version ${version}`))
+        problems.push(
+          `${name} is noted as ${version}, and ${follows.file} does not say "version ${version}".`,
+        );
     } else if (!named(follows.crate).some((item) => item.version === follows.version)) {
       problems.push(
         `${name} ${version} was read in ${follows.crate} ${follows.version}, which no longer ships.`,
