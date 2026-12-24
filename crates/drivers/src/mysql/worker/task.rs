@@ -132,7 +132,11 @@ impl Worker {
             sink,
         } = call;
         let result = match self.start(id, &flags, timeout, sink).await {
-            Err(error) => Err(error),
+            Err(error) => {
+                // It can own the channel of the rows, which closes before the answer.
+                drop(work);
+                Err(error)
+            }
             Ok((mut conn, ctx)) => {
                 let outcome = work(self, &mut conn, &ctx).await;
                 self.finish(conn, &ctx, outcome).await

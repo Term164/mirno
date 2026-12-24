@@ -29,8 +29,8 @@ use tokio_postgres::{
     types::{ToSql, Type},
 };
 
-/// The server's identity as one text (see [`crate::fingerprint`]), the backend's process id and the database name. Only
-/// functions are called, so the transaction takes no lock on a catalog.
+/// The server's identity as one text (see [`crate::fingerprint`]), the backend's process id and the
+/// database name. Only functions are called, so the transaction takes no lock on a catalog.
 pub(crate) const IDENTITY_SQL: &str = "SELECT 'postgres:' OPERATOR(pg_catalog.||) s.system_identifier::text OPERATOR(pg_catalog.||) ':' \
      OPERATOR(pg_catalog.||) a.datid::int8::text OPERATOR(pg_catalog.||) ':' \
      OPERATOR(pg_catalog.||) CASE WHEN pg_catalog.pg_is_in_recovery() THEN 'standby' ELSE 'primary' END, \
