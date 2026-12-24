@@ -60,6 +60,57 @@ pub(crate) mod change {
     pub(crate) const BREAKS_FOREIGN_KEY: &str =
         "A new value refers to a row that does not exist (FOREIGN KEY).";
 
+    pub(crate) const NOT_FOUND: &str = "The table was not found in this database.";
+    pub(crate) const ALTERED_WHILE_READ: &str =
+        "The table was altered while Mirno read it. Try again.";
+    pub(crate) const NO_SUCH_COLUMN: &str =
+        "The change sets a column that the table does not have.";
+    /// Where the account that reads may not see every column.
+    pub(crate) const NO_SUCH_VISIBLE_COLUMN: &str = "The change sets a column that the table does not have, or that the account that reads may not see.";
+    pub(crate) const COLUMNS_NOT_TOLD_APART: &str =
+        "The columns of this change could not be told apart.";
+    pub(crate) const KEY_NOT_SHOWN: &str = "A row has a key that cannot be shown in full.";
+    pub(crate) const KEY_NOT_ONE_ROW: &str =
+        "A key does not name exactly one row, so the rows cannot be told apart.";
+    pub(crate) const NOT_OF_TYPE: &str = "A new value is not of the type the column takes.";
+    pub(crate) const CONNECTION_LOST: &str =
+        "The connection to the server was lost before the change was finished. It was undone.";
+    pub(crate) const ACCOUNT_REFUSED: &str =
+        "The account for changes is not allowed to read or change that.";
+    pub(crate) const IN_USE: &str = "Another session is using these rows or this table. Try again.";
+    pub(crate) const CONFLICT: &str =
+        "The server stopped the change because of a conflict. Try again.";
+    pub(crate) const READ_ONLY_NOW: &str = "The server only allows reading right now.";
+    pub(crate) const SERVER_DISK_FULL: &str = "The server ran out of disk space.";
+    pub(crate) const FILE_DISK_FULL: &str = "The disk is full.";
+    pub(crate) const FILE_NOT_WRITABLE: &str = "The database file cannot be written.";
+    pub(crate) const NOT_APPLIED: &str = "The database could not apply the change.";
+
+    pub(crate) fn not_applied_with(code: impl std::fmt::Display) -> String {
+        format!("The database could not apply the change. Code {code}.")
+    }
+
+    /// `owner` is what the tables belong to: the server, or SQLite.
+    pub(crate) fn system_table(owner: &str) -> String {
+        format!("Tables that belong to {owner} itself cannot be changed here.")
+    }
+
+    pub(crate) fn is_a_view(table: &str) -> String {
+        format!("{table} is a view. Change the table behind it.")
+    }
+
+    pub(crate) fn has_generated_column(table: &str) -> String {
+        format!("{table} has a generated column, which would change along with the others.")
+    }
+
+    pub(crate) fn has_trigger(table: &str) -> String {
+        format!("{table} has a trigger. What it does to other data could not be undone.")
+    }
+
+    pub(crate) fn key_type_unfit(table: &str) -> String {
+        format!("The primary key of {table} has a type that does not name a row for certain.")
+    }
+
     pub(crate) fn too_long(bytes_max: usize) -> String {
         format!(
             "A value that would change is longer than {bytes_max} bytes, so it cannot be shown in full."

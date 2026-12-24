@@ -173,9 +173,7 @@ pub(in crate::mysql) fn read_matched(
         match column.value(opt_text(row, at).as_deref(), bytes_max) {
             Ok(value) if value != StoredValue::Null => key.push(value),
             _ => {
-                return Err(Unfit(
-                    "A row has a key that cannot be shown in full.".to_owned(),
-                ));
+                return Err(Unfit(say::KEY_NOT_SHOWN.to_owned()));
             }
         }
         at += 1;

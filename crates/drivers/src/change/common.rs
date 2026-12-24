@@ -179,9 +179,7 @@ pub(crate) fn changed_rows(
     let mut unchanged = 0;
     for (new, row) in matched.into_iter().zip(found) {
         let Some(row) = row else {
-            return Err(Unfit(
-                "A key does not name a row, so the rows cannot be told apart.".to_owned(),
-            ));
+            return Err(Unfit(say::KEY_NOT_ONE_ROW.to_owned()));
         };
         let digest_before = row.marks.digest();
         let own = at.iter().zip(&new.marks).take(asked);
@@ -232,6 +230,11 @@ pub(crate) fn ended_early() -> DriverError {
 
 pub(crate) fn took_too_long() -> DriverError {
     DriverError::new(ErrorCode::TimedOut, say::TOOK_TOO_LONG)
+}
+
+/// The columns of a change are not among those that its digests stand for.
+pub(crate) fn columns_not_told_apart() -> DriverError {
+    DriverError::new(ErrorCode::Internal, say::COLUMNS_NOT_TOLD_APART)
 }
 
 /// A row that was written is not what the person saw.

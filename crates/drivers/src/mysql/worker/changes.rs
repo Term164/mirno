@@ -3,7 +3,8 @@
 use super::{Check, Ctx, Worker};
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, ReadScope, Resolved,
-    change::common::{Facts, Matched, Unfit, count_fits, positions},
+    change::common::{Facts, Matched, Unfit, columns_not_told_apart, count_fits, positions},
+    messages::change as say,
     messages::label,
     mysql::{
         account::quote,
@@ -139,7 +140,7 @@ impl Worker {
             _ => {
                 return Err(DriverError::new(
                     ErrorCode::Conflict,
-                    "The table was altered while Mirno read it. Try again.",
+                    say::ALTERED_WHILE_READ,
                 ));
             }
         };
@@ -169,14 +170,10 @@ impl Worker {
         };
         let compared = shape.readable_names();
         let changed_columns = shape.chosen_names(chosen);
-        let unknown = || {
-            DriverError::new(
-                ErrorCode::Internal,
-                "The columns of this change could not be told apart.",
-            )
-        };
-        let at = positions(&changed_columns, &compared).ok_or_else(unknown)?;
-        let definition = shape.definition(&compared).ok_or_else(unknown)?;
+        let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
+        let definition = shape
+            .definition(&compared)
+            .ok_or_else(columns_not_told_apart)?;
         let reader = RowReader {
             shape,
             chosen,

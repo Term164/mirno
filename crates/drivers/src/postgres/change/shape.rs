@@ -159,7 +159,7 @@ fn can_be_key(type_name: &str) -> bool {
 
 fn ruled_out(what: &str, name: &str) -> String {
     match what {
-        "view" => format!("{name} is a view. Change the table behind it."),
+        "view" => say::is_a_view(name),
         "foreign" => {
             format!("{name} is a table of another server. A change there could not be undone.")
         }
@@ -173,12 +173,8 @@ fn ruled_out(what: &str, name: &str) -> String {
         ),
         "policies" => format!("{name} has row security, which can hide rows from Mirno."),
         "rule" => format!("{name} has a rule. What it does instead of a change cannot be checked."),
-        "trigger" => {
-            format!("{name} has a trigger. What it does to other data could not be undone.")
-        }
-        "generated" => {
-            format!("{name} has a generated column, which would change along with the others.")
-        }
+        "trigger" => say::has_trigger(name),
+        "generated" => say::has_generated_column(name),
         "code" => format!(
             "A change of {name} would run functions written for this database. What they do cannot be checked."
         ),
@@ -212,13 +208,13 @@ impl Shape {
             &wanted.schema
         };
         if super::super::session::is_system_schema(place) {
-            return unfit("Tables that belong to the server itself cannot be changed here.");
+            return unfit(say::system_table("the server"));
         }
         let found = client
             .query_opt(relation_sql().as_str(), &[&place, &wanted.name, &schema])
             .await?;
         let Some(relation) = found else {
-            return unfit("The table was not found in this database.");
+            return unfit(say::NOT_FOUND);
         };
         let shown = label(&wanted.name);
         if let Some(what) = relation.try_get::<_, Option<String>>(0)? {
@@ -249,9 +245,7 @@ impl Shape {
             match columns.iter().position(|column| column.attnum == attnum) {
                 Some(position) if keyable[position] => keys.push(position),
                 _ => {
-                    return unfit(format!(
-                        "The primary key of {shown} has a type that does not name a row for certain."
-                    ));
+                    return unfit(say::key_type_unfit(&shown));
                 }
             }
         }
@@ -288,7 +282,7 @@ impl Shape {
         let mut chosen = Vec::with_capacity(names.len());
         for name in names {
             let Some(position) = self.columns.iter().position(|column| column.name == *name) else {
-                return unfit("The change sets a column that the table does not have.");
+                return unfit(say::NO_SUCH_COLUMN);
             };
             let column = &self.columns[position];
             let shown = label(&column.name);

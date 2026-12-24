@@ -264,33 +264,22 @@ impl PgWriter {
 /// Never repeats the server's text, which can quote values.
 fn write_error(error: &tokio_postgres::Error) -> DriverError {
     let Some(db) = error.as_db_error() else {
-        return cannot_write(
-            "The connection to the server was lost before the change was finished. It was undone.",
-        );
+        return cannot_write(say::CONNECTION_LOST);
     };
     let code = db.code().code();
     match code {
         "57014" => took_too_long(),
-        "42501" => DriverError::new(
-            ErrorCode::PermissionDenied,
-            "The account for changes is not allowed to read or change that.",
-        ),
+        "42501" => DriverError::new(ErrorCode::PermissionDenied, say::ACCOUNT_REFUSED),
         "23505" => cannot_write(say::BREAKS_UNIQUE),
         "23514" => cannot_write(say::BREAKS_CHECK),
         "23502" => cannot_write(say::BREAKS_NOT_NULL),
         "23503" => cannot_write(say::BREAKS_FOREIGN_KEY),
         "23P01" => cannot_write("A new value overlaps with another row (EXCLUDE)."),
-        "55P03" => cannot_write("Another session is using these rows or this table. Try again."),
-        "40P01" | "40001" => {
-            cannot_write("The server stopped the change because of a conflict. Try again.")
-        }
-        "25006" => cannot_write("The server only allows reading right now."),
-        "53100" => cannot_write("The server ran out of disk space."),
-        _ if code.starts_with("22") => {
-            cannot_write("A new value is not of the type the column takes.")
-        }
-        _ => cannot_write(format!(
-            "The database could not apply the change. Code {code}."
-        )),
+        "55P03" => cannot_write(say::IN_USE),
+        "40P01" | "40001" => cannot_write(say::CONFLICT),
+        "25006" => cannot_write(say::READ_ONLY_NOW),
+        "53100" => cannot_write(say::SERVER_DISK_FULL),
+        _ if code.starts_with("22") => cannot_write(say::NOT_OF_TYPE),
+        _ => cannot_write(say::not_applied_with(code)),
     }
 }

@@ -181,7 +181,7 @@ fn open_file(
     let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
         | OpenFlags::SQLITE_OPEN_URI
         | OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let not_writable = || cannot_write("The database file cannot be written.");
+    let not_writable = || cannot_write(say::FILE_NOT_WRITABLE);
     let mut db = Connection::open_with_flags(uri::uri(&place.canonical, Access::ReadWrite), flags)
         .map_err(|_| not_writable())?;
     let unprotected =
@@ -374,7 +374,7 @@ impl Worker {
 /// Never repeats the engine's text, which can quote values.
 fn write_error(error: &rusqlite::Error) -> DriverError {
     let rusqlite::Error::SqliteFailure(failure, message) = error else {
-        return cannot_write("The database could not apply the change.");
+        return cannot_write(say::NOT_APPLIED);
     };
     match failure.code {
         Sq::OperationInterrupted => took_too_long(),
@@ -385,13 +385,11 @@ fn write_error(error: &rusqlite::Error) -> DriverError {
             rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
             | rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY => say::BREAKS_UNIQUE,
             rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY => say::BREAKS_FOREIGN_KEY,
-            rusqlite::ffi::SQLITE_CONSTRAINT_DATATYPE => {
-                "A new value is not of the type the column takes."
-            }
+            rusqlite::ffi::SQLITE_CONSTRAINT_DATATYPE => say::NOT_OF_TYPE,
             _ => "A new value breaks a rule of the table.",
         }),
-        Sq::ReadOnly | Sq::PermissionDenied => cannot_write("The database file cannot be written."),
-        Sq::DiskFull => cannot_write("The disk is full."),
+        Sq::ReadOnly | Sq::PermissionDenied => cannot_write(say::FILE_NOT_WRITABLE),
+        Sq::DiskFull => cannot_write(say::FILE_DISK_FULL),
         Sq::AuthorizationForStatementDenied => {
             cannot_write("The change would reach further than what was reviewed.")
         }

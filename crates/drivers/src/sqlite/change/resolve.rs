@@ -13,6 +13,7 @@ use super::{
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue,
     change::common::{Facts, count_fits},
+    messages::change as say,
 };
 use mirno_contracts::ErrorCode;
 use rusqlite::{Connection, types::Value};
@@ -135,9 +136,7 @@ impl Ctx {
                 ));
             };
             let Found::One(row) = reader.read(&key).map_err(engine)? else {
-                return Ok(Resolved::refused(
-                    "A key does not name exactly one row, so the rows cannot be told apart.",
-                ));
+                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
             };
             let values = scratch.settle(values).map_err(engine)?;
             let before = row.picked(changed.positions());

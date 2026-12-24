@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
-    change::common::{Facts, Matched, Unfit, count_fits, positions},
+    change::common::{Facts, Matched, Unfit, columns_not_told_apart, count_fits, positions},
     messages::change as say,
 };
 use mirno_contracts::{Dialect, ErrorCode};
@@ -124,7 +124,7 @@ pub(in crate::postgres) async fn resolve(
             _ => {
                 return Err(DriverError::new(
                     ErrorCode::Conflict,
-                    "The table was altered while Mirno read it. Try again.",
+                    say::ALTERED_WHILE_READ,
                 ));
             }
         };
@@ -154,7 +154,7 @@ async fn settle(
     }
     let compared = shape.readable_names();
     let changed_columns = shape.chosen_names(&chosen);
-    let at = positions(&changed_columns, &compared).ok_or_else(unexpected)?;
+    let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
     let reader = env
         .sup
         .run(RowReader::new(
@@ -198,9 +198,7 @@ fn read_matched(
         match stored(*kind, text(at)?, bytes_max) {
             Some(value) if value != StoredValue::Null => key.push(value),
             _ => {
-                return Ok(Err(Unfit(
-                    "A row has a key that is too long to be shown in full.".to_owned(),
-                )));
+                return Ok(Err(Unfit(say::KEY_NOT_SHOWN.to_owned())));
             }
         }
     }

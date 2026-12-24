@@ -81,7 +81,7 @@ impl Shape {
         names: Names,
     ) -> Fit<Self> {
         if is_system_schema(&wanted.schema) {
-            return unfit("Tables that belong to the server itself cannot be changed here.");
+            return unfit(say::system_table("the server"));
         }
         if !wanted.schema.is_empty() && !names.same(&wanted.schema, database) {
             return unfit("Only tables in the database of this connection can be changed.");
@@ -89,7 +89,7 @@ impl Shape {
         let place = || (database.to_owned(), wanted.name.clone());
         let found = ask(conn, TABLE_SQL, place()).await?;
         let Some(relation) = found.first() else {
-            return unfit("The table was not found in this database.");
+            return unfit(say::NOT_FOUND);
         };
         let table = TableRef {
             schema: database.to_owned(),
@@ -97,7 +97,7 @@ impl Shape {
         };
         let shown = label(&table.name);
         if text(relation, 1) != "BASE TABLE" {
-            return unfit(format!("{shown} is a view. Change the table behind it."));
+            return unfit(say::is_a_view(&shown));
         }
         if !text(relation, 2).eq_ignore_ascii_case(ENGINE) {
             return unfit(format!(
@@ -110,9 +110,7 @@ impl Shape {
             .map(Column::read)
             .collect();
         if columns.iter().any(|column| column.generated) {
-            return unfit(format!(
-                "{shown} has a generated column, which would change along with the others."
-            ));
+            return unfit(say::has_generated_column(&shown));
         }
         let key = ask(conn, KEY_SQL, place()).await?;
         if key.is_empty() {
@@ -128,9 +126,7 @@ impl Shape {
                 None => return unfit(say::hidden_from_reader(&label(&name))),
                 Some(at) if columns[at].can_be_key() => keys.push(at),
                 Some(_) => {
-                    return unfit(format!(
-                        "The primary key of {shown} has a type that does not name a row for certain."
-                    ));
+                    return unfit(say::key_type_unfit(&shown));
                 }
             }
         }
@@ -190,10 +186,7 @@ impl Shape {
         let mut chosen = Vec::with_capacity(names.len());
         for name in names {
             let Some(at) = position(&self.columns, name) else {
-                return Err(Unfit(
-                    "The change sets a column that the table does not have, or that the account that reads may not see."
-                        .to_owned(),
-                ));
+                return Err(Unfit(say::NO_SUCH_VISIBLE_COLUMN.to_owned()));
             };
             let column = &self.columns[at];
             let shown = label(&column.name);
