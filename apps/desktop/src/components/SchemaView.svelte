@@ -90,7 +90,7 @@
             class="m-btn small open"
             onclick={() => void openPreview(app, connection, selected)}
           >
-            New query on {inert(selected.name)}
+            Show rows of {inert(selected.name)}
           </button>
         {/if}
       </header>
