@@ -358,6 +358,8 @@ How it works is in [Changing data](changes.md).
   Why: Every test run rewrote 124 tracked files without formatting. (2026-12-22)
 - `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers, with the words of an error. A new kind of request does not compile until it has a step there or a reason to have none.
   Why: Tests against a stand-in prove nothing once the stand-in behaves differently. (2026-12-22)
+- In the view for other programs, the class that keeps a component's styles to itself is named after the path of its file in the repository.
+  Why: Svelte names it after the path from the folder the build is started in, or after the whole path. The built file is committed and compared, and was stale in every checkout but one. (2026-12-24)
 - The list of all contract types is generated with them.
   Why: It was written by hand, with a script that checked it. (2026-12-24)
 - What Tauri's own file repeats from `config/defaults.json` is compared in a test.
