@@ -524,3 +524,46 @@ async fn only_so_many_calls_run_and_wait_at_once() {
     calls.end().await;
     assert_eq!(notes.all().len(), limits.calls_per_connection_max);
 }
+
+struct Breaking;
+
+#[async_trait]
+impl ToolHost for Breaking {
+    async fn call(&self, _call: ToolCall) -> Result<ToolOutput, ServiceError> {
+        panic!("SENTINEL-ROW-VALUE")
+    }
+}
+
+#[derive(Clone, Default)]
+struct Written(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().write(bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_tool_call_that_panics_leaves_its_text_out_of_the_log() {
+    let written = Written::default();
+    let log = written.clone();
+    let _kept = tracing::subscriber::set_default(
+        tracing_subscriber::fmt()
+            .with_writer(move || log.clone())
+            .finish(),
+    );
+    let mut calls = Calls::new(Arc::new(Breaking));
+    let call = wire::Call {
+        id: json!(1),
+        tool: "list_targets".into(),
+        arguments: json!({}),
+    };
+    assert_eq!(calls.start(call), None);
+    assert_eq!(calls.answered().await, None);
+    let text = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    assert!(text.contains("a tool call broke down"), "{text}");
+    assert!(!text.contains("SENTINEL"), "{text}");
+}

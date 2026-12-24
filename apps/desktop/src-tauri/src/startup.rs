@@ -47,7 +47,7 @@ async fn with_samples(mut config: ServiceConfig) -> Result<ServiceConfig, Servic
     let samples =
         tauri::async_runtime::spawn_blocking(move || mirno_samples::Samples::in_files(&data_dir))
             .await
-            .map_err(|error| start_failure(FAILED, &error))?
+            .map_err(|_| start_failure(FAILED, &"the task broke down"))?
             .map_err(|error| start_failure(FAILED, &error))?;
     samples.add_to(&mut config);
     Ok(config)

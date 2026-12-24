@@ -140,6 +140,7 @@ class Preferences {
     this.layout = parseLayout(read(KEYS.layout(this.windowKey)));
     this.provider = read(KEYS.provider);
     this.model = read(KEYS.model);
+    this.checkForUpdates = read(KEYS.checkForUpdates) === "yes";
     this.#storePaint();
     this.apply();
     this.#listen();

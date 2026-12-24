@@ -50,6 +50,9 @@ describe("updates", () => {
     await updates.getByRole("checkbox", { name: "Check when Mirno starts" }).click();
     expect(prefs.checkForUpdates).toBe(true);
     await expect.element(newer).not.toBeInTheDocument();
+    // A start knows only what was stored.
+    prefs.checkForUpdates = false;
+    prefs.load();
     await openWindow("9.0.0");
     await expect.element(newer.first()).toBeVisible();
   });

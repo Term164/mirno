@@ -13,7 +13,7 @@ use crate::{
         ActiveQueries, Clients, Connections, GrantDeadlines, PendingAccess, PrivateValues,
         Providers, Turns,
     },
-    util::{internal, stamp, store_error},
+    util::{broken_off, internal, stamp, store_error},
 };
 use mirno_contracts::{
     ConnectionId, ErrorCode, Project, ProjectId, Provider, ProviderStatus, ServiceError,
@@ -35,7 +35,7 @@ async fn open_store(data_dir: &Path, secrets: Arc<dyn SecretStore>) -> Result<St
     let path = data_dir.join(DATABASE_FILE);
     tokio::task::spawn_blocking(move || Store::open(&path, secrets.as_ref()))
         .await
-        .map_err(|e| internal("open store", &e))?
+        .map_err(|e| broken_off("open store", &e))?
         .map_err(|e| match e {
             StoreError::NewerSchema { .. } => ServiceError::new(ErrorCode::Conflict, e.to_string()),
             other => internal("open store", &other),

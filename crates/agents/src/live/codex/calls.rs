@@ -56,7 +56,10 @@ impl Calls {
     pub(super) async fn answered(&mut self) -> Option<String> {
         match self.open.join_next().await {
             Some(answer) => answer
-                .inspect_err(|error| tracing::error!(%error, "a tool call broke down"))
+                // The text of a panic can quote a row, so it is not written down.
+                .inspect_err(|join| {
+                    tracing::error!(panicked = join.is_panic(), "a tool call broke down");
+                })
                 .ok()
                 .map(|(line, _place)| line),
             None => std::future::pending().await,
