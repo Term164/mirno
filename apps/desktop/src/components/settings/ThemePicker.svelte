@@ -21,25 +21,31 @@
   }
 </script>
 
-<fieldset aria-describedby={shown ? `theme-${kind}-now` : undefined}>
-  <legend>{kind === "light" ? "Light theme" : "Dark theme"}</legend>
-  <!-- Beside the legend, not in it, so the group keeps its name. -->
-  {#if shown}<p class="now" id="theme-{kind}-now">Shown now</p>{/if}
+<div
+  class="group"
+  role="radiogroup"
+  aria-labelledby="theme-{kind}-name"
+  aria-describedby={shown ? `theme-${kind}-now` : undefined}
+>
+  <div class="head">
+    <span class="legend" id="theme-{kind}-name">
+      {kind === "light" ? "Light theme" : "Dark theme"}
+    </span>
+    {#if shown}<span class="now" id="theme-{kind}-now">Shown now</span>{/if}
+  </div>
   <div class="cards">
     {#each themes as theme (theme.id)}
       <div class="card">
         <label>
           <ThemePreview {theme} />
-          <span class="choice">
-            <input
-              type="radio"
-              name="theme-{kind}"
-              value={theme.id}
-              checked={chosen.id === theme.id}
-              onchange={() => prefs.setThemeFor(kind, theme.id)}
-            />
-            <span class="name">{theme.name}</span>
-          </span>
+          <input
+            type="radio"
+            name="theme-{kind}"
+            value={theme.id}
+            checked={chosen.id === theme.id}
+            onchange={() => prefs.setThemeFor(kind, theme.id)}
+          />
+          <span class="name">{theme.name}</span>
         </label>
         {#if isCustomTheme(theme)}
           <button
@@ -55,65 +61,62 @@
       </div>
     {/each}
   </div>
-</fieldset>
+</div>
 
 <style>
-  fieldset {
-    position: relative;
+  .group {
+    display: grid;
+    gap: var(--mirno-space-2);
     min-width: 0;
-    margin: 0;
-    padding: 0;
-    border: 0;
   }
-  legend {
-    padding: 0;
-    margin-bottom: var(--mirno-space-2);
+  .head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--mirno-space-2);
+  }
+  .legend {
     font-weight: 700;
   }
   .now {
-    position: absolute;
-    top: 0;
-    right: 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-ui);
   }
   .cards {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-    gap: var(--mirno-space-3);
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--mirno-space-2) var(--mirno-space-4);
   }
   .card {
-    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--mirno-space-1);
     min-width: 0;
   }
   label {
-    display: grid;
-    gap: 6px;
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--mirno-space-2);
+    min-width: 0;
+    padding: 3px;
+    border-radius: var(--mirno-radius-panel);
     cursor: pointer;
   }
-  /* The ring is on the picture, so the chosen theme shows without reading the marks. */
+  label:hover {
+    background: var(--mirno-hover);
+  }
+  /* The ring is on the picture too, so the chosen theme shows without reading the marks. */
   label:has(input:checked) > :global(.preview) {
     outline: var(--mirno-ring) solid var(--mirno-accent);
     outline-offset: 1px;
-  }
-  .choice {
-    display: flex;
-    align-items: center;
-    gap: var(--mirno-space-2);
-    min-height: var(--mirno-hit);
-    /* Room for the button that removes a theme, which lies over this row. */
-    padding-right: var(--mirno-hit);
   }
   .name {
     min-width: 0;
     overflow-wrap: anywhere;
   }
   .remove {
-    position: absolute;
-    right: 0;
-    bottom: 0;
     display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
     width: var(--mirno-hit);

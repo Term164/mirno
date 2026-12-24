@@ -130,7 +130,7 @@ const mocha = {
 } as const;
 
 /** How much mauve a selection holds, over base. */
-const SELECTED = { light: 12, dark: 14 } as const;
+const SELECTED = { light: 16, dark: 14 } as const;
 
 export const CATPPUCCIN_LATTE: Theme = {
   id: "catppuccin-latte",
@@ -163,9 +163,9 @@ export const CATPPUCCIN_LATTE: Theme = {
   },
   syntax: {
     // green #40a02b is 3.0:1 on base.
-    string: "#007300",
+    string: "#006f00",
     // teal #179299 is 3.3:1 on base. Sky, the palette's colour for operators, is 2.5:1.
-    operator: "#006e75",
+    operator: "#006a71",
     // Numbers are not peach here. Peach that can be read on base is a red, and red is for
     // Production. They take the colour of review, as in Mirno's own themes.
   },

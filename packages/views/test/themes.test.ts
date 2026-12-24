@@ -1,11 +1,12 @@
 import { defaults } from "@mirno/contracts";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { problemText, themeProblems } from "../src/theme/check";
 import { contrast, difference, mix } from "../src/theme/color";
 import { themeProperties } from "../src/theme/css";
 import { parseThemeFile, themeFile, themeFileText } from "../src/theme/file";
 import { MIRNO_DARK, MIRNO_LIGHT } from "../src/theme/mirno";
-import { THEME_COLORS, type Theme } from "../src/theme/model";
+import { SYNTAX_COLORS, THEME_COLORS, type Theme } from "../src/theme/model";
 import { BUILT_IN_THEMES } from "../src/theme/themes";
 
 const text = (change: (file: Record<string, unknown>) => unknown) =>
@@ -209,5 +210,32 @@ describe("the properties of a theme", () => {
     expect(set["--mirno-syntax-string"]).toBe("#8ddfab");
     expect(set).not.toHaveProperty("--mirno-syntax-keyword");
     expect(Object.keys(set)).toHaveLength(THEME_COLORS.length + 1);
+  });
+});
+
+describe("the page about themes", () => {
+  const page = readFileSync(new URL("../../../docs/themes.md", import.meta.url), "utf8");
+
+  it("has an example that Mirno adds", () => {
+    const example = /```json\n([\s\S]*?)```/.exec(page)?.[1] ?? "";
+    expect(parseThemeFile(example)).toMatchObject({ theme: { name: "Evening", kind: "dark" } });
+  });
+
+  it("names every colour and the limits as they are", () => {
+    for (const name of [...THEME_COLORS, ...SYNTAX_COLORS]) expect(page).toContain(`\`${name}\``);
+    const { fileMaxBytes, nameMaxChars, customMax, textContrast, boundaryContrast } =
+      defaults.themes;
+    expect(page).toContain(`at most ${fileMaxBytes / 1024} KB`);
+    expect(page).toContain(`Up to ${nameMaxChars} characters`);
+    expect(page).toContain(`at most ${customMax} themes`);
+    expect(page).toContain(`contrast of ${textContrast}:1 on each ground`);
+    expect(page).toContain(`needs ${boundaryContrast}:1 on each`);
+  });
+
+  it("quotes a refusal as Mirno words it", () => {
+    const said = refusal(colors({ review: "#8a7a3a" }));
+    const first = said.slice(0, said.indexOf("Text needs 4.5:1.") + 17);
+    expect(first).toMatch(/^review on \w+ has a contrast of [\d.]+:1\. Text needs 4\.5:1\.$/);
+    expect(page).toContain(`for example "${first}"`);
   });
 });

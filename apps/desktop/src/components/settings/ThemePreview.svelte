@@ -47,8 +47,10 @@
 <style>
   .preview {
     display: grid;
-    grid-template-columns: 30% 1fr;
-    height: 68px;
+    flex: none;
+    grid-template-columns: 23px 1fr;
+    width: 80px;
+    height: 48px;
     overflow: hidden;
     border: 1px solid var(--mirno-rule);
     border-radius: var(--mirno-radius-control);
@@ -58,21 +60,21 @@
   .rail {
     display: grid;
     align-content: start;
-    gap: 5px;
-    padding: 8px 6px;
+    gap: 4px;
+    padding: 6px 4px;
     border-right: 1px solid var(--mirno-rule);
     background: var(--mirno-rail);
   }
   .surface {
     display: grid;
     align-content: space-between;
-    padding: 5px 7px 7px;
+    padding: 3px 5px 5px;
     background: var(--mirno-surface);
   }
   .row {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
     min-width: 0;
   }
   i {
@@ -80,14 +82,14 @@
     flex: none;
   }
   .line {
-    height: 5px;
-    border-radius: 3px;
+    height: 4px;
+    border-radius: 2px;
     background: var(--mirno-muted);
   }
   /* A chosen row: the selection, with a line of ink on it. */
   .line.chosen {
-    height: 11px;
-    margin: -1px -3px;
+    height: 10px;
+    margin: -1px -2px;
     border: 3px solid var(--mirno-selected);
     background: var(--mirno-ink);
   }
@@ -97,13 +99,13 @@
   .ink {
     margin-right: auto;
     font-family: var(--mirno-font-sans);
-    font-size: 12px;
+    font-size: 10px;
     font-weight: 700;
-    line-height: 14px;
+    line-height: 11px;
   }
   .target {
-    width: 7px;
-    height: 7px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
   }
   .production {
@@ -119,34 +121,34 @@
     background: var(--mirno-success);
   }
   .word {
-    width: 14px;
-    height: 5px;
-    border-radius: 3px;
+    width: 8px;
+    height: 4px;
+    border-radius: 2px;
   }
   .keyword {
-    width: 18px;
+    width: 12px;
     background: var(--mirno-syntax-keyword);
   }
   .type {
-    width: 10px;
+    width: 6px;
     background: var(--mirno-syntax-type);
   }
   .string {
     background: var(--mirno-syntax-string);
   }
   .number {
-    width: 8px;
+    width: 5px;
     background: var(--mirno-syntax-number);
   }
   .muted {
-    width: 28px;
+    width: 16px;
     margin-right: auto;
     background: var(--mirno-muted);
   }
   .button {
-    width: 24px;
-    height: 12px;
-    border-radius: 3px;
+    width: 16px;
+    height: 8px;
+    border-radius: 2px;
     background: var(--mirno-accent);
   }
 </style>

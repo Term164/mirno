@@ -65,8 +65,9 @@
   <section class="own" aria-labelledby="own-themes">
     <h3 id="own-themes">Your own themes</h3>
     <p class="muted">
-      A theme is a JSON file with a name and colours. Copy a theme to start from, save it as a file
-      and change its colours. Mirno adds a theme only if its text and its targets can be read.
+      A theme is a JSON file with a name and colours. Copy a theme as JSON to start from, save it as
+      a file and change its colours. Mirno adds a theme only if its text and its targets can be
+      read.
     </p>
     <div class="bar">
       <button type="button" class="m-btn" onclick={() => picker?.click()}>
@@ -79,7 +80,7 @@
               size={16}
               aria-hidden="true"
             />{/if}
-          {feedback.copied === kind ? "Copied" : `Copy ${kind} theme as JSON`}
+          {feedback.copied === kind ? "Copied" : `Copy ${kind} theme`}
         </button>
       {/each}
       <input

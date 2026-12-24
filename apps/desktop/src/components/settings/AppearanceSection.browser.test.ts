@@ -32,9 +32,12 @@ afterEach(() => {
 describe("the appearance settings", () => {
   it("offer each theme under its kind, with Mirno's own chosen", async () => {
     const names = (legend: string) =>
-      [...page.getByRole("group", { name: legend }).element().querySelectorAll("label")].map(
-        (label) => label.textContent.replace("Aa", "").trim(),
-      );
+      [
+        ...page
+          .getByRole("radiogroup", { name: legend, exact: true })
+          .element()
+          .querySelectorAll("label"),
+      ].map((label) => label.textContent.replace("Aa", "").trim());
     expect(names("Light theme")).toEqual(["Mirno Light", "Catppuccin Latte"]);
     expect(names("Dark theme")).toEqual([
       "Mirno Dark",
@@ -104,7 +107,7 @@ describe("the appearance settings", () => {
   it("copy the chosen theme as a file that it would take back", async () => {
     const written = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
     await userEvent.click(radio("Catppuccin Mocha"));
-    await userEvent.click(page.getByRole("button", { name: "Copy dark theme as JSON" }));
+    await userEvent.click(page.getByRole("button", { name: "Copy dark theme" }));
     await expect.element(page.getByRole("button", { name: "Copied" })).toBeVisible();
     const text = written.mock.calls[0]![0];
     expect(parseThemeFile(text)).toEqual({ theme: { ...mocha, id: `custom:${mocha.name}` } });
@@ -112,7 +115,7 @@ describe("the appearance settings", () => {
 
   it("show the text when the clipboard does not take it", async () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("refused"));
-    await userEvent.click(page.getByRole("button", { name: "Copy light theme as JSON" }));
+    await userEvent.click(page.getByRole("button", { name: "Copy light theme" }));
     const box = page.getByRole("textbox", { name: "Mirno Light as JSON" });
     await expect.element(box).toBeVisible();
     expect((box.element() as HTMLTextAreaElement).value).toContain(`"name": "Mirno Light"`);
