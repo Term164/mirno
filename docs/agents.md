@@ -26,7 +26,7 @@ What was said before comes from Mirno's encrypted store, up to `limits.agentHist
 
 ### A question about something on screen
 
-A button beside a statement, a table or a change sends that one thing with the question, in `about` of `sendPrompt`. The core writes what the agent is told, marked as data like everything else that comes from a database or a person's tab. The window says what goes along, and the person sends it by pressing the button. It gives no access.
+A button beside a statement, a table or a change sends that one thing with the question, in `about` of `sendPrompt`. The core writes what the agent is told, marked as data like everything else that comes from a database or a person's tab. The window says what goes along, and the person sends it by pressing the button. It gives no access. A question about the rows of one table sends the tab together with the name of the table.
 
 The core refuses SQL that is too long, or that has the name of a restricted column in it or in a label or value of its parameters, a table the index does not have, and a change for another connection. The person sees the reason at the button, and nothing is stored.
 

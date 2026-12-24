@@ -146,11 +146,22 @@ describe("rows of a table", () => {
     const answer = region("Change from the agent");
     await expect.element(answer.getByRole("button", { name: "Review change" })).toBeVisible();
     await expect.element(answer.getByText("Draft", { exact: true })).toBeVisible();
+    // The tab may hold back its SQL, so the name of the table goes along.
+    expect(window.sent()[0]).toMatchObject({
+      attachments: [expect.any(String)],
+      about: { kind: "table", table: { name: "accounts" } },
+    });
+    // What the agent looked up on its way stays in the conversation, and leaves no tab behind.
+    await expect
+      .poll(() => page.getByRole("tab", { name: /Rows to change/ }).elements())
+      .toHaveLength(0);
+    expect(answer.getByText("Rows to change").elements()).toHaveLength(0);
     // Beside the conversation it stands in one place only.
     await button("Ask the agent").click();
     await expect
       .element(page.getByText("Shown in the tab beside this conversation."))
       .toBeVisible();
+    await expect.element(page.getByText("Open it to see its rows.")).toBeVisible();
     expect(page.getByRole("button", { name: "Review change" }).elements()).toHaveLength(1);
     await button("Describe another change").click();
     await expect.element(field("Describe a change")).toHaveFocus();

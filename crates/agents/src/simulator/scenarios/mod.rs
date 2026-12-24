@@ -23,7 +23,8 @@ use mirno_contracts::{
 /// The scenario for a question. What it is about goes first, and one that is written down goes
 /// before those for an attached tab.
 pub fn select(prompt: &Prompt) -> Option<ScenarioKind> {
-    if prompt.about.is_some() {
+    // A table that comes with a tab only says where the rows of the tab are from.
+    if prompt.about.is_some() && prompt.attached.is_empty() {
         return Some(ScenarioKind::About);
     }
     data()

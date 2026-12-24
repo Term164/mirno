@@ -7,6 +7,10 @@ export type Inline = { kind: "text" | "strong" | "code"; text: string };
 export type Block =
   { kind: "paragraph"; inlines: Inline[] } | { kind: "list"; ordered: boolean; items: Inline[][] };
 
+/** Code inside bold text stays code. */
+const strong = (inline: Inline): Inline =>
+  inline.kind === "text" ? { ...inline, kind: "strong" } : inline;
+
 export function parseInline(source: string): Inline[] {
   const out: Inline[] = [];
   let rest = source;
@@ -19,7 +23,7 @@ export function parseInline(source: string): Inline[] {
     }
     if (match.index > 0) out.push({ kind: "text", text: rest.slice(0, match.index) });
     if (match[1] !== undefined) out.push({ kind: "code", text: match[1] });
-    else if (match[2] !== undefined) out.push({ kind: "strong", text: match[2] });
+    else if (match[2] !== undefined) out.push(...parseInline(match[2]).map(strong));
     rest = rest.slice(match.index + match[0].length);
   }
   return out;

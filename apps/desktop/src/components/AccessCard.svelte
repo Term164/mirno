@@ -31,6 +31,9 @@
   const alwaysHidden = $derived(allColumns.filter((column) => column.restricted));
 
   let denied = $state(new Set<string>());
+  /** Whether the list of columns is open. */
+  let choosing = $state(false);
+  const numberOf = (count: number) => (count === 1 ? "1 column" : `${count} columns`);
   const pending = $derived(card.decision === "pending");
 
   function toggleColumn(name: string): void {
@@ -107,9 +110,14 @@
     </p>
   {/if}
   {#if pending && columns.length > 0}
-    <fieldset class="deny" disabled={card.confirming}>
-      <legend>Keep these columns hidden</legend>
-      <div class="cols">
+    <!-- Folded, so that the decision below stays in view. It says how much is shared. -->
+    <details bind:open={choosing}>
+      <summary>
+        {denied.size === 0
+          ? `Includes ${numberOf(columns.length)}. Choose columns to hide`
+          : `Keeps ${numberOf(denied.size)} hidden. Choose others`}
+      </summary>
+      <fieldset class="cols" disabled={card.confirming} aria-label="Keep these columns hidden">
         {#each columns as column (column.name)}
           <label>
             <input
@@ -122,8 +130,8 @@
             </span>
           </label>
         {/each}
-      </div>
-    </fieldset>
+      </fieldset>
+    </details>
   {:else if pending && !catalog}
     <!-- Reading them connects to the database, so only the person starts it. -->
     <p class="load">
@@ -134,7 +142,10 @@
         type="button"
         class="m-btn"
         disabled={loaded?.status === "loading" || card.confirming}
-        onclick={() => void app.connections.loadCatalog(request.target.connectionId)}
+        onclick={() => {
+          choosing = true;
+          void app.connections.loadCatalog(request.target.connectionId);
+        }}
       >
         {loaded?.status === "loading" ? "Reading columns…" : "Choose columns to hide"}
       </button>
@@ -236,21 +247,22 @@
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-code);
   }
-  .deny {
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-control);
-    padding: 4px 8px 8px;
-  }
-  legend {
-    padding: 0 4px;
+  summary {
+    min-height: var(--mirno-hit);
+    color: var(--mirno-accent);
     font-size: var(--mirno-text-meta);
     font-weight: 600;
+    cursor: pointer;
   }
   .cols {
     display: flex;
     flex-wrap: wrap;
     gap: 4px 12px;
     max-height: 168px;
+    margin: 0;
+    padding: 4px 8px 8px;
+    border: 1px solid var(--mirno-rule);
+    border-radius: var(--mirno-radius-control);
     overflow: auto;
   }
   .always {

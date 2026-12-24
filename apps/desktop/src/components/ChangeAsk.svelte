@@ -37,7 +37,7 @@
         label: "Describe a change",
         placeholder: "Which rows, and what should be in them?",
       }}
-      goesAlong="It only drafts the change. You see the old and new values and decide. This tab goes along."
+      goesAlong="It only drafts the change. You see the old and new values and decide. This tab and the name of its table go along."
       question={(text) =>
         aboutResult(tab, `${text}\n\nDraft this as a change of the rows of the attached tab.`)}
     />

@@ -15,11 +15,13 @@
     message: UiMessage;
     /** Beside the data it was asked from, or among the other messages. */
     place?: "conversation" | "tab";
+    /** In a tab: the results and drafts that belong there. The others stay in the conversation. */
+    made?: readonly UiPart[];
     /** Takes a query of the message into the tab it was asked from. */
     onUse?: ((version: ArtifactVersion, from: ArtifactId) => void) | undefined;
   }
 
-  let { message, place = "conversation", onUse }: Props = $props();
+  let { message, place = "conversation", made = [], onUse }: Props = $props();
   const app = useApp();
 
   /** What Mirno notes about the turn, such as access that a local database gives by itself. */
@@ -29,16 +31,11 @@
     ),
   ]);
 
-  const drafted = $derived(message.parts.some((part) => part.kind === "proposal"));
-
-  /**
-   * In a tab the answer comes first. Notes stand below it, access that was given is over, and what
-   * was looked up for a drafted change stays in the conversation.
-   */
+  /** In a tab the answer comes first. Notes stand below it, and access that was given is over. */
   const aside = (part: UiPart): boolean =>
     place === "tab" &&
     (part.kind === "notice" ||
-      (part.kind === "artifact" && drafted) ||
+      ((part.kind === "artifact" || part.kind === "proposal") && !made.includes(part)) ||
       (part.kind === "access" && app.access.get(part.request.id)?.decision === "allowed"));
 
   /** Consecutive tool parts collapse into one line. A note that comes again is not repeated. */

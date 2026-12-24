@@ -89,7 +89,12 @@ export class QueryTab implements TabBase {
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   /** What was asked of an agent here: for a query, a change of rows, a chart, and about the plan. */
-  readonly asks = { query: new Ask(), change: new Ask(), chart: new Ask(), plan: new Ask() };
+  readonly asks = {
+    query: new Ask("result"),
+    change: new Ask("result"),
+    chart: new Ask("result"),
+    plan: new Ask("result"),
+  };
   /** The statement the agent was asked about, as it stood in the editor. */
   askedSql = $state<string | null>(null);
   /** The person wants to say what to change in the rows. */
@@ -355,7 +360,7 @@ export class SchemaTab implements TabBase {
 
   /** What was asked about one table. */
   askAbout(table: string): Ask {
-    const ask = this.#asks.get(table) ?? new Ask();
+    const ask = this.#asks.get(table) ?? new Ask("words");
     this.#asks.set(table, ask);
     return ask;
   }
@@ -436,7 +441,7 @@ export class ProposalTab implements TabBase {
   readonly artifactId = null;
   readonly id: string;
   readonly proposalId: ProposalId;
-  readonly ask = new Ask();
+  readonly ask = new Ask("words");
 
   constructor(proposalId: ProposalId) {
     this.id = `proposal:${proposalId}`;

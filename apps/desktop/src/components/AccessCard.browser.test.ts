@@ -44,6 +44,13 @@ describe("AccessCard", () => {
     await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
   });
 
+  it("folds the columns, and says how many the access includes", async () => {
+    const { app, request } = await setup();
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await expect.element(screen.getByText(/^Includes \d+ columns?\. Choose/)).toBeVisible();
+    await expect.element(screen.getByRole("checkbox").first()).not.toBeInTheDocument();
+  });
+
   it("keeps its hidden text inside, so a long conversation cannot move the window", async () => {
     const { app, request } = await setup();
     render(AccessCardHarness, { app, requestId: request.id });
@@ -89,7 +96,9 @@ describe("AccessCard", () => {
     });
     const resolve = vi.spyOn(app.access, "resolve").mockResolvedValue();
     const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByText("Includes 1 column. Choose columns to hide").click();
     await screen.getByRole("checkbox", { name: /a\.first name/ }).click();
+    await expect.element(screen.getByText("Keeps 1 column hidden. Choose others")).toBeVisible();
     await screen.getByRole("button", { name: "Allow…" }).click();
     expect(resolve).toHaveBeenCalledWith(request.id, true, ["a.first name"]);
   });
@@ -102,6 +111,7 @@ describe("AccessCard", () => {
     const name = table!.columns[0]!.name;
     const resolve = vi.spyOn(app.access, "resolve").mockResolvedValue();
     const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await screen.getByText(/Choose columns to hide/).click();
     await screen.getByRole("checkbox").first().click();
     app.connections.catalogs.set(connectionId, {
       ...state,

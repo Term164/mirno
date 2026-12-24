@@ -1,7 +1,7 @@
 import type { Connection, ErrorCode, ServiceError } from "@mirno/contracts";
 import { changesOff } from "./rules/proposal-state";
 import type { AppState } from "./state/app.svelte";
-import type { UiMessage } from "./state/conversation.svelte";
+import type { UiPart } from "./state/conversation.svelte";
 import type { TabQuestion } from "./state/ask.svelte";
 import type { QueryRunner } from "./state/query-runner.svelte";
 import type { QueryTab } from "./state/tabs.svelte";
@@ -65,15 +65,24 @@ export const CHECK_IT: Idea = {
   question: "What should I check before I decide on this change?",
 };
 
-/** The answer that the tab in front shows. Beside it, the conversation does not show it again. */
-export function answerInFront(app: AppState): UiMessage | null {
-  const asked = app.tabs.active?.askInFront()?.asked ?? null;
-  return app.threads.conversations.answerTo(asked) ?? null;
+/** What of an answer the tab in front shows. Beside it, the conversation does not show it again. */
+export function madeInFront(app: AppState): UiPart[] {
+  const ask = app.tabs.active?.askInFront();
+  return ask?.made(app.threads.conversations.answerTo(ask.asked)?.parts ?? []) ?? [];
 }
 
-/** A question about the rows in front. The tab they are in goes along. */
+/**
+ * A question about the rows in front. The tab they are in goes along, and the table when they are
+ * rows of one: SQL that reads a restricted column is held back, so the tab alone may not say it.
+ */
 export function aboutResult(tab: QueryTab, text: string): TabQuestion {
-  return { connectionId: tab.connectionId, text, attachments: [tab.artifactId] };
+  const rules = tab.activeResult?.cells.rules;
+  return {
+    connectionId: tab.connectionId,
+    text,
+    attachments: [tab.artifactId],
+    ...(rules?.kind === "editable" && { about: { kind: "table", table: rules.table } }),
+  };
 }
 
 /** A question about the statement at the caret, and why it did not run. */

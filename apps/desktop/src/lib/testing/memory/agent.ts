@@ -269,10 +269,12 @@ export class SimulatedAgent {
     this.#turns.set(threadId, turn);
     state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId, question } });
     await sleep(0);
-    const steps = about
-      ? stepsAbout(state, about)
-      : (stepsToChange(state, connection, attachments[0], text) ??
-        scenarioFor(text, attachments.length > 0, this.#scenarios).steps);
+    // A table that comes with a tab only says where the rows of the tab are from.
+    const steps =
+      about && attachments.length === 0
+        ? stepsAbout(state, about)
+        : (stepsToChange(state, connection, attachments[0], text) ??
+          scenarioFor(text, attachments.length > 0, this.#scenarios).steps);
     for (const step of steps) {
       const ended = await play(step);
       if (ended === "failed") return finish("failed", failure);

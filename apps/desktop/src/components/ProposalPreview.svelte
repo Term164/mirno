@@ -2,7 +2,7 @@
   import { defaults } from "@mirno/contracts";
   import { ChangedValues, SqlView, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
-  import { answerInFront } from "../lib/ask-about";
+  import { madeInFront } from "../lib/ask-about";
   import { changeStatus, changesOff, isReviewable, receiptOf } from "../lib/rules/proposal-state";
   import { stateAt } from "../lib/rules/preview";
   import type { UiPart } from "../lib/state/conversation.svelte";
@@ -28,10 +28,7 @@
   /** The tab in front asked for it and shows it. */
   const inTab = $derived(
     place === "conversation" &&
-      (answerInFront(app)?.parts.some(
-        (p) => p.kind === "proposal" && p.proposalId === part.proposalId,
-      ) ??
-        false),
+      madeInFront(app).some((p) => p.kind === "proposal" && p.proposalId === part.proposalId),
   );
   const off = $derived(connection ? changesOff(connection) : null);
 </script>

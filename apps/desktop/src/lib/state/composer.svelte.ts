@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@mirno/contracts";
 import { SvelteSet } from "svelte/reactivity";
+import type { UiPart } from "./conversation.svelte";
 import type { ConversationStore } from "./conversation-store.svelte";
 import type { StateHost } from "./host";
 import type { ThreadList } from "./thread-list.svelte";
@@ -17,7 +18,7 @@ import type { Workspace } from "./workspace.svelte";
 
 type ComposerHost = Pick<
   StateHost,
-  "client" | "workspace" | "report" | "providers" | "promptConnection" | "connection"
+  "client" | "workspace" | "report" | "providers" | "promptConnection" | "connection" | "queries"
 >;
 
 interface Way {
@@ -41,6 +42,8 @@ export class Composer {
   readonly summaries: SummariesState;
   /** Threads that a button of a tab began. Their answers stand in that tab. */
   readonly #begunInTab = new SvelteSet<ThreadId>();
+  /** The last question a tab asked in each thread, until its answer has ended. */
+  readonly #open = new Map<ThreadId, { ask: Ask; asked: AskedQuestion }>();
   text = $state("");
   sending = $state(false);
   error = $state.raw<ServiceError | null>(null);
@@ -133,11 +136,33 @@ export class Composer {
       const threadId = await this.#threadFor(workspace);
       if (!threadId) return;
       if (begins) this.#begunInTab.add(threadId);
-      ask.asked = await this.#deliver(way, { threadId, summary: null, attachments, ...rest });
+      const asked = await this.#deliver(way, { threadId, summary: null, attachments, ...rest });
+      ask.asked = asked;
+      this.#open.set(threadId, { ask, asked });
+      this.answered(threadId);
     } catch (error) {
       ask.error = toServiceError(error);
     } finally {
       this.sending = false;
+    }
+  }
+
+  /**
+   * After an answer to a tab, puts away the tabs of what the agent only looked up, unless the
+   * person looked at them. The conversation can open them again.
+   */
+  answered(threadId: ThreadId): void {
+    const open = this.#open.get(threadId);
+    const answer = this.#store.answerTo(open?.asked ?? null);
+    if (!open || !answer || answer.streaming) return;
+    this.#open.delete(threadId);
+    const results = (parts: readonly UiPart[]) =>
+      new Set(parts.flatMap((part) => (part.kind === "artifact" ? [part.artifactId] : [])));
+    const kept = results(open.ask.made(answer.parts));
+    const { queries } = this.#host;
+    for (const id of results(answer.parts)) {
+      const tab = kept.has(id) ? undefined : queries.all().find((t) => t.artifactId === id);
+      if (tab?.unseen) void queries.closeTab(tab.id);
     }
   }
 

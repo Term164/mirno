@@ -339,7 +339,7 @@ export class AppState implements StateHost {
         this.runner.runs.handle(event.event);
         break;
       case "agent":
-        this.threads.conversations.handleAgent(event.event);
+        this.threads.handleAgent(event.event);
         break;
       case "connection":
         this.#connectionChanged(event.connection);

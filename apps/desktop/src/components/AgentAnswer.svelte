@@ -54,12 +54,8 @@
       app.threads.conversations.active === conversation,
   );
   const who = $derived(answer?.author ?? app.providers.selected?.name ?? "The agent");
-  /** What stands here also beside the conversation. A drafted change goes before its lookups. */
-  const made = $derived.by(() => {
-    const parts = answer?.parts ?? [];
-    const drafts = parts.filter((part) => part.kind === "proposal");
-    return drafts.length > 0 ? drafts : parts.filter((part) => part.kind === "artifact");
-  });
+  /** What stands here also beside the conversation. */
+  const made = $derived(ask.made(answer?.parts ?? []));
   const asksAccess = $derived(
     answer?.parts.some(
       (part) => part.kind === "access" && app.access.get(part.request.id)?.decision === "pending",
@@ -79,6 +75,13 @@
     const { asked } = ask;
     if (asked && asked !== last) region?.focus();
     last = asked;
+  });
+
+  // The question about access is tall. Once it is decided, the answer starts at the top again.
+  let decided = untrack(() => !asksAccess);
+  $effect(() => {
+    if (!asksAccess && !decided) region?.scrollIntoView({ block: "start" });
+    decided = !asksAccess;
   });
 </script>
 
@@ -102,12 +105,12 @@
       </div>
     {/if}
     {#if answer && !beside}
-      <MessageView message={answer} place="tab" {onUse} />
+      <MessageView message={answer} place="tab" {made} {onUse} />
     {:else}
       {#each made as part, at (at)}
         {#if part.kind === "artifact"}
           <ResultPreview {part} place="tab" {onUse} />
-        {:else}
+        {:else if part.kind === "proposal"}
           <ProposalPreview {part} place="tab" />
         {/if}
       {/each}

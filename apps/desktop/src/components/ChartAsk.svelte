@@ -31,7 +31,7 @@
   main={PICK_A_CHART}
   ideas={chartIdeas(columns, rows, catalog)}
   field={{ label: "Describe a chart", placeholder: "Or describe a chart" }}
-  goesAlong="This tab goes along."
+  goesAlong="This tab goes along, with the name of its table."
   question={(text, own) =>
     // The words of a person need not say that they want a chart, and the answer belongs here.
     aboutResult(tab, own ? `${text}\n\nShow it as a chart of the attached tab.` : text)}

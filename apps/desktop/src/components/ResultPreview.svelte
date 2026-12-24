@@ -12,7 +12,7 @@
   } from "@mirno/views";
   import { untrack } from "svelte";
   import { useApp } from "../context";
-  import { answerInFront } from "../lib/ask-about";
+  import { madeInFront } from "../lib/ask-about";
   import { firstRows } from "../lib/first-rows";
   import type { UiPart } from "../lib/state/conversation.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -68,16 +68,15 @@
   /** The tab in front asked for it and shows it, larger. */
   const inTab = $derived.by(() => {
     if (place === "tab") return false;
-    return (
-      answerInFront(app)?.parts.some(
-        (p) =>
-          p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
-      ) ?? false
+    return madeInFront(app).some(
+      (p) =>
+        p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
     );
   });
 
   /** What stands in for the rows when there are none to show. */
   const instead = $derived.by(() => {
+    if (!tab) return "Open it to see its rows.";
     if (!result) return null;
     switch (result.status) {
       case "failed":

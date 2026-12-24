@@ -345,8 +345,12 @@ How it works is in [Changing data](changes.md).
   Why: An answer that grows must not move a button that decides. Advice that sounds like an approval would take the place of looking. (2026-12-24)
 - A new run puts away what the agent said about the last one. It stays in its thread.
   Why: Advice about an older statement would stand beside the new result. (2026-12-24)
-- In a tab, an answer shows what was asked for. Notes about access that a local database gives by itself stand below it, once, and what the agent looked up for a drafted change stays in the conversation.
-  Why: Two equal notes and a table with one number pushed the answer out of sight. (2026-12-24)
+- In a tab, an answer shows the drafted change or the last result, and words alone where an explanation was asked for. What the agent looked up on its way stays in the conversation, and its tabs close when the answer ends, unless the person looked at them. Notes about access that a local database gives by itself stand below the answer, once.
+  Why: The real Claude Code looks around before it answers. Five questions left nine tabs open, and the lookups pushed the answer out of sight. (2026-12-24)
+- A question about the rows of one table takes the name of the table along with the tab.
+  Why: `SELECT *` reads the restricted column too, so the SQL of the tab is held back. The agent then did not know which table the person was looking at. (2026-12-24)
+- The request for access folds its columns into one line, which says how many it includes.
+  Why: With 27 columns, Deny and Allow were out of sight below the list. (2026-12-24)
 - The rows of a table are drawn in a layer that cannot make its pane scroll.
   Why: In a pane that is a part of a pixel smaller than measured, the scrollbars came and went without end, and the page stopped following. (2026-12-24)
 - The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.

@@ -212,6 +212,13 @@ export function stepsToChange(
       ["readMetadata", "runQuery"],
       [{ schema: "core", name: table }],
     ),
+    // An agent finds the rows before it writes the change.
+    {
+      kind: "query",
+      call: { tool: "run_read_query", summary: "Ran 1 query", detail: table },
+      title: "Rows to change",
+      sql: version?.sql ?? "",
+    },
     {
       kind: "propose",
       call: { tool: "propose_change", summary: "Drafted 1 change", detail: table },

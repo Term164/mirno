@@ -11,6 +11,15 @@ describe("agent text", () => {
     ]);
   });
 
+  it("keeps code inside bold text as code", () => {
+    expect(parseInline("a **full scan of `accounts` here**")).toEqual([
+      { kind: "text", text: "a " },
+      { kind: "strong", text: "full scan of " },
+      { kind: "code", text: "accounts" },
+      { kind: "strong", text: " here" },
+    ]);
+  });
+
   it("splits paragraphs and lists", () => {
     const blocks = parseAgentText("First line\ncontinues.\n\n- one\n- **two**\n\n1. a\n2. b");
     expect(blocks).toHaveLength(3);
