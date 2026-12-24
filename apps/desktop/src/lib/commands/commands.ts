@@ -12,6 +12,7 @@ export type CommandName =
   | "addConnection"
   | "newTab"
   | "closeTab"
+  | "showTabs"
   | "newThread"
   | "attachSelection"
   | "toggleRail"
@@ -65,6 +66,8 @@ export interface CommandContext {
   newTab(): void | Promise<void>;
   /** Closes the tab in front, once it agrees. */
   closeTab(): void | Promise<void>;
+  /** Opens the list of all open tabs. */
+  showTabs(): void;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
   attachActiveTab(): void;
@@ -165,6 +168,11 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       shortcut: "closeTab",
       disabled: ctx.hasTab ? undefined : "No tab is open.",
       run: () => ctx.closeTab(),
+    }),
+    showTabs: define("showTabs", {
+      label: "Show open tabs",
+      disabled: ctx.hasTab ? undefined : "No tab is open.",
+      run: () => ctx.showTabs(),
     }),
     newThread: define("newThread", {
       label: "New thread",

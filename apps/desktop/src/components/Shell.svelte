@@ -38,6 +38,7 @@
       const id = app.tabs.activeId;
       if (id) await app.queries.closeTab(id);
     },
+    showTabs: () => (ui.tabListOpen = true),
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),
     attachActiveTab: () => attachCurrent(),
