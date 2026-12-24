@@ -68,6 +68,25 @@ test("code inside a part is read again when that part or the toolchain changes",
   assert.match(newer[0], /the toolchain is 1\.1\.0/);
 });
 
+test("values copied into a file of ours are read again when the file names another version", () => {
+  const copied = {
+    compiledIn: [
+      { name: "Palette", version: "1.8.0", license: "MIT", url: "u", follows: { file: "a.ts" } },
+    ],
+  };
+  const withFile = (text) =>
+    problemsOf(
+      { ...rules, ...copied },
+      { crates: [], packages: [], toolchain: "1.0.0", source: () => text },
+    );
+  assert.deepEqual(withFile("The palette, version 1.8.0, copied."), []);
+  assert.match(
+    withFile("The palette, version 1.9.0, copied.")[0],
+    /does not say "version 1\.8\.0"/,
+  );
+  assert.match(withFile(null)[0], /copied into a\.ts, which is gone/);
+});
+
 test("the notices name the source only where the license asks for it", () => {
   assert.match(written([item({ license: "MPL-2.0" })]), /Source code .+example\.test\/part\/1/);
   assert.doesNotMatch(written([item({ license: "MPL-2.0 OR MIT" })]), /Source code/);

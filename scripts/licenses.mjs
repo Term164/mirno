@@ -26,7 +26,15 @@ const toolchain = /^channel = "(.+)"$/m.exec(
 
 const crates = shippedCrates(rules.programs);
 const packages = await shippedPackages(rules.programs);
-const problems = problemsOf(rules, { crates, packages, toolchain });
+/** The text of a file of ours, or null when it is not there. */
+const source = (path) => {
+  try {
+    return readFileSync(join(root, path), "utf8");
+  } catch {
+    return null;
+  }
+};
+const problems = problemsOf(rules, { crates, packages, toolchain, source });
 if (problems.length > 0) fail(`\n  ${problems.join("\n  ")}`);
 
 const text = notices(rules, { crates, packages, stored });

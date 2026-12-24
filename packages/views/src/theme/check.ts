@@ -52,7 +52,7 @@ type Checked = Pick<Theme, "kind" | "colors" | "syntax">;
  * Empty for a theme that may be used. Built-in themes are tested with it, and a theme from a file
  * is refused by it, so both are held to the same pairs.
  *
- * Text needs 4.5:1 and the edge of a control 3:1 on every ground it is drawn on: the three
+ * Text needs 4.5:1 and the edge of a control 3:1 on every ground they are drawn on: the three
  * surfaces, a selection, a hovered row, the head of a table and the wash of each tone.
  */
 export function themeProblems(theme: Checked): ThemeProblem[] {
@@ -100,7 +100,8 @@ export function themeProblems(theme: Checked): ThemeProblem[] {
   read("text", "on-production", colors["on-production"], "production", colors.production);
   // A tooltip is the window turned around.
   read("text", "canvas", colors.canvas, "ink", colors.ink);
-  for (const name of GROUNDS) read("boundary", "edge", colors.edge, name, colors[name]);
+  // A button keeps its outline on a notice, on a selection and in a hovered row.
+  for (const [on, fill] of [...fills, ...washes]) read("boundary", "edge", colors.edge, on, fill);
 
   const code = fills.filter(([name]) =>
     ["surface", "selected", "a hovered row on surface"].includes(name),

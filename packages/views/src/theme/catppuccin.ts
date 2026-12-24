@@ -144,8 +144,8 @@ export const CATPPUCCIN_LATTE: Theme = {
     // subtext1 #5c5f77 is 4.4:1 on a hovered row of the project pane.
     muted: "#595c74",
     rule: latte.surface0,
-    // overlay2 #7c7f93 is 2.99:1 on the project pane.
-    edge: "#7b7e92",
+    // The overlays are below 3:1 on a notice, so the outline of a control is the lighter subtext.
+    edge: latte.subtext0,
     // mauve #8839ef is 4.2:1 on its own wash and 3.9:1 on a hovered row of the project pane.
     accent: "#7c26e0",
     "on-accent": latte.base,
@@ -183,7 +183,8 @@ export const CATPPUCCIN_FRAPPE: Theme = {
     // subtext0 is 4.2:1 on the wash of review, so muted text is the palette's lighter subtext.
     muted: frappe.subtext1,
     rule: frappe.surface0,
-    edge: frappe.overlay1,
+    // overlay1, the outline in the other dark flavours, is 2.8:1 on a selection here.
+    edge: frappe.overlay2,
     // mauve #ca9ee6 is 4.4:1 on a selection.
     accent: "#cea2ea",
     "on-accent": frappe.crust,
