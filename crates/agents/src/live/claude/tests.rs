@@ -107,6 +107,18 @@ async fn run(fake: &Fake, prompt: Prompt) -> Ran {
 }
 
 #[tokio::test]
+async fn setting_up_starts_with_the_install_command_and_goes_on_with_the_sign_in() {
+    let fake = fake_with("2.1.356", r#"{"loggedIn":false}"#, "").await;
+    let setup = fake.agent.discover().await.setup.unwrap();
+    assert_eq!(setup.install, defaults().agents.claude_code.setup.install);
+    let sign_in = setup.sign_in.unwrap();
+    assert!(sign_in.ends_with("claude' auth login"), "{sign_in}");
+    let empty = tempfile::tempdir().unwrap();
+    let agent = fake.agent.in_folders(vec![empty.path().to_path_buf()]);
+    assert_eq!(agent.discover().await.setup.unwrap().sign_in, None);
+}
+
+#[tokio::test]
 async fn status_says_what_is_missing() {
     assert_eq!(
         fake("").await.status().await,

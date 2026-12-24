@@ -1,19 +1,20 @@
-import type {
-  Capabilities,
-  Catalog,
-  CatalogColumn,
-  CatalogTable,
-  Cell,
-  ColumnType,
-  Connection,
-  ConnectionId,
-  DatabaseObjects,
-  DefinedObject,
-  Dialect,
-  Project,
-  Provider,
-  ResultColumn,
-  Target,
+import {
+  defaults,
+  type Capabilities,
+  type Catalog,
+  type CatalogColumn,
+  type CatalogTable,
+  type Cell,
+  type ColumnType,
+  type Connection,
+  type ConnectionId,
+  type DatabaseObjects,
+  type DefinedObject,
+  type Dialect,
+  type Project,
+  type Provider,
+  type ResultColumn,
+  type Target,
 } from "@mirno/contracts";
 
 /**
@@ -87,6 +88,14 @@ export function lumenProjects(): Project[] {
   ];
 }
 
+function setupOf({ setup }: Pick<(typeof defaults.agents)["codex"], "setup">, program: string) {
+  return {
+    install: setup.install,
+    signIn: [program, ...setup.signIn].join(" "),
+    account: setup.account,
+  };
+}
+
 export function providers(): Provider[] {
   return [
     {
@@ -95,6 +104,7 @@ export function providers(): Provider[] {
       status: { kind: "ready", version: "0.1.0" },
       capabilities: { resume: true, partialText: true, interrupt: true, isolated: true },
       program: { path: "/opt/homebrew/bin/codex", chosen: false },
+      setup: setupOf(defaults.agents.codex, "/opt/homebrew/bin/codex"),
       leavesDevice: true,
       models: ["Default model", "Fast model"],
       disclosure: null,
@@ -106,6 +116,7 @@ export function providers(): Provider[] {
       status: { kind: "ready", version: "1.0.0" },
       capabilities: { resume: true, partialText: true, interrupt: true, isolated: false },
       program: { path: "/opt/homebrew/bin/claude", chosen: false },
+      setup: setupOf(defaults.agents.claudeCode, "/opt/homebrew/bin/claude"),
       leavesDevice: true,
       models: ["Default model"],
       disclosure:
@@ -118,6 +129,7 @@ export function providers(): Provider[] {
       status: { kind: "notInstalled" },
       capabilities: { resume: false, partialText: true, interrupt: true, isolated: true },
       program: { path: null, chosen: false },
+      setup: null,
       leavesDevice: false,
       models: [],
       disclosure: null,

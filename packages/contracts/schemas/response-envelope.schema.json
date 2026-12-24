@@ -1606,6 +1606,17 @@
             }
           ]
         },
+        "setup": {
+          "description": "`None` for a provider that needs none, or that cannot work on this system.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProviderSetup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "leavesDevice": {
           "description": "True when prompts and shared rows are sent to a remote service.",
           "type": "boolean"
@@ -1788,6 +1799,32 @@
       "additionalProperties": false,
       "required": [
         "chosen"
+      ]
+    },
+    "ProviderSetup": {
+      "description": "What a person can do outside Mirno to get a provider ready. Mirno runs none of it.",
+      "type": "object",
+      "properties": {
+        "install": {
+          "description": "A command for a terminal.",
+          "type": "string"
+        },
+        "signIn": {
+          "description": "The same, to sign in. `None` while the program is not there.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "description": "Which account the provider needs.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "install",
+        "account"
       ]
     },
     "AccessRequest": {

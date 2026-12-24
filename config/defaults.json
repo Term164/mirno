@@ -101,6 +101,11 @@
       "name": "Claude Code",
       "program": "claude",
       "minimumVersion": "2.1.248",
+      "setup": {
+        "install": "curl -fsSL https://claude.ai/install.sh | bash",
+        "signIn": ["auth", "login"],
+        "account": "Needs a paid Claude plan or an Anthropic Console account."
+      },
       "environment": ["CLAUDE_CONFIG_DIR"],
       "models": ["default", "opus", "sonnet", "haiku"]
     },
@@ -109,6 +114,11 @@
       "name": "Codex",
       "program": "codex",
       "minimumVersion": "0.180.0",
+      "setup": {
+        "install": "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
+        "signIn": ["login"],
+        "account": "Needs a paid ChatGPT plan or an OpenAI API key."
+      },
       "environment": ["CODEX_HOME"],
       "models": []
     }

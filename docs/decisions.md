@@ -491,3 +491,11 @@ How it works is in [Changing data](changes.md).
   Why: SQLite reports them on every read of such a table, so Mirno could not open a table with `DEFAULT CURRENT_TIMESTAMP` at all. (2026-12-24)
 - A table from the Explorer reads its rows again after a change. Other results say that they are from before it.
   Why: A row that was just added was missing from its own table. A result of someone's own SQL is evidence of that moment and is not replaced unasked. (2026-12-24)
+- While no agent can be asked, the window starts with how to get one: the command to install it, and once it is there the command to sign in. Mirno shows both to copy and runs neither.
+  Why: The screen said that no agent was ready and not what to do. An installer from the network belongs in the hands of the person, and signing in stays with the provider. (2026-12-25)
+- The command to sign in names the program with its folder.
+  Why: The installers put it in `~/.local/bin`, which an open terminal often does not search yet. (2026-12-25)
+- Mirno looks for agents again when its window comes to the front, only while it shows how to get one.
+  Why: The person was in a terminal just then. At other times the look would start programs for nothing. (2026-12-25)
+- When the chosen agent is not ready and another one is, Mirno offers the other and does not switch by itself.
+  Why: Questions and rows would go to another company without a word. (2026-12-25)

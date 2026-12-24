@@ -42,6 +42,28 @@ pub(super) fn search_path(program: &Path, folders: &[PathBuf]) -> OsString {
     std::env::join_paths(own.iter().chain(folders)).unwrap_or_default()
 }
 
+/// A line that starts the program in the shell of a person. Below their home it is `~`, which a
+/// shell only reads outside quotes.
+pub(super) fn command(program: &Path, arguments: &[String], home: Option<&Path>) -> String {
+    let below_home = home
+        .and_then(|home| program.strip_prefix(home).ok())
+        .map(|rest| format!("~/{}", rest.display()));
+    let plain = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "/._-~+".contains(c))
+    };
+    let whole = program.display().to_string();
+    let named = match below_home {
+        Some(short) if plain(&short) => short,
+        _ if plain(&whole) => whole,
+        _ => format!("'{}'", whole.replace('\'', r"'\''")),
+    };
+    std::iter::once(named)
+        .chain(arguments.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// `2.1.356` from `2.1.356 (Claude Code)`.
 pub(super) fn version_in(text: &str) -> Option<&str> {
     text.split_whitespace().find(|word| parts(word).is_some())
@@ -85,6 +107,24 @@ mod tests {
         );
         assert_eq!(expand("~/.local/bin", None), None);
         assert_eq!(expand("/usr/bin", None).unwrap(), Path::new("/usr/bin"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_for_a_terminal_names_the_program_with_its_folder() {
+        let line = |program: &str| {
+            let home = Some(Path::new("/home/person"));
+            command(Path::new(program), &["auth".into(), "login".into()], home)
+        };
+        assert_eq!(
+            line("/home/person/.local/bin/claude"),
+            "~/.local/bin/claude auth login"
+        );
+        assert_eq!(line("/usr/bin/claude"), "/usr/bin/claude auth login");
+        assert_eq!(
+            line("/home/person/My $(tools)/it's"),
+            r"'/home/person/My $(tools)/it'\''s' auth login"
+        );
     }
 
     #[cfg(unix)]

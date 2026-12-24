@@ -129,6 +129,17 @@ const withoutAgent = ({ seed, open }: Fixture): Fixture => ({
   },
 });
 
+const signedOut = ({ seed, open }: Fixture): Fixture => ({
+  open,
+  seed: {
+    ...seed,
+    providers: seed.providers.map((p) => ({
+      ...p,
+      status: { kind: "notAuthenticated", version: "1.0.0" },
+    })),
+  },
+});
+
 /** A window with rows of a table that can be edited. */
 async function openRows(change?: (from: Fixture) => Fixture, table = "accounts"): Promise<void> {
   await openWindow("fresh", change);
@@ -356,6 +367,14 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", "New SQL tab");
     await press("button", /open tabs/);
     await shows("[role='menu']");
+  },
+  "no agent installed": async () => {
+    await openWindow("fresh", withoutAgent);
+    await shows("ul[aria-label='Agents']");
+  },
+  "no agent signed in": async () => {
+    await openWindow("fresh", signedOut);
+    await shows("ul[aria-label='Agents']");
   },
   "a new tab": () => openSql("", false),
   "a new tab without an agent": () => openSql("", false, withoutAgent),

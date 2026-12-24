@@ -84,6 +84,7 @@ export type { ProposalId } from "./ProposalId";
 export type { ProposalState } from "./ProposalState";
 export type { Provider } from "./Provider";
 export type { ProviderCapabilities } from "./ProviderCapabilities";
+export type { ProviderSetup } from "./ProviderSetup";
 export type { ProviderStatus } from "./ProviderStatus";
 export type { QueryEvent } from "./QueryEvent";
 export type { QueryId } from "./QueryId";

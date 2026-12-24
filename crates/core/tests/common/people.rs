@@ -246,6 +246,7 @@ impl ScriptProvider {
                 interrupt: true,
                 isolated: true,
             },
+            setup: None,
             program: self.choice.as_ref().map(|choice| AgentProgram {
                 path: choice.get().map(|path| path.display().to_string()),
                 chosen: choice.get().is_some(),

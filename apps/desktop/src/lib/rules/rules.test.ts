@@ -8,8 +8,9 @@ import {
   splitGrants,
   tablesText,
 } from "./grants";
+import { providers } from "../testing/lumen";
 import { secondsUntil } from "./preview";
-import { providerObstacle, providerStatusText } from "./provider";
+import { nextStep, providerObstacle, providerStatusText } from "./provider";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const grant = (id: string, expiresAt: string, revokedAt: string | null = null): Grant =>
@@ -60,6 +61,15 @@ describe("provider status text", () => {
   });
 
   it("names what is in the way, and nothing when nothing is", () => {
+    const provider = providers()[0]!;
+    const step = (status: Provider["status"], over: Partial<Provider> = {}) =>
+      nextStep({ ...provider, ...over, status });
+    expect(step({ kind: "ready", version: "1" })).toBeNull();
+    expect(step({ kind: "notInstalled" })?.command).toBe(provider.setup!.install);
+    expect(step({ kind: "notAuthenticated", version: "1" })?.command).toBe(provider.setup!.signIn);
+    // Where no agent can work there is no command, only the reason.
+    expect(step({ kind: "notInstalled" }, { setup: null })?.command).toBeNull();
+    expect(step({ kind: "unavailable", reason: "Because." })?.text).toBe("Because.");
     expect(providerObstacle({ kind: "checking" })).toBeNull();
     expect(providerObstacle({ kind: "ready", version: "1" })).toBeNull();
     expect(providerObstacle({ kind: "notInstalled" })).toMatch(/Install/);

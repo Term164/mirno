@@ -43,3 +43,29 @@ export function providerObstacle(status: Provider["status"]): string | null {
       return unknownKind(status, null, "provider status");
   }
 }
+
+export interface SetupStep {
+  text: string;
+  /** For a terminal. Null when no command helps. */
+  command: string | null;
+  /** Which account it takes, said before anything is installed or signed in to. */
+  account: string | null;
+}
+
+/** The one thing a person has to do next to use a provider. Null when nothing is in the way. */
+export function nextStep({ status, setup }: Provider): SetupStep | null {
+  if (setup && status.kind === "notInstalled")
+    return {
+      text: "Paste this into a terminal to install it:",
+      command: setup.install,
+      account: setup.account,
+    };
+  if (setup?.signIn && status.kind === "notAuthenticated")
+    return {
+      text: "It is installed. Paste this into a terminal to sign in:",
+      command: setup.signIn,
+      account: setup.account,
+    };
+  const text = providerObstacle(status);
+  return text === null ? null : { text, command: null, account: null };
+}

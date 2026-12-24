@@ -70,6 +70,7 @@ impl AgentProvider for Simulator {
                 isolated: true,
             },
             program: None,
+            setup: None,
             leaves_device: false,
             models: Vec::new(),
             disclosure: None,

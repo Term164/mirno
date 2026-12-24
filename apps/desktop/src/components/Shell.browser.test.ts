@@ -1,4 +1,4 @@
-import { MirnoClient, defaults } from "@mirno/contracts";
+import { MirnoClient, defaults, type Provider } from "@mirno/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -126,11 +126,58 @@ describe("the conversation", () => {
       }));
     });
     const work = screen.getByRole("main", { name: "Workspace" });
-    await expect.element(work.getByText("Pick a table or write SQL")).toBeVisible();
-    await expect.element(work.getByRole("button", { name: "Open provider setup" })).toBeVisible();
+    await expect.element(work.getByRole("heading", { name: "Set up an agent" })).toBeVisible();
+    await expect.element(work.getByRole("button", { name: "New SQL tab" })).toBeVisible();
     await expect
       .element(screen.getByRole("tab", { name: "Explorer" }))
       .toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("setting up an agent", () => {
+  const { claudeCode, codex } = defaults.agents;
+  const withStatus = (status: Provider["status"], provider: Provider): Provider => ({
+    ...provider,
+    status,
+  });
+  const start = (statusOf: (provider: Provider) => Provider["status"]) =>
+    mountWindow("fresh", (seed) => {
+      seed.providers = seed.providers.map((p) => withStatus(statusOf(p), p));
+    });
+
+  afterEach(() => prefs.setProvider(null, null));
+
+  it("shows how to install one, and the conversation once one is ready", async () => {
+    const screen = await start(() => ({ kind: "notInstalled" }));
+    const agents = screen.getByRole("list", { name: "Agents" });
+    await expect.element(agents.getByText(claudeCode.setup.install)).toBeVisible();
+    await expect.element(agents.getByText(codex.setup.install)).toBeVisible();
+    await expect.element(agents.getByText(claudeCode.setup.account)).toBeVisible();
+
+    // Installed in a terminal, and the person comes back.
+    const answer = (status: Provider["status"]) => {
+      screen.service.providers = screen.service.providers.map((p) =>
+        p.id === claudeCode.id ? withStatus(status, p) : p,
+      );
+      window.dispatchEvent(new Event("focus"));
+    };
+    answer({ kind: "notAuthenticated", version: "2.1.356" });
+    await expect.element(agents.getByText(/claude auth login$/)).toBeVisible();
+    await expect.element(agents.getByText(claudeCode.setup.install)).not.toBeInTheDocument();
+    answer({ kind: "ready", version: "2.1.356" });
+    await expect
+      .element(conversation(screen).getByRole("textbox", { name: "Message the agent" }))
+      .toHaveFocus();
+  });
+
+  it("offers one that is ready when the chosen one is not", async () => {
+    prefs.setProvider(codex.id, null);
+    const screen = await start((p) =>
+      p.id === claudeCode.id ? { kind: "ready", version: "2.1.356" } : { kind: "notInstalled" },
+    );
+    await screen.getByRole("button", { name: "Use Claude Code" }).click();
+    await expect.element(conversation(screen)).toBeVisible();
+    expect(prefs.provider).toBe(claudeCode.id);
   });
 });
 

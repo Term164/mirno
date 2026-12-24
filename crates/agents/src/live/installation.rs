@@ -6,8 +6,8 @@ use crate::{
     platform::{SUPPORTED, can_run},
 };
 use mirno_contracts::{
-    AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderStatus,
-    ServiceError, defaults, defaults::LiveAgent,
+    AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderSetup,
+    ProviderStatus, ServiceError, defaults, defaults::LiveAgent,
 };
 use std::{
     ffi::OsString,
@@ -155,6 +155,21 @@ impl Installation {
         })
     }
 
+    /// The program is named with its folder, because the terminal of a person may not look there
+    /// right after it was installed.
+    fn described_setup(&self) -> Option<ProviderSetup> {
+        let picked = self.choice()?.get();
+        let setup = &self.settings.setup;
+        let home = std::env::home_dir();
+        Some(ProviderSetup {
+            install: setup.install.clone(),
+            sign_in: self
+                .find(picked)
+                .map(|path| program::command(&path, &setup.sign_in, home.as_deref())),
+            account: setup.account.clone(),
+        })
+    }
+
     pub(super) fn models(&self) -> Vec<String> {
         self.models
             .read()
@@ -202,6 +217,7 @@ impl Installation {
                 isolated: true,
             },
             program: self.described_program(),
+            setup: self.described_setup(),
             leaves_device: true,
             models: self.models(),
             disclosure: Some(

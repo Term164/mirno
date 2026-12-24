@@ -96,12 +96,25 @@ pub struct LiveAgent {
     pub name: String,
     pub program: String,
     pub minimum_version: String,
+    pub setup: LiveAgentSetup,
     /// Variables of the person's environment that only this program gets, on top of the common
     /// list. Each program is told where its own settings are and where the other's are not.
     pub environment: Vec<String>,
     /// The first one is used until a person chooses another. Empty for a program that lists its
     /// models itself.
     pub models: Vec<String>,
+}
+
+/// How a person gets a program and signs in to it. Mirno shows the commands and never runs them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveAgentSetup {
+    /// The command its maker documents for macOS and Linux.
+    pub install: String,
+    /// What follows the name of the program to sign in.
+    pub sign_in: Vec<String>,
+    /// Which account it needs, as a sentence.
+    pub account: String,
 }
 
 /// The private socket other programs reach Mirno through.
