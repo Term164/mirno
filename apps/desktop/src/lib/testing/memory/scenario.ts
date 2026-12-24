@@ -1,4 +1,4 @@
-import type { GrantAction, TableRef } from "@mirno/contracts";
+import type { GrantAction, QueryParam, TableRef } from "@mirno/contracts";
 import { SIGNUP_SQL } from "../lumen";
 
 /** A tool call the agent shows in its message. */
@@ -25,7 +25,9 @@ export type ScenarioStep =
   /** A tool call that shows as running and then as succeeded. */
   | { kind: "tool"; call: ToolSpec }
   /** A query that is run as an artifact. Its result is shown in the message. */
-  | { kind: "query"; call: ToolSpec; title: string; sql: string }
+  | { kind: "query"; call: ToolSpec; title: string; sql: string; params?: QueryParam[] }
+  /** A change that is drafted and waits for a person. */
+  | { kind: "propose"; call: ToolSpec; title: string; intent: string; sql: string }
   /** A map of the tables. Without tables that were asked for it is about all of them. */
   | { kind: "map"; call: ToolSpec; asked: TableRef[]; tables: TableRef[] }
   /** A chart of the first attached tab. `nothing` is the answer when it holds nothing to draw. */

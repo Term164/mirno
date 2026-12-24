@@ -4,6 +4,7 @@ import {
   type Connection,
   type Provider,
   type ServiceError,
+  type Subject,
   type ThreadId,
 } from "@mirno/contracts";
 import { SvelteSet } from "svelte/reactivity";
@@ -11,7 +12,7 @@ import type { ConversationStore } from "./conversation-store.svelte";
 import type { StateHost } from "./host";
 import type { ThreadList } from "./thread-list.svelte";
 import { SummariesState } from "./summaries.svelte";
-import type { AskedQuestion, QueryTab } from "./tabs.svelte";
+import type { Ask, AskedQuestion, TabQuestion } from "./ask.svelte";
 import type { Workspace } from "./workspace.svelte";
 
 type ComposerHost = Pick<
@@ -29,6 +30,7 @@ interface Question {
   text: string;
   summary: string | null;
   attachments: ArtifactId[];
+  about?: Subject;
 }
 
 /** The message the person is writing, the tabs that go along, and starting and stopping a turn. */
@@ -112,15 +114,16 @@ export class Composer {
   }
 
   /**
-   * Asks about one tab with a button of that tab. What the person is writing stays as it is, and a
-   * summary they have not looked at does not go along.
+   * Asks with a button beside something on screen. What the person is writing stays as it is, and
+   * a summary they have not looked at does not go along.
    */
-  async askAbout(tab: QueryTab, text: string): Promise<void> {
+  async askAbout(ask: Ask, question: TabQuestion): Promise<void> {
     if (this.sending) return;
-    tab.askError = null;
-    const way = this.#wayTo(this.#host.connection(tab.connectionId));
+    ask.error = null;
+    const { connectionId, attachments = [], ...rest } = question;
+    const way = this.#wayTo(this.#host.connection(connectionId));
     if ("code" in way) {
-      tab.askError = way;
+      ask.error = way;
       return;
     }
     this.sending = true;
@@ -130,10 +133,9 @@ export class Composer {
       const threadId = await this.#threadFor(workspace);
       if (!threadId) return;
       if (begins) this.#begunInTab.add(threadId);
-      const attachments = [tab.artifactId];
-      tab.asked = await this.#deliver(way, { threadId, text, summary: null, attachments });
+      ask.asked = await this.#deliver(way, { threadId, summary: null, attachments, ...rest });
     } catch (error) {
-      tab.askError = toServiceError(error);
+      ask.error = toServiceError(error);
     } finally {
       this.sending = false;
     }

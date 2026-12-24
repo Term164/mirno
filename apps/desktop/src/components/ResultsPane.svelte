@@ -6,16 +6,19 @@
   import { ResultChart, ResultGrid, StateNotice } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { noticeButtonsFor } from "../lib/result-actions";
+  import { canDescribeChange, fixableProblem } from "../lib/ask-about";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { changeSince } from "../lib/rules/stale";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import { suggestChart } from "../lib/suggest";
-  import ChartAnswer from "./ChartAnswer.svelte";
+  import AgentAnswer from "./AgentAnswer.svelte";
+  import ChangeAsk from "./ChangeAsk.svelte";
   import ChartAsk from "./ChartAsk.svelte";
   import ChartBuilder from "./ChartBuilder.svelte";
   import EditBar from "./EditBar.svelte";
+  import QueryAsk from "./QueryAsk.svelte";
   import OtherEdits from "./OtherEdits.svelte";
   import ResultHead from "./ResultHead.svelte";
   import ExplainView from "./ExplainView.svelte";
@@ -49,6 +52,19 @@
 
   /** Whether an agent can prepare a chart. Without one the person sets it up. */
   const agent = $derived(canBeAsked(app.providers.selected));
+
+  /** Without rows to show, the agent can write the query, or correct the one that failed. */
+  const asksQuery = $derived(
+    agent &&
+      connection !== null &&
+      tab.view === "table" &&
+      !tab.busy &&
+      tab.withoutResult &&
+      (tab.runError === null && result === null ? version === null : fixableProblem(tab) !== null),
+  );
+  const describing = $derived(tab.describingChange && canDescribeChange(tab, connection, agent));
+  /** The agent's question field says what to do in an empty tab. */
+  const untouched = $derived(asksQuery && version === null && !tab.runError && !tab.isCopy);
 
   const actionContext = $derived({ app, ui, tab, connection });
 
@@ -139,17 +155,21 @@
       {#each notices.filter((n) => n.slot === "notice") as notice (notice.spec.title)}
         <div class="notice">{@render placed(notice.spec)}</div>
       {/each}
-      {#each notices.filter((n) => n.slot === "empty") as notice (notice.spec.title)}
+      {#each notices.filter((n) => n.slot === "empty" && !untouched) as notice (notice.spec.title)}
         <div class="empty">{@render placed(notice.spec)}</div>
       {/each}
+      {#if asksQuery}<QueryAsk {tab} />{/if}
 
       {#if !version || !result || notices.some((n) => n.slot === "empty")}
         <!-- The notices above say it. -->
       {:else if result.status === "loading" && result.rows.loadedCount === 0}
         <p class="empty" role="status">Loading rows.</p>
       {:else if tab.view === "table"}
+        {#if describing}
+          <ChangeAsk {tab} />
+        {/if}
         {#if showsGrid(result)}
-          <div class="grid">
+          <div class={["grid", describing && "below"]}>
             <ResultGrid
               columns={result.columns}
               source={result.rows}
@@ -166,7 +186,12 @@
         {/if}
       {:else}
         <div class="chart">
-          <ChartAnswer {tab} />
+          <AgentAnswer
+            ask={tab.asks.chart}
+            label="Chart from the agent"
+            doing="is preparing a chart"
+            elsewhere="prepared no chart. The conversation says why."
+          />
           {#if chartSpec}
             <ResultChart
               chart={chartSpec}
@@ -224,6 +249,10 @@
     min-height: 0;
     margin: 0 8px;
     border-top: 1px solid var(--mirno-rule);
+  }
+  /* Some rows stay in view below the change that is described. The pane scrolls if they do not fit. */
+  .grid.below {
+    min-height: calc(var(--mirno-row-height) * 7);
   }
   .chart {
     padding: 8px 20px 16px;

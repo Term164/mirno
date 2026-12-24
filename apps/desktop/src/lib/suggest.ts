@@ -35,14 +35,14 @@ export function suggestChart(columns: readonly ResultColumn[], rows: number): Ch
   };
 }
 
-/** A chart an agent can be asked for: the words on the button, and the question it sends. */
-export interface ChartIdea {
+/** Something an agent can be asked: the words on the button, and the question it sends. */
+export interface Idea {
   label: string;
   question: string;
 }
 
 /** Leaves the choice to the agent. */
-export const PICK_A_CHART: ChartIdea = {
+export const PICK_A_CHART: Idea = {
   label: "Pick a chart for me",
   question: "Pick the chart that shows the attached tab best, and prepare it.",
 };
@@ -70,7 +70,7 @@ export function chartIdeas(
   rows: readonly (readonly Cell[])[],
   catalog: Catalog | null,
   limit = defaults.agentPane.suggestedQuestions,
-): ChartIdea[] {
+): Idea[] {
   if (!catalog || rows.length < 2) return [];
   const restricted = restrictedNames(catalog);
   const usable = columns.filter(
@@ -93,7 +93,7 @@ export function chartIdeas(
     .filter((l) => l.kinds * 2 <= rows.length)
     .toSorted((a, b) => rank(a.column) - rank(b.column) || a.kinds - b.kinds);
 
-  const ideas: ChartIdea[] = [];
+  const ideas: Idea[] = [];
   if (measure) {
     for (const { column } of labels)
       ideas.push({

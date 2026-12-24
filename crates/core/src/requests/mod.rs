@@ -108,12 +108,14 @@ impl Service {
                 text,
                 summary,
                 attachments,
+                about,
             } => {
                 let asked = Asked {
                     model,
                     text,
                     summary,
                     attachments,
+                    about,
                 };
                 Response::SendPrompt {
                     message: self

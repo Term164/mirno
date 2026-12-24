@@ -15,6 +15,10 @@ pub enum ScenarioKind {
     FailingQuery,
     /// Has no prompt of its own. It answers any question for a chart of an attached tab.
     AttachedChart,
+    /// Has no prompt of its own. It answers a wish to change rows of an attached tab.
+    AttachedChange,
+    /// Has no prompt of its own. It answers any question about a thing on screen.
+    About,
 }
 
 #[derive(Debug, Deserialize)]
@@ -121,6 +125,60 @@ pub struct AttachedChartText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AttachedChangeText {
+    pub query_title: String,
+    pub query_note: String,
+    pub title: String,
+    pub intent: String,
+    pub drafted: String,
+    pub none: String,
+    pub unknown: String,
+    pub no_query: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutStatementText {
+    pub lead: String,
+    pub change: String,
+    pub note: String,
+    pub title: String,
+    pub runs: String,
+    pub not_found: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutPlanText {
+    pub steps: String,
+    pub whole: String,
+    pub narrow: String,
+    pub estimate: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutTableText {
+    pub columns: String,
+    pub key: String,
+    pub points: String,
+    pub alone: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutChangeText {
+    pub updates: String,
+    pub deletes: String,
+    pub inserts: String,
+    pub every_row: String,
+    pub rows: String,
+    pub no_preview: String,
+    pub decide: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct FallbackText {
     pub cannot: String,
     pub targets: String,
@@ -140,6 +198,9 @@ pub struct ActionText {
     pub show_relationships: String,
     pub propose_change: String,
     pub list_targets: String,
+    pub search_schema: String,
+    pub describe_table: String,
+    pub explain_query: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -153,6 +214,11 @@ pub struct Text {
     pub slow_count: SlowText,
     pub failing_query: FailingText,
     pub attached_chart: AttachedChartText,
+    pub attached_change: AttachedChangeText,
+    pub about_statement: AboutStatementText,
+    pub about_plan: AboutPlanText,
+    pub about_table: AboutTableText,
+    pub about_change: AboutChangeText,
     pub fallback: FallbackText,
     pub denied: String,
     pub failed: String,

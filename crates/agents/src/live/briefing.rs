@@ -74,6 +74,9 @@ pub(super) fn message(prompt: &Prompt) -> String {
         }
         text.push_str("</attached>\n\n");
     }
+    if let Some(about) = &prompt.about {
+        let _ = write!(text, "<about>\n{}\n</about>\n\n", about.line);
+    }
     text.push_str(&prompt.text);
     text
 }

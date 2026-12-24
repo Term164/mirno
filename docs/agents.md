@@ -24,6 +24,12 @@ When the answer is done, stopped or has failed, its tool calls end first, and th
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.
 
+### A question about something on screen
+
+A button beside a statement, a table or a change sends that one thing with the question, in `about` of `sendPrompt`. The core writes what the agent is told, marked as data like everything else that comes from a database or a person's tab. The window says what goes along, and the person sends it by pressing the button. It gives no access.
+
+The core refuses SQL that is too long or has the name of a restricted column in it, a table the index does not have, and a change for another connection. The person sees the reason at the button, and nothing is stored.
+
 ### When another agent takes over
 
 An agent does not see what another one answered. When there is something it missed, the pane says so and offers a summary.

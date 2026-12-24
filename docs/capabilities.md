@@ -75,6 +75,9 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 - The buttons of the **Chart** tab come from the names and types of the columns and the rows that are loaded. Whether a chart answers the question is up to the agent, so look at its SQL, which is one click away.
 - More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
 
+- **Fix it for me** is offered when other SQL could solve the problem, not when a connection is lost or a value is missing. Whether the correction means what you meant is up to you, so its SQL stands above its rows.
+- A question about SQL is refused when the SQL is longer than 8,000 characters, or has the name of a restricted column anywhere in it.
+
 ### Changing
 
 - See [the limits of changes](changes.md#limits). A receipt is not a backup, see [backup and recovery](backup.md).

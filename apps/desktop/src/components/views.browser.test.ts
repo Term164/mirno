@@ -182,6 +182,27 @@ describe("ResultGrid clipboard", () => {
   });
 });
 
+describe("ResultGrid size", () => {
+  // The layer is as large as the last measurement, rounded to whole pixels. If it could overflow,
+  // scrollbars would come and go for ever in a pane that is a part of a pixel smaller.
+  it("scrolls only for its rows and columns, never for the layer it draws on", async () => {
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(1, make),
+      label: "One row",
+    });
+    screen.container.style.cssText = "display: grid; width: 640.4px; height: 289.6px";
+    const scroller = screen.container.querySelector<HTMLElement>(".scroller")!;
+    const layer = scroller.querySelector<HTMLElement>(".layer")!;
+    await expect.poll(() => layer.offsetHeight).toBe(scroller.clientHeight);
+    expect(layer.offsetWidth).toBe(scroller.clientWidth);
+    layer.style.width = "2000px";
+    layer.style.height = "2000px";
+    expect(scroller.scrollHeight).toBe(scroller.clientHeight);
+    expect(scroller.scrollWidth).toBe(scroller.clientWidth);
+  });
+});
+
 describe("ResultGrid export", () => {
   const rows: Cell[][] = [[{ t: "int", v: "1" }], [{ t: "int", v: "2" }]];
   const grid = (save: ComponentProps<typeof ResultGrid>["save"], more = {}) =>

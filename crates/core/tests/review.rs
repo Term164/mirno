@@ -198,6 +198,7 @@ async fn send(
             text: "look".into(),
             summary: None,
             attachments,
+            about: None,
         })
         .await;
     if sent.is_ok() {
@@ -385,6 +386,142 @@ async fn attached_column_names_stay_inside_the_grant_of_a_cloud_provider() {
         assert!(told.contains(WITHHELD), "{outside}: {told}");
         assert!(!told.contains("BEGIN UNTRUSTED"), "{outside}: {told}");
     }
+}
+
+/// Asks about one thing on screen, and returns what the agent heard of it.
+async fn ask_about(
+    h: &mut Harness,
+    connection: &str,
+    subject: Subject,
+) -> Result<String, ServiceError> {
+    let seen = Arc::new(Mutex::new(None));
+    let sink = Arc::clone(&seen);
+    *h.provider.script.lock().unwrap() = script(move |prompt: Prompt, _, _, _| {
+        *sink.lock().unwrap() = prompt.about.map(|about| about.line);
+        Box::pin(async { Ok(TurnOutcome::Completed) })
+    });
+    let thread_id = h.thread().await;
+    h.req(Request::SendPrompt {
+        thread_id,
+        connection_id: connection.into(),
+        provider_id: PROVIDER.into(),
+        model: None,
+        text: "look".into(),
+        summary: None,
+        attachments: vec![],
+        about: Some(subject),
+    })
+    .await?;
+    wait_turn_finished(&mut h.rx).await;
+    Ok(seen.lock().unwrap().take().unwrap())
+}
+
+fn statement(sql: &str, problem: Option<&str>) -> Subject {
+    Subject::Statement {
+        sql: sql.into(),
+        params: vec![],
+        problem: problem.map(str::to_owned),
+    }
+}
+
+/// The person sends it, so it needs no grant, and it gives none.
+#[tokio::test]
+async fn a_statement_on_screen_reaches_the_agent_with_its_problem() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let told = ask_about(
+        &mut h,
+        PROD,
+        statement(
+            "selec id from accounts",
+            Some("near \"selec\": syntax error"),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(told.starts_with("A statement from the editor that did not run."));
+    assert!(told.contains("BEGIN UNTRUSTED DATA"), "{told}");
+    assert!(told.contains(r#""sql":"selec id from accounts""#), "{told}");
+    assert!(told.contains("syntax error"), "{told}");
+    let grants = h
+        .req(Request::ListGrants {
+            project_id: PROJECT.into(),
+        })
+        .await
+        .unwrap();
+    assert!(matches!(grants, Response::ListGrants { grants } if grants.is_empty()));
+}
+
+#[tokio::test]
+async fn sql_that_names_a_restricted_column_is_never_sent() {
+    let mut h = Harness::new().await;
+    for sql in [
+        "select recovery_code from accounts",
+        "selec Recovery_Code frm accounts",
+        "select id from accounts -- not recovery_code",
+    ] {
+        let error = ask_about(&mut h, LOCAL, statement(sql, None))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PermissionDenied, "{sql}");
+        assert!(!error.message.contains("recovery_code"));
+    }
+    let named = statement("select id from accounts", Some("no recovery_code there"));
+    let error = ask_about(&mut h, LOCAL, named).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    let long = "x".repeat(defaults().limits.attached_sql_max_chars + 1);
+    for sql in [" ", long.as_str()] {
+        let error = ask_about(&mut h, LOCAL, statement(sql, None))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidRequest);
+    }
+}
+
+#[tokio::test]
+async fn a_table_on_screen_has_to_exist() {
+    let mut h = Harness::new().await;
+    let table = |name: &str| Subject::Table {
+        table: TableRef {
+            schema: String::new(),
+            name: name.into(),
+        },
+    };
+    let told = ask_about(&mut h, LOCAL, table("accounts")).await.unwrap();
+    assert!(told.contains(r#""table":"accounts""#), "{told}");
+    let error = ask_about(&mut h, LOCAL, table("nowhere"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::NotFound);
+}
+
+#[tokio::test]
+async fn a_change_on_screen_is_told_as_open_and_only_on_its_own_connection() {
+    let mut h = Harness::new().await;
+    let draft = async |h: &Harness, sql: &str| {
+        let Response::DraftChange { proposal } = h
+            .req(Request::DraftChange {
+                connection_id: LOCAL.into(),
+                title: "T".into(),
+                sql: sql.into(),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!()
+        };
+        Subject::Change {
+            proposal_id: proposal.id,
+        }
+    };
+    let change = draft(&h, "update accounts set name = 'a' where id = 1").await;
+    let told = ask_about(&mut h, LOCAL, change.clone()).await.unwrap();
+    assert!(told.contains("It has not run. Only the person can approve it."));
+    assert!(told.contains("where id = 1"), "{told}");
+    let error = ask_about(&mut h, SANDBOX, change).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    let restricted = draft(&h, "update accounts set recovery_code = 'x' where id = 1").await;
+    let error = ask_about(&mut h, LOCAL, restricted).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
 }
 
 #[tokio::test]

@@ -777,6 +777,16 @@
               "items": {
                 "type": "string"
               }
+            },
+            "about": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Subject"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -1702,6 +1712,92 @@
           "type": "string",
           "const": "spreadsheetCsv"
         }
+      ]
+    },
+    "Subject": {
+      "description": "What a question is about, when a person asks it with a button beside the thing itself. It\nbelongs to the connection the question goes to.",
+      "oneOf": [
+        {
+          "description": "A statement as it stands in an editor. `problem` is why it did not run.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "statement"
+            },
+            "sql": {
+              "type": "string"
+            },
+            "params": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/QueryParam"
+              }
+            },
+            "problem": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sql",
+            "params"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "table"
+            },
+            "table": {
+              "$ref": "#/$defs/TableRef"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "table"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "change"
+            },
+            "proposalId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "proposalId"
+          ]
+        }
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
       ]
     },
     "ClientId": {

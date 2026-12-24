@@ -5,6 +5,7 @@ import {
   type RequestKind,
   type Response,
   type ServiceEvent,
+  type Subject,
 } from "@mirno/contracts";
 
 /** What a run remembers from earlier answers, so later requests can name what was made. */
@@ -105,6 +106,8 @@ const SETTLE_MS = 50;
 const ACCOUNTS = "SELECT * FROM accounts ORDER BY id";
 
 /** Edited cells by row and column. Both services have to write, or refuse, them the same way. */
+const statement = (sql: string): Subject => ({ kind: "statement", sql, params: [], problem: null });
+
 const EDITS: { name: string; cells: [row: number, column: string, value: string | null][] }[] = [
   { name: "edit one cell", cells: [[0, "status", "it's off"]] },
   { name: "set a cell to NULL", cells: [[1, "display_name", null]] },
@@ -180,6 +183,34 @@ function keep(name: string, pick: (response: Response) => string | undefined) {
     if (value !== undefined) context.ids[name] = value;
   };
 }
+
+/** Questions about something on screen that may not go to an agent. */
+const aboutRefused: [name: string, about: Subject][] = [
+  ["ask about SQL that names a restricted column", statement("select recovery_code from accounts")],
+  ["ask about no SQL", statement(" ")],
+  [
+    "ask about SQL that is too long",
+    statement("x".repeat(defaults.limits.attachedSqlMaxChars + 1)),
+  ],
+  ["ask about an unknown table", { kind: "table", table: { schema: "", name: MISSING } }],
+  ["ask about an unknown change", { kind: "change", proposalId: MISSING }],
+];
+
+/** Asks about something on screen in the thread that was asked in. */
+const askAbout = (name: string, about: Subject): Step => ({
+  name,
+  request: (c) => ({
+    kind: "sendPrompt",
+    threadId: id(c, "asked"),
+    connectionId: LOCAL,
+    providerId: c.side === "service" ? "simulator" : "codex",
+    model: null,
+    text: "look",
+    summary: null,
+    attachments: [],
+    about,
+  }),
+});
 
 export const STEPS: Step[] = [
   {
@@ -568,11 +599,16 @@ export const STEPS: Step[] = [
     name: "stop a turn that has ended",
     request: (c) => ({ kind: "stopTurn", threadId: id(c, "asked") }),
   },
+  ...aboutRefused.map(([name, about]) => askAbout(name, about)),
   { name: "disconnect", request: () => ({ kind: "disconnect", connectionId: SANDBOX }) },
   {
     name: "disconnect the local connection",
     request: () => ({ kind: "disconnect", connectionId: LOCAL }),
   },
+  askAbout("ask about an unknown table of a closed connection", {
+    kind: "table",
+    table: { schema: "", name: MISSING },
+  }),
   {
     name: "run on a connection that is not connected",
     request: (c) => ({

@@ -209,6 +209,7 @@ async fn prompt(h: &Harness, thread: &ThreadId) {
         text: "How many signups?".into(),
         summary: None,
         attachments: vec![],
+        about: None,
     })
     .await
     .unwrap();

@@ -1,5 +1,7 @@
 //! The scripted flows. Each one calls tools through the host and reports what came back.
 
+mod about;
+mod attached_change;
 mod attached_chart;
 mod dates;
 mod disable;
@@ -15,13 +17,18 @@ use super::sql::{self, AccountsShape, Statement};
 use super::turn::{Halt, Turn};
 use crate::Prompt;
 use mirno_contracts::{
-    CatalogTable, ChartSpec, Dialect, ResultColumn, ResultId, ToolCall, ToolOutput,
+    CatalogTable, ChartSpec, Dialect, ResultColumn, ResultId, TableRef, ToolCall, ToolOutput,
 };
 
-/// The scenario for a question. One that is written down goes before a chart of an attached tab.
+/// The scenario for a question. What it is about goes first, and one that is written down goes
+/// before those for an attached tab.
 pub fn select(prompt: &Prompt) -> Option<ScenarioKind> {
+    if prompt.about.is_some() {
+        return Some(ScenarioKind::About);
+    }
     data()
         .select(&prompt.text)
+        .or_else(|| attached_change::fits(prompt).then_some(ScenarioKind::AttachedChange))
         .or_else(|| attached_chart::fits(prompt).then_some(ScenarioKind::AttachedChart))
 }
 
@@ -34,6 +41,11 @@ pub async fn run(turn: &mut Turn<'_>, kind: Option<ScenarioKind>) -> Result<(), 
         Some(ScenarioKind::SlowCount) => probes::slow_count(turn).await,
         Some(ScenarioKind::FailingQuery) => probes::failing_query(turn).await,
         Some(ScenarioKind::AttachedChart) => attached_chart::run(turn).await,
+        Some(ScenarioKind::AttachedChange) => attached_change::run(turn).await,
+        Some(ScenarioKind::About) => match turn.about {
+            Some(about) => about::run(turn, &about.topic).await,
+            None => fallback::run(turn).await,
+        },
         None => fallback::run(turn).await,
     }
 }
@@ -47,29 +59,41 @@ fn dialect(turn: &Turn<'_>) -> Dialect {
     turn.connection.dialect
 }
 
-async fn describe(turn: &mut Turn<'_>, action: &str, table: &str) -> Result<CatalogTable, Halt> {
+/// Without a schema, Mirno takes the default one.
+fn in_default_schema(name: &str) -> TableRef {
+    TableRef {
+        schema: String::new(),
+        name: name.to_owned(),
+    }
+}
+
+async fn describe(
+    turn: &mut Turn<'_>,
+    action: &str,
+    table: &TableRef,
+) -> Result<CatalogTable, Halt> {
     let connection_id = turn.connection.id.clone();
     let out = turn
         .call(
             action,
             ToolCall::DescribeTable {
                 connection_id,
-                schema: None,
-                table: table.to_owned(),
+                schema: (!table.schema.is_empty()).then(|| table.schema.clone()),
+                table: table.name.clone(),
             },
         )
         .await?;
     read::tables(&out)
-        .and_then(|tables| read::find_table(tables, table))
+        .and_then(|tables| read::find_table(tables, &table.name))
         .cloned()
         .ok_or_else(|| Halt::Unreadable {
-            what: format!("The {table} table definition"),
+            what: format!("The {} table definition", table.name),
         })
 }
 
 async fn accounts(turn: &mut Turn<'_>) -> Result<Accounts, Halt> {
     let action = &data().text.actions.describe_accounts;
-    let table = describe(turn, action, "accounts").await?;
+    let table = describe(turn, action, &in_default_schema("accounts")).await?;
     if !read::has_columns(
         &table,
         &[

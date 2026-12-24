@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { FileText } from "@lucide/svelte";
+  import type { ArtifactId, ArtifactVersion } from "@mirno/contracts";
   import { StateNotice } from "@mirno/views";
   import { useApp } from "../context";
   import { humanizeTimestamps } from "../lib/text";
@@ -7,6 +7,7 @@
   import AccessCard from "./AccessCard.svelte";
   import AgentText from "./AgentText.svelte";
   import MapPreview from "./MapPreview.svelte";
+  import ProposalPreview from "./ProposalPreview.svelte";
   import ResultPreview from "./ResultPreview.svelte";
   import ToolActivityView from "./ToolActivity.svelte";
 
@@ -14,17 +15,44 @@
     message: UiMessage;
     /** Beside the data it was asked from, or among the other messages. */
     place?: "conversation" | "tab";
+    /** Takes a query of the message into the tab it was asked from. */
+    onUse?: ((version: ArtifactVersion, from: ArtifactId) => void) | undefined;
   }
 
-  let { message, place = "conversation" }: Props = $props();
+  let { message, place = "conversation", onUse }: Props = $props();
   const app = useApp();
 
-  /** Consecutive tool parts collapse into one line. */
+  /** What Mirno notes about the turn, such as access that a local database gives by itself. */
+  const notes = $derived([
+    ...new Set(
+      message.parts.flatMap((p) => (p.kind === "notice" ? [humanizeTimestamps(p.text)] : [])),
+    ),
+  ]);
+
+  const drafted = $derived(message.parts.some((part) => part.kind === "proposal"));
+
+  /**
+   * In a tab the answer comes first. Notes stand below it, access that was given is over, and what
+   * was looked up for a drafted change stays in the conversation.
+   */
+  const aside = (part: UiPart): boolean =>
+    place === "tab" &&
+    (part.kind === "notice" ||
+      (part.kind === "artifact" && drafted) ||
+      (part.kind === "access" && app.access.get(part.request.id)?.decision === "allowed"));
+
+  /** Consecutive tool parts collapse into one line. A note that comes again is not repeated. */
   type Group =
     { kind: "tools"; items: Extract<UiPart, { kind: "tool" }>[] } | { kind: "part"; part: UiPart };
   const groups = $derived.by((): Group[] => {
     const out: Group[] = [];
+    const noted = new Set<string>();
     for (const part of message.parts) {
+      if (aside(part)) continue;
+      if (part.kind === "notice") {
+        if (noted.has(humanizeTimestamps(part.text))) continue;
+        noted.add(humanizeTimestamps(part.text));
+      }
       if (part.kind === "tool") {
         const last = out.at(-1);
         if (last?.kind === "tools") last.items.push(part);
@@ -60,15 +88,11 @@
       {:else if group.part.kind === "text"}
         <AgentText text={group.part.text} />
       {:else if group.part.kind === "artifact"}
-        <ResultPreview part={group.part} {place} />
+        <ResultPreview part={group.part} {place} {onUse} />
       {:else if group.part.kind === "map"}
         <MapPreview part={group.part} />
       {:else if group.part.kind === "proposal"}
-        {const part = $derived(group.part)}
-        <button type="button" class="link" onclick={() => void app.proposals.open(part.proposalId)}>
-          <FileText size={14} aria-hidden="true" />
-          {part.title} · change proposal
-        </button>
+        <ProposalPreview part={group.part} {place} />
       {:else if group.part.kind === "access"}
         {const card = $derived(app.access.get(group.part.request.id))}
         {#if card}<AccessCard {card} />{/if}
@@ -81,6 +105,9 @@
         />
       {/if}
     {/each}
+    {#if place === "tab"}
+      {#each notes as note (note)}<p class="note">{note}</p>{/each}
+    {/if}
     {#if message.streaming && message.parts.length === 0}<p class="working" role="status">
         Working.
       </p>{/if}
@@ -126,21 +153,10 @@
     font-size: var(--mirno-text-chat);
     line-height: var(--mirno-leading-chat);
   }
-  .link {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    justify-self: start;
-    min-height: var(--mirno-hit);
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--mirno-accent);
-    font-weight: 600;
-    text-align: left;
-  }
-  .link:hover {
-    text-decoration: underline;
+  .note {
+    margin: 0;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
   }
   .working {
     margin: 0;

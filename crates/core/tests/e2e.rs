@@ -105,6 +105,7 @@ async fn the_signup_question_on_production_end_to_end() {
             text: prompt,
             summary: None,
             attachments: vec![],
+            about: None,
         },
     )
     .await

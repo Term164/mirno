@@ -36,6 +36,9 @@ Mirno opens on the conversation. If a table is in front, choose **Ask**, then **
 2. The answer is a card in the conversation, with its database, its number of rows and a chart. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. Nothing opens by itself. **Tabs** says **new** until you look at the result.
 3. Choose **Open**. The chart takes the middle and the conversation moves beside it. Point out the SQL on one line and its two dates above the chart. **Details**, beside the number of rows, has the time, the database, who asked and what was left out. The answer says where the weeks begin and end, and which accounts are left out. **Table** shows the rows behind the chart.
 4. Open a table from the **Explorer**, such as `events` on Local, choose **Chart** and then **Pick a chart for me**. The chart appears in the same place, and **Open** shows the SQL behind it.
+5. Open a new SQL tab on Local, write `SELECT kindd FROM events` and run it. Choose **Fix it for me**. The agent shows the corrected query with its rows. **Run it here** puts it into your editor in the place of the wrong one.
+6. Choose **Explain**, then **Explain it to me**. The agent reads the plan and says which step takes the most. It does not run the query. **Show me the plan** has the plan itself.
+7. Show `accounts`, choose **Describe a change** and write `Set status to inactive where id is 1`. The agent drafts it, and **Review change** shows the old and the new value. Choose **Discard**, because the next steps count these rows.
 
 ## 3. Switch, and nothing moves
 

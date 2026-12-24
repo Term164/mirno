@@ -7,17 +7,24 @@
   import { tableId } from "../lib/explorer/tree";
   import { openPreview } from "../lib/preview-tab";
   import { tableKey } from "../lib/sql";
+  import type { Ask } from "../lib/state/ask.svelte";
+  import { TABLE_IDEAS } from "../lib/ask-about";
+  import { canBeAsked } from "../lib/rules/provider";
+  import AgentAnswer from "./AgentAnswer.svelte";
+  import AgentAsk from "./AgentAsk.svelte";
   import DefinitionText from "./DefinitionText.svelte";
 
   interface Props {
     table: CatalogTable;
     catalog: Catalog;
     connection: Connection;
+    /** What was asked about this table. */
+    ask: Ask;
     /** Shows another entry of the index. */
     onSelect: (id: string) => void;
   }
 
-  let { table, catalog, connection, onSelect }: Props = $props();
+  let { table, catalog, connection, ask, onSelect }: Props = $props();
   const app = useApp();
 
   const pointing = $derived(incoming(catalog.tables, table));
@@ -66,6 +73,25 @@
     {/if}
   </div>
 </header>
+
+{#if canBeAsked(app.providers.selected)}
+  <div class="agent">
+    <AgentAnswer {ask} label="About {inert(table.name)}" doing="is reading the definitions" />
+    <AgentAsk
+      {ask}
+      title="Ask about this table"
+      quiet
+      ideas={TABLE_IDEAS}
+      field={{ label: "Ask about this table", placeholder: "Ask about this table" }}
+      goesAlong="The name of the table goes along."
+      question={(text) => ({
+        connectionId: connection.id,
+        text,
+        about: { kind: "table", table: { schema: table.schema, name: table.name } },
+      })}
+    />
+  </div>
+{/if}
 
 <table>
   <caption>Columns</caption>
@@ -191,6 +217,12 @@
 {/if}
 
 <style>
+  .agent {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 12px 0 8px;
+  }
   h2 {
     margin: 0;
     font-size: var(--mirno-text-heading);

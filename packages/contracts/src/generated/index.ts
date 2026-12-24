@@ -131,6 +131,7 @@ export type { SetupResponse } from "./SetupResponse";
 export type { SetupResponseEnvelope } from "./SetupResponseEnvelope";
 export type { StatementSpan } from "./StatementSpan";
 export type { StepStatus } from "./StepStatus";
+export type { Subject } from "./Subject";
 export type { SummaryDraft } from "./SummaryDraft";
 export type { TableRef } from "./TableRef";
 export type { Target } from "./Target";

@@ -10,7 +10,7 @@ pub use mirno_link::ToolHost;
 
 use async_trait::async_trait;
 use mirno_contracts::{
-    Connection, Provider, QueryParam, ResultColumn, ServiceError, ThreadId, TurnOutcome,
+    Connection, Provider, QueryParam, ResultColumn, ServiceError, TableRef, ThreadId, TurnOutcome,
 };
 use std::sync::Arc;
 use tokio::sync::{mpsc, watch};
@@ -52,6 +52,29 @@ pub struct AttachedQuery {
     pub columns: Vec<ResultColumn>,
 }
 
+/// The thing on screen that a question is about. The person sent it along themselves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct About {
+    /// What a model reads about it.
+    pub line: String,
+    pub topic: Topic,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Topic {
+    Statement {
+        sql: String,
+        params: Vec<QueryParam>,
+        problem: Option<String>,
+    },
+    Table(TableRef),
+    Change {
+        sql: String,
+        /// How many rows its preview found. `None` without one.
+        rows: Option<usize>,
+    },
+}
+
 pub struct Prompt {
     pub thread_id: ThreadId,
     pub text: String,
@@ -62,6 +85,7 @@ pub struct Prompt {
     /// checked of what other providers answered.
     pub history: Vec<Said>,
     pub attached: Vec<Attached>,
+    pub about: Option<About>,
     pub now: chrono::DateTime<chrono::Utc>,
 }
 

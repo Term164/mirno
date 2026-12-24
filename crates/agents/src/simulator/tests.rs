@@ -102,6 +102,7 @@ fn prompt(text: &str, dialect: Dialect) -> Prompt {
         connection: connection(dialect),
         history: Vec::new(),
         attached: Vec::new(),
+        about: None,
         now: now(),
     }
 }

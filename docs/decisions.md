@@ -333,6 +333,22 @@ How it works is in [Changing data](changes.md).
   Why: The answer belongs where the question was asked, and nothing is said or asked twice. (2026-12-24)
 - The agent draws from its own query, in a tab of its own. It cannot change the chart of a person's tab.
   Why: An agent may use only results it made, and a chart mostly needs a query of its own shape. (2026-12-24)
+- The agent comes first in six more places: a query that failed, an empty SQL tab, rows to change, a plan, the structure of a table, and a change to review. Each has a button or two and one field for the person's own words. Everything can still be done by hand, and stands alone when no agent can be asked.
+  Why: The owner wants the agent to do nine tenths of the work, and the person to check and approve. (2026-12-24)
+- Such a button sends the one thing it stands beside: the statement with its values and its error, the name of the table, or the SQL of the change. The line below the button says so. It needs no grant and gives none, so whatever the agent reads after that is checked as always.
+  Why: Pressing the button is the person sharing that text. The agent would otherwise ask for access to words the person has just sent it. (2026-12-24)
+- SQL that names a restricted column is not sent, and neither is an error that names one. The check is a search for the word, also in comments.
+  Why: A statement that does not parse cannot be judged in any other way. Refusing one too many costs less than a name that got out. (2026-12-24)
+- A corrected query runs in a tab of the agent. It comes into the person's editor only with **Run it here**, in the place of the statement that failed. If that was edited in the meantime, it goes below.
+  Why: The text in the editor belongs to the person. (2026-12-24)
+- What the agent says about a change stands below its buttons. It approves nothing, and it is told not to call a change safe.
+  Why: An answer that grows must not move a button that decides. Advice that sounds like an approval would take the place of looking. (2026-12-24)
+- A new run puts away what the agent said about the last one. It stays in its thread.
+  Why: Advice about an older statement would stand beside the new result. (2026-12-24)
+- In a tab, an answer shows what was asked for. Notes about access that a local database gives by itself stand below it, once, and what the agent looked up for a drafted change stays in the conversation.
+  Why: Two equal notes and a table with one number pushed the answer out of sight. (2026-12-24)
+- The rows of a table are drawn in a layer that cannot make its pane scroll.
+  Why: In a pane that is a part of a pixel smaller than measured, the scrollbars came and went without end, and the page stopped following. (2026-12-24)
 - The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.
   Why: The words on the button go to the agent as the person's own. (2026-12-24)
 - An attached tab tells the agent the types of its columns and its SQL. An agent that sends data off the device gets the SQL only if it may already read every row the SQL reads. SQL that names a restricted column, or is longer than 8,000 characters, never goes along. The agent is told that it is missing.

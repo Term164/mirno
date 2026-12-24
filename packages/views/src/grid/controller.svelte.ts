@@ -210,7 +210,8 @@ export class GridController {
         if (focus && (keepRow || keepColumn))
           this.#reveal(focus, { row: keepRow, column: keepColumn });
       };
-      measure();
+      // It reads what it writes, and must run again only for another element.
+      untrack(measure);
       const watcher = new ResizeObserver(measure);
       watcher.observe(element);
       return () => watcher.disconnect();

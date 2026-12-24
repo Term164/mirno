@@ -25,6 +25,10 @@
     return entries.find((entry) => entry.id === tab.selected) ?? entries[0] ?? null;
   });
 
+  $effect(() => {
+    tab.shownTable = selected?.kind === "table" ? selected.id : null;
+  });
+
   let list = $state<HTMLElement>();
   $effect(() => {
     // An entry picked in the Explorer can be far down the list.
@@ -82,6 +86,7 @@
               table={selected.table}
               {catalog}
               {connection}
+              ask={tab.askAbout(selected.id)}
               onSelect={(id) => (tab.selected = id)}
             />
           {:else}

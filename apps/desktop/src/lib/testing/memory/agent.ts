@@ -4,9 +4,12 @@ import {
   type Cell,
   type Message,
   type MessagePart,
+  type Proposal,
   type ServiceError,
+  type Subject,
   type ToolActivity,
 } from "@mirno/contracts";
+import { stepsAbout, stepsToChange } from "./about";
 import type { AccessDesk } from "./access";
 import { chartOf } from "./chart";
 import { Failure, sleep } from "./failure";
@@ -59,6 +62,7 @@ export class SimulatedAgent {
     question: Message,
     text: string,
     attachments: readonly string[],
+    about: Subject | null = null,
   ): Promise<void> {
     const state = this.#state;
     const connection = state.connectionOf(connectionId);
@@ -181,10 +185,16 @@ export class SimulatedAgent {
         case "query": {
           const callId = state.id("call");
           showTool(step.call, callId, "running");
-          const artifact = state.createArtifact(connection.id, threadId, step.title, step.sql, []);
+          const artifact = state.createArtifact(
+            connection.id,
+            threadId,
+            step.title,
+            step.sql,
+            step.params ?? [],
+          );
           let ran: { queryId: string; version: number };
           try {
-            ran = await this.#queries.runQuery(artifact, step.sql, []);
+            ran = await this.#queries.runQuery(artifact, step.sql, step.params ?? []);
           } catch (error) {
             showTool(step.call, callId, "failed");
             failure = failureOf(error);
@@ -199,6 +209,29 @@ export class SimulatedAgent {
             title: step.title,
           });
           Object.assign(values, firstRow(artifact.id, ran.version, state));
+          return null;
+        }
+        case "propose": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          const { title, intent, sql } = step;
+          const proposal: Proposal = {
+            id: state.id("prp"),
+            threadId,
+            actor: { kind: "agent", providerId, threadId },
+            target: state.targetOf(connection),
+            title,
+            intent,
+            proposedSql: sql,
+            reverts: null,
+            testOf: null,
+            state: { kind: "draft" },
+            createdAt: new Date().toISOString(),
+          };
+          state.proposals = [...state.proposals, proposal];
+          state.emit({ kind: "proposal", proposal });
+          showTool(step.call, callId, "succeeded");
+          show({ kind: "proposal", proposalId: proposal.id, title });
           return null;
         }
         case "chart": {
@@ -236,8 +269,11 @@ export class SimulatedAgent {
     this.#turns.set(threadId, turn);
     state.emit({ kind: "agent", event: { kind: "turnStarted", ...base, providerId, question } });
     await sleep(0);
-    const scenario = scenarioFor(text, attachments.length > 0, this.#scenarios);
-    for (const step of scenario.steps) {
+    const steps = about
+      ? stepsAbout(state, about)
+      : (stepsToChange(state, connection, attachments[0], text) ??
+        scenarioFor(text, attachments.length > 0, this.#scenarios).steps);
+    for (const step of steps) {
       const ended = await play(step);
       if (ended === "failed") return finish("failed", failure);
       if (ended) return finish(ended);

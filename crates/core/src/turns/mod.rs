@@ -1,5 +1,6 @@
 //! Agent turns: one at a time per thread, with parts persisted as they arrive.
 
+mod about;
 mod budget;
 mod history;
 mod parts;
@@ -15,7 +16,7 @@ use crate::{
 use mirno_agents::Prompt;
 use mirno_contracts::{
     ArtifactId, ConnectionId, ErrorCode, Message, MessageId, MessagePart, NextAction,
-    ProviderStatus, ServiceError, ThreadId, TurnId,
+    ProviderStatus, ServiceError, Subject, ThreadId, TurnId,
 };
 use std::sync::Arc;
 
@@ -29,6 +30,8 @@ pub(crate) struct Asked {
     /// What they let the agent know of a part that another one answered.
     pub summary: Option<String>,
     pub attachments: Vec<ArtifactId>,
+    /// The thing on screen they ask about.
+    pub about: Option<Subject>,
 }
 
 impl Asked {
@@ -112,15 +115,19 @@ impl Service {
         let setup = async {
             // The turn can be stopped from here on. Closing may have begun before that.
             self.ensure_open()?;
+            let about = match asked.about.clone() {
+                Some(subject) => Some(self.about(subject, &rt).await?),
+                None => None,
+            };
             let history = self
                 .history(thread_id, provider_id, asked.summary.as_deref())
                 .await?;
             let (message, attached) = self
                 .prepare_turn(&thread, &rt, &info.name, &asked, &turn)
                 .await?;
-            Ok((message, attached, history))
+            Ok((message, attached, about, history))
         };
-        let (user_message, attached, history) = match setup.await {
+        let (user_message, attached, about, history) = match setup.await {
             Ok(done) => done,
             Err(error) => {
                 self.turns.end(thread_id);
@@ -135,6 +142,7 @@ impl Service {
             connection: rt.view(),
             history,
             attached,
+            about,
             now: self.agent_clock.now(),
         };
         let service = Arc::clone(self);

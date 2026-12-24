@@ -44,6 +44,7 @@ pub(super) fn prompt() -> Prompt {
             line: "Attached tab \"Signups\".".to_owned(),
             query: None,
         }],
+        about: None,
         now: "2026-12-22T22:37:00Z".parse().unwrap(),
     }
 }

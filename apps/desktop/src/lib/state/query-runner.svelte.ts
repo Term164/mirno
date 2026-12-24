@@ -115,6 +115,7 @@ export class QueryRunner {
     // Set before the first await, so a second press does not start a second run.
     tab.advanceRun({ kind: "begin" });
     tab.runError = null;
+    tab.forgetAnswers();
     try {
       const request =
         override === undefined
@@ -194,6 +195,13 @@ export class QueryRunner {
     if (missing < 0) return true;
     announcer.say(`Parameter ${missing + 1} needs a value before this can run.`, "assertive");
     return false;
+  }
+
+  /** The statement that Run would send now, also when values are missing. Null without one. */
+  async statementAtCaret(tab: QueryTab): Promise<RunRequest | null> {
+    const { sql: text, params, caret } = tab;
+    const chosen = await chooseStatement(text, caret, (sql) => tab.editor.statementsOf(sql));
+    return chosen && { sql: chosen.sql, params: bindingsFor(params, chosen.parameters) };
   }
 
   /* ---------- stopping ---------- */

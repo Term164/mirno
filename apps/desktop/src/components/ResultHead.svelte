@@ -3,7 +3,9 @@
   import type { ResultView } from "@mirno/contracts";
   import { formatCount, formatDuration, formatUtc, roving } from "@mirno/views";
   import { useApp } from "../context";
+  import { canDescribeChange } from "../lib/ask-about";
   import { dateGroup } from "../lib/dates";
+  import { canBeAsked } from "../lib/rules/provider";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import ResultDetails from "./ResultDetails.svelte";
 
@@ -16,6 +18,9 @@
   const app = useApp();
 
   const result = $derived(tab.activeResult);
+  const describes = $derived(
+    canDescribeChange(tab, app.connection(tab.connectionId), canBeAsked(app.providers.selected)),
+  );
   const truncation = $derived(result?.summary?.truncated ?? null);
 
   const views: { id: ResultView; label: string }[] = [
@@ -77,6 +82,16 @@
     {/if}
     {#if ranEarlier}<span aria-hidden="true">·</span><span>{ranEarlier}</span>{/if}
     <ResultDetails {tab} />
+    {#if describes}
+      <button
+        type="button"
+        class="m-btn small"
+        aria-expanded={tab.describingChange}
+        onclick={() => (tab.describingChange = !tab.describingChange)}
+      >
+        Describe a change
+      </button>
+    {/if}
   </div>
 </div>
 

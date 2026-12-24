@@ -20,7 +20,7 @@ import {
   type Dataset,
 } from "../lumen";
 import { analyze } from "./analyze";
-import { Failure, sleep } from "./failure";
+import { disconnected, Failure, sleep } from "./failure";
 import type { MemoryState } from "./state";
 
 const SIGNUP_TEXT = /signup|previous_week/i;
@@ -108,11 +108,7 @@ export class QueryEngine {
     params: QueryParam[],
   ): Dataset | "slow" | ServiceError {
     if (connection.status.kind !== "connected") {
-      return {
-        code: "DISCONNECTED",
-        message: `${connection.name} is disconnected.`,
-        nextAction: "reconnect",
-      };
+      return disconnected(connection);
     }
     try {
       return this.datasetFor(connection, sql, params);

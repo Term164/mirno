@@ -715,8 +715,15 @@
     overflow: auto;
     overscroll-behavior: contain;
   }
+  /*
+   * As large as the rows and columns, and never smaller than the scroller. It cuts the layer off,
+   * which is sized by the last measurement and must not make the scroller overflow by itself.
+   */
   .spacer {
     position: relative;
+    min-width: 100%;
+    min-height: 100%;
+    overflow: clip;
   }
   .layer {
     position: sticky;

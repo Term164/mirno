@@ -3,7 +3,7 @@ import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
 import { Conversation, type UiMessage } from "./conversation.svelte";
 import type { StateHost } from "./host";
-import type { AskedQuestion } from "./tabs.svelte";
+import type { AskedQuestion } from "./ask.svelte";
 
 type StoreHost = Pick<
   StateHost,

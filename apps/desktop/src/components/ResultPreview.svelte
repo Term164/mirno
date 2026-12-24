@@ -1,8 +1,9 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
-  import { defaults } from "@mirno/contracts";
+  import { defaults, type ArtifactId, type ArtifactVersion } from "@mirno/contracts";
   import {
     ResultChart,
+    SqlView,
     TargetBadge,
     alignmentFor,
     displayCell,
@@ -11,6 +12,7 @@
   } from "@mirno/views";
   import { untrack } from "svelte";
   import { useApp } from "../context";
+  import { answerInFront } from "../lib/ask-about";
   import { firstRows } from "../lib/first-rows";
   import type { UiPart } from "../lib/state/conversation.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -20,9 +22,11 @@
     part: Extract<UiPart, { kind: "artifact" }>;
     /** In the conversation, or in the tab the question was asked from. */
     place?: "conversation" | "tab";
+    /** Takes the query into the tab it was asked from. Its SQL is shown then. */
+    onUse?: ((version: ArtifactVersion, from: ArtifactId) => void) | undefined;
   }
 
-  let { part, place = "conversation" }: Props = $props();
+  let { part, place = "conversation", onUse }: Props = $props();
 
   const app = useApp();
   const { cardRows, cardColumns } = defaults.agentPane;
@@ -63,11 +67,9 @@
 
   /** The tab in front asked for it and shows it, larger. */
   const inTab = $derived.by(() => {
-    const front = app.tabs.activeQuery;
-    if (place === "tab" || front?.view !== "chart") return false;
-    const answer = app.threads.conversations.answerTo(front.asked);
+    if (place === "tab") return false;
     return (
-      answer?.parts.some(
+      answerInFront(app)?.parts.some(
         (p) =>
           p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
       ) ?? false
@@ -107,14 +109,26 @@
 <section class="card" aria-label="Result: {part.title}">
   <header>
     <p class="title">{part.title}</p>
-    <button
-      type="button"
-      class="m-btn small"
-      aria-label="Open {part.title}"
-      onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
-    >
-      Open
-    </button>
+    <div class="buttons">
+      {#if onUse && version}
+        <button
+          type="button"
+          class="m-btn small primary"
+          title="Puts this SQL into the editor of this tab and runs it."
+          onclick={() => onUse(version, part.artifactId)}
+        >
+          Run it here
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="m-btn small"
+        aria-label="Open {part.title}"
+        onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
+      >
+        Open
+      </button>
+    </div>
   </header>
   {#if tab}
     <p class="facts">
@@ -139,6 +153,13 @@
         <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
       {/if}
     </p>
+  {/if}
+  {#if onUse && version}
+    <SqlView
+      sql={version.sql}
+      dialect={connection?.dialect ?? tab?.removed?.dialect ?? null}
+      label="SQL of {part.title}"
+    />
   {/if}
   {#if inFront}
     <p class="instead">Open beside this conversation.</p>
@@ -210,8 +231,10 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  header .m-btn {
+  .buttons {
+    display: flex;
     flex: none;
+    gap: 8px;
   }
   .facts {
     display: flex;

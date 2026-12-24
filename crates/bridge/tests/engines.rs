@@ -107,6 +107,15 @@ impl Rig {
     }
 
     async fn question(&mut self, text: String, attachments: Vec<ArtifactId>) -> (Thread, usize) {
+        self.question_about(text, attachments, None).await
+    }
+
+    async fn question_about(
+        &mut self,
+        text: String,
+        attachments: Vec<ArtifactId>,
+        about: Option<Subject>,
+    ) -> (Thread, usize) {
         let thread_id = self.thread().await;
         self.ask(Request::SendPrompt {
             thread_id: thread_id.clone(),
@@ -116,6 +125,7 @@ impl Rig {
             text,
             summary: None,
             attachments,
+            about,
         })
         .await
         .unwrap();
@@ -456,6 +466,66 @@ async fn attached_tab_as_a_chart(dialect: Dialect) {
     rig.service.shutdown().await;
 }
 
+/// The buttons beside a statement, a table and rows: the agent works on what is on screen.
+async fn things_on_screen(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    let events = rig.table("events");
+    let statement = |sql: String, problem: Option<&str>| {
+        Some(Subject::Statement {
+            sql,
+            params: vec![],
+            problem: problem.map(str::to_owned),
+        })
+    };
+
+    let broken = format!("SELECT kindd, id FROM {events} LIMIT 5");
+    let about = statement(broken, Some("There is no such column."));
+    let (thread, _) = rig.question_about("Fix it.".into(), vec![], about).await;
+    let text = spoken(&thread);
+    assert!(text.contains("`kindd` to `kind`"), "{text}");
+    let fixed = rig.artifact(&thread.artifact_ids[0]).await;
+    assert_eq!(
+        fixed.versions[0].sql,
+        format!("SELECT kind, id FROM {events} LIMIT 5")
+    );
+    assert_eq!(fixed.versions[0].result.as_ref().unwrap().rows, 5);
+
+    let about = statement(format!("SELECT kind FROM {events}"), None);
+    let (thread, _) = rig
+        .question_about("Is it slow?".into(), vec![], about)
+        .await;
+    let text = spoken(&thread);
+    assert!(text.contains("goes through all of a table"), "{text}");
+    assert!(thread.artifact_ids.is_empty(), "a plan runs nothing");
+
+    let table = TableRef {
+        schema: String::new(),
+        name: "events".into(),
+    };
+    let about = Some(Subject::Table { table });
+    let (thread, _) = rig
+        .question_about("What is it?".into(), vec![], about)
+        .await;
+    let text = spoken(&thread);
+    assert!(
+        text.contains("events has") && text.contains("Its key is `id`"),
+        "{text}"
+    );
+
+    let sql = format!("SELECT id, kind FROM {events} LIMIT 5");
+    let tab = rig.tab(&sql).await;
+    let query = rig.begin(&tab, &sql).await.unwrap();
+    assert!(matches!(
+        rig.outcome(&query).await,
+        QueryEvent::Finished { .. }
+    ));
+    let wish = "Set kind to it's new where id is 1".to_owned();
+    let (thread, _) = rig.question(wish, vec![tab]).await;
+    let text = spoken(&thread);
+    assert!(text.contains("I drafted a change of 1 row."), "{text}");
+    rig.service.shutdown().await;
+}
+
 async fn last_week_question(dialect: Dialect) {
     let mut rig = Rig::start(dialect).await;
     let (thread, asked) = rig.turn("most signups last week").await;
@@ -735,7 +805,7 @@ macro_rules! on_engine {
         mod $engine {
             use super::*;
             on_engine!(@tests $dialect, [$($ignored)?],
-                last_week_question, weekly_chart, attached_tab_as_a_chart, refusals, exact_values, cancelling,
+                last_week_question, weekly_chart, attached_tab_as_a_chart, things_on_screen, refusals, exact_values, cancelling,
                 definitions_and_plan);
         }
     };

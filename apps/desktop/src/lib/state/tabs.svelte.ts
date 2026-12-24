@@ -6,20 +6,19 @@ import type {
   ConnectionId,
   Dialect,
   ExplainPlan,
-  MessageId,
   Proposal,
   ProposalId,
   QueryId,
   QueryParam,
   ResultView,
   ServiceError,
-  ThreadId,
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { sameStatement } from "../sql";
 import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
+import { Ask } from "./ask.svelte";
 import { CloseGuard, editedVersions, type CloseOutcome } from "./close-guard.svelte";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
@@ -54,6 +53,8 @@ export interface TabBase {
   /** The artifact the tab shows, if it shows one. */
   readonly artifactId: ArtifactId | null;
   label(lookup: TabLookup): string;
+  /** The question whose answer stands in this tab as it is shown now. */
+  askInFront(): Ask | null;
   /** The connection whose target the tab shows. */
   connectionOf(lookup: TabLookup): ConnectionId | null;
   /** The connection a prompt would read from while this tab is in front, if the tab says one. */
@@ -68,12 +69,6 @@ export type ExplainState =
   | { status: "loading" }
   | { status: "ready"; plan: ExplainPlan; sql: string }
   | { status: "error"; error: ServiceError };
-
-/** A question asked with a button of a tab. Its answer is the message that follows it. */
-export interface AskedQuestion {
-  threadId: ThreadId;
-  messageId: MessageId;
-}
 
 /** A durable SQL tab. Its target is fixed by the artifact and never follows the project default. */
 export class QueryTab implements TabBase {
@@ -93,9 +88,12 @@ export class QueryTab implements TabBase {
   runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
-  /** What the person last asked an agent to draw from this tab. */
-  asked = $state.raw<AskedQuestion | null>(null);
-  askError = $state.raw<ServiceError | null>(null);
+  /** What was asked of an agent here: for a query, a change of rows, a chart, and about the plan. */
+  readonly asks = { query: new Ask(), change: new Ask(), chart: new Ask(), plan: new Ask() };
+  /** The statement the agent was asked about, as it stood in the editor. */
+  askedSql = $state<string | null>(null);
+  /** The person wants to say what to change in the rows. */
+  describingChange = $state(false);
   /** The person came for the rows, so the SQL takes one line. */
   folded = $state(false);
   /** The person opened the editor. */
@@ -173,6 +171,40 @@ export class QueryTab implements TabBase {
 
   label(): string {
     return this.title;
+  }
+
+  /** Nothing ran, or the last run gave no result. */
+  get withoutResult(): boolean {
+    return this.active === null || this.runError !== null || this.activeResult?.status === "failed";
+  }
+
+  askInFront(): Ask | null {
+    if (this.view === "chart") return this.asks.chart;
+    if (this.view === "explain") return this.asks.plan;
+    if (this.withoutResult) return this.asks.query;
+    return this.describingChange ? this.asks.change : null;
+  }
+
+  /** Puts away what the agent said about the last run. It stays in its thread. */
+  forgetAnswers(): void {
+    for (const ask of [this.asks.query, this.asks.change, this.asks.plan]) ask.clear();
+    this.askedSql = null;
+  }
+
+  /**
+   * Puts a statement where `old` stands, or below everything else when that is gone. Values that
+   * other statements use stay as they are.
+   */
+  replaceStatement(old: string | null, sql: string, params: readonly QueryParam[]): void {
+    const text = this.sql;
+    const at = old === null ? -1 : text.indexOf(old);
+    const rest = old === null || at < 0 ? text : text.slice(0, at) + text.slice(at + old.length);
+    const alone = rest.replaceAll(";", "").trim() === "";
+    if (old !== null && at >= 0) this.setSql(text.slice(0, at) + sql + text.slice(at + old.length));
+    else this.setSql(alone ? sql : `${text.trimEnd().replace(/;?$/, ";")}\n\n${sql}`);
+    params.forEach((param, index) => {
+      if (alone || (this.params[index]?.value ?? null) === null) this.setParam(index, param);
+    });
   }
 
   connectionOf(): ConnectionId {
@@ -308,6 +340,9 @@ export class SchemaTab implements TabBase {
   readonly connectionId: ConnectionId;
   /** The id of the table, function, type or sequence in front, as the Explorer names it. */
   selected = $state<string | null>(null);
+  /** The table in front, when it is one. */
+  shownTable = $state<string | null>(null);
+  readonly #asks = new Map<string, Ask>();
 
   constructor(connectionId: ConnectionId) {
     this.id = `schema:${connectionId}`;
@@ -316,6 +351,17 @@ export class SchemaTab implements TabBase {
 
   label(lookup: TabLookup): string {
     return `Schema · ${lookup.connection(this.connectionId)?.name ?? ""}`;
+  }
+
+  /** What was asked about one table. */
+  askAbout(table: string): Ask {
+    const ask = this.#asks.get(table) ?? new Ask();
+    this.#asks.set(table, ask);
+    return ask;
+  }
+
+  askInFront(): Ask | null {
+    return this.shownTable === null ? null : this.askAbout(this.shownTable);
   }
 
   connectionOf(): ConnectionId {
@@ -361,6 +407,10 @@ export class MapTab implements TabBase {
     return `Map · ${lookup.connection(this.connectionId)?.name ?? ""}`;
   }
 
+  askInFront(): null {
+    return null;
+  }
+
   connectionOf(): ConnectionId {
     return this.connectionId;
   }
@@ -386,6 +436,7 @@ export class ProposalTab implements TabBase {
   readonly artifactId = null;
   readonly id: string;
   readonly proposalId: ProposalId;
+  readonly ask = new Ask();
 
   constructor(proposalId: ProposalId) {
     this.id = `proposal:${proposalId}`;
@@ -394,6 +445,10 @@ export class ProposalTab implements TabBase {
 
   label(lookup: TabLookup): string {
     return lookup.proposal(this.proposalId)?.title ?? "Change proposal";
+  }
+
+  askInFront(): Ask {
+    return this.ask;
   }
 
   connectionOf(lookup: TabLookup): ConnectionId | null {

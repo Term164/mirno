@@ -1,7 +1,19 @@
 use crate::{
-    AccessRequest, ArtifactId, ConnectionId, MessageId, ProjectId, ProposalId, TableRef, Target,
-    ThreadId, TurnId, contract,
+    AccessRequest, ArtifactId, ConnectionId, MessageId, ProjectId, ProposalId, QueryParam,
+    TableRef, Target, ThreadId, TurnId, contract,
 };
+
+contract! {
+    /// What a question is about, when a person asks it with a button beside the thing itself. It
+    /// belongs to the connection the question goes to.
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum Subject {
+        /// A statement as it stands in an editor. `problem` is why it did not run.
+        Statement { sql: String, params: Vec<QueryParam>, problem: Option<String> },
+        Table { table: TableRef },
+        Change { proposal_id: ProposalId },
+    }
+}
 
 contract! {
     #[derive(Eq)]

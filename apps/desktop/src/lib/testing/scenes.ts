@@ -158,6 +158,22 @@ async function askForChart(): Promise<void> {
   await shows("section[aria-label='Chart from the agent'] [role='img']");
 }
 
+/** An empty SQL tab with this text, which ran when `run` is true. */
+async function openSql(
+  sql: string,
+  run: boolean,
+  change?: (from: Fixture) => Fixture,
+): Promise<void> {
+  await openWindow("fresh", change);
+  await press("button", "New SQL tab");
+  const editor = page.getByRole("textbox", { name: /SQL/ }).first();
+  await editor.click();
+  if (sql) await userEvent.keyboard(sql);
+  if (run) await press("button", /Run/);
+}
+
+const answered = (label: string) => shows(`section[aria-label="${label}"] .card`);
+
 const inSettings = (section: string) => async () => {
   await openWindow("program-request");
   await showProjectPane();
@@ -331,6 +347,52 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", "New SQL tab");
     await press("button", /open tabs/);
     await shows("[role='menu']");
+  },
+  "a new tab": () => openSql("", false),
+  "a new tab without an agent": () => openSql("", false, withoutAgent),
+  "a query from the agent": async () => {
+    await openSql("", false);
+    await page
+      .getByRole("textbox", { name: "Describe what you want to know" })
+      .fill("Which country gained the most signups last week?");
+    await press("button", "Ask");
+    await answered("Query from the agent");
+  },
+  "a corrected query": async () => {
+    await openSql("SELECT * FROM acounts", true);
+    await press("button", "Fix it for me");
+    await answered("Query from the agent");
+  },
+  "a change to describe": async () => {
+    await openRows();
+    await press("button", "Describe a change");
+    await shows(".change-ask input");
+  },
+  "a change from the agent": async () => {
+    await openRows();
+    await press("button", "Describe a change");
+    await page
+      .getByRole("textbox", { name: "Describe a change" })
+      .fill("Set status to inactive where id is 3");
+    await press("button", "Ask");
+    await answered("Change from the agent");
+  },
+  "a plan": async () => {
+    await openRows();
+    await press("tab", "Explain");
+    await press("button", "Explain it to me");
+    await shows("section[aria-label='Explanation from the agent'] p");
+  },
+  "a table the agent described": async () => {
+    await openExplorer();
+    await pressInRow("Structure of accounts");
+    await press("button", "What is it for?");
+    await shows("section[aria-label='About accounts'] p");
+  },
+  "a change the agent looked at": async () => {
+    await openWindow("preview");
+    await press("button", "What should I check?");
+    await shows("section[aria-label='About this change'] p");
   },
   "a failed run": async () => {
     await openWindow("fresh");

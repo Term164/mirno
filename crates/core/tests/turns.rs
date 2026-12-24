@@ -30,6 +30,7 @@ async fn prompt_with(
         text: text.into(),
         summary: summary.map(str::to_owned),
         attachments: vec![],
+        about: None,
     })
     .await
 }

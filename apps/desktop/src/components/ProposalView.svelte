@@ -37,7 +37,12 @@
   import { stateAt } from "../lib/rules/preview";
   import { copyTargets, meantFor } from "../lib/rules/proposal-view";
   import { useApp } from "../context";
+  import { CHECK_IT } from "../lib/ask-about";
+  import { canBeAsked } from "../lib/rules/provider";
   import type { ProposalTab } from "../lib/state/tabs.svelte";
+
+  import AgentAnswer from "./AgentAnswer.svelte";
+  import AgentAsk from "./AgentAsk.svelte";
 
   interface Props {
     tab: ProposalTab;
@@ -304,6 +309,23 @@
             />
           {/if}
         </section>
+      {/if}
+
+      <!-- Below everything else, so an answer that grows never moves the buttons above it. -->
+      {#if connection && !receipt && canBeAsked(app.providers.selected)}
+        <AgentAnswer ask={tab.ask} label="About this change" doing="is reading the change" />
+        <AgentAsk
+          ask={tab.ask}
+          title="Ask the agent about this change"
+          ideas={[CHECK_IT]}
+          field={{ label: "Ask about this change", placeholder: "Or ask in your own words" }}
+          goesAlong="The SQL of the change and the values in it go along. Its answer decides nothing."
+          question={(text) => ({
+            connectionId: connection.id,
+            text,
+            about: { kind: "change", proposalId: proposal.id },
+          })}
+        />
       {/if}
     {/if}
   </div>

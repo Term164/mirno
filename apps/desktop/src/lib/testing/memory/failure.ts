@@ -1,4 +1,4 @@
-import type { Outcome, ServiceError } from "@mirno/contracts";
+import type { Connection, Outcome, ServiceError } from "@mirno/contracts";
 
 /** A refusal the in-memory service answers with, the way the real one answers with an error. */
 export class Failure extends Error {
@@ -17,3 +17,9 @@ export const failureOutcome = (code: ServiceError["code"], message: string): Out
 });
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export const disconnected = (connection: Connection): ServiceError => ({
+  code: "DISCONNECTED",
+  message: `${connection.name} is disconnected.`,
+  nextAction: "reconnect",
+});

@@ -246,6 +246,150 @@ pub fn chart_values(dialect: Dialect, query: &AttachedQuery, measure: &str) -> S
     }
 }
 
+/// The words of a statement and where each one starts. Texts, quoted names and comments are left out.
+#[must_use]
+pub fn words(sql: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(first) = sql[at..].chars().next() {
+        let rest = &sql[at..];
+        at += if matches!(first, '\'' | '"' | '`') {
+            // A quote written twice ends one part and starts the next.
+            rest[1..].find(first).map_or(rest.len(), |end| end + 2)
+        } else if rest.starts_with("--") {
+            rest.find('\n').unwrap_or(rest.len())
+        } else if rest.starts_with("/*") {
+            rest.find("*/").map_or(rest.len(), |end| end + 2)
+        } else if first.is_alphanumeric() || first == '_' {
+            let end = rest
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(rest.len());
+            if !first.is_numeric() {
+                out.push((at, &rest[..end]));
+            }
+            end
+        } else {
+            first.len_utf8()
+        };
+    }
+    out
+}
+
+/// Words of a read that can be misspelled like a name.
+const KEYWORDS: &[&str] = &[
+    "select", "from", "where", "group", "order", "having", "limit", "distinct", "join", "inner",
+    "left", "right", "between", "like", "null", "count", "desc", "asc", "case", "when", "then",
+    "else", "with", "union", "offset", "exists", "coalesce",
+];
+/// Shorter words are too close to one another to tell which one was meant.
+const SHORTEST_TO_RESPELL: usize = 4;
+const LETTERS_WRONG_MAX: usize = 2;
+
+/// The statement with each word that is nearly a known name or keyword spelled like it, and what
+/// was changed. A word that is close to none of them, or to two, stays.
+#[must_use]
+pub fn respelled(sql: &str, names: &[&str]) -> (String, Vec<(String, String)>) {
+    let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
+    let mut out = String::with_capacity(sql.len());
+    let mut changes: Vec<(String, String)> = Vec::new();
+    let (mut done, mut before) = (0, "");
+    for (at, word) in words(sql) {
+        // A name given after AS is the writer's own.
+        let own = same(before, "as");
+        before = word;
+        let known = || names.iter().chain(KEYWORDS).copied();
+        if own || word.chars().count() < SHORTEST_TO_RESPELL || known().any(|k| same(k, word)) {
+            continue;
+        }
+        let mut near: Vec<(usize, &str)> = known()
+            .filter(|k| k.chars().count() >= SHORTEST_TO_RESPELL)
+            .map(|k| (distance(&word.to_lowercase(), &k.to_lowercase()), k))
+            .filter(|(wrong, _)| *wrong <= LETTERS_WRONG_MAX)
+            .collect();
+        near.sort_unstable();
+        near.dedup();
+        let nearest = match near.as_slice() {
+            [(_, one)] => *one,
+            [(least, one), (next, _), ..] if least < next => *one,
+            _ => continue,
+        };
+        // A keyword keeps the way the person writes them.
+        let right = if word.chars().all(char::is_uppercase) {
+            nearest.to_uppercase()
+        } else {
+            nearest.to_owned()
+        };
+        out.push_str(&sql[done..at]);
+        out.push_str(&right);
+        done = at + word.len();
+        let change = (word.to_owned(), right);
+        if !changes.contains(&change) {
+            changes.push(change);
+        }
+    }
+    out.push_str(&sql[done..]);
+    (out, changes)
+}
+
+/// How many letters to add, drop or replace to turn one word into the other.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, from) in a.chars().enumerate() {
+        let mut corner = i;
+        let mut left = i + 1;
+        for (cell, to) in row.iter_mut().skip(1).zip(&b) {
+            let above = *cell;
+            left = (corner + usize::from(from != *to))
+                .min(above + 1)
+                .min(left + 1);
+            corner = above;
+            *cell = left;
+        }
+        if let Some(first) = row.first_mut() {
+            *first = i + 1;
+        }
+    }
+    row.last().copied().unwrap_or_default()
+}
+
+/// The table a statement reads, as it is written there, when it reads only one.
+#[must_use]
+pub fn only_table(sql: &str) -> Option<String> {
+    let parts: Vec<&str> = sql.split_whitespace().collect();
+    let is = |word: &str, wanted: &str| word.eq_ignore_ascii_case(wanted);
+    if parts.iter().any(|w| is(w, "join") || is(w, "union")) {
+        return None;
+    }
+    let mut after = parts
+        .iter()
+        .zip(parts.iter().skip(1))
+        .filter(|(word, _)| is(word, "from"))
+        .map(|(_, table)| table.trim_end_matches(';'));
+    let table = after.next()?;
+    let plain = !table.is_empty() && !table.contains(['(', ',', ')']);
+    (plain && after.next().is_none()).then(|| table.to_owned())
+}
+
+/// A text in a statement. Only MySQL reads a backslash inside it as more than itself.
+#[must_use]
+pub fn text_literal(dialect: Dialect, value: &str) -> String {
+    let value = value.replace('\'', "''");
+    match dialect {
+        Dialect::Mysql => format!("'{}'", value.replace('\\', "\\\\")),
+        Dialect::Sqlite | Dialect::Postgres => format!("'{value}'"),
+    }
+}
+
+/// How many rows a condition finds.
+#[must_use]
+pub fn matching_count(table: &str, condition: &str) -> Statement {
+    Statement {
+        sql: format!("SELECT COUNT(*) AS rows_found\nFROM {table}\nWHERE {condition}"),
+        params: Vec::new(),
+    }
+}
+
 /// A read that is slow on purpose: a table joined with itself.
 #[must_use]
 pub fn slow_pair_count(table: &str, key: &str) -> Statement {
@@ -298,5 +442,74 @@ pub fn qualified(dialect: Dialect, schema: &str, table: &str) -> String {
                 identifier(dialect, table)
             )
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_leave_out_texts_quoted_names_and_comments() {
+        let found: Vec<&str> =
+            words("SELECT a1, 'it''s text' -- note\nFROM \"Odd\" /* x */ t WHERE é = 12")
+                .into_iter()
+                .map(|(_, word)| word)
+                .collect();
+        assert_eq!(found, ["SELECT", "a1", "FROM", "t", "WHERE", "é"]);
+        assert_eq!(words("'open"), []);
+    }
+
+    #[test]
+    fn a_misspelled_name_or_keyword_is_put_right() {
+        let names = ["accounts", "country", "status"];
+        let (sql, changes) = respelled(
+            "SELEC contry, count(*) AS contry FROM acounts WHERE status = 'contry'",
+            &names,
+        );
+        assert_eq!(
+            sql,
+            "SELECT country, count(*) AS contry FROM accounts WHERE status = 'contry'"
+        );
+        let changed: Vec<&str> = changes.iter().map(|(from, _)| from.as_str()).collect();
+        assert_eq!(changed, ["SELEC", "contry", "acounts"]);
+    }
+
+    #[test]
+    fn a_word_that_is_near_nothing_or_near_two_names_stays() {
+        for sql in [
+            "SELECT something FROM accounts",
+            "SELECT nome FROM accounts",
+        ] {
+            let (same, changes) = respelled(sql, &["accounts", "name", "note", "home"]);
+            assert_eq!(same, sql);
+            assert!(changes.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_statement_with_one_table_names_it() {
+        assert_eq!(
+            only_table("select * from core.events limit 5").as_deref(),
+            Some("core.events")
+        );
+        assert_eq!(
+            only_table("SELECT * FROM events;").as_deref(),
+            Some("events")
+        );
+        for other in [
+            "SELECT 1",
+            "SELECT * FROM a JOIN b ON a.id = b.id",
+            "SELECT * FROM a, b",
+            "SELECT * FROM (SELECT * FROM a) AS x",
+        ] {
+            assert_eq!(only_table(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_text_cannot_leave_its_quotes() {
+        assert_eq!(text_literal(Dialect::Sqlite, "it's"), "'it''s'");
+        assert_eq!(text_literal(Dialect::Mysql, "\\' OR 1"), "'\\\\'' OR 1'");
     }
 }

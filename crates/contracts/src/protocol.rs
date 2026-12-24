@@ -4,7 +4,8 @@ use crate::{
     ExplainPlan, ExportFormat, Grant, GrantId, Message, ObjectDefinition, PairedClient, Project,
     ProjectId, Proposal, ProposalId, Provider, QueryEvent, QueryId, QueryParam, Receipt, ReceiptId,
     ResultEditing, ResultId, ResultPage, SavedFile, SavedQuery, SavedQueryId, ServiceError,
-    StatementSpan, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, ViewTicket, contract,
+    StatementSpan, Subject, SummaryDraft, TableRef, Thread, ThreadId, ThreadSummary, ViewTicket,
+    contract,
 };
 
 contract! {
@@ -72,7 +73,7 @@ contract! {
         ChooseProgram { provider_id: String },
         /// Lets Mirno look for the program again.
         ForgetProgram { provider_id: String },
-        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId> },
+        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId>, #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] about: Option<Subject> },
         /// What a provider has not seen of a thread, because another one answered it.
         DraftSummary { thread_id: ThreadId, provider_id: String },
         StopTurn { thread_id: ThreadId },

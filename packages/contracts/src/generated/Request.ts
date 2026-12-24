@@ -16,6 +16,7 @@ import type { QueryParam } from "./QueryParam";
 import type { ReceiptId } from "./ReceiptId";
 import type { ResultId } from "./ResultId";
 import type { SavedQueryId } from "./SavedQueryId";
+import type { Subject } from "./Subject";
 import type { ThreadId } from "./ThreadId";
 
 /**
@@ -78,6 +79,7 @@ export type Request =
       text: string;
       summary: string | null;
       attachments: Array<ArtifactId>;
+      about?: Subject;
     }
   | { kind: "draftSummary"; threadId: ThreadId; providerId: string }
   | { kind: "stopTurn"; threadId: ThreadId }

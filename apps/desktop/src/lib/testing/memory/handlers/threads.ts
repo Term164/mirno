@@ -1,4 +1,5 @@
 import { defaults, type Message, type Thread, type ThreadSummary } from "@mirno/contracts";
+import { checkSubject } from "../about";
 import { Failure, notFound } from "../failure";
 import { draftSummary } from "../summary";
 import type { Handlers } from "./types";
@@ -93,6 +94,7 @@ export const threadHandlers = {
         code: "INVALID_REQUEST",
         message: `The summary is too long. Shorten it to ${most} characters.`,
       });
+    if (request.about) checkSubject(service, connection, request.about);
     const message: Message = {
       id: service.id("msg"),
       threadId: thread.id,
@@ -125,6 +127,7 @@ export const threadHandlers = {
           message,
           request.text,
           request.attachments,
+          request.about,
         ),
       0,
     );
