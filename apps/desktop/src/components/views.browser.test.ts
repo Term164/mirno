@@ -455,6 +455,84 @@ describe("ResultGrid toolbar and cell menu", () => {
   });
 });
 
+describe("ResultGrid that gets smaller", () => {
+  const mount = async (height: number) => {
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(60, make),
+      label: "Sized rows",
+    });
+    const box = screen.container as HTMLElement;
+    box.style.cssText = `display:flex;flex-direction:column;height:${height}px`;
+    const scroller = (): HTMLElement =>
+      screen.getByRole("grid").element().querySelector<HTMLElement>(".scroller") as HTMLElement;
+    return { screen, box, scroller };
+  };
+  const inside = (cell: Element, frame: Element): boolean => {
+    const a = cell.getBoundingClientRect();
+    const b = frame.getBoundingClientRect();
+    return a.top >= b.top - 1 && a.bottom <= b.bottom + 1;
+  };
+
+  it("keeps the cell in use in view when the inspector opens under it", async () => {
+    const { screen, scroller } = await mount(520);
+    const grid = screen.getByRole("grid");
+    const cells = (): HTMLElement[] => [
+      ...grid.element().querySelectorAll<HTMLElement>('[role="gridcell"]'),
+    ];
+    await expect.poll(() => cells().length).toBeGreaterThan(10);
+    const shown = cells().filter(
+      (cell) => /^\d+$/.test(cell.textContent?.trim() ?? "") && inside(cell, scroller()),
+    );
+    const last = shown[shown.length - 1]!;
+    const name = last.textContent?.trim() ?? "";
+    await userEvent.click(last);
+    await userEvent.keyboard("{Enter}");
+    await expect
+      .element(screen.getByRole("complementary", { name: "Value inspector" }))
+      .toBeVisible();
+    await expect
+      .poll(() => {
+        const cell = cells().find((each) => each.textContent?.trim() === name);
+        return cell !== undefined && inside(cell, scroller());
+      })
+      .toBe(true);
+  });
+
+  it("keeps the row in view when its column is wider than the grid", async () => {
+    const { screen, box, scroller } = await mount(520);
+    box.style.width = "150px";
+    const cells = (): HTMLElement[] => [
+      ...screen.getByRole("grid").element().querySelectorAll<HTMLElement>('[role="gridcell"]'),
+    ];
+    await expect.poll(() => scroller().clientWidth).toBeLessThan(200);
+    const shown = cells().filter(
+      (cell) => /^\d+$/.test(cell.textContent?.trim() ?? "") && inside(cell, scroller()),
+    );
+    const last = shown[shown.length - 1]!;
+    const name = last.textContent?.trim() ?? "";
+    await userEvent.click(last);
+    await userEvent.keyboard("{ArrowRight}");
+    box.style.height = "260px";
+    await expect
+      .poll(() => {
+        const cell = cells().find((each) => each.textContent?.trim() === name);
+        return cell !== undefined && inside(cell, scroller());
+      })
+      .toBe(true);
+  });
+
+  it("does not move the rows when the cell is still in view", async () => {
+    const { screen, box, scroller } = await mount(520);
+    await screen.getByRole("gridcell", { name: "2", exact: true }).click();
+    const before = scroller().clientHeight;
+    box.style.height = "360px";
+    await expect.poll(() => scroller().clientHeight).toBeLessThan(before);
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    expect(scroller().scrollTop).toBe(0);
+  });
+});
+
 describe("CellInspector", () => {
   const column: ResultColumn = { id: "doc", name: "doc", type: "text", databaseType: "TEXT" };
   const text = (v: string, truncated = false): Cell => ({ t: "text", v, truncated, bytes: 9000 });
