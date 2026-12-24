@@ -287,6 +287,8 @@ How it works is in [Changing data](changes.md).
   Why: At 200% zoom the bars took all the height, and not one row showed. (2026-12-24)
 - When there is no room, the name of a connection is cut. Its environment and what is allowed there never are.
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
+- The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
+  Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
 
 ## Development and tests
 

@@ -23,8 +23,27 @@ const withoutBridge: Plugin = {
   },
 };
 
+/**
+ * Stops a build whose windows load the chart library at the start. It is larger than the rest of
+ * the main window, and one static import anywhere would bring it back unnoticed.
+ */
+const chartsOnDemand: Plugin = {
+  name: "mirno-charts-on-demand",
+  apply: "build",
+  generateBundle(_options, bundle) {
+    const chunks = Object.values(bundle).filter((file) => file.type === "chunk");
+    const library = chunks.filter((file) => file.moduleIds.some((id) => id.includes("/echarts/")));
+    for (const chunk of library) {
+      const loader = chunks.find((file) => file.imports.includes(chunk.fileName));
+      if (chunk.isEntry || !chunk.isDynamicEntry || loader) {
+        this.error("The chart library must only be loaded by import() in ResultChart.svelte.");
+      }
+    }
+  },
+};
+
 export default defineConfig({
-  plugins: [svelte(), withoutBridge],
+  plugins: [svelte(), withoutBridge, chartsOnDemand],
   clearScreen: false,
   server: { host: "127.0.0.1", port: webPort, strictPort: true },
   build: {

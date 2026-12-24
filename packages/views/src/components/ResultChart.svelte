@@ -1,28 +1,10 @@
 <script lang="ts">
   import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
-  import { BarChart, LineChart } from "echarts/charts";
-  import {
-    AriaComponent,
-    GridComponent,
-    MarkLineComponent,
-    TooltipComponent,
-  } from "echarts/components";
-  import { init, use, type ECharts } from "echarts/core";
-  import { SVGRenderer } from "echarts/renderers";
+  import type { ECharts } from "echarts/core";
   import { onMount } from "svelte";
   import { buildChartModel, DEFAULT_MAX_CATEGORIES } from "../chart/model";
   import { buildOption, chartHeight, type ChartPalette } from "../chart/option";
   import StateNotice from "./StateNotice.svelte";
-
-  use([
-    BarChart,
-    LineChart,
-    GridComponent,
-    AriaComponent,
-    MarkLineComponent,
-    TooltipComponent,
-    SVGRenderer,
-  ]);
 
   interface Props {
     chart: ChartSpec;
@@ -47,6 +29,8 @@
   let host = $state<HTMLDivElement>();
   let instance: ECharts | undefined;
   let themeTick = $state(0);
+  let openChart = $state.raw<(typeof import("../chart/draw"))["openChart"]>();
+  let failed = $state(false);
 
   const built = $derived(
     buildChartModel(chart, columns, rows, { maxCategories, totalRows, truncated }),
@@ -83,16 +67,25 @@
     };
   });
 
+  // The plot keeps its height while the library loads, so nothing moves when the chart appears.
+  $effect(() => {
+    if (built.kind !== "ok" || openChart || failed) return;
+    import("../chart/draw").then(
+      (module) => (openChart = module.openChart),
+      () => (failed = true),
+    );
+  });
+
   $effect(() => {
     void themeTick;
-    if (built.kind !== "ok" || !host) {
+    if (built.kind !== "ok" || !host || !openChart) {
       instance?.dispose();
       instance = undefined;
       return;
     }
     const element = host;
     if (!instance) {
-      instance = init(element, undefined, { renderer: "svg" });
+      instance = openChart(element);
     }
     const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
     instance.setOption(buildOption(built.model, palette(element), !reduce), true);
@@ -122,13 +115,22 @@
       <span class="title">{model.title}</span>
       <span class="measure">{model.measure}</span>
     </figcaption>
-    <div
-      class="plot"
-      bind:this={host}
-      style:height="{height}px"
-      role="img"
-      aria-label={model.summary}
-    ></div>
+    {#if failed}
+      <StateNotice
+        tone="neutral"
+        title="The chart could not be drawn"
+        body="Show as table has its values."
+        live="status"
+      />
+    {:else}
+      <div
+        class="plot"
+        bind:this={host}
+        style:height="{height}px"
+        role="img"
+        aria-label={model.summary}
+      ></div>
+    {/if}
     <p class="summary">{model.summary}</p>
     {#each model.notes as note (note)}<p class="note">{note}</p>{/each}
     <details class="alt">

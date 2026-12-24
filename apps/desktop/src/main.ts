@@ -1,10 +1,8 @@
 import { mount } from "svelte";
 import { MirnoClient } from "@mirno/contracts";
-import App from "./App.svelte";
 import "./app.css";
 import { prefs } from "./lib/prefs.svelte";
 import { surfaceAddress } from "./lib/surface-page";
-import { createTransport } from "./lib/transport";
 
 prefs.load();
 
@@ -21,6 +19,22 @@ async function connect<T>(
   } catch (error) {
     return { transport: null, startupError: error instanceof Error ? error : new Error(failed) };
   }
+}
+
+/** Each window loads its own code, so a small one does not carry the main one. */
+async function startMain(target: HTMLElement): Promise<void> {
+  // Both at once, so the window is not kept waiting for its code after the answer.
+  const [{ transport, startupError }, { default: App }] = await Promise.all([
+    connect(async () => {
+      const { createTransport } = await import("./lib/transport");
+      return createTransport();
+    }, "The app could not start."),
+    import("./App.svelte"),
+  ]);
+  mount(App, {
+    target,
+    props: { client: transport ? new MirnoClient(transport) : null, transport, startupError },
+  });
 }
 
 /** The setup window is the same bundle with `?surface=setup`. Its address says what to open. */
@@ -88,12 +102,7 @@ async function start(): Promise<void> {
       return;
   }
 
-  const { transport, startupError } = await connect(createTransport, "The app could not start.");
-
-  mount(App, {
-    target: target as HTMLElement,
-    props: { client: transport ? new MirnoClient(transport) : null, transport, startupError },
-  });
+  await startMain(target as HTMLElement);
 }
 
 void start();

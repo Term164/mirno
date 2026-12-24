@@ -15,6 +15,14 @@ Measured with `pnpm measure` on a release build (`pnpm build:release`), on macOS
 | Peak memory of the service           | Bounded       | 178 MiB after 10 results of 50,000 rows, and 179 MiB after 40, so it does not grow with the number of runs |
 | Size of the app                      | None set      | 50 MiB, or 18 MiB as a zip archive. There is no installer yet                                              |
 
+## Where the memory goes
+
+An empty page of the same size in the web engine of macOS takes 71 MiB, with the program around it. 19 MiB of that is the picture of the window. The rest is Mirno.
+
+- The chart library is loaded with the first chart, not with the window. A build stops when something loads it earlier.
+- The windows for connections and for the review load only their own code.
+- Only the tab that is open is kept in the page.
+
 ## What the numbers leave out
 
 - The app had been started before on the same day, so macOS had its files in memory already. The first start after the computer was switched on has not been measured, and the goal is about that one.
