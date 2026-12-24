@@ -5,18 +5,26 @@
   import { ScannedColumns } from "../format/infer";
   import { inert } from "../format/inert";
   import {
+    scopeLabel,
     scopeText,
     sortLabel as sortText,
     truncationText as truncationWording,
   } from "../grid/announce";
   import { GridController } from "../grid/controller.svelte";
   import { editorPlacement, itemTop } from "../grid/window";
-  import { keyHelp, keyShortcuts } from "../grid/keys";
-  import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, isSelected, viewRow } from "../grid/model";
+  import { EDIT_KEY, keyHelp, keyShortcuts } from "../grid/keys";
+  import {
+    MAX_COLUMN_WIDTH,
+    MIN_COLUMN_WIDTH,
+    isSelected,
+    viewRow,
+    type CellPosition,
+  } from "../grid/model";
   import type { GridEditing } from "../grid/edits.svelte";
   import type { RowSource } from "../grid/rows.svelte";
   import CellEditor from "./CellEditor.svelte";
   import CellInspector from "./CellInspector.svelte";
+  import GridMenu, { type GridMenuItem } from "./GridMenu.svelte";
 
   interface Props {
     columns: readonly ResultColumn[];
@@ -27,6 +35,11 @@
     rowHeight?: number;
     /** Lets a person edit cells. The edits are kept by the caller and nothing is saved. */
     editing?: GridEditing | undefined;
+    /**
+     * Fetches the whole value of a cell that arrived as a preview: the row as the result counts
+     * it, and the column. Without it the inspector says the preview is all there is.
+     */
+    loadFull?: ((row: number, column: number) => Promise<string>) | undefined;
   }
 
   let {
@@ -36,6 +49,7 @@
     truncated = null,
     rowHeight = defaults.grid.rowHeightPx,
     editing = undefined,
+    loadFull = undefined,
   }: Props = $props();
 
   const uid = $props.id();
@@ -84,13 +98,63 @@
   });
 
   const scope = $derived(scopeText(source, truncated !== null));
+  const filtering = $derived(g.filterApplied.trim() !== "");
+  const scopeShort = $derived(
+    scopeLabel(source, truncated !== null, filtering ? g.view.count : null),
+  );
+
+  /** The request for the whole value of one cell, when the caller can make it. */
+  function fullOf(at: CellPosition): (() => Promise<string>) | undefined {
+    if (!loadFull) return undefined;
+    const row = viewRow(g.view, at.row);
+    return () => loadFull(row, at.col);
+  }
+
+  const mod = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘" : "Ctrl+";
+  const menuItems = $derived.by((): GridMenuItem[] => {
+    const { menu } = g;
+    if (!menu) return [];
+    const { at } = menu;
+    const many =
+      g.bounds !== null && (g.bounds.top !== g.bounds.bottom || g.bounds.left !== g.bounds.right);
+    const name = columns[at.col]?.name ?? "column";
+    const items: GridMenuItem[] = [
+      { label: "Copy value", run: () => void g.writeClipboard(g.copyCell(at)) },
+      { label: "Copy row", run: () => void g.writeClipboard(g.copyRow(at, false)) },
+      { label: "Copy row with headers", run: () => void g.writeClipboard(g.copyRow(at, true)) },
+    ];
+    if (many) {
+      items.push(
+        {
+          label: "Copy selection",
+          keys: `${mod}C`,
+          group: true,
+          run: () => void g.writeClipboard(g.copySelection(false)),
+        },
+        {
+          label: "Copy selection for spreadsheets",
+          run: () => void g.writeClipboard(g.copySelection(true, true)),
+        },
+      );
+    }
+    items.push({ label: "Inspect value", keys: "Enter", group: true, run: () => g.inspect(at) });
+    if (editing) items.push({ label: "Edit value", keys: EDIT_KEY, run: () => g.edit(at) });
+    items.push(
+      {
+        label: `Sort by ${inert(name)}, ascending`,
+        group: true,
+        run: () => g.applySort(at.col, "asc"),
+      },
+      { label: `Sort by ${inert(name)}, descending`, run: () => g.applySort(at.col, "desc") },
+    );
+    return items;
+  });
   const sortLabel = $derived(g.sort ? sortText(g.sort, columns[g.sort.col]?.name ?? "column") : "");
   const truncationText = $derived(truncated ? truncationWording(truncated) : "");
 </script>
 
 <div class="wrap mirno-view">
   <div class="toolbar" role="group" aria-label="Loaded rows: sort and filter">
-    <span class="scope-label">Loaded rows</span>
     <input
       class="filter"
       type="search"
@@ -117,12 +181,22 @@
       {/each}
     </select>
     {#if g.sort}
-      <button type="button" class="chip" onclick={() => g.clearSort()}>
-        {sortLabel}
+      <button
+        type="button"
+        class="chip"
+        title="{sortLabel}. Clear sort."
+        onclick={() => g.clearSort()}
+      >
+        <span class="chip-text">{sortLabel}</span>
         <X size={14} aria-hidden="true" />
         <span class="mirno-sr-only">Clear sort</span>
       </button>
     {/if}
+    <span class="gap"></span>
+    <!-- Read out by the live region below, so it is not announced twice. -->
+    <span class={["scope", g.notice !== "" && "said"]} title={g.notice === "" ? scope : undefined}>
+      {g.notice === "" ? scopeShort : g.notice}
+    </span>
     <button
       type="button"
       class="copy-sheet"
@@ -132,14 +206,6 @@
     >
       Copy for spreadsheets
     </button>
-    <span class="scope" title={scope}>{scope}</span>
-    {#if demoted.length > 0}
-      <span class="scope" role="status">
-        {demoted.join(", ")}
-        {demoted.length === 1 ? "is" : "are"} no longer read as numbers or dates, because a later row
-        is not.
-      </span>
-    {/if}
   </div>
 
   <div
@@ -198,12 +264,17 @@
                       title="{inert(column.name)} · {inert(column.databaseType)}. Sort loaded rows."
                       onclick={() => g.applySort(c)}
                     >
-                      <span class="hname">{inert(column.name)}</span>
-                      {#if g.sort?.col === c}
-                        {#if g.sort.direction === "asc"}<ArrowUp
-                            size={14}
-                            aria-hidden="true"
-                          />{:else}<ArrowDown size={14} aria-hidden="true" />{/if}
+                      <span class="hline">
+                        <span class="hname">{inert(column.name)}</span>
+                        {#if g.sort?.col === c}
+                          {#if g.sort.direction === "asc"}<ArrowUp
+                              size={14}
+                              aria-hidden="true"
+                            />{:else}<ArrowDown size={14} aria-hidden="true" />{/if}
+                        {/if}
+                      </span>
+                      {#if g.hasTypes}
+                        <span class="htype">{inert(column.databaseType)}</span>
                       {/if}
                     </button>
                     <div
@@ -228,6 +299,7 @@
             role="presentation"
             onpointerdown={g.onBodyPointerDown}
             ondblclick={g.onBodyDoubleClick}
+            oncontextmenu={g.onBodyContextMenu}
             style:top="{g.headerH}px"
             style:height="{g.bodyH}px"
           >
@@ -351,6 +423,7 @@
         cell={value.cell}
         stored={value.edited ? value.stored : undefined}
         row={viewRow(g.view, g.focusCell.row) + 1}
+        loadFull={value.edited ? undefined : fullOf(g.focusCell)}
         onClose={() => {
           g.closeInspector();
         }}
@@ -358,8 +431,25 @@
     {/if}
   {/if}
 
+  {#if g.menu}
+    <GridMenu
+      x={g.menu.x}
+      y={g.menu.y}
+      label="Cell"
+      items={menuItems}
+      onClose={() => g.closeMenu()}
+    />
+  {/if}
+
   {#if g.refusal !== null}
     <p class="refusal">{g.refusal}</p>
+  {/if}
+  {#if demoted.length > 0}
+    <p class="refusal" role="status">
+      {demoted.join(", ")}
+      {demoted.length === 1 ? "is" : "are"} no longer read as numbers or dates, because a later row is
+      not.
+    </p>
   {/if}
   {#if truncated}
     <p class="truncation" role="status"><strong>{truncationText}</strong></p>
@@ -386,15 +476,21 @@
     gap: var(--mirno-space-2);
     padding: var(--mirno-space-1) var(--mirno-space-3);
     border-bottom: 1px solid var(--mirno-rule);
-    min-height: 32px;
+    /* One row of one height. Nothing in it may wrap, or the rows under it would jump. */
+    height: 32px;
+    box-sizing: border-box;
     flex: none;
-    flex-wrap: wrap;
+    overflow: hidden;
   }
-  .scope-label {
-    font-weight: 600;
-    white-space: nowrap;
+  .gap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .toolbar {
+    min-width: 0;
   }
   .copy-sheet {
+    flex: none;
     min-height: var(--mirno-hit);
     padding: 0 var(--mirno-space-2);
     border: 1px solid var(--mirno-edge);
@@ -418,9 +514,12 @@
     padding: 0 var(--mirno-space-2);
   }
   .filter {
-    width: 180px;
+    flex: 0 1 180px;
+    min-width: 96px;
   }
   .filter-col {
+    flex: 0 1 auto;
+    min-width: 72px;
     max-width: 150px;
   }
   .chip {
@@ -436,12 +535,31 @@
     font: inherit;
     cursor: pointer;
     white-space: nowrap;
+    flex: 0 1 auto;
+    min-width: 48px;
+    overflow: hidden;
   }
-  .scope {
-    flex: 1 1 36ch;
+  .chip-text {
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip :global(svg) {
+    flex: none;
+  }
+  /* The count is what the row is for. The sort chip and the fields give way before it does. */
+  .scope {
+    flex: 0 0 auto;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
+  }
+  .scope.said {
+    color: var(--mirno-ink);
+    font-weight: 600;
   }
   input:focus-visible,
   select:focus-visible,
@@ -512,8 +630,9 @@
   }
   .hbtn {
     display: inline-flex;
-    align-items: center;
-    gap: 4px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
     max-width: 100%;
     min-height: var(--mirno-hit);
     padding: 0;
@@ -524,10 +643,30 @@
     font-weight: 600;
     cursor: pointer;
   }
-  .hname {
+  .hcell.end .hbtn {
+    align-items: flex-end;
+  }
+  .hline {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    line-height: 18px;
+  }
+  .hname,
+  .htype {
+    max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  /* Quieter than the name: smaller, lighter and in the code face, as the Explorer writes types. */
+  .htype {
+    font-family: var(--mirno-font-mono);
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 14px;
+    min-height: 14px;
   }
   .hbtn:hover {
     color: var(--mirno-ink);

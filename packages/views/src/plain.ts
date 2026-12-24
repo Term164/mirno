@@ -38,5 +38,5 @@ export {
 } from "./format/review";
 export { receiptCopy } from "./format/receipt";
 export { editedText } from "./grid/announce";
-export { EDIT_KEY, keyHelp, keyShortcuts } from "./grid/keys";
+export { EDIT_KEY, keyHelp, keyHelpLines, keyShortcuts } from "./grid/keys";
 export type { NoticeAction, NoticeTone } from "./components/notice";

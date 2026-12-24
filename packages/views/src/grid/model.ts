@@ -284,20 +284,25 @@ export function withWidth(widths: readonly number[], col: number, width: number)
   return next;
 }
 
-/** Starting widths from the header and a sample of loaded rows. */
+/**
+ * Starting widths from the header and a sample of loaded rows. One long value does not push the
+ * other columns off the screen: a column starts no wider than `widest`, and fitting it by hand may
+ * go up to the largest width.
+ */
 export function initialWidths(
   columns: readonly ResultColumn[],
   source: RowSource,
   sample = 60,
+  widest: number = defaults.grid.initialMaxColumnPx,
 ): number[] {
   return columns.map((column, c) => {
-    let longest = column.name.length + 4;
+    let longest = Math.max(column.name.length + 4, column.databaseType.length);
     const limit = Math.min(sample, source.rowCount);
     for (let r = 0; r < limit; r += 1) {
       const cell = source.rowAt(r)?.[c];
       if (cell) longest = Math.max(longest, Math.min(displayCell(cell).text.length, 60));
     }
-    return clampWidth(longest * CHARACTER_WIDTH + CELL_PADDING);
+    return clampWidth(Math.min(longest * CHARACTER_WIDTH + CELL_PADDING, widest));
   });
 }
 

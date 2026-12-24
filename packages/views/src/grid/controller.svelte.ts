@@ -4,6 +4,7 @@ import {
   COPY_REFUSED,
   SELECT_CELLS_FIRST,
   copyAnnouncement,
+  copyNotice,
   editAnnouncement,
   filterAnnouncement,
   resizeAnnouncement,
@@ -23,8 +24,10 @@ import {
   selectionToTsv,
   viewRow,
   withWidth,
+  isSelected,
   type CellPosition,
   type Selection,
+  type SelectionBounds,
   type SortState,
 } from "./model";
 import type { RowSource } from "./rows.svelte";
@@ -63,6 +66,15 @@ export interface OpenEditor {
 interface Copied {
   text: string;
   message: string;
+  /** The same in a few words, shown next to the copy button. */
+  notice: string;
+}
+
+/** The menu of a cell, with where on the screen it was asked for. */
+export interface CellMenu {
+  readonly x: number;
+  readonly y: number;
+  readonly at: CellPosition;
 }
 
 const { grid: settings } = defaults;
@@ -92,6 +104,10 @@ export class GridController {
   /** The cell the person tried to edit and could not. */
   #refused = $state.raw<CellPosition | null>(null);
   announcement = $state("");
+  /** What just happened, for people who see the screen. It goes again after a moment. */
+  notice = $state("");
+  menu = $state.raw<CellMenu | null>(null);
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   #userSized = false;
   #filterTimer: ReturnType<typeof setTimeout> | undefined;
@@ -120,7 +136,11 @@ export class GridController {
   readonly defaultWidth = settings.defaultColumnPx;
 
   hasRows = $derived(this.source.loadedCount > 0);
-  headerH = $derived(this.rowHeight + settings.headerExtraPx);
+  /** Whether any column says what type the database gives it. A computed column does not. */
+  hasTypes = $derived(this.columns.some((column) => column.databaseType !== ""));
+  headerH = $derived(
+    this.rowHeight + settings.headerExtraPx + (this.hasTypes ? settings.headerTypePx : 0),
+  );
   bodyH = $derived(Math.max(0, this.clientH - this.headerH));
   bodyW = $derived(Math.max(0, this.clientW - this.gutter));
 
@@ -199,6 +219,7 @@ export class GridController {
         this.selection = null;
         this.inspecting = false;
         this.editor = null;
+        this.menu = null;
         this.#refused = null;
         this.filterInput = "";
         this.filterApplied = "";
@@ -216,6 +237,7 @@ export class GridController {
     });
 
     $effect(() => () => clearTimeout(this.#filterTimer));
+    $effect(() => () => clearTimeout(this.#noticeTimer));
   }
 
   /* ---------- filter ---------- */
@@ -330,9 +352,7 @@ export class GridController {
 
   /* ---------- copy ---------- */
 
-  copySelection(withHeaders: boolean, spreadsheet = false): Copied | null {
-    const { bounds } = this;
-    if (!bounds) return null;
+  #copy(bounds: SelectionBounds, withHeaders: boolean, spreadsheet: boolean): Copied {
     const result = selectionToTsv(bounds, this.columns, this.#shownRows(), this.view, {
       headers: withHeaders,
       spreadsheet,
@@ -340,19 +360,44 @@ export class GridController {
     return {
       text: result.text,
       message: copyAnnouncement(result, { headers: withHeaders, spreadsheet }),
+      notice: copyNotice(result),
     };
+  }
+
+  copySelection(withHeaders: boolean, spreadsheet = false): Copied | null {
+    const { bounds } = this;
+    return bounds ? this.#copy(bounds, withHeaders, spreadsheet) : null;
+  }
+
+  /** The one value of a cell, exactly as a selection of that cell alone would copy it. */
+  copyCell(at: CellPosition): Copied {
+    return this.#copy({ top: at.row, bottom: at.row, left: at.col, right: at.col }, false, false);
+  }
+
+  /** Every column of the row a cell is in. */
+  copyRow(at: CellPosition, withHeaders: boolean): Copied {
+    const bounds = { top: at.row, bottom: at.row, left: 0, right: this.#lastCol() };
+    return this.#copy(bounds, withHeaders, false);
+  }
+
+  /** Says something to everyone: read out, and shown for a moment. */
+  #tell(message: string, notice: string): void {
+    this.announcement = message;
+    this.notice = notice;
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = setTimeout(() => (this.notice = ""), settings.noticeMs);
   }
 
   async writeClipboard(copied: Copied | null): Promise<void> {
     if (!copied) {
-      this.announcement = SELECT_CELLS_FIRST;
+      this.#tell(SELECT_CELLS_FIRST, SELECT_CELLS_FIRST);
       return;
     }
     try {
       await navigator.clipboard.writeText(copied.text);
-      this.announcement = copied.message;
+      this.#tell(copied.message, copied.notice);
     } catch {
-      this.announcement = COPY_REFUSED;
+      this.#tell(COPY_REFUSED, COPY_REFUSED);
     }
   }
 
@@ -371,7 +416,7 @@ export class GridController {
     if (!copied || !event.clipboardData) return;
     event.clipboardData.setData("text/plain", copied.text);
     event.preventDefault();
-    this.announcement = copied.message;
+    this.#tell(copied.message, copied.notice);
   };
 
   /* ---------- keyboard ---------- */
@@ -433,6 +478,10 @@ export class GridController {
       case "edit":
         if (!this.selection) this.#select(current, current);
         this.edit(current);
+        break;
+      case "menu":
+        if (!this.selection) this.#select(current, current);
+        this.openMenuAtFocus();
         break;
       case "closeInspect":
         this.inspecting = false;
@@ -606,6 +655,44 @@ export class GridController {
     const full = { row, col: this.#lastCol() };
     if (event.shiftKey && this.selection) this.#select(this.selection.anchor, full);
     else this.#select({ row, col: 0 }, full);
+  }
+
+  /**
+   * Opens the menu of the cell under the pointer. A cell outside the selection becomes the
+   * selection first, so the menu never acts on something other than what was pointed at.
+   */
+  onBodyContextMenu = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element)) return;
+    if (this.#isField(event.target)) return;
+    const cell = event.target.closest<HTMLElement>("[data-cell]");
+    if (!cell) return;
+    event.preventDefault();
+    const at = { row: Number(cell.dataset["r"]), col: Number(cell.dataset["c"]) };
+    if (!isSelected(this.bounds, at.row, at.col)) this.#select(at, at);
+    this.menu = { x: event.clientX, y: event.clientY, at };
+  };
+
+  /** The same menu from the keyboard, for the cell in focus. */
+  openMenuAtFocus(): void {
+    const at = this.focusCell;
+    const element = at
+      ? this.gridElement?.querySelector<HTMLElement>(
+          `[data-cell][data-r="${at.row}"][data-c="${at.col}"]`,
+        )
+      : null;
+    if (!at || !element) return;
+    const rect = element.getBoundingClientRect();
+    this.menu = { x: rect.left + 8, y: rect.bottom, at };
+  }
+
+  closeMenu(): void {
+    this.menu = null;
+    this.gridElement?.focus({ preventScroll: true });
+  }
+
+  inspect(at: CellPosition): void {
+    if (!isSelected(this.bounds, at.row, at.col)) this.#select(at, at);
+    this.inspecting = true;
   }
 
   /** One listener on the body finds the cell or row header under the pointer. */

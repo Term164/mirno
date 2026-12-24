@@ -1,6 +1,7 @@
 export { default as Mark } from "./components/Mark.svelte";
 export { default as Wordmark } from "./components/Wordmark.svelte";
 export { default as TargetBadge } from "./components/TargetBadge.svelte";
+export { default as TargetIcon } from "./components/TargetIcon.svelte";
 export { default as ResultGrid } from "./components/ResultGrid.svelte";
 export { default as ResultChart } from "./components/ResultChart.svelte";
 export { default as SqlView } from "./components/SqlView.svelte";
