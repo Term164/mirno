@@ -256,7 +256,6 @@ export class QueryTabs {
       if (target !== null) this.#runner.selectVersion(tab, target);
       // The message points at a result. It opens the way that result is best read.
       tab.view = tab.active?.chart ? "chart" : "table";
-      tab.sqlOpen = version !== null;
       tab.foldUntouched();
     }
   }

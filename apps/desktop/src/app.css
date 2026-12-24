@@ -262,6 +262,15 @@ p {
   font-size: var(--mirno-text-ui);
 }
 
+/* A menu that holds text instead of choices. */
+.mirno-menu.mirno-popover {
+  box-sizing: border-box;
+  max-height: var(--bits-popover-content-available-height);
+  padding: 12px 16px;
+  overflow: auto;
+  line-height: var(--mirno-leading-ui);
+}
+
 .mirno-menu-item {
   display: flex;
   align-items: center;

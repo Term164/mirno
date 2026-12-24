@@ -325,8 +325,10 @@ How it works is in [Changing data](changes.md).
   Why: The database was named some eleven times in one window, and lines of help stayed long after they were read. The name stays where something can go wrong: in the title bar, on the tab, on Run, and at the message to the agent. (2026-12-24)
 - Only the main button of a region is filled. A chosen tab has ink and a grey line.
   Why: When everything has the colour, nothing stands out. Targets keep their tones, because those are a warning. (2026-12-24)
-- The number of rows is written above a result only when some are missing or filtered out.
-  Why: The line below the result has the count. Above it, only a difference is news. (2026-12-24)
+- The number of rows is written above the grid only when some are missing or filtered out.
+  Why: The line with **Table** and **Chart** has the count. A second time, only a difference is news. (2026-12-24)
+- Where a result came from is behind **Details**, beside its number of rows: when it ran, on which database, its version, who asked and the note of the agent. Three things show without it: that the SQL was edited since, a date when the rows are not from today, and rows that were cut off.
+  Why: The owner found the line below each result strange. It was always there, and it mostly said what the window says already. (2026-12-24)
 - Tabs keep their width and the strip scrolls.
   Why: A tab always has to show its name and the database it is on. Squeezed tabs cut both. (2026-12-24)
 - A result of an agent never comes to the front. Its tab is marked as new until somebody looks at it.

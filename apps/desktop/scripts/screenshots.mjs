@@ -107,6 +107,8 @@ async function openApp({ bridge: program }) {
   const port = await freePort();
   const bridge = await startBridge(program, { origin: webOrigin(port), dataDir });
   cleanup.push(() => ended(bridge.child));
+  const cache = join(desktop, "node_modules", `.vite-screenshots-${port}`);
+  cleanup.push(() => rmSync(cache, { recursive: true, force: true }));
   const server = spawn(
     process.execPath,
     [join(desktop, "node_modules", "vite", "bin", "vite.js")],
@@ -116,6 +118,7 @@ async function openApp({ bridge: program }) {
       env: {
         ...process.env,
         MIRNO_WEB_PORT: String(port),
+        MIRNO_WEB_CACHE: cache,
         VITE_MIRNO_BRIDGE_URL: bridge.url,
         VITE_MIRNO_BRIDGE_TOKEN: bridge.token,
       },

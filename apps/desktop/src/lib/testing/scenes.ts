@@ -192,6 +192,12 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", /^Open /);
     await shows("main[aria-label='Workspace'] [role='img']");
   },
+  "where an answer came from": async () => {
+    await openAnswer();
+    await press("button", /^Open /);
+    await press("button", "Details");
+    await shows("[aria-label='Where this result came from'] dl");
+  },
   "no agent": async () => {
     await openWindow("fresh", withoutAgent);
     await shows("main[aria-label='Workspace']");

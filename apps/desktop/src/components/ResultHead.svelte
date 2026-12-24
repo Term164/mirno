@@ -1,14 +1,19 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
   import type { ResultView } from "@mirno/contracts";
-  import { formatCount, formatDuration, roving } from "@mirno/views";
+  import { formatCount, formatDuration, formatUtc, roving } from "@mirno/views";
+  import { useApp } from "../context";
+  import { dateGroup } from "../lib/dates";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import ResultDetails from "./ResultDetails.svelte";
 
   interface Props {
     tab: QueryTab;
   }
 
   let { tab }: Props = $props();
+
+  const app = useApp();
 
   const result = $derived(tab.activeResult);
   const truncation = $derived(result?.summary?.truncated ?? null);
@@ -24,6 +29,12 @@
     if (result?.status === "running") return `${formatCount(result.rows.loadedCount)} rows so far`;
     if (!summary) return null;
     return `${formatCount(summary.rows)} ${summary.rows === 1 ? "row" : "rows"}`;
+  });
+
+  /** Said only when the rows are not from today. */
+  const ranEarlier = $derived.by(() => {
+    const at = result?.summary?.executedAt;
+    return at && dateGroup(at, app.clock.now) !== "Today" ? formatUtc(at) : null;
   });
 </script>
 
@@ -56,7 +67,7 @@
       </button>
     {/each}
   </div>
-  <p class="figures">
+  <div class="figures">
     {#if rowsText}<span>{rowsText}</span>{/if}
     {#if result?.summary}<span aria-hidden="true">·</span><span>
         {formatDuration(result.summary.elapsedMs)}
@@ -64,7 +75,9 @@
     {#if truncation}
       <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
     {/if}
-  </p>
+    {#if ranEarlier}<span aria-hidden="true">·</span><span>{ranEarlier}</span>{/if}
+    <ResultDetails {tab} />
+  </div>
 </div>
 
 <style>
@@ -72,8 +85,10 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0 16px;
     flex: none;
-    padding: 0 20px;
+    padding: 0 12px 0 20px;
     min-height: 40px;
   }
   .views {
@@ -100,11 +115,16 @@
   }
   .figures {
     display: flex;
+    flex-wrap: wrap;
+    margin-left: auto;
     align-items: center;
     gap: 8px;
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-meta);
     color: var(--mirno-muted);
+  }
+  .figures :global(.m-btn) {
+    font-family: var(--mirno-font-sans);
   }
   .trunc {
     display: inline-flex;

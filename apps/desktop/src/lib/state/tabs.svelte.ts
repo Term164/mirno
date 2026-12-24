@@ -85,7 +85,6 @@ export class QueryTab implements TabBase {
   runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
-  sqlOpen = $state(false);
   /** The person came for the rows, so the SQL takes one line. */
   folded = $state(false);
   /** The person opened the editor. */

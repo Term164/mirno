@@ -6,7 +6,6 @@ export { default as ResultGrid } from "./components/ResultGrid.svelte";
 export { default as CellInspector } from "./components/CellInspector.svelte";
 export { default as ResultChart } from "./components/ResultChart.svelte";
 export { default as SqlView } from "./components/SqlView.svelte";
-export { default as ProvenanceLine } from "./components/ProvenanceLine.svelte";
 export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
 export { default as RowChanges } from "./components/RowChanges.svelte";

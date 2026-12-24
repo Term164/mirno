@@ -77,6 +77,21 @@ describe("the conversation", () => {
     await expect.element(screen.getByRole("button", { name: "Edit SQL" })).toBeVisible();
   });
 
+  it("says where an answer came from when asked, and when its SQL was edited", async () => {
+    const { screen, card } = await answered();
+    await card.getByRole("button", { name: /^Open/ }).click();
+    await expect.element(screen.getByText("SQL edited since")).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Edit SQL" }).click();
+    await userEvent.keyboard("-- mine ");
+    await expect.element(screen.getByText("SQL edited since")).toBeVisible();
+    await screen.getByRole("button", { name: "Details" }).click();
+    const details = page.getByRole("dialog", { name: "Where this result came from" });
+    await expect.element(details.getByText(/UTC$/).first()).toBeVisible();
+    await expect.element(details.getByText("Local", { exact: true })).toBeVisible();
+    await details.getByRole("button", { name: "Load this SQL into the editor" }).click();
+    await expect.element(screen.getByText("SQL edited since")).not.toBeInTheDocument();
+  });
+
   it("keeps what is typed when the tabs come and go", async () => {
     const { screen, card } = await answered();
     const field = screen.getByRole("textbox", { name: "Message the agent" });

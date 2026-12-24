@@ -15,7 +15,6 @@
   import EditBar from "./EditBar.svelte";
   import OtherEdits from "./OtherEdits.svelte";
   import ResultHead from "./ResultHead.svelte";
-  import ResultProvenance from "./ResultProvenance.svelte";
   import ExplainView from "./ExplainView.svelte";
   import { prefs } from "../lib/prefs.svelte";
 
@@ -183,10 +182,6 @@
       {/if}
     {/if}
   </div>
-
-  {#if version}
-    <ResultProvenance {tab} />
-  {/if}
 </div>
 
 <style>
