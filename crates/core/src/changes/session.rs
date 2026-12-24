@@ -1,9 +1,10 @@
 //! What the review window may ask for.
 
+use super::states;
 use crate::{Service, util::not_found};
 use mirno_contracts::{
-    Proposal, ProposalId, ProposalState, Receipt, ReviewRequest, ReviewRequestEnvelope,
-    ReviewResponse, ReviewResponseEnvelope, ReviewSubject, ServiceError,
+    Proposal, ProposalId, Receipt, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
+    ReviewResponseEnvelope, ReviewSubject, ServiceError,
 };
 use std::sync::Arc;
 
@@ -97,11 +98,10 @@ impl Service {
         &self,
         proposal: &Proposal,
     ) -> Result<Option<Receipt>, ServiceError> {
-        Ok(match &proposal.state {
-            ProposalState::Committed { receipt_id }
-            | ProposalState::OutcomeUnknown { receipt_id } => Some(self.receipt(receipt_id).await?),
-            _ => None,
-        })
+        match states::receipt_of(&proposal.state) {
+            Some(id) => Ok(Some(self.receipt(id).await?)),
+            None => Ok(None),
+        }
     }
 
     /// Asks the host to open the review window. Does nothing else.

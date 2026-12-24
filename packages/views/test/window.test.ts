@@ -4,7 +4,9 @@ import {
   columnAtOffset,
   columnStarts,
   columnWindow,
+  editorPlacement,
   itemAtOffset,
+  itemTop,
   rowWindow,
   scrollLeftToReveal,
   scrollTopForIndex,
@@ -145,5 +147,45 @@ describe("columns", () => {
   it("reveals a column off to the right", () => {
     expect(scrollLeftToReveal(4, starts, 0, 400)).toBe(770 - 400);
     expect(scrollLeftToReveal(0, starts, 0, 400)).toBeNull();
+  });
+});
+
+describe("the place of a cell editor", () => {
+  const input = {
+    column: { start: 300, width: 100 },
+    scrollLeft: 0,
+    minWidth: 160,
+    body: { width: 800, height: 400 },
+    gutter: 48,
+    rowTop: 40,
+    itemSize: 28,
+  };
+
+  it("opens under a row in the upper half, at least as wide as the least width", () => {
+    expect(editorPlacement(input)).toEqual({
+      left: 48 + 300,
+      width: 160,
+      upwards: false,
+      edge: 40,
+    });
+  });
+
+  it("opens above a row in the lower half, measured from the bottom of the body", () => {
+    expect(editorPlacement({ ...input, rowTop: 300 })).toEqual({
+      left: 348,
+      width: 160,
+      upwards: true,
+      edge: 400 - 300 - 28,
+    });
+  });
+
+  it("stays inside the body, scrolled or wide", () => {
+    expect(editorPlacement({ ...input, column: { start: 700, width: 100 } }).left).toBe(48 + 640);
+    expect(editorPlacement({ ...input, scrollLeft: 500 }).left).toBe(48);
+    expect(editorPlacement({ ...input, column: { start: 0, width: 2000 } }).width).toBe(800);
+  });
+
+  it("measures the top of a rendered row from the window it is in", () => {
+    expect(itemTop({ first: 10, offset: -12 }, 12, 28)).toBe(-12 + 56);
   });
 });

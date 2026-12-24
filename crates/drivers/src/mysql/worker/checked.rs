@@ -78,11 +78,28 @@ pub(super) struct Admitted<'a> {
     own_selects: u64,
 }
 
+/// Whether the server works out the statistics of its catalog anew for a transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Statistics {
+    Cached,
+    Fresh,
+}
+
+/// Whether the locks of a job's statements are compared with its scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Checks {
+    Skipped,
+    Locks,
+}
+
 impl Worker {
-    pub(super) fn settings_sql(timeout: Duration, fresh_statistics: bool) -> String {
+    pub(super) fn settings_sql(timeout: Duration, statistics: Statistics) -> String {
         let millis = timeout.as_millis().clamp(1, u128::from(u32::MAX));
         let lock_wait = timeout.as_secs().clamp(1, engine::MAX_LOCK_WAIT_SECS);
-        let statistics = if fresh_statistics { "0" } else { "DEFAULT" };
+        let statistics = match statistics {
+            Statistics::Fresh => "0",
+            Statistics::Cached => "DEFAULT",
+        };
         format!(
             "{}; SET SESSION max_execution_time = {millis}, \
              lock_wait_timeout = {lock_wait}, innodb_lock_wait_timeout = {lock_wait}, \
@@ -136,14 +153,14 @@ impl Worker {
         conn: &mut Conn,
         ctx: &Ctx,
         timeout: Duration,
-        fresh_statistics: bool,
-        checked: bool,
+        statistics: Statistics,
+        checks: Checks,
     ) -> Result<Option<Baseline>, DriverError> {
-        let settings = Self::settings_sql(timeout, fresh_statistics);
+        let settings = Self::settings_sql(timeout, statistics);
         self.step(ctx, Phase::Run, conn.query_drop(settings))
             .await?;
         let roles = self.preflight(conn, ctx).await?;
-        let baseline = if checked {
+        let baseline = if checks == Checks::Locks {
             // Held until the transaction ends, so the lock list must show it.
             let taken: Option<Option<i64>> = self
                 .step(ctx, Phase::Run, conn.query_first(probe_sql(&self.probe)))
@@ -438,7 +455,11 @@ impl Worker {
         Ok(Params::Positional(values))
     }
 
-    pub(super) fn needs_check(&self, scope: &ReadScope) -> bool {
-        self.role == SessionRole::AgentReader || !scope.is_open()
+    pub(super) fn checks_for(&self, scope: &ReadScope) -> Checks {
+        if self.role == SessionRole::AgentReader || !scope.is_open() {
+            Checks::Locks
+        } else {
+            Checks::Skipped
+        }
     }
 }

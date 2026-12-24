@@ -7,7 +7,7 @@
   import { provideSetup } from "../../lib/setup/context";
   import { takesChangeAccount } from "../../lib/setup/form";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
-  import { closeThisWindow, watchWindowClose } from "../../lib/window-close";
+  import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
   import ChangeAccountSection from "./ChangeAccountSection.svelte";
   import CheckSection from "./CheckSection.svelte";
   import ConnectionSection from "./ConnectionSection.svelte";
@@ -67,11 +67,9 @@
    * when the window goes, not before: if the host does not close it, the person still has it.
    */
   function closeWindow(): void {
-    void closeThisWindow().catch(() => undefined);
-    // A window the host or the browser did not close stays. Say so instead of doing nothing.
-    setTimeout(() => {
-      if (setup && document.visibilityState !== "hidden") setup.closeHint = true;
-    }, defaults.setupWindow.closeHintDelayMs);
+    closeThisWindowOrSay(() => {
+      if (setup) setup.closeHint = true;
+    });
   }
 
   /** Cancel and Close ask first when there is input nobody saved. */

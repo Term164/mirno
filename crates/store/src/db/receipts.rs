@@ -1,29 +1,26 @@
 //! Receipts of changes, and the way back from each while it is kept.
 
-use super::{Db, json, unjson};
+use super::{CHANGE_FORMAT, Db, format, json};
 use crate::StoreError;
-use mirno_contracts::{ProjectId, Receipt, ReceiptId, SecretText};
-use rusqlite::{Row, params};
+use mirno_contracts::{ProjectId, Receipt, ReceiptId};
+use rusqlite::params;
+use serde::{Serialize, de::DeserializeOwned};
 
-/// The way back from a change. What it holds is for the service alone, so this is only text here.
-#[derive(Debug, Clone)]
-pub struct Recovery {
+/// The way back from a change. Only the service knows what it holds, so the type is its own.
+pub struct Recovery<T> {
     pub expires_at: String,
-    /// Holds values of rows, so it is redacted like a secret when printed.
-    pub content: SecretText,
-}
-
-fn receipt(row: &Row<'_>) -> Result<Receipt, StoreError> {
-    unjson(&row.get::<_, String>("json")?)
+    pub content: T,
 }
 
 impl Db<'_> {
     pub fn insert_receipt(&self, receipt: &Receipt) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO receipts (id, project_id, json) VALUES (?1, ?2, mirno_seal('receipts.json', ?1, ?3))",
+            "INSERT INTO receipts (id, project_id, format, json)
+             VALUES (?1, ?2, ?3, mirno_seal('receipts.json', ?1, ?4))",
             params![
                 receipt.id.as_str(),
                 receipt.target.project_id.as_str(),
+                CHANGE_FORMAT,
                 json(receipt)?
             ],
         )?;
@@ -32,7 +29,7 @@ impl Db<'_> {
 
     /// The only way to change a receipt. `change` sees it as it is stored, and nothing can change
     /// it in between. It says whether it changed anything. The receipt as it is afterwards comes
-    /// back, or `None` when it does not exist.
+    /// back, or `None` when it does not exist or cannot be read.
     ///
     /// Runs inside a transaction of the caller.
     pub fn change_receipt(
@@ -40,13 +37,14 @@ impl Db<'_> {
         id: &ReceiptId,
         change: impl FnOnce(&mut Receipt) -> bool,
     ) -> Result<Option<Receipt>, StoreError> {
-        let Some(mut receipt) = self.get_receipt(id)? else {
+        let Some(mut receipt) = format::if_readable(self.get_receipt(id))? else {
             return Ok(None);
         };
         if change(&mut receipt) {
             self.conn.execute(
-                "UPDATE receipts SET json = mirno_seal('receipts.json', ?1, ?2) WHERE id = ?1",
-                params![id.as_str(), json(&receipt)?],
+                "UPDATE receipts SET format = ?2, json = mirno_seal('receipts.json', ?1, ?3)
+                 WHERE id = ?1",
+                params![id.as_str(), CHANGE_FORMAT, json(&receipt)?],
             )?;
         }
         Ok(Some(receipt))
@@ -54,49 +52,64 @@ impl Db<'_> {
 
     pub fn get_receipt(&self, id: &ReceiptId) -> Result<Option<Receipt>, StoreError> {
         self.query_one(
-            "SELECT mirno_open('receipts.json', id, json) AS json FROM receipts WHERE id = ?1",
+            "SELECT format, mirno_open('receipts.json', id, json) AS json FROM receipts
+             WHERE id = ?1",
             [id.as_str()],
-            receipt,
+            format::read,
         )
     }
 
-    /// Newest first.
+    /// Newest first, as far as they can be read.
     pub fn list_receipts(&self, project: &ProjectId) -> Result<Vec<Receipt>, StoreError> {
-        self.query(
-            "SELECT mirno_open('receipts.json', id, json) AS json FROM receipts
+        self.query_readable(
+            "receipt",
+            "SELECT format, mirno_open('receipts.json', id, json) AS json FROM receipts
              WHERE project_id = ?1 ORDER BY id DESC",
             [project.as_str()],
-            receipt,
+            format::read,
         )
     }
 
-    /// The receipts of every project.
+    /// The receipts of every project, as far as they can be read.
     pub fn all_receipts(&self) -> Result<Vec<Receipt>, StoreError> {
-        self.query(
-            "SELECT mirno_open('receipts.json', id, json) AS json FROM receipts",
+        self.query_readable(
+            "receipt",
+            "SELECT format, mirno_open('receipts.json', id, json) AS json FROM receipts",
             [],
-            receipt,
+            format::read,
         )
     }
 
-    pub fn insert_recovery(&self, id: &ReceiptId, recovery: &Recovery) -> Result<(), StoreError> {
+    pub fn insert_recovery<T: Serialize>(
+        &self,
+        id: &ReceiptId,
+        recovery: &Recovery<T>,
+    ) -> Result<(), StoreError> {
         self.conn.execute(
-            "INSERT INTO recoveries (receipt_id, expires_at, json)
-             VALUES (?1, ?2, mirno_seal('recoveries.json', ?1, ?3))",
-            params![id.as_str(), recovery.expires_at, recovery.content.expose()],
+            "INSERT INTO recoveries (receipt_id, expires_at, format, json)
+             VALUES (?1, ?2, ?3, mirno_seal('recoveries.json', ?1, ?4))",
+            params![
+                id.as_str(),
+                recovery.expires_at,
+                CHANGE_FORMAT,
+                json(&recovery.content)?
+            ],
         )?;
         Ok(())
     }
 
-    pub fn get_recovery(&self, id: &ReceiptId) -> Result<Option<Recovery>, StoreError> {
+    pub fn get_recovery<T: DeserializeOwned>(
+        &self,
+        id: &ReceiptId,
+    ) -> Result<Option<Recovery<T>>, StoreError> {
         self.query_one(
-            "SELECT expires_at, mirno_open('recoveries.json', receipt_id, json) AS json
+            "SELECT expires_at, format, mirno_open('recoveries.json', receipt_id, json) AS json
              FROM recoveries WHERE receipt_id = ?1",
             [id.as_str()],
             |row| {
                 Ok(Recovery {
                     expires_at: row.get("expires_at")?,
-                    content: SecretText::new(row.get::<_, String>("json")?),
+                    content: format::read(row)?,
                 })
             },
         )

@@ -504,6 +504,37 @@ async fn a_restart_ends_previews_and_keeps_receipts_and_the_way_back() {
 }
 
 #[tokio::test]
+async fn a_change_that_cannot_be_read_does_not_keep_mirno_from_starting() {
+    let b = Bench::new().await;
+    let old = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);
+    let text = "UPDATE accounts SET note = 'n' WHERE id = 300";
+    let new = receipt(&b.apply(&b.draft(LOCAL, text).await).await);
+    let file = b.h.dir.join("mirno.sqlite3");
+    // As a build with another form would leave them, once it did not get as far as an answer.
+    let raw = Sqlite::open(&file).unwrap();
+    for (table, column) in [("receipts", "id"), ("recoveries", "receipt_id")] {
+        let sql = format!("UPDATE {table} SET format = 99 WHERE {column} = ?1");
+        raw.execute(&sql, [old.id.as_str()]).unwrap();
+    }
+    raw.execute(
+        "UPDATE proposals SET format = 99 WHERE id = ?1",
+        [old.proposal_id.as_str()],
+    )
+    .unwrap();
+    drop(raw);
+    // Its old values are deleted when their time is over, like all others.
+    let b = b.restart_later(8).await;
+    let left = b.receipts().await;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].id, new.id);
+    let kept: i64 = Sqlite::open(file)
+        .unwrap()
+        .query_row("SELECT count(*) FROM recoveries", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(kept, 0);
+}
+
+#[tokio::test]
 async fn the_way_back_is_deleted_after_seven_days_or_when_a_person_says_so() {
     let b = Bench::new().await;
     let first = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);

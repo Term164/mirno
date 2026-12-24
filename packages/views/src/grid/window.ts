@@ -87,6 +87,53 @@ export function rowWindow(input: RowWindowInput): RowWindow {
   };
 }
 
+/** Distance from the viewport top to the top edge of a rendered item. */
+export function itemTop(
+  window: Pick<RowWindow, "first" | "offset">,
+  index: number,
+  itemSize: number,
+): number {
+  return window.offset + (index - window.first) * itemSize;
+}
+
+export interface EditorPlacementInput {
+  /** Where the column starts in the content and how wide it is. */
+  column: { start: number; width: number };
+  scrollLeft: number;
+  /** The least width of the editor. */
+  minWidth: number;
+  /** Size of the area the rows are drawn in. */
+  body: { width: number; height: number };
+  /** Width of the row number column, which the editor is placed after. */
+  gutter: number;
+  /** Top edge of the row being edited, from the top of the body. */
+  rowTop: number;
+  itemSize: number;
+}
+
+export interface EditorPlacement {
+  left: number;
+  width: number;
+  /** The editor opens above the row, because the row is in the lower half. */
+  upwards: boolean;
+  /** Distance of the editor from the top of the body, or from its bottom when it opens upwards. */
+  edge: number;
+}
+
+/** Under the cell, or above it in the lower half, so that the whole editor can be seen. */
+export function editorPlacement(input: EditorPlacementInput): EditorPlacement {
+  const { column, body, rowTop, itemSize } = input;
+  const width = Math.min(body.width, Math.max(column.width, input.minWidth));
+  const left = Math.max(0, Math.min(column.start - input.scrollLeft, body.width - width));
+  const below = rowTop + itemSize / 2 < body.height / 2;
+  return {
+    left: input.gutter + left,
+    width,
+    upwards: !below,
+    edge: below ? rowTop : body.height - rowTop - itemSize,
+  };
+}
+
 /** Scrollbar position that brings `index` fully into view, or null when it already is. */
 export function scrollTopToReveal(
   index: number,

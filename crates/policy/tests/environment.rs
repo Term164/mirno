@@ -40,3 +40,13 @@ fn an_unclassified_database_is_treated_at_least_as_strictly_as_production() {
     assert_eq!(unclassified.permission, Permission::Restricted);
     assert!(production.production_like && unclassified.production_like);
 }
+
+/// The windows tell a strict environment by its permission.
+#[test]
+fn only_strict_environments_are_not_open_for_changes_by_label() {
+    for environment in ALL {
+        let rules = EnvironmentRules::of(environment);
+        let is_open = rules.permission == Permission::ReviewChanges;
+        assert_eq!(rules.production_like, !is_open, "{environment:?}");
+    }
+}

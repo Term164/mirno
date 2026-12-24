@@ -147,7 +147,7 @@ impl SignedIn {
     pub(super) fn cannot_change(&self) -> Option<&'static str> {
         if !self.is_utf8 {
             Some("This database does not store text as UTF8, so Mirno does not change its data.")
-        } else if self.identity.fingerprint.ends_with(run::STANDBY) {
+        } else if crate::fingerprint::is_standby(&self.identity.fingerprint) {
             Some("This server is a standby copy, which cannot be written.")
         } else {
             None

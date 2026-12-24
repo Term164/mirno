@@ -33,6 +33,7 @@ import {
   columnStarts,
   columnWindow,
   itemAtOffset,
+  itemTop,
   rowWindow,
   scrollLeftToReveal,
   scrollTopForIndex,
@@ -253,7 +254,7 @@ export class GridController {
   /** Typing must not go to a field nobody sees. Leaving the field keeps what was typed. */
   #leaveHiddenEditor(): void {
     if (this.editorRow === null) return;
-    const top = this.rows.offset + (this.editorRow - this.rows.first) * this.rowHeight;
+    const top = itemTop(this.rows, this.editorRow, this.rowHeight);
     if (top + this.rowHeight <= 0 || top >= this.bodyH)
       this.gridElement?.focus({ preventScroll: true });
   }
@@ -520,17 +521,20 @@ export class GridController {
     };
   }
 
-  /** Keeps a new value in the window. `value` is as the field gives it, NULL is `null`. */
-  keepEdit(value: string | null, returnFocus: boolean): void {
-    const { editor, editing } = this;
-    if (!editor || !editing) return;
-    const { row, col } = editor;
+  /** Sets a cell to a value as the field gives it, NULL is `null`, and says what came of it. */
+  #setCell(row: number, col: number, value: string | null): void {
     const stored = this.#stored(row, col);
-    if (stored) {
-      const text = value === null ? null : withLineBreaksOf(value, copyText(stored).text);
-      const edited = editing.edits.set(row, col, text, stored);
-      this.announcement = editAnnouncement(this.columns[col]?.name ?? "Column", row + 1, edited);
-    }
+    if (!this.editing || !stored) return;
+    const text = value === null ? null : withLineBreaksOf(value, copyText(stored).text);
+    const edited = this.editing.edits.set(row, col, text, stored);
+    this.announcement = editAnnouncement(this.columns[col]?.name ?? "Column", row + 1, edited);
+  }
+
+  /** Keeps the value of the open editor in the window and closes it. */
+  keepEdit(value: string | null, returnFocus: boolean): void {
+    const { editor } = this;
+    if (!editor || !this.editing) return;
+    this.#setCell(editor.row, editor.col, value);
     this.closeEditor(returnFocus);
   }
 

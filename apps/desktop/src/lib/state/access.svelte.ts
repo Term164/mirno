@@ -61,14 +61,18 @@ export class AccessState {
   async load(workspace: Workspace, stillWanted: StillWanted): Promise<void> {
     const { projectId } = workspace;
     if (!projectId) return;
-    const response = await this.#host.client.request({ kind: "listGrants", projectId });
-    if (stillWanted()) workspace.grants = response.grants;
+    const grants = await workspace.arrivals.grants.fetch(
+      async () => (await this.#host.client.request({ kind: "listGrants", projectId })).grants,
+    );
+    if (stillWanted()) workspace.grants = grants;
   }
 
   /** A grant was made, changed or ended. Grants of a project that was never shown are ignored. */
   grantChanged(grant: Grant): void {
     const workspace = this.#host.shown(grant.projectId);
-    if (workspace) workspace.grants = upsertById(workspace.grants, grant);
+    if (!workspace) return;
+    workspace.grants = upsertById(workspace.grants, grant);
+    workspace.arrivals.grants.arrived(grant);
   }
 
   requested(

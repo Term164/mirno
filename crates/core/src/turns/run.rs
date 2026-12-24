@@ -8,8 +8,8 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    AccessDecision, AgentEvent, Message, MessagePart, ServiceError, ToolCall, ToolOutput,
-    ToolState, TurnOutcome,
+    AccessDecision, AgentEvent, ErrorCode, Message, MessagePart, ServiceError, ToolCall,
+    ToolOutput, ToolState, TurnOutcome,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -34,6 +34,19 @@ fn outcome_of(
             )
         }
     }
+}
+
+/// A program that changed how it talks to Mirno can end well and say nothing Mirno understands.
+/// That must not look like an answer.
+fn without_answer(parts: &[MessagePart]) -> Option<ServiceError> {
+    let is_empty =
+        |part: &MessagePart| matches!(part, MessagePart::Text { text } if text.trim().is_empty());
+    parts.iter().all(is_empty).then(|| {
+        ServiceError::new(
+            ErrorCode::ProviderUnavailable,
+            "The agent ended without an answer. Ask again. If it keeps happening, update the agent or Mirno.",
+        )
+    })
 }
 
 /// The tools of one turn. What an agent says comes through a queue and its tool calls do not, so
@@ -117,9 +130,15 @@ impl Service {
 
         // A call that was given up leaves its query behind, and nobody waits for that any more.
         self.queries.stop_for_thread(&turn.thread_id);
-        let (outcome, error) = outcome_of(joined, turn.asking.stopped());
+        let (mut outcome, mut error) = outcome_of(joined, turn.asking.stopped());
         while let Ok(event) = events_rx.try_recv() {
             self.take_event(&turn, event).await;
+        }
+        if outcome == TurnOutcome::Completed {
+            error = without_answer(&turn.draft.read().0);
+            if error.is_some() {
+                outcome = TurnOutcome::Failed;
+            }
         }
         self.close_parts(&turn, error.as_ref()).await;
         let id = turn.thread_id.clone();

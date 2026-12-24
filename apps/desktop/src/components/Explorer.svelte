@@ -128,7 +128,7 @@
                 </DropdownMenu.RadioItem>
               {/each}
             </DropdownMenu.RadioGroup>
-            <DropdownMenu.Separator class="menu-sep" />
+            <DropdownMenu.Separator class="mirno-menu-sep" />
             <DropdownMenu.Item
               class="mirno-menu-item"
               onSelect={() => void commands.get("addConnection").run()}

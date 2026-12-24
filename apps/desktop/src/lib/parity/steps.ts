@@ -98,6 +98,62 @@ const SELECT = "SELECT 1 AS one";
 const SLOW_ENOUGH = 400;
 const SETTLE_MS = 50;
 
+const ACCOUNTS = "SELECT * FROM accounts ORDER BY id";
+
+/** Edited cells by row and column. Both services have to write, or refuse, them the same way. */
+const EDITS: { name: string; cells: [row: number, column: string, value: string | null][] }[] = [
+  { name: "edit one cell", cells: [[0, "status", "it's off"]] },
+  { name: "set a cell to NULL", cells: [[1, "display_name", null]] },
+  {
+    name: "edit two cells of one row",
+    cells: [
+      [0, "status", "inactive"],
+      [0, "display_name", "A"],
+    ],
+  },
+  {
+    name: "give rows the same value",
+    cells: [
+      [2, "status", "inactive"],
+      [0, "status", "inactive"],
+    ],
+  },
+  {
+    name: "give rows different values",
+    cells: [
+      [0, "status", "inactive"],
+      [1, "display_name", "B"],
+      [2, "display_name", "C"],
+    ],
+  },
+  { name: "edit no cell", cells: [] },
+  { name: "edit a key", cells: [[0, "id", "7"]] },
+  { name: "edit a restricted cell", cells: [[0, "recovery_code", "x"]] },
+  { name: "set a cell to NULL that takes none", cells: [[3, "status", null]] },
+  { name: "edit a column that is not shown", cells: [[0, "nothing", "x"]] },
+  { name: "edit a row that is not there", cells: [[1_000_000, "status", "x"]] },
+  {
+    name: "edit a cell twice",
+    cells: [
+      [0, "status", "a"],
+      [0, "status", "b"],
+    ],
+  },
+  {
+    name: "edit too many rows",
+    cells: Array.from({ length: defaults.changes.rowsMax + 1 }, (_, row) => [row, "status", "x"]),
+  },
+];
+
+/** The rows of both samples have other keys, so each key is named by when it first appears. */
+function withoutKeys(sql: string): string {
+  const seen: string[] = [];
+  return sql.replace(/\b\d+\b/g, (key) => {
+    if (!seen.includes(key)) seen.push(key);
+    return `#${seen.indexOf(key)}`;
+  });
+}
+
 function chartOf(column: string): ChartSpec {
   return {
     chart: "bar",
@@ -122,7 +178,14 @@ function keep(name: string, pick: (response: Response) => string | undefined) {
 }
 
 export const STEPS: Step[] = [
-  { name: "bootstrap", request: () => ({ kind: "bootstrap" }) },
+  {
+    name: "bootstrap",
+    request: () => ({ kind: "bootstrap" }),
+    exact: (r) =>
+      r.kind === "bootstrap"
+        ? r.connections.map((c) => `${c.environment}: ${c.permission}`).sort()
+        : null,
+  },
   { name: "connect", request: () => ({ kind: "connect", connectionId: LOCAL }) },
   {
     name: "connect a second connection",
@@ -234,6 +297,62 @@ export const STEPS: Step[] = [
       sequence: Number(c.ids["sequence"] ?? 0),
     }),
   },
+  {
+    name: "create a query of one table",
+    request: () => ({
+      kind: "createArtifact",
+      connectionId: LOCAL,
+      threadId: null,
+      title: "Accounts",
+      sql: ACCOUNTS,
+      params: [],
+    }),
+    capture: keep("accounts", (r) => (r.kind === "createArtifact" ? r.artifact.id : undefined)),
+  },
+  {
+    name: "run a query of one table",
+    request: (c) => ({
+      kind: "runArtifact",
+      artifactId: id(c, "accounts"),
+      sql: ACCOUNTS,
+      params: [],
+    }),
+    capture: (_response, context, events) => {
+      for (const event of events) {
+        if (event.kind !== "query" || event.event.kind !== "started") continue;
+        context.ids["accountRows"] = event.event.resultId;
+        for (const column of event.event.columns) context.ids[`of ${column.name}`] = column.id;
+      }
+    },
+    settleMs: SLOW_ENOUGH,
+  },
+  {
+    name: "ask which cells of a table can be edited",
+    request: (c) => ({ kind: "getEditing", resultId: id(c, "accountRows") }),
+    exact: (r) =>
+      r.kind === "getEditing" && r.editing.kind === "editable"
+        ? [
+            r.editing.table.name,
+            r.editing.columns.map((column) => [column.nullable, column.readOnly]),
+          ]
+        : r,
+  },
+  ...EDITS.map(({ name, cells }): Step => ({
+    name,
+    request: (c) => ({
+      kind: "draftEdits",
+      resultId: id(c, "accountRows"),
+      edits: cells.map(([row, column, value]) => ({
+        row,
+        columnId: c.ids[`of ${column}`] ?? column,
+        value,
+      })),
+    }),
+    exact: (r) =>
+      r.kind === "draftEdits"
+        ? [r.proposal.title, r.proposal.intent, withoutKeys(r.proposal.proposedSql)]
+        : null,
+  })),
   {
     name: "set a chart",
     request: (c) => ({

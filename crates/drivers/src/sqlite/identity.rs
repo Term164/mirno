@@ -67,11 +67,7 @@ impl Fingerprint {
             .place
             .birth_nanos
             .map_or_else(|| "none".to_owned(), |nanos| format!("{nanos:x}"));
-        format!(
-            "sqlite:{}:{id}:birth={birth}:app={:x}",
-            self.place.canonical.display(),
-            self.application_id
-        )
+        crate::fingerprint::sqlite(&self.place.canonical, &id, &birth, self.application_id)
     }
 
     /// The file name without its extension.
@@ -81,17 +77,6 @@ impl Fingerprint {
             .file_stem()
             .map_or_else(|| "main".to_owned(), |s| s.to_string_lossy().into_owned())
     }
-}
-
-/// How many colons a rendered fingerprint has after the path, which can hold more of them.
-const COLONS_AFTER_PATH: usize = 5;
-
-/// The part of a rendered fingerprint that stands for the file whatever it is called. A file can
-/// have a second name.
-pub(crate) fn file_of(fingerprint: &str) -> Option<&str> {
-    let named = fingerprint.strip_prefix("sqlite:")?;
-    let (end, _) = named.rmatch_indices(':').nth(COLONS_AFTER_PATH - 1)?;
-    named.get(end..)
 }
 
 fn failed(message: &str) -> DriverError {
@@ -219,6 +204,7 @@ pub(crate) fn verify(
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
+    use crate::fingerprint::have_same_data;
 
     #[test]
     fn a_second_name_of_a_file_is_the_same_file_and_a_copy_is_not() {
@@ -239,18 +225,8 @@ mod tests {
             .render()
         });
         assert_ne!(first, second);
-        assert!(file_of(&first).is_some());
-        assert_eq!(file_of(&first), file_of(&second));
-        assert_ne!(file_of(&first), file_of(&copy));
-    }
-
-    #[test]
-    fn a_path_may_hold_colons() {
-        let id = ":index:1:2:birth=none:app=0";
-        for path in [r"C:\data\a.sqlite", "/data/a:b.sqlite"] {
-            assert_eq!(file_of(&format!("sqlite:{path}{id}")), Some(id));
-        }
-        assert_eq!(file_of("mysql:u:a:1:2:3:4"), None);
+        assert!(have_same_data(&first, &second));
+        assert!(!have_same_data(&first, &copy));
     }
 
     /// Closing a handle would drop the locks of a write that is going on in this process.

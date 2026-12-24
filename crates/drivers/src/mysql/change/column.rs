@@ -95,6 +95,21 @@ pub(super) const COLUMNS_SQL: &str = "SELECT COLUMN_NAME, DATA_TYPE, COLUMN_TYPE
      ORDER BY ORDINAL_POSITION";
 
 impl Column {
+    /// A column that changes do not cover, for tests of what does not depend on its type.
+    #[cfg(test)]
+    pub(super) fn described_as(name: &str, described: &[&str]) -> Self {
+        Self {
+            name: name.to_owned(),
+            described: described.iter().map(|part| (*part).to_owned()).collect(),
+            nullable: true,
+            readable: true,
+            generated: false,
+            stamped: false,
+            data_type: "varchar".to_owned(),
+            kind: None,
+        }
+    }
+
     pub(super) fn read(row: &Row) -> Self {
         let data_type = text(row, 1).to_ascii_lowercase();
         let extra = text(row, 6);

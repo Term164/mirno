@@ -1,6 +1,9 @@
 //! What the last run left open. Decided before a window can see any of it.
 
-use super::journal::{Fate, close};
+use super::{
+    journal::{Fate, close},
+    states::{Step, after},
+};
 use crate::{Service, util::store_error};
 use mirno_contracts::{ErrorCode, ProposalState, ReceiptState, ServiceError};
 use mirno_store::{Db, StoreError};
@@ -15,11 +18,12 @@ fn stopped_before() -> ServiceError {
 /// A receipt is written before the commit is asked for, so one that is still pending says that
 /// the answer never came. A change without one never got that far.
 fn close_last_run(db: &Db<'_>) -> Result<(), StoreError> {
+    let proposals = db.all_proposals()?;
     for receipt in db.all_receipts()? {
         if receipt.state != ReceiptState::Pending {
             continue;
         }
-        let proposal = db.get_proposal(&receipt.proposal_id)?;
+        let proposal = proposals.iter().find(|p| p.id == receipt.proposal_id);
         // The proposal was ended because keeping the receipt seemed to fail. The writer was
         // dropped then.
         let ended =
@@ -31,14 +35,13 @@ fn close_last_run(db: &Db<'_>) -> Result<(), StoreError> {
         };
         close(db, &receipt.id, &fate)?;
     }
-    for proposal in db.all_proposals()? {
-        db.move_proposal_within(&proposal.id, |state| match state {
-            // The rows and values were only in memory.
-            ProposalState::Previewed { .. } => Some(ProposalState::Expired),
-            ProposalState::Executing => Some(ProposalState::Failed {
-                error: stopped_before(),
-            }),
-            _ => None,
+    for proposal in proposals {
+        db.move_proposal_within(&proposal.id, |state| {
+            after(state, Step::Expire, || ProposalState::Expired).or_else(|| {
+                after(state, Step::EndUnapplied, || ProposalState::Failed {
+                    error: stopped_before(),
+                })
+            })
         })?;
     }
     Ok(())

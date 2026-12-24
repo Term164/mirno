@@ -1,4 +1,7 @@
-/** The parts without a component: what a value, a target or a chart means, before it is drawn. */
+/**
+ * The parts without a component: what a value, a target or a chart means, before it is drawn.
+ * A pure helper belongs here when nothing it imports is a component; the index re-exports this file.
+ */
 
 export { buildChartModel, type ChartBuild, type ChartModel, type ChartSeries } from "./chart/model";
 export {
@@ -13,17 +16,27 @@ export {
 export { formatCountdown, formatDuration, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
 export { trackPointer, type PointerTrack } from "./drag";
-export { isComposing, isListKey, nextIndex, type ListKey, type ListNavigation } from "./keys";
+export { isComposing, nextIndex, type ListKey, type ListNavigation } from "./keys";
 export { roving, type RovingOptions } from "./roving";
 export { seriesStyle, type SeriesColour, type SeriesMarker, type SeriesStyle } from "./chart/style";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,
   environmentLabel,
-  permissionLabel,
   repeatsEnvironment,
   shortUtcDate,
   type TargetPresentation,
 } from "./format/target";
 export { quoteIdentifier } from "./sql/quote";
+export {
+  approveLabel,
+  changeVerb,
+  recoverySentence,
+  reviewHeading,
+  pluralRows,
+  daysInWords,
+} from "./format/review";
+export { receiptCopy } from "./format/receipt";
+export { editedText } from "./grid/announce";
+export { EDIT_KEY, keyHelp, keyShortcuts } from "./grid/keys";
 export type { NoticeAction, NoticeTone } from "./components/notice";

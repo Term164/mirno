@@ -107,7 +107,7 @@ fn write(store: &Store) {
                 &"rcp".into(),
                 &Recovery {
                     expires_at: NOW.into(),
-                    content: SecretText::new(format!("{MARK} old value")),
+                    content: format!("{MARK} old value"),
                 },
             )
         })
@@ -340,6 +340,7 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
          INSERT INTO threads VALUES ('gone', 'prj', '{MARK} deleted', 0, '{NOW}', '{NOW}');
          DELETE FROM threads WHERE id = 'gone';
          DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE messages DROP COLUMN provider_id;
+         ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format;
          PRAGMA user_version = 3;"
     ))
     .unwrap();

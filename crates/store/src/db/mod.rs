@@ -5,6 +5,7 @@ mod artifacts;
 mod audit;
 mod clients;
 mod connections;
+mod format;
 mod grants;
 mod projects;
 mod proposals;
@@ -13,6 +14,7 @@ mod saved_queries;
 mod threads;
 
 pub use artifacts::scrub_params;
+pub use format::CHANGE_FORMAT;
 pub use proposals::Moved;
 pub use receipts::Recovery;
 
@@ -33,7 +35,7 @@ fn json<T: Serialize>(value: &T) -> Result<String, StoreError> {
 }
 
 fn unjson<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
-    Ok(serde_json::from_str(text)?)
+    serde_json::from_str(text).map_err(|_| StoreError::Unreadable)
 }
 
 fn label<T: Serialize>(value: &T) -> Result<String, StoreError> {
@@ -44,9 +46,8 @@ fn label<T: Serialize>(value: &T) -> Result<String, StoreError> {
 }
 
 fn unlabel<T: DeserializeOwned>(text: &str) -> Result<T, StoreError> {
-    Ok(serde_json::from_value(serde_json::Value::String(
-        text.to_owned(),
-    ))?)
+    serde_json::from_value(serde_json::Value::String(text.to_owned()))
+        .map_err(|_| StoreError::Unreadable)
 }
 
 impl<'a> Db<'a> {
@@ -64,6 +65,26 @@ impl<'a> Db<'a> {
     ) -> Result<Vec<T>, StoreError> {
         let mut statement = self.conn.prepare(sql)?;
         statement.query_and_then(params, record)?.collect()
+    }
+
+    /// Like [`Self::query`], without the records this build cannot read. One of them must not keep
+    /// the others, or the start of the app, from a person. It stays in the file as it is.
+    fn query_readable<T>(
+        &self,
+        what: &'static str,
+        sql: &str,
+        params: impl Params,
+        record: impl Fn(&Row<'_>) -> Result<T, StoreError>,
+    ) -> Result<Vec<T>, StoreError> {
+        let rows = self.query(sql, params, |row| match record(row) {
+            Err(StoreError::Unreadable) => Ok(None),
+            read => read.map(Some),
+        })?;
+        let unreadable = rows.iter().filter(|row| row.is_none()).count();
+        if unreadable > 0 {
+            tracing::warn!(what, unreadable, "stored records could not be read");
+        }
+        Ok(rows.into_iter().flatten().collect())
     }
 
     /// The first row of a query as a record, if there is one.

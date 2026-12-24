@@ -61,7 +61,7 @@ export function lumenConnections(): Connection[] {
   return [
     connection("con_lumen_local", LUMEN, "Local", "local", "reviewChanges"),
     connection("con_lumen_sandbox", LUMEN, "Sandbox", "sandbox", "reviewChanges", { revision: 2 }),
-    connection("con_lumen_dump", LUMEN, "Production dump", "productionDump", "readOnly", {
+    connection("con_lumen_dump", LUMEN, "Production dump", "productionDump", "reviewChanges", {
       snapshotAt: "2026-12-18T02:00:00Z",
     }),
     connection("con_lumen_production", LUMEN, "Production", "production", "readOnly", {
@@ -150,12 +150,16 @@ export function lumenTables(): CatalogTable[] {
         col("id", "INTEGER", { nullable: false, primaryKeyPosition: 1 }),
         col("email", "TEXT", { nullable: false }),
         col("display_name", "TEXT"),
-        col("country", "TEXT"),
+        col("country", "TEXT", { nullable: false }),
         col("status", "TEXT", { nullable: false }),
         col("is_test", "INTEGER", { nullable: false }),
         col("created_at", "TEXT", { nullable: false }),
         col("deleted_at", "TEXT"),
-        col("recovery_code", "TEXT", { restricted: true, comment: "Never shown." }),
+        col("recovery_code", "TEXT", {
+          nullable: false,
+          restricted: true,
+          comment: "Never shown.",
+        }),
       ],
       indexes: [{ name: "accounts_email", columns: ["email"], unique: true }],
       foreignKeys: [],

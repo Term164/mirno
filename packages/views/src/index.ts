@@ -13,17 +13,7 @@ export type { ReviewMode } from "./components/review";
 
 export { PagedRows, GeneratedRows, type RowSource } from "./grid/rows.svelte";
 export { CellEdits, type EditedCell, type GridEditing } from "./grid/edits.svelte";
-export { editedText } from "./grid/announce";
 export * from "./plain";
-export {
-  approveLabel,
-  changeVerb,
-  recoverySentence,
-  reviewHeading,
-  pluralRows,
-  daysInWords,
-} from "./format/review";
-export { receiptCopy } from "./format/receipt";
 export {
   dialectLabel,
   mirnoEditorTheme,
@@ -32,5 +22,5 @@ export {
   sqlLanguage,
 } from "./sql/theme";
 export { attachEditorHost, type EditorHost } from "./sql/shadow";
-export { keywordsFor, sqlCompletion, tablesInScope } from "./sql/complete";
+export { keywordsFor, sqlCompletion } from "./sql/complete";
 export { GridController, type GridInputs } from "./grid/controller.svelte";

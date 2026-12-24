@@ -13,19 +13,16 @@ import type {
   ResultView,
   ServiceError,
 } from "@mirno/contracts";
-import { toServiceError } from "@mirno/contracts";
-import { editedText, type EditedCell } from "@mirno/views";
 import { SvelteMap } from "svelte/reactivity";
-import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
-import { nextClose, type CloseAction, type CloseEvent, type CloseState } from "./close-lifecycle";
-import { listOf } from "../text";
+import { CloseGuard, editedVersions, type CloseOutcome } from "./close-guard.svelte";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
 import { IDLE, isBusy, nextRun, queryOf, type RunEvent, type RunState } from "./run-lifecycle";
 
+export type { CloseOutcome };
 export type TabKind = Tab["kind"];
 
 /** What a tab learns from the window to describe itself. */
@@ -36,9 +33,6 @@ export interface TabLookup {
 
 /** What happens to an open tab when a connection is removed. */
 export type TabFate = "close" | "keep" | "unaffected";
-
-/** How a request to close a tab ended. `kept` means the tab stays, and says why. */
-export type CloseOutcome = "closed" | "kept" | "ignored";
 
 /**
  * What differs between kinds of tab. A new kind implements this, joins `Tab`, and gets a view in
@@ -59,6 +53,8 @@ export interface TabBase {
   label(lookup: TabLookup): string;
   /** The connection whose target the tab shows. */
   connectionOf(lookup: TabLookup): ConnectionId | null;
+  /** The connection a prompt would read from while this tab is in front, if the tab says one. */
+  promptConnectionOf(): ConnectionId | null;
   connectionRemoved(gone: Connection): TabFate;
   /** Asks the tab to close. A tab with something to save first may refuse. */
   requestClose(): Promise<CloseOutcome>;
@@ -91,10 +87,8 @@ export class QueryTab implements TabBase {
   sqlOpen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
-  /** Closing saves the text first. When that fails, closing again drops it. */
-  closeState = $state<CloseState>("open");
-  /** The edited cells that kept the tab open, and the sentence that says so. */
-  #refusedOver = $state.raw<{ message: string; edits: readonly EditedCell[] } | null>(null);
+  /** Whether the tab may close, and why not. */
+  readonly closing: CloseGuard;
   /** Caret position in the editor, as a UTF-16 index. */
   cursor = $state(0);
   /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
@@ -109,6 +103,7 @@ export class QueryTab implements TabBase {
     this.id = artifact.id;
     this.artifact = artifact;
     this.editor = editor;
+    this.closing = new CloseGuard(editor, this.results);
     this.activeVersion = artifact.versions.at(-1)?.version ?? null;
     if (this.active?.chart) this.view = "chart";
   }
@@ -165,6 +160,10 @@ export class QueryTab implements TabBase {
     return this.connectionId;
   }
 
+  promptConnectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
   connectionRemoved(gone: Connection): TabFate {
     if (gone.id !== this.connectionId) return "unaffected";
     this.removed = { name: gone.name, dialect: gone.dialect };
@@ -183,81 +182,13 @@ export class QueryTab implements TabBase {
     return step.cancel;
   }
 
-  advanceClose(event: CloseEvent): CloseAction {
-    const step = nextClose(this.closeState, event);
-    this.closeState = step.state;
-    return step.action;
-  }
-
-  /** Edited cells that were not proposed yet. They are kept nowhere but in this tab. */
-  #unproposed(): readonly EditedCell[] {
-    return [...this.results.values()].flatMap(({ edits }) => edits.list());
-  }
-
   /** The versions with edited cells, each with how many there are. */
   get editedVersions(): { version: number; text: string }[] {
-    return [...this.results]
-      .filter(([, { edits }]) => edits.count > 0)
-      .map(([version, { edits }]) => ({ version, text: editedText(edits.count, edits.rowCount) }));
+    return editedVersions(this.results);
   }
 
-  #isAbout(edits: readonly EditedCell[]): boolean {
-    const now = this.#unproposed();
-    return now.length === edits.length && now.every((cell, at) => cell === edits[at]);
-  }
-
-  /** Why the last close did not happen, for as long as the edited cells it is about are the same. */
-  get closeProblem(): string | null {
-    const refused = this.#refusedOver;
-    return refused && this.#isAbout(refused.edits) ? refused.message : null;
-  }
-
-  /** Whether closing was refused before. Cells that were edited since start this over. */
-  hasRefused(): boolean {
-    if (this.#refusedOver && this.closeProblem === null) {
-      this.#refusedOver = null;
-      this.advanceClose("edited");
-    }
-    return this.closeState === "refused";
-  }
-
-  /**
-   * Keeps the tab when closing it would lose something, and says how to drop that. Returns whether
-   * nothing would be lost. What was typed is stored first.
-   */
-  async keepAll(how: string): Promise<boolean> {
-    try {
-      await this.editor.flush();
-    } catch (error) {
-      const message = `${toServiceError(error).message} ${how}`;
-      this.editor.saveError = { code: "INTERNAL", message };
-      this.#refuseClose(message);
-      return false;
-    }
-    const edited = this.editedVersions;
-    if (edited.length === 0) return true;
-    const parts = edited.map(({ version, text }) => `${text} of version ${version}`);
-    const message = `Not proposed yet: ${listOf(parts)}. ${how}`;
-    this.#refusedOver = { message, edits: this.#unproposed() };
-    this.#refuseClose(message);
-    return false;
-  }
-
-  #refuseClose(message: string): void {
-    this.advanceClose("failed");
-    announcer.say(message, "assertive");
-  }
-
-  /** What would be lost is kept first. When that fails the tab stays, and closing it again drops it. */
-  async requestClose(): Promise<CloseOutcome> {
-    this.hasRefused();
-    const first = this.advanceClose("request");
-    if (first === "ignore") return "ignored";
-    if (first === "save") {
-      if (!(await this.keepAll("Close the tab again to drop this."))) return "kept";
-      this.advanceClose("saved");
-    }
-    return "closed";
+  requestClose(): Promise<CloseOutcome> {
+    return this.closing.request();
   }
 
   get caret(): Caret {
@@ -284,7 +215,7 @@ export class QueryTab implements TabBase {
   }
 
   setSql(sql: string): void {
-    this.advanceClose("edited");
+    this.closing.advance("edited");
     this.editor.setText(sql);
   }
 
@@ -292,7 +223,7 @@ export class QueryTab implements TabBase {
   setParam(index: number, param: QueryParam): void {
     const params = bindingsFor(this.params, Math.max(this.params.length, index + 1));
     params[index] = param;
-    this.advanceClose("edited");
+    this.closing.advance("edited");
     this.editor.setParams(params);
     this.missingBindings = false;
   }
@@ -350,6 +281,10 @@ export class SchemaTab implements TabBase {
     return this.connectionId;
   }
 
+  promptConnectionOf(): ConnectionId {
+    return this.connectionId;
+  }
+
   connectionRemoved(gone: Connection): TabFate {
     return gone.id === this.connectionId ? "close" : "unaffected";
   }
@@ -379,6 +314,11 @@ export class ProposalTab implements TabBase {
 
   connectionOf(lookup: TabLookup): ConnectionId | null {
     return lookup.proposal(this.proposalId)?.target.connectionId ?? null;
+  }
+
+  /** Looking at a change is no reason to ask about its target. */
+  promptConnectionOf(): null {
+    return null;
   }
 
   /** The proposal stays readable. Its receipt says what it was aimed at. */

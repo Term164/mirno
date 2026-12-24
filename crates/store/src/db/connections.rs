@@ -144,21 +144,21 @@ impl Db<'_> {
         )
     }
 
-    /// Every connection people added and have not removed, with its general record.
+    /// Every connection people added and have not removed, with its general record. Leaves out
+    /// one that this build cannot read, so the others still open.
     pub fn list_user_connections(
         &self,
     ) -> Result<Vec<(ConnectionRecord, UserConnectionRecord)>, StoreError> {
-        self.query(
+        self.query_readable(
+            "connection",
             &format!("{USER_SELECT} ORDER BY user_connections.id"),
             [],
-            user_connection,
-        )?
-        .into_iter()
-        .map(|user| {
-            let record = self.get_connection(&user.id)?.ok_or(StoreError::NotFound)?;
-            Ok((record, user))
-        })
-        .collect()
+            |row| {
+                let user = user_connection(row)?;
+                let record = self.get_connection(&user.id)?.ok_or(StoreError::NotFound)?;
+                Ok((record, user))
+            },
+        )
     }
 
     /// Ends a connection people added. Its general row stays, marked removed, because threads
@@ -268,9 +268,7 @@ fn home_from(text: &str) -> Result<SecretHome, StoreError> {
         "none" => Ok(SecretHome::None),
         "keychain" => Ok(SecretHome::Keychain),
         "session" => Ok(SecretHome::Session),
-        _ => Err(StoreError::Json(serde::de::Error::custom(
-            "unknown secret home",
-        ))),
+        _ => Err(StoreError::Unreadable),
     }
 }
 

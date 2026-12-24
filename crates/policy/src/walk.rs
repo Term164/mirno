@@ -237,7 +237,16 @@ impl Walker {
             | DataType::Array(ArrayElemTypeDef::Parenthesis(inner))
             | DataType::Array(ArrayElemTypeDef::ParenthesisNotNull(inner))
             | DataType::Array(ArrayElemTypeDef::Qualified(inner, _)) => self.data_type(inner),
-            _ => ControlFlow::Continue(()),
+            // Types the parser knows by name. It learns new ones, so they are read as text.
+            known => {
+                let text = known.to_string().to_ascii_lowercase();
+                let mut words = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_');
+                if words.any(is_catalog_type) {
+                    refused()
+                } else {
+                    ControlFlow::Continue(())
+                }
+            }
         }
     }
 
@@ -486,7 +495,71 @@ impl Walker {
             BinaryOperator::Arrow | BinaryOperator::LongArrow => {
                 self.operator_function("json_extract")
             }
-            _ => ControlFlow::Continue(()),
+            // Built into the engine. Named one by one, so that a new one is looked at first.
+            BinaryOperator::Plus
+            | BinaryOperator::Minus
+            | BinaryOperator::Multiply
+            | BinaryOperator::Divide
+            | BinaryOperator::Modulo
+            | BinaryOperator::StringConcat
+            | BinaryOperator::Gt
+            | BinaryOperator::Lt
+            | BinaryOperator::GtEq
+            | BinaryOperator::LtEq
+            | BinaryOperator::Spaceship
+            | BinaryOperator::Eq
+            | BinaryOperator::NotEq
+            | BinaryOperator::And
+            | BinaryOperator::Or
+            | BinaryOperator::Xor
+            | BinaryOperator::BitwiseOr
+            | BinaryOperator::BitwiseAnd
+            | BinaryOperator::BitwiseXor
+            | BinaryOperator::DuckIntegerDivide
+            | BinaryOperator::MyIntegerDivide
+            | BinaryOperator::PGBitwiseXor
+            | BinaryOperator::PGBitwiseShiftLeft
+            | BinaryOperator::PGBitwiseShiftRight
+            | BinaryOperator::PGExp
+            | BinaryOperator::PGOverlap
+            | BinaryOperator::PGRegexMatch
+            | BinaryOperator::PGRegexIMatch
+            | BinaryOperator::PGRegexNotMatch
+            | BinaryOperator::PGRegexNotIMatch
+            | BinaryOperator::PGLikeMatch
+            | BinaryOperator::PGILikeMatch
+            | BinaryOperator::PGNotLikeMatch
+            | BinaryOperator::PGNotILikeMatch
+            | BinaryOperator::PGStartsWith
+            | BinaryOperator::HashArrow
+            | BinaryOperator::HashLongArrow
+            | BinaryOperator::AtAt
+            | BinaryOperator::AtArrow
+            | BinaryOperator::ArrowAt
+            | BinaryOperator::HashMinus
+            | BinaryOperator::AtQuestion
+            | BinaryOperator::Question
+            | BinaryOperator::QuestionAnd
+            | BinaryOperator::QuestionPipe
+            | BinaryOperator::Overlaps
+            | BinaryOperator::DoubleHash
+            | BinaryOperator::LtDashGt
+            | BinaryOperator::AndLt
+            | BinaryOperator::AndGt
+            | BinaryOperator::LtLtPipe
+            | BinaryOperator::PipeGtGt
+            | BinaryOperator::AndLtPipe
+            | BinaryOperator::PipeAndGt
+            | BinaryOperator::LtCaret
+            | BinaryOperator::GtCaret
+            | BinaryOperator::QuestionHash
+            | BinaryOperator::QuestionDash
+            | BinaryOperator::QuestionDashPipe
+            | BinaryOperator::QuestionDoublePipe
+            | BinaryOperator::At
+            | BinaryOperator::TildeEq
+            | BinaryOperator::Is
+            | BinaryOperator::IsNot => ControlFlow::Continue(()),
         }
     }
 }
@@ -501,21 +574,35 @@ impl Visitor for Walker {
             .remove(&address)
             .or_else(|| self.scopes.last().cloned().flatten());
 
-        if !query.locks.is_empty() {
+        // Every clause is named, so a newer parser cannot add one that nobody looked at. What is
+        // skipped here holds expressions and queries, which the walk visits.
+        let Query {
+            with,
+            body,
+            order_by: _,
+            limit_clause: _,
+            fetch: _,
+            locks,
+            for_clause,
+            settings,
+            format_clause,
+            pipe_operators,
+        } = query;
+        if !locks.is_empty() {
             return stop(locking_refused());
         }
-        if query.for_clause.is_some()
-            || query.settings.is_some()
-            || query.format_clause.is_some()
-            || !query.pipe_operators.is_empty()
+        if for_clause.is_some()
+            || settings.is_some()
+            || format_clause.is_some()
+            || !pipe_operators.is_empty()
         {
             return stop(not_understood(
                 "This query uses a clause that is not supported.",
             ));
         }
-        Self::set_expr(&query.body)?;
+        Self::set_expr(body)?;
         self.sorted_outputs(query);
-        let current = match &query.with {
+        let current = match with {
             None => base,
             Some(with) => {
                 let mut exact = HashMap::new();
@@ -555,27 +642,53 @@ impl Visitor for Walker {
     }
 
     fn pre_visit_select(&mut self, select: &Select) -> Flow {
-        if select.into.is_some() {
+        let Select {
+            select_token: _,
+            optimizer_hints: _, // Refused with the other comments that change a query.
+            distinct: _,
+            select_modifiers: _,
+            top,
+            top_before_distinct: _,
+            projection,
+            exclude,
+            into,
+            from,
+            lateral_views,
+            prewhere,
+            selection: _,
+            connect_by,
+            group_by: _,
+            cluster_by,
+            distribute_by,
+            sort_by,
+            having: _,
+            named_window: _,
+            qualify,
+            window_before_qualify: _,
+            value_table_mode,
+            flavor: _,
+        } = select;
+        if into.is_some() {
             return stop(not_read_only(
                 "SELECT INTO writes a new table or variable, so it is not a read.",
             ));
         }
-        if select.top.is_some()
-            || select.exclude.is_some()
-            || !select.lateral_views.is_empty()
-            || select.prewhere.is_some()
-            || !select.connect_by.is_empty()
-            || !select.cluster_by.is_empty()
-            || !select.distribute_by.is_empty()
-            || !select.sort_by.is_empty()
-            || select.qualify.is_some()
-            || select.value_table_mode.is_some()
+        if top.is_some()
+            || exclude.is_some()
+            || !lateral_views.is_empty()
+            || prewhere.is_some()
+            || !connect_by.is_empty()
+            || !cluster_by.is_empty()
+            || !distribute_by.is_empty()
+            || !sort_by.is_empty()
+            || qualify.is_some()
+            || value_table_mode.is_some()
         {
             return stop(not_understood(
                 "This SELECT uses a clause that is not supported.",
             ));
         }
-        for item in &select.projection {
+        for item in projection {
             match item {
                 SelectItem::UnnamedExpr(_)
                 | SelectItem::ExprWithAlias { .. }
@@ -583,7 +696,7 @@ impl Visitor for Walker {
                 SelectItem::Wildcard(_) | SelectItem::QualifiedWildcard(..) => self.star(),
             }
         }
-        for from in &select.from {
+        for from in from {
             self.joins(from)?;
         }
         ControlFlow::Continue(())

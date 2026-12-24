@@ -18,6 +18,26 @@ struct Entry {
     prompting: bool,
 }
 
+/// A request whose confirmation is on screen. However that ends, the request is then off the table,
+/// so it cannot stay marked.
+pub(crate) struct Prompt<'a> {
+    table: &'a PendingAccess,
+    pub request: AccessRequest,
+}
+
+impl Prompt<'_> {
+    /// The way to answer it. `None` when it was withdrawn in the meantime.
+    pub(crate) fn end(self) -> Option<oneshot::Sender<AccessAnswer>> {
+        self.table.take(&self.request.id)
+    }
+}
+
+impl Drop for Prompt<'_> {
+    fn drop(&mut self) {
+        self.table.take(&self.request.id);
+    }
+}
+
 /// Access requests that wait for a person.
 #[derive(Default)]
 pub(crate) struct PendingAccess {
@@ -60,7 +80,7 @@ impl PendingAccess {
     }
 
     /// Marks the request as being confirmed, so it is confirmed once at a time.
-    pub(crate) fn begin_prompt(&self, id: &AccessRequestId) -> Result<(), ServiceError> {
+    pub(crate) fn begin_prompt(&self, id: &AccessRequestId) -> Result<Prompt<'_>, ServiceError> {
         match self.map.guard().get_mut(id) {
             None => Err(not_found("access request")),
             Some(entry) if entry.prompting => Err(ServiceError::new(
@@ -69,7 +89,10 @@ impl PendingAccess {
             )),
             Some(entry) => {
                 entry.prompting = true;
-                Ok(())
+                Ok(Prompt {
+                    table: self,
+                    request: entry.request.clone(),
+                })
             }
         }
     }

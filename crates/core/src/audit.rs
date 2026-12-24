@@ -70,7 +70,8 @@ pub(crate) enum Outcome {
 }
 
 impl fmt::Display for Outcome {
-    /// As stored. Existing records use these words.
+    /// As stored. Existing records use these words. The codes are the names of the variants, which
+    /// also reach the file with a change, so `tests/format.rs` of the store pins them.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Finished { truncated: false } => "finished",

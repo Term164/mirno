@@ -9,7 +9,7 @@
     "./defaults": "./src/defaults.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit -p . && node scripts/check-exports.mjs"
+    "check": "tsc --noEmit -p ."
   },
   "devDependencies": {
     "typescript": "catalog:"

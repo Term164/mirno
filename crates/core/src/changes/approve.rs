@@ -1,6 +1,10 @@
 //! The one approval of a change. Only a press in the native dialog gives it.
 
-use super::{Preview, words};
+use super::{
+    Preview,
+    states::{Step, after},
+    words,
+};
 use crate::{
     ChangePrompt, Service,
     util::{internal, not_found},
@@ -87,10 +91,8 @@ impl Service {
         let moved = self
             .db(move |db| {
                 db.move_proposal(&key, |state| match state {
-                    ProposalState::Previewed { preview_id, .. } if *preview_id == approved => {
-                        Some(ProposalState::Executing)
-                    }
-                    _ => None,
+                    ProposalState::Previewed { preview_id, .. } if *preview_id != approved => None,
+                    _ => after(state, Step::Execute, || ProposalState::Executing),
                 })
             })
             .await?

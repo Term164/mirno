@@ -172,3 +172,14 @@ describe("the list of changes", () => {
     await expect.element(screen.getByRole("textbox", { name: "SQL of this change" })).toBeVisible();
   });
 });
+
+describe("the project menu", () => {
+  it("shows the arrow of Edit a connection, whatever the thread list styles", async () => {
+    const screen = await mountWindow();
+    await screen.getByRole("button", { name: /Change project/ }).click();
+    const item = page.getByRole("menuitem", { name: /Edit a connection/ });
+    await expect.element(item).toBeVisible();
+    const arrow = item.element().querySelector("svg")!;
+    expect(getComputedStyle(arrow).opacity).toBe("1");
+  });
+});

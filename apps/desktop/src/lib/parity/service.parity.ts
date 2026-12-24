@@ -1,4 +1,11 @@
-import type { Outcome, Request, Response, ServiceEvent } from "@mirno/contracts";
+import {
+  ENVIRONMENTS,
+  isStrictEnvironment,
+  type Outcome,
+  type Request,
+  type Response,
+  type ServiceEvent,
+} from "@mirno/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { fixture } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
@@ -175,6 +182,18 @@ describe("the in-memory service answers like the real one", () => {
       ).toEqual([]);
     });
   }
+
+  /** The windows and the service each have a table of this, in `vocabulary.ts` and `environment.rs`. */
+  it("agrees on which environments are strict", () => {
+    const answer = service.answers.get("bootstrap");
+    if (answer?.kind !== "ok" || answer.response.kind !== "bootstrap") throw new Error("no answer");
+    const strict = new Map(
+      answer.response.connections.map((c) => [c.environment, c.permission !== "reviewChanges"]),
+    );
+    expect(Object.fromEntries(strict)).toEqual(
+      Object.fromEntries(ENVIRONMENTS.map((e) => [e, isStrictEnvironment(e)])),
+    );
+  });
 
   it("lists no difference that has gone away", () => {
     const stale = KNOWN_DIFFERENCES.filter((known) => !matched.has(known.path));

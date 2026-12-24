@@ -1,11 +1,14 @@
 import type { Connection, ProposalState, Receipt } from "@mirno/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
+  canDiscard,
+  cardOf,
   changeStatus,
   changesOff,
   isReviewable,
   proposalNotice,
   receiptActions,
+  refreshLabel,
 } from "./proposal-state";
 
 const at = (state: ProposalState | undefined) => proposalNotice(state, "Orders");
@@ -52,6 +55,72 @@ describe("a change in the list", () => {
     expect(changeStatus(saved, null)).toBe("Saved");
     expect(changeStatus(saved, receipt({ revertedBy: "r2" }))).toBe("Saved, then reverted");
     expect(changeStatus({ kind: "outcomeUnknown", receiptId: "r1" }, null)).toBe("Outcome unknown");
+  });
+});
+
+describe("what a state means for the windows", () => {
+  const states = [
+    { kind: "draft" },
+    { kind: "previewed" },
+    { kind: "expired" },
+    { kind: "ineligible", reason: "No primary key." },
+    { kind: "discarded" },
+    { kind: "executing" },
+    { kind: "committed", receiptId: "r" },
+    { kind: "conflict", summary: "Changed.", rows: [] },
+    { kind: "failed", error: { code: "TIMED_OUT", message: "Too slow." } },
+    { kind: "outcomeUnknown", receiptId: "r" },
+  ] as unknown as ProposalState[];
+
+  it("answers every question for every state", () => {
+    const words = states.map((state) => changeStatus(state, null));
+    expect(new Set(words).size).toBe(states.length);
+    for (const state of states) {
+      expect(changeStatus(state, null), state.kind).not.toBe("Unknown");
+      expect(typeof isReviewable(state)).toBe("boolean");
+    }
+  });
+
+  it("lets a person throw away only a change that has not been previewed or has gone stale", () => {
+    const discardable = states.filter(canDiscard).map((state) => state.kind);
+    expect(discardable).toEqual(["draft", "expired", "ineligible"]);
+  });
+
+  it("offers fresh values only where they can help", () => {
+    const labels = Object.fromEntries(states.map((state) => [state.kind, refreshLabel(state)]));
+    expect(labels).toEqual({
+      draft: "Show the rows",
+      previewed: null,
+      expired: "Refresh preview",
+      ineligible: "Try again",
+      discarded: null,
+      executing: null,
+      committed: null,
+      conflict: "Refresh preview",
+      failed: "Try again",
+      outcomeUnknown: null,
+    });
+  });
+
+  it("shows the preview card for a preview, else the receipt if there is one, else a notice", () => {
+    const saved = receipt({});
+    expect(cardOf({ kind: "previewed" } as ProposalState, saved)).toBe("review");
+    expect(cardOf({ kind: "committed", receiptId: "r" }, saved)).toBe("receipt");
+    expect(cardOf({ kind: "committed", receiptId: "r" }, null)).toBe("notice");
+    expect(cardOf({ kind: "draft" }, null)).toBe("notice");
+  });
+
+  it("copes with a state from a newer service", () => {
+    const future = { kind: "future" } as unknown as ProposalState;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect([isReviewable(future), canDiscard(future), refreshLabel(future)]).toEqual([
+      false,
+      false,
+      null,
+    ]);
+    expect(proposalNotice(future, "Orders")).toBeNull();
+    expect(cardOf(future, null)).toBe("notice");
+    warn.mockRestore();
   });
 });
 

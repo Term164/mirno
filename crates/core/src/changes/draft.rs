@@ -9,23 +9,6 @@ use mirno_contracts::{
     Actor, Classification, ConnectionId, Proposal, ProposalId, ProposalState, ServiceError,
 };
 
-/// The state after a person discards a proposal. A state in which something was or may have been
-/// done to the database stays, because it is the record of that.
-pub(crate) fn after_discard(state: &ProposalState) -> Option<ProposalState> {
-    match state {
-        ProposalState::Draft
-        | ProposalState::Previewed { .. }
-        | ProposalState::Expired
-        | ProposalState::Ineligible { .. }
-        | ProposalState::Discarded => Some(ProposalState::Discarded),
-        ProposalState::Executing
-        | ProposalState::Committed { .. }
-        | ProposalState::Conflict { .. }
-        | ProposalState::Failed { .. }
-        | ProposalState::OutcomeUnknown { .. } => None,
-    }
-}
-
 impl Service {
     /// Keeps a change a person wrote. It needs the same review as one from an agent.
     pub(crate) async fn draft_change(

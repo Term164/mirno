@@ -3,7 +3,7 @@
 //! A [`ChangeSet`] is what a person reviews, what the writer applies and, turned around, what a
 //! revert applies. It holds no condition and no expression, so nothing is looked up again.
 
-pub(crate) mod server;
+pub(crate) mod common;
 
 use crate::{DriverError, ReadScope};
 use async_trait::async_trait;
@@ -178,6 +178,14 @@ pub enum Resolved {
     },
     /// Mirno does not apply this change. A sentence for people, without a value of a row.
     Refused { reason: String },
+}
+
+impl Resolved {
+    pub(crate) fn refused(reason: impl Into<String>) -> Self {
+        Self::Refused {
+            reason: reason.into(),
+        }
+    }
 }
 
 /// How a row stands to a change.

@@ -12,9 +12,9 @@ use super::{
 use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowNow, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
-    change::server::{
-        Commit, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
-        wrong_database,
+    change::common::{
+        Commit, Confirmed, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long,
+        unfit_account, wrong_database,
     },
     limits,
     mysql::{
@@ -200,13 +200,13 @@ impl MysqlWriter {
         let engine = |error: Error| NotApplied::Failed(write_error(&error));
         self.begin(conn).await?;
         let shape = self.hold_table(conn).await?;
-        let chosen = self.still_fits(&shape)?;
+        let (chosen, sql) = self.still_fits(&shape)?;
         let reader = RowReader {
             shape: &shape,
             chosen: &chosen,
             compared: &set.compared_columns,
             bytes_max: limits::CONFLICT_VALUE_BYTES,
-            lock: true,
+            lock: RowLock::Held,
         };
         // Waits for other writers and then reads what they left, so nobody can write between
         // this comparison and the update.
@@ -214,7 +214,7 @@ impl MysqlWriter {
         if before.iter().any(|row| row.state != RowState::Before) {
             return Err(NotApplied::Conflict(before));
         }
-        self.update(conn).await?;
+        self.update(conn, &sql).await?;
         let after: Vec<RowNow> = reader.compare(conn, set).await.map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
             return Err(not_as_reviewed().into());
@@ -289,7 +289,7 @@ impl MysqlWriter {
     }
 
     /// The table must be the one that was reviewed, as far as the review saw it.
-    fn still_fits(&self, shape: &Shape) -> Result<Chosen, NotApplied> {
+    fn still_fits(&self, shape: &Shape) -> Result<(Chosen, Confirmed<&str>), NotApplied> {
         let set = &self.set;
         let changed = || NotApplied::TableChanged;
         if shape.definition(&set.compared_columns).as_ref() != Some(&set.definition) {
@@ -298,10 +298,8 @@ impl MysqlWriter {
         let chosen = shape
             .changeable(&set.changed_columns)
             .map_err(|_| changed())?;
-        if shape.update_row(&chosen) != set.sql {
-            return Err(changed());
-        }
-        Ok(chosen)
+        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &shape.update_row(&chosen))?;
+        Ok((chosen, sql))
     }
 
     /// New values and then the key, for each row.
@@ -314,10 +312,10 @@ impl MysqlWriter {
 
     /// Updates each row by its key. The server counts every row that it writes for this session,
     /// those of a trigger included, so one that is not in the set is noticed.
-    async fn update(&self, conn: &mut Conn) -> Result<(), NotApplied> {
+    async fn update(&self, conn: &mut Conn, sql: &Confirmed<&str>) -> Result<(), NotApplied> {
         let engine = |error: Error| NotApplied::Failed(write_error(&error));
         let before = account::read_written(conn).await.map_err(engine)?;
-        let statement = conn.prep(self.set.sql.as_str()).await.map_err(engine)?;
+        let statement = conn.prep(*sql.get()).await.map_err(engine)?;
         for values in self.values_of_rows() {
             conn.exec_drop(&statement, values).await.map_err(engine)?;
             if conn.affected_rows() != 1 {

@@ -13,6 +13,8 @@
 //! - [`outcome`] and [`revert`]: what a person can do with a receipt.
 //! - [`restart`]: what the last run left open.
 //!
+//! [`states`] says what may happen to a change in each of its states.
+//!
 //! [`ReviewSession`] is what a window labelled `review` gets. It can look at a change and ask for
 //! the approval. It is not reachable from [`crate::ClientSession`], and no agent tool leads here.
 
@@ -27,10 +29,11 @@ mod preview;
 mod restart;
 mod revert;
 mod session;
+mod states;
 mod words;
 
-pub(crate) use draft::after_discard;
 pub use session::ReviewSession;
+pub(crate) use states::{Step, after};
 
 use crate::{Service, runtime::ConnRuntime, state::Serial, util::Guard};
 use chrono::{DateTime, Utc};

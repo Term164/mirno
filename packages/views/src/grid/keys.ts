@@ -33,6 +33,56 @@ export interface KeyContext {
   resizeStepLarge: number;
 }
 
+/** The key that opens the editor of a cell. */
+export const EDIT_KEY = "F2";
+
+interface KeyHelp {
+  /** As `aria-keyshortcuts` writes them. */
+  shortcuts: readonly string[];
+  sentence: string;
+  /** Only for a grid whose cells can be edited. */
+  editing?: true;
+}
+
+/** What the keys do, in words. The grid's help text and `aria-keyshortcuts` are both read from here. */
+const KEY_HELP: readonly KeyHelp[] = [
+  { shortcuts: [], sentence: "Arrow keys move between cells." },
+  { shortcuts: [], sentence: "Shift extends the selection." },
+  {
+    shortcuts: ["Control+C"],
+    sentence: "Control or Command with C copies exact tab separated values.",
+  },
+  { shortcuts: ["Control+Alt+C"], sentence: "Adding Alt copies for a spreadsheet." },
+  {
+    shortcuts: ["Alt+ArrowUp", "Alt+ArrowDown"],
+    sentence: "Alt with up or down arrow sorts the loaded rows by the current column.",
+  },
+  {
+    shortcuts: ["Alt+ArrowLeft", "Alt+ArrowRight"],
+    sentence: "Alt with left or right arrow resizes the column.",
+  },
+  { shortcuts: [], sentence: "Enter inspects the value." },
+  {
+    shortcuts: [EDIT_KEY],
+    sentence: `${EDIT_KEY} edits the value. An edit is not saved until a change is reviewed.`,
+    editing: true,
+  },
+];
+
+const helpFor = (editing: boolean) => KEY_HELP.filter((help) => editing || !help.editing);
+
+/** The value of `aria-keyshortcuts` for a grid. */
+export const keyShortcuts = (editing: boolean): string =>
+  helpFor(editing)
+    .flatMap((help) => help.shortcuts)
+    .join(" ");
+
+/** The sentences that tell a screen reader which keys the grid takes. */
+export const keyHelp = (editing: boolean): string =>
+  helpFor(editing)
+    .map((help) => help.sentence)
+    .join(" ");
+
 const NAVIGATION: Record<NavigationKey, true> = {
   ArrowUp: true,
   ArrowDown: true,
@@ -70,8 +120,8 @@ export function gridCommand(input: KeyInput, context: KeyContext): GridCommand |
   if (input.key === " " && (input.shiftKey || mod)) {
     return { kind: input.shiftKey ? "selectRow" : "selectColumn" };
   }
-  if (input.key === "F2" && context.editing) return { kind: "edit" };
-  if (input.key === "Enter" || input.key === "F2") return { kind: "inspect" };
+  if (input.key === EDIT_KEY && context.editing) return { kind: "edit" };
+  if (input.key === "Enter" || input.key === EDIT_KEY) return { kind: "inspect" };
   if (input.key === "Escape" && context.inspecting) return { kind: "closeInspect" };
 
   if (!isNavigationKey(input.key) || input.altKey) return null;

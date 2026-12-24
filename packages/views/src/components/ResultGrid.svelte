@@ -10,6 +10,8 @@
     truncationText as truncationWording,
   } from "../grid/announce";
   import { GridController } from "../grid/controller.svelte";
+  import { editorPlacement, itemTop } from "../grid/window";
+  import { keyHelp, keyShortcuts } from "../grid/keys";
   import { MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, isSelected, viewRow } from "../grid/model";
   import type { GridEditing } from "../grid/edits.svelte";
   import type { RowSource } from "../grid/rows.svelte";
@@ -67,21 +69,18 @@
     return rules.kind === "readOnly" || rules.columns[c]?.readOnly !== null ? true : undefined;
   }
 
-  /** Under the cell, or above it in the lower half, so that the whole editor can be seen. */
   const editorPlace = $derived.by(() => {
     if (!g.editor || g.editorRow === null) return null;
     const { col } = g.editor;
-    const width = Math.min(g.bodyW, Math.max(g.widths[col] ?? 0, defaults.grid.editorMinPx));
-    const left = Math.max(0, Math.min((g.starts[col] ?? 0) - g.scrollLeft, g.bodyW - width));
-    const top = g.rows.offset + (g.editorRow - g.rows.first) * rowHeight;
-    const below = top + rowHeight / 2 < g.bodyH / 2;
-    return {
-      left: g.gutter + left,
-      width,
-      upwards: !below,
-      top: below ? `${top}px` : "auto",
-      bottom: below ? "auto" : `${g.bodyH - top - rowHeight}px`,
-    };
+    return editorPlacement({
+      column: { start: g.starts[col] ?? 0, width: g.widths[col] ?? 0 },
+      scrollLeft: g.scrollLeft,
+      minWidth: defaults.grid.editorMinPx,
+      body: { width: g.bodyW, height: g.bodyH },
+      gutter: g.gutter,
+      rowTop: itemTop(g.rows, g.editorRow, rowHeight),
+      itemSize: rowHeight,
+    });
   });
 
   const scope = $derived(scopeText(source, truncated !== null));
@@ -154,19 +153,15 @@
     aria-multiselectable="true"
     aria-activedescendant={activeId}
     aria-describedby="{uid}-help"
-    aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Control+C Control+Alt+C{editing
-      ? ' F2'
-      : ''}"
+    aria-keyshortcuts={keyShortcuts(editing !== undefined)}
     onkeydown={g.onKeyDown}
     oncopy={g.onCopy}
     onfocus={g.onFocusGrid}
   >
     <p id="{uid}-help" class="mirno-sr-only">
-      {formatCount(g.view.count)} rows and {columns.length} columns. Arrow keys move between cells. Shift
-      extends the selection. Control or Command with C copies exact tab separated values. Adding Alt copies
-      for a spreadsheet. Alt with up or down arrow sorts the loaded rows by the current column. Alt with
-      left or right arrow resizes the column. Enter inspects the value.
-      {#if editing}F2 edits the value. An edit is not saved until a change is reviewed.{/if}
+      {formatCount(g.view.count)} rows and {columns.length} columns. {keyHelp(
+        editing !== undefined,
+      )}
     </p>
     <div class="scroller" bind:this={g.scroller} onscroll={g.onScroll}>
       <div
@@ -316,8 +311,8 @@
                 class="editor"
                 style:left="{editorPlace.left}px"
                 style:width="{editorPlace.width}px"
-                style:top={editorPlace.top}
-                style:bottom={editorPlace.bottom}
+                style:top={editorPlace.upwards ? "auto" : `${editorPlace.edge}px`}
+                style:bottom={editorPlace.upwards ? `${editorPlace.edge}px` : "auto"}
               >
                 {#key g.editor}
                   <CellEditor

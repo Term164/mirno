@@ -3,25 +3,21 @@
 use super::{
     super::{
         error::unexpected,
-        run::{Env, checked, quote_ident},
+        run::{Env, Reads, checked, quote_ident},
     },
     rows::{RowReader, mark_of, stored},
     shape::{Chosen, Shape},
 };
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
-    change::server::{Matched, Unfit, changed_rows, count_fits, positions},
+    change::common::{
+        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    },
     messages::change as say,
 };
 use mirno_contracts::{Dialect, ErrorCode};
 use mirno_policy::ChangeStatement;
 use tokio_postgres::{Client, Row, Transaction};
-
-fn refused(reason: impl Into<String>) -> Result<Resolved, DriverError> {
-    Ok(Resolved::Refused {
-        reason: reason.into(),
-    })
-}
 
 /// The names in the conditions and new values of a change, which are text of a caller.
 ///
@@ -95,7 +91,7 @@ pub(in crate::postgres) async fn resolve(
 ) -> Result<Resolved, DriverError> {
     // In a transaction of its own, so that its locks are not taken for those of the caller's text.
     let first = {
-        let tx = env.open(client, false).await?;
+        let tx = env.open(client, Reads::Latest).await?;
         match Subject::load(env, &tx, &request.statement).await? {
             Ok(subject) => {
                 // Read by the server and never run. It refuses a value whose type the column does
@@ -105,7 +101,7 @@ pub(in crate::postgres) async fn resolve(
                     .await?;
                 subject
             }
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         }
     };
     let keys: Vec<String> = first
@@ -122,20 +118,27 @@ pub(in crate::postgres) async fn resolve(
         request.value_max_bytes,
     );
     // Everything after this comes from the state of the database that these rows are of.
-    checked(env, client, true, &sql, &[], async |tx, statement, _| {
-        let rows = env.sup.run(tx.query(statement, &[])).await?;
-        env.confirm_scope().await?;
-        let subject = match Subject::load(env, tx, &request.statement).await? {
-            Ok(subject) if subject.shape.definition == first.shape.definition => subject,
-            _ => {
-                return Err(DriverError::new(
-                    ErrorCode::Conflict,
-                    "The table was altered while Mirno read it. Try again.",
-                ));
-            }
-        };
-        settle(env, tx, &rows, subject, request).await
-    })
+    checked(
+        env,
+        client,
+        Reads::Snapshot,
+        &sql,
+        &[],
+        async |tx, statement, _| {
+            let rows = env.sup.run(tx.query(statement, &[])).await?;
+            env.confirm_scope().await?;
+            let subject = match Subject::load(env, tx, &request.statement).await? {
+                Ok(subject) if subject.shape.definition == first.shape.definition => subject,
+                _ => {
+                    return Err(DriverError::new(
+                        ErrorCode::Conflict,
+                        say::ALTERED_WHILE_READ,
+                    ));
+                }
+            };
+            settle(env, tx, &rows, subject, request).await
+        },
+    )
     .await
 }
 
@@ -147,24 +150,29 @@ async fn settle(
     Subject { shape, chosen }: Subject,
     request: &ChangeRequest,
 ) -> Result<Resolved, DriverError> {
-    if let Err(Unfit(reason)) = count_fits(rows.len(), request.rows_max) {
-        return refused(reason);
+    if let Err(unfit) = count_fits(rows.len(), request.rows_max) {
+        return Ok(unfit.into());
     }
     let bytes_max = request.value_max_bytes;
     let mut matched = Vec::with_capacity(rows.len());
     for row in rows {
         match read_matched(row, &shape, &chosen, bytes_max)? {
             Ok(row) => matched.push(row),
-            Err(Unfit(reason)) => return refused(reason),
+            Err(unfit) => return Ok(unfit.into()),
         }
     }
     let compared = shape.readable_names();
     let changed_columns = shape.chosen_names(&chosen);
-    let at = positions(&changed_columns, &compared).ok_or_else(unexpected)?;
+    let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
     let reader = env
         .sup
         .run(RowReader::new(
-            tx, &shape, &chosen, &compared, bytes_max, false,
+            tx,
+            &shape,
+            &chosen,
+            &compared,
+            bytes_max,
+            RowLock::Free,
         ))
         .await?;
     let found = env
@@ -176,23 +184,15 @@ async fn settle(
         .into_iter()
         .map(|row| row.map(|row| row.standing(&kinds, bytes_max)))
         .collect();
-    let (changed, unchanged) = match changed_rows(matched, found, &at, at.len()) {
-        Ok(changed) => changed,
-        Err(Unfit(reason)) => return refused(reason),
+    let facts = Facts {
+        sql: shape.update_row(&chosen),
+        key_columns: shape.key_names(),
+        changed_columns,
+        definition: shape.definition,
+        table: shape.table,
+        compared_columns: compared,
     };
-    Ok(Resolved::Ready {
-        set: ChangeSet {
-            sql: shape.update_row(&chosen),
-            key_columns: shape.key_names(),
-            changed_columns,
-            definition: shape.definition,
-            table: shape.table,
-            rows: changed,
-            compared_columns: compared,
-        },
-        unchanged,
-        notes: Vec::new(),
-    })
+    Ok(facts.settle(matched, found, &at, at.len(), Vec::new()))
 }
 
 /// Takes apart one row of [`Shape::matched_rows`].
@@ -212,9 +212,7 @@ fn read_matched(
         match stored(*kind, text(at)?, bytes_max) {
             Some(value) if value != StoredValue::Null => key.push(value),
             _ => {
-                return Ok(Err(Unfit(
-                    "A row has a key that is too long to be shown in full.".to_owned(),
-                )));
+                return Ok(Err(Unfit(say::KEY_NOT_SHOWN.to_owned())));
             }
         }
     }
@@ -244,7 +242,7 @@ pub(in crate::postgres) async fn compare(
     set: &ChangeSet,
     bytes_max: usize,
 ) -> Result<Compared, DriverError> {
-    let tx = env.open(client, true).await?;
+    let tx = env.open(client, Reads::Snapshot).await?;
     let Ok(shape) = env
         .sup
         .run(Shape::load(&tx, &set.table, env.schema))
@@ -270,7 +268,7 @@ pub(in crate::postgres) async fn compare(
             &chosen,
             &set.compared_columns,
             bytes_max,
-            false,
+            RowLock::Free,
         ))
         .await?;
     env.sup.run(reader.compare(set)).await.map(Compared::Rows)

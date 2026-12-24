@@ -23,38 +23,7 @@ impl ServerIdentity {
     /// the other one. MySQL gives such a server an identity of its own, so there it is not found.
     #[must_use]
     pub fn has_same_data(&self, other: &Self) -> bool {
-        let same = |part: fn(&str) -> Option<&str>| {
-            let (one, two) = (part(&self.fingerprint), part(&other.fingerprint));
-            one.is_some() && one == two
-        };
-        self.fingerprint == other.fingerprint
-            || same(crate::sqlite::file_of)
-            || same(crate::postgres::data_of)
-    }
-}
-
-#[cfg(test)]
-mod identity_tests {
-    use super::ServerIdentity;
-
-    #[test]
-    fn a_server_and_its_standby_have_the_same_data() {
-        let server = |fingerprint: &str| ServerIdentity {
-            fingerprint: fingerprint.to_owned(),
-            server_version: String::new(),
-            database: String::new(),
-        };
-        let main = server("postgres:7001:16384:primary");
-        assert!(main.has_same_data(&server("postgres:7001:16384:standby")));
-        for other in [
-            "postgres:7001:16385:primary",
-            "postgres:7002:16384:primary",
-            "mysql:7001:16384:primary",
-        ] {
-            assert!(!main.has_same_data(&server(other)), "{other}");
-        }
-        let mysql = server("mysql:u:a");
-        assert!(mysql.has_same_data(&mysql) && !mysql.has_same_data(&server("mysql:u:b")));
+        crate::fingerprint::have_same_data(&self.fingerprint, &other.fingerprint)
     }
 }
 

@@ -1,7 +1,7 @@
 import type { DumpTest, ProposalState } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { sampleTest } from "../testing/review-memory";
-import { testCopy } from "./test-copy";
+import { testCopy } from "./proposal-state";
 
 const inState = (state: ProposalState): DumpTest => {
   const test = sampleTest({ receipt: null, compared: null });

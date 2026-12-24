@@ -9,6 +9,7 @@ import type {
   ThreadId,
   ThreadSummary,
 } from "@mirno/contracts";
+import { Arrivals } from "./arrivals";
 import { Latest } from "./latest";
 import { TabSet } from "./tabs.svelte";
 
@@ -38,6 +39,13 @@ export class Workspace {
   /** Tabs that go along with the next message. */
   attachments = $state.raw<ArtifactId[]>([]);
   loadError = $state.raw<ServiceError | null>(null);
+  /** What events brought while a list was being fetched, for each list that events change. */
+  readonly arrivals = {
+    proposals: new Arrivals<Proposal>(),
+    receipts: new Arrivals<Receipt>(),
+    grants: new Arrivals<Grant>(),
+    threads: new Arrivals<ThreadSummary>(),
+  };
   /** Tabs the person closed. News about them does not open them again. */
   readonly closedTabs = new Set<ArtifactId>();
   /** Only the answer to the newest load of the project is shown. */

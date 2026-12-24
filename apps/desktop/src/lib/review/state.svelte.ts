@@ -12,7 +12,7 @@ import {
   type ReviewTransport,
   type ServiceError,
 } from "@mirno/contracts";
-import { secondsUntil } from "../rules/preview";
+import { secondsLeft } from "../rules/preview";
 import { Clock } from "../state/clock.svelte";
 
 /**
@@ -47,8 +47,7 @@ export class ReviewState {
 
   /** Null while no preview is shown. */
   get secondsRemaining(): number | null {
-    const state = this.subject?.proposal.state;
-    return state?.kind === "previewed" ? secondsUntil(state.expiresAt, this.clock.now) : null;
+    return secondsLeft(this.subject?.proposal.state, this.clock.now);
   }
 
   /** Shows the proposal. A draft was opened to be reviewed, so its rows are looked up at once. */
