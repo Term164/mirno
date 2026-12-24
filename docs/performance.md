@@ -6,20 +6,20 @@ Measured with `pnpm measure` on a release build (`pnpm build:release`), on macOS
 
 | What                                 | Goal          | Measured                                                                                                   |
 | ------------------------------------ | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| Start to a filled window             | Under 2 s     | Median 0.53 s, slowest 0.57 s of 5                                                                         |
-| Memory at rest, with the web engine  | Under 150 MiB | 134 MiB in four processes. During the start the peaks of the four add up to 296 MiB                        |
+| Start to a filled window             | Under 2 s     | Median 0.49 s, slowest 0.68 s of 5                                                                         |
+| Memory at rest, with the web engine  | Under 150 MiB | 125 MiB in four processes. During the start the peaks of the four add up to 281 MiB                        |
 | Scrolling one million rows           | 60 Hz         | 60 Hz. None of 481 frames was late, and 26 rows were in the page                                           |
 | First page of a result               | None set      | Median 1.1 ms, slowest 3.5 ms of 10                                                                        |
 | 50,000 rows, the most a run may keep | None set      | Median 86 ms, slowest 99 ms of 10                                                                          |
 | Stopping a running query             | None set      | Median 0.4 ms, slowest 0.4 ms of 10                                                                        |
 | Peak memory of the service           | Bounded       | 178 MiB after 10 results of 50,000 rows, and 179 MiB after 40, so it does not grow with the number of runs |
-| Size of the app                      | None set      | 50 MiB, or 18 MiB as a zip archive. There is no installer yet                                              |
+| Size of the app                      | None set      | 49 MiB, or 18 MiB as a zip archive. There is no installer yet                                              |
 
 ## Where the memory goes
 
 An empty page of the same size in the web engine of macOS takes 71 MiB, with the program around it. 19 MiB of that is the picture of the window. The rest is Mirno.
 
-- The chart library is loaded with the first chart, not with the window. A build stops when something loads it earlier.
+- The chart library is loaded with the first chart, not with the window. Before that change the app took 134 MiB. A build stops when something loads it earlier.
 - The windows for connections and for the review load only their own code.
 - Only the tab that is open is kept in the page.
 
