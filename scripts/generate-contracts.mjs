@@ -10,7 +10,7 @@
 // also removes the file of a type that is gone.
 
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -55,9 +55,18 @@ try {
   for (const { variable, from } of outputs) {
     if (readdirSync(from).length === 0) throw new Error(`${variable}: nothing was written`);
   }
+  // The list of all types, so that nobody has to add a new one by hand.
+  const types = outputs[0].from;
+  const names = readdirSync(types)
+    .map((file) => file.replace(/\.ts$/, ""))
+    .sort();
+  writeFileSync(
+    join(types, "index.ts"),
+    names.map((name) => `export type { ${name} } from "./${name}";\n`).join(""),
+  );
   run(process.execPath, [
     join(root, "node_modules", "prettier", "bin", "prettier.cjs"),
-    ...["--write", outputs[0].from],
+    ...["--write", types],
     ...["--config", join(root, ".prettierrc.json")],
     ...["--log-level", "warn"],
   ]);

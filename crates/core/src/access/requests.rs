@@ -370,18 +370,14 @@ impl Service {
             };
         }
         let denied = self.validate_denied_columns(denied_columns)?;
-        let request = self
-            .pending_access
-            .request(id)
-            .ok_or_else(|| not_found("access request"))?;
+        let prompt = self.pending_access.begin_prompt(id)?;
+        let request = prompt.request.clone();
         let project_name = {
             let project = request.target.project_id.clone();
             self.db(move |db| db.get_project(&project))
                 .await?
                 .map_or_else(|| request.target.project_id.to_string(), |p| p.name)
         };
-        // From here on every path takes the request off the table, so it cannot stay marked.
-        self.pending_access.begin_prompt(id)?;
         let rt = self.runtime(&request.target.connection_id);
         let (connection_name, environment) = match &rt {
             Ok(rt) => (rt.name(), rt.seed.environment),
@@ -391,7 +387,7 @@ impl Service {
                 return Err(not_found("connection"));
             }
         };
-        let prompt = AccessPrompt {
+        let question = AccessPrompt {
             request: request.clone(),
             asker_name: self.asker_name(&request.actor),
             project_name,
@@ -399,10 +395,10 @@ impl Service {
             environment,
             denied_columns: denied.clone(),
         };
-        let pressed = self.pressed(self.confirmation.confirm_access(prompt)).await;
+        let pressed = self.pressed(self.confirmation.confirm_access(question)).await;
         let confirmed = pressed == Some(true);
 
-        let Some(answer) = self.pending_access.take(id) else {
+        let Some(answer) = prompt.end() else {
             return Err(ServiceError::new(
                 ErrorCode::Conflict,
                 "That request is no longer open. Nothing was granted.",
