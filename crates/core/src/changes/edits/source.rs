@@ -1,7 +1,7 @@
 //! The table behind a result: where each column of the result stands in it, and its key.
 
 use crate::util::plain_name;
-use mirno_contracts::{CatalogTable, ColumnType, ResultColumn, TableRef};
+use mirno_contracts::{CatalogColumn, CatalogTable, ColumnType, ResultColumn, TableRef};
 use mirno_policy::{RowOrigin, ShownColumn};
 use std::collections::HashSet;
 
@@ -12,6 +12,8 @@ pub(super) struct Placed {
     pub nullable: bool,
     /// Why its cells cannot be edited, if so.
     pub read_only: Option<String>,
+    /// The only values it takes besides NULL. Empty when it takes others.
+    pub choices: Vec<String>,
 }
 
 pub(super) struct Source {
@@ -64,6 +66,16 @@ pub(super) fn places<'a>(
             .map(|(shown, at)| Place { shown, at })
             .collect()
     })
+}
+
+/// What a person can pick for a column. A boolean is one in every engine, also where the database
+/// keeps it as a number.
+fn choices(shown: &ResultColumn, column: &CatalogColumn) -> Vec<String> {
+    if shown.column_type == ColumnType::Bool {
+        ["true", "false"].map(ToOwned::to_owned).to_vec()
+    } else {
+        column.choices.clone()
+    }
 }
 
 impl Source {
@@ -134,6 +146,10 @@ impl Source {
                         .map_or(&place.shown.name, |column| &column.name)
                         .clone(),
                     nullable: column.is_some_and(|column| column.nullable),
+                    choices: match column {
+                        Some(column) if read_only.is_none() => choices(place.shown, column),
+                        _ => Vec::new(),
+                    },
                     read_only: read_only.map(ToOwned::to_owned),
                 }
             })

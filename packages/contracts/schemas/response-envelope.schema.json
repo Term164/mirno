@@ -2043,6 +2043,14 @@
             "string",
             "null"
           ]
+        },
+        "choices": {
+          "description": "The only values the column can hold, as a person would type them: the members of an enum,\nor the list of a CHECK. Empty when it takes others, or when they are not known.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false,
@@ -3974,12 +3982,20 @@
             "string",
             "null"
           ]
+        },
+        "choices": {
+          "description": "The only values it takes besides NULL, for a person to pick from. Empty when it takes\nothers, or when they are not known.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "additionalProperties": false,
       "required": [
         "columnId",
-        "nullable"
+        "nullable",
+        "choices"
       ]
     }
   }

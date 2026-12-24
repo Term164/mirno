@@ -12,6 +12,10 @@ contract! {
         /// Values are masked before leaving the service.
         pub restricted: bool,
         pub comment: Option<String>,
+        /// The only values the column can hold, as a person would type them: the members of an enum,
+        /// or the list of a CHECK. Empty when it takes others, or when they are not known.
+        #[serde(default)]
+        pub choices: Vec<String>,
     }
 }
 

@@ -1,6 +1,7 @@
 import {
   defaults,
   type ArtifactVersion,
+  type CatalogColumn,
   type Cell,
   type CellEdit,
   type ColumnType,
@@ -57,6 +58,9 @@ export function shownBy(state: MemoryState, resultId: string): Shown {
   throw expired();
 }
 
+const choicesOf = (type: ColumnType, column: CatalogColumn | undefined): string[] =>
+  type === "bool" ? ["true", "false"] : (column?.choices ?? []);
+
 /** Knows a query of one table by its text. The real service takes the statement apart. */
 function tableOf(sql: string): string | null {
   return /\bjoin\b/i.test(sql) ? null : (/\bfrom\s+(?:"?core"?\.)?"?(\w+)/i.exec(sql)?.[1] ?? null);
@@ -92,7 +96,12 @@ export function editingOf(state: MemoryState, resultId: string): ResultEditing {
       else if (column.primaryKeyPosition !== null)
         reason = "This is the key. It says which row this is, so it cannot be changed.";
       else if (column.restricted) reason = "This is a restricted column. Mirno does not change it.";
-      return { columnId: shown.id, nullable: column?.nullable ?? false, readOnly: reason };
+      return {
+        columnId: shown.id,
+        nullable: column?.nullable ?? false,
+        readOnly: reason,
+        choices: reason === null ? choicesOf(shown.type, column) : [],
+      };
     }),
   };
 }

@@ -61,6 +61,8 @@ export interface OpenEditor {
   readonly canBeNull: boolean;
   readonly isText: boolean;
   readonly edited: boolean;
+  /** The only values the column takes besides NULL. Empty when any can be typed. */
+  readonly choices: readonly string[];
 }
 
 interface Copied {
@@ -585,6 +587,13 @@ export class GridController {
     return { cell: edits ? edits.shown(row, at.col, stored) : stored, edited, stored };
   }
 
+  /** What a cell of the column can be set to, when that is a list and the cell can be edited. */
+  choicesOf(col: number): readonly string[] {
+    const rules = this.editing?.rules;
+    const column = rules?.kind === "editable" ? rules.columns[col] : undefined;
+    return column && column.readOnly === null ? column.choices : [];
+  }
+
   /** Opens the editor of a cell, or says why it cannot be edited. */
   edit(at: CellPosition): void {
     const { editing } = this;
@@ -594,16 +603,20 @@ export class GridController {
     if (this.refusal !== null) this.announcement = this.refusal;
     if (this.refusal !== null || !cell || editing.rules?.kind !== "editable") return;
     this.#refused = null;
+    const row = viewRow(this.view, at.row);
+    // The first click of a double click can open it already. Opening it twice would lose the text.
+    if (this.editor?.row === row && this.editor.col === at.col) return;
     this.#reveal(at);
     const type = this.columns[at.col]?.type;
     this.editor = {
-      row: viewRow(this.view, at.row),
+      row,
       col: at.col,
       text: fieldText(cell),
       isNull: cell.t === "null",
       canBeNull: editing.rules.columns[at.col]?.nullable ?? false,
       isText: type === "text" || type === "unknown",
       edited,
+      choices: this.choicesOf(at.col),
     };
   }
 
@@ -644,6 +657,12 @@ export class GridController {
     if (!(event.target instanceof Element)) return;
     const cell = event.target.closest<HTMLElement>("[data-cell]");
     if (cell) this.edit({ row: Number(cell.dataset["r"]), col: Number(cell.dataset["c"]) });
+  };
+
+  /** The arrow of a cell with a list of values. */
+  onBodyClick = (event: MouseEvent): void => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-choose]")) return;
+    if (this.focusCell) this.edit(this.focusCell);
   };
 
   #hitTest(clientX: number, clientY: number): CellPosition | null {

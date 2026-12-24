@@ -134,6 +134,7 @@ const col = (
   generated: false,
   restricted: false,
   comment: null,
+  choices: [],
   ...extra,
 });
 
@@ -151,8 +152,8 @@ export function lumenTables(): CatalogTable[] {
         col("email", "TEXT", { nullable: false }),
         col("display_name", "TEXT"),
         col("country", "TEXT", { nullable: false }),
-        col("status", "TEXT", { nullable: false }),
-        col("is_test", "INTEGER", { nullable: false }),
+        col("status", "TEXT", { nullable: false, choices: ["active", "inactive"] }),
+        col("is_test", "BOOLEAN", { nullable: false }),
         col("created_at", "TEXT", { nullable: false }),
         col("deleted_at", "TEXT"),
         col("recovery_code", "TEXT", {
@@ -364,7 +365,7 @@ export function accountsDataset(): Dataset {
       name === null ? n : t(name ?? ""),
       t(countries[k % 3] ?? "Slovenia"),
       t(k % 7 === 4 ? "inactive" : "active"),
-      i(k === 4 || k === 18 || k === 103 ? 1 : 0),
+      { t: "bool", v: k === 4 || k === 18 || k === 103 },
       {
         t: "timestamp",
         v: `2026-12-${String(1 + (k % 21)).padStart(2, "0")} 08:${String(k % 60).padStart(2, "0")}:00`,
@@ -381,7 +382,7 @@ export function accountsDataset(): Dataset {
       rc("display_name", "display_name", "text", "TEXT"),
       rc("country", "country", "text", "TEXT"),
       rc("status", "status", "text", "TEXT"),
-      rc("is_test", "is_test", "int", "INTEGER"),
+      rc("is_test", "is_test", "bool", "BOOLEAN"),
       rc("created_at", "created_at", "timestamp", "TEXT"),
       rc("deleted_at", "deleted_at", "timestamp", "TEXT"),
       rc("recovery_code", "recovery_code", "text", "TEXT"),

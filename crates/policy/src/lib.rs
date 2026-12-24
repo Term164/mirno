@@ -7,6 +7,7 @@ mod analyze;
 mod ast_identity;
 mod builders;
 mod change;
+mod choices;
 mod classify;
 mod dialect;
 mod environment;
@@ -120,6 +121,26 @@ pub struct RowOrigin {
 /// Says in a sentence for people why the rows cannot be traced.
 pub fn row_origin(dialect: Dialect, sql: &str) -> Result<RowOrigin, &'static str> {
     origin::row_origin(dialect, sql)
+}
+
+/// The only values that a CHECK condition lets a column hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColumnChoices {
+    pub column: String,
+    /// As a person would type them, in the order of the definition.
+    pub values: Vec<String>,
+}
+
+/// Reads a CHECK condition that is a list of values. `None` when it is anything else.
+#[must_use]
+pub fn choices_of_condition(dialect: Dialect, condition: &str) -> Option<ColumnChoices> {
+    choices::of_condition(dialect, condition)
+}
+
+/// Reads every such condition out of a `CREATE TABLE`. Empty when the text cannot be read.
+#[must_use]
+pub fn choices_of_table(dialect: Dialect, create: &str) -> Vec<ColumnChoices> {
+    choices::of_table(dialect, create)
 }
 
 /// A name as an identifier that means exactly this name.

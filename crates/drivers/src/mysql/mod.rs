@@ -15,6 +15,7 @@
 mod account;
 mod catalog;
 mod change;
+mod declared;
 mod engine;
 mod errors;
 mod grants;

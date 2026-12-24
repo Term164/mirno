@@ -158,6 +158,11 @@ export const WINDOW_SCENES: Scenes = {
     await page.getByRole("gridcell").nth(1).dblClick();
     await shows("[role='grid'] :is(input, textarea)");
   },
+  "the values of a cell": async () => {
+    await openRows();
+    await page.getByRole("gridcell", { name: "active", exact: true }).first().dblClick();
+    await shows("[role='grid'] [role='listbox']");
+  },
   "the menu of a cell": async () => {
     await openRows();
     await page.getByRole("gridcell").nth(1).click({ button: "right" });

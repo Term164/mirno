@@ -50,6 +50,7 @@ impl Service {
                         column_id: shown.id.clone(),
                         nullable: placed.nullable,
                         read_only: placed.read_only.clone(),
+                        choices: placed.choices.clone(),
                     })
                     .collect(),
                 table: source.table,
@@ -204,6 +205,7 @@ impl Service {
                     name,
                     read_only,
                     nullable,
+                    choices: _,
                 } = &source.columns[column];
                 let wrong =
                     |what: &str| invalid(format!("Row {place}, {}: {what}", plain_name(name)));

@@ -61,7 +61,18 @@ The window only says which cell of which result gets which text. The service doe
 - It takes the statement that gave the rows apart. The rows must come from one ordinary table, one row of the result for each row of the table. A join, a grouped or combined result and a value that the query works out cannot be edited, and Mirno says so.
 - The result must show the whole primary key. The key says which row is meant, so it cannot be edited itself.
 - It takes the key from the rows it kept, not from the window, and reads the definition of the table again before it writes the draft. When the result is no longer kept, the query has to run again. The edits stay in the window until then.
+- It says which values a column takes, when the definition of the table lists them. The cell then opens a list instead of a field. See below.
 - It writes one `UPDATE` with the new values as quoted text. NULL and an empty text are two different edits, each with a button of its own.
+
+A cell opens a list when its column has fixed values:
+
+| Column                               | Engines              | The list                                    |
+| ------------------------------------ | -------------------- | ------------------------------------------- |
+| Boolean                              | All                  | `true` and `false`                          |
+| Enum                                 | PostgreSQL and MySQL | The members, in the order of the definition |
+| With a check such as `status IN (…)` | All                  | The values of the check                     |
+
+NULL is last in the list when the column can be NULL. Typing finds a value, and only a value of the list can be kept. A check that says anything more than a plain list gives no list, and the cell opens as an ordinary field. So does a check in MySQL with a quote or a backslash in one of its values, because MySQL gives it back in a form that can be read in two ways. The list helps with typing and is no rule of its own: the database still checks what is written. MySQL keeps a boolean as a `TINYINT(1)`, which also takes other numbers. Those need an `UPDATE` in a tab.
 
 A result says at once when its table could not be changed anyway, for example because of a generated column. The rest is found in the review.
 

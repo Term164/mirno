@@ -297,6 +297,8 @@ How it works is in [Changing data](changes.md).
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
 - What an event brings while a list is being fetched is laid over the answer.
   Why: The answer can be older than the event, and a saved change went back to waiting for review. (2026-12-24)
+- A cell opens a list only when the definition of its table lists the values: a boolean, an enum, or a check that is nothing but a list. Everything else stays a field. The list comes from the service, and the database still decides at the preview.
+  Why: A list that was read wrongly would keep a person from a value that the database takes. Values that happen to be in the rows say nothing about what is allowed. (2026-12-24)
 - The open cell editor is in a second row with the number of the row it edits.
   Why: A table for screen readers may hold only rows. The editor lay beside them, outside any cell. (2026-12-24)
 - Results have a minimum height, and a short window scrolls the editor and the results together.

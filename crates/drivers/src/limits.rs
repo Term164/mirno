@@ -33,5 +33,8 @@ pub(crate) const LAST_ANSWER_MS: u64 = 300_000;
 /// How much of a value is shown when a row changed between the review and the approval.
 pub(crate) const CONFLICT_VALUE_BYTES: usize = 4_096;
 
+/// Values that a column can be picked from. One with more is typed, like any other.
+pub(crate) const MAX_COLUMN_CHOICES: usize = 500;
+
 /// Levels of a query plan kept from an `EXPLAIN`. Below that the plan says it was cut off.
 pub(crate) const MAX_PLAN_DEPTH: usize = 64;

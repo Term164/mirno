@@ -14,4 +14,9 @@ export type CatalogColumn = {
    */
   restricted: boolean;
   comment: string | null;
+  /**
+   * The only values the column can hold, as a person would type them: the members of an enum,
+   * or the list of a CHECK. Empty when it takes others, or when they are not known.
+   */
+  choices: Array<string>;
 };

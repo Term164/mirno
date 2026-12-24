@@ -70,8 +70,8 @@ describe("why a cell cannot be edited", () => {
     kind: "editable",
     table: { schema: "main", name: "t" },
     columns: [
-      { columnId: "a", nullable: true, readOnly: null },
-      { columnId: "b", nullable: false, readOnly: "This is the key." },
+      { columnId: "a", nullable: true, readOnly: null, choices: [] },
+      { columnId: "b", nullable: false, readOnly: "This is the key.", choices: [] },
     ],
   };
 

@@ -115,6 +115,7 @@ fn column(name: &str, database_type: &str, key: bool) -> CatalogColumn {
         generated: false,
         restricted: false,
         comment: None,
+        choices: Vec::new(),
     }
 }
 

@@ -225,6 +225,44 @@ async fn every_relation_kind_is_described_without_counting_rows() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
+async fn a_column_says_which_values_it_takes_when_the_definition_lists_them() {
+    let db = TestDb::new(
+        "CREATE SCHEMA app;
+         CREATE TYPE app.mood AS ENUM ('fine', 'it''s ok');
+         ALTER TYPE app.mood ADD VALUE 'best' BEFORE 'fine';
+         CREATE TABLE app.picks (id integer PRIMARY KEY, mood app.mood,
+           state varchar(16) CHECK (state IN ('on', 'it''s \\off')),
+           level smallint, plain text CHECK (plain <> 'x'),
+           \"Odd name\" text CHECK (\"Odd name\" IN ('a', 'b')),
+           CONSTRAINT levels CHECK (level IN (-1, 0, 1)),
+           CONSTRAINT level_or_state CHECK (level = 0 OR state = 'on'));
+         GRANT USAGE ON SCHEMA app TO {reader};
+         GRANT SELECT ON ALL TABLES IN SCHEMA app TO {reader};",
+    )
+    .await;
+    let mut session = db.open("app", SessionRole::Console).await.expect("connect");
+    let tables = session.catalog(TIMEOUT).await.expect("catalog");
+    let choices: Vec<_> = table(&tables, "picks")
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.choices.join("|")))
+        .collect();
+    let expected = [
+        ("id", ""),
+        ("mood", "best|fine|it's ok"),
+        ("state", "on|it's \\off"),
+        ("level", "-1|0|1"),
+        ("plain", ""),
+        ("Odd name", "a|b"),
+    ];
+    assert_eq!(
+        choices,
+        expected.map(|(name, listed)| (name, listed.to_owned()))
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
 async fn explain_plans_without_running_anything() {
     let db = TestDb::new(SHAPES).await;
     let mut session = db.agent("app").await;

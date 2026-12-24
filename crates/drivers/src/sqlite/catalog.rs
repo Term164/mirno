@@ -3,7 +3,10 @@
 //! Row counts come only from `sqlite_stat1` when `ANALYZE` has been run. The driver never counts rows.
 
 use super::ddl;
-use mirno_contracts::{CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, RelationKind};
+use crate::cells::bounded_choices;
+use mirno_contracts::{
+    CatalogColumn, CatalogForeignKey, CatalogIndex, CatalogTable, Dialect, RelationKind,
+};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 
@@ -70,7 +73,10 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
             .as_deref()
             .map(|sql| ddl::extract(sql, object.kind == RelationKind::View))
             .unwrap_or_default();
-        let columns = columns_of(db, &object, &comments.columns)?;
+        let mut columns = columns_of(db, &object, &comments.columns)?;
+        if object.kind == RelationKind::Table {
+            add_choices(&mut columns, object.sql.as_deref().unwrap_or_default());
+        }
         let (indexes, foreign_keys) = if object.kind == RelationKind::Table {
             (indexes(db, &object.name)?, foreign_keys(db, &object.name)?)
         } else {
@@ -89,6 +95,21 @@ pub(crate) fn load(db: &Connection) -> rusqlite::Result<Vec<CatalogTable>> {
         });
     }
     Ok(tables)
+}
+
+/// Most tables have no CHECK, so their definition is not parsed.
+fn add_choices(columns: &mut [CatalogColumn], create: &str) {
+    if !create.to_ascii_lowercase().contains("check") {
+        return;
+    }
+    for found in mirno_policy::choices_of_table(Dialect::Sqlite, create) {
+        let column = columns
+            .iter_mut()
+            .find(|column| column.name.eq_ignore_ascii_case(&found.column));
+        if let Some(column) = column.filter(|column| column.choices.is_empty()) {
+            column.choices = bounded_choices(found.values);
+        }
+    }
 }
 
 /// The columns of a table or view. A virtual table whose module cannot say is listed without
@@ -174,6 +195,7 @@ fn columns(
             primary_key_position: u32::try_from(pk).ok().filter(|p| *p > 0),
             generated: hidden == 2 || hidden == 3,
             restricted: false,
+            choices: Vec::new(),
         });
     }
     Ok(out)

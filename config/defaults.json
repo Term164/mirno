@@ -235,6 +235,7 @@
     "resizeStepLargePx": 64,
     "fitSampleRows": 200,
     "editorMinPx": 320,
+    "choicesMinPx": 220,
     "editorMaxHeightPx": 160,
     "filterDelayMs": 150,
     "noticeMs": 4000

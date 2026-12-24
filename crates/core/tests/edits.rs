@@ -132,6 +132,34 @@ async fn the_same_value_for_several_rows_is_written_once() {
     );
 }
 
+#[tokio::test]
+async fn a_column_with_fixed_values_offers_them_and_a_boolean_has_two() {
+    let mut b = Bench::new().await;
+    b.sql(
+        LOCAL,
+        "CREATE TABLE picks (id INTEGER PRIMARY KEY CHECK (id IN (1, 2)), on_air BOOLEAN,
+           state TEXT NOT NULL CHECK (state IN ('new', 'it''s done')), note TEXT);
+         INSERT INTO picks VALUES (1, 1, 'new', 'a')",
+    );
+    let sql = "SELECT id, state, on_air, note, state || '' FROM picks";
+    let result = b.read(LOCAL, sql).await;
+    let ResultEditing::Editable { columns, .. } = b.editing(&result.result_id).await.unwrap()
+    else {
+        panic!("it can be edited");
+    };
+    let choices: Vec<_> = columns.iter().map(|c| c.choices.join("|")).collect();
+    assert_eq!(choices, ["", "new|it's done", "true|false", "", ""]);
+
+    // Each of them is written as the value it stands for.
+    let picked = vec![
+        cell(&result, 0, 1, Some("it's done")),
+        cell(&result, 0, 2, Some("false")),
+    ];
+    let draft = b.edit(&result.result_id, picked).await.unwrap();
+    let subject = b.apply(&draft).await;
+    assert_eq!(receipt(&subject).rows, 1);
+}
+
 /// What a column is called in the result says nothing about which one it is.
 #[tokio::test]
 async fn an_edit_goes_to_the_column_the_value_is_from() {

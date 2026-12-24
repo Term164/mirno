@@ -13,4 +13,9 @@ export type ColumnEditing = {
    * Why its cells cannot be edited, if so. A sentence for people.
    */
   readOnly: string | null;
+  /**
+   * The only values it takes besides NULL, for a person to pick from. Empty when it takes
+   * others, or when they are not known.
+   */
+  choices: Array<string>;
 };

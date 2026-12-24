@@ -310,7 +310,7 @@ describe("ResultGrid editing", () => {
       i === 0 ? { t: "null" } : { t: "text", v: `note ${i + 1}`, truncated: false, bytes: 6 },
     ]);
 
-  async function editable() {
+  async function editable(choices: string[] = []) {
     const edits = new CellEdits();
     const screen = await render(ResultGrid, {
       columns: people,
@@ -322,8 +322,8 @@ describe("ResultGrid editing", () => {
           kind: "editable",
           table: { schema: "main", name: "people" },
           columns: [
-            { columnId: "id", nullable: false, readOnly: "This is the key." },
-            { columnId: "note", nullable: true, readOnly: null },
+            { columnId: "id", nullable: false, readOnly: "This is the key.", choices: [] },
+            { columnId: "note", nullable: true, readOnly: null, choices },
           ],
         },
       },
@@ -342,6 +342,60 @@ describe("ResultGrid editing", () => {
     expect(edits.list()).toEqual([{ row: 1, col: 1, value: "first\nsecond" }]);
     await expect.element(cell(/edited, was note 2/)).toBeVisible();
     await expect.element(screen.getByRole("grid")).toHaveFocus();
+  });
+
+  it("offers the values of a column that has a list, and finds one by typing", async () => {
+    const { edits, screen, cell } = await editable(["note 2", "open", "on hold", ""]);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    const list = screen.getByRole("listbox", { name: "Values" });
+    const options = () =>
+      list
+        .getByRole("option")
+        .elements()
+        .map((e) => e.textContent?.trim());
+    await userEvent.keyboard("{ArrowDown}{F2}");
+    await expect.element(field).toHaveFocus();
+    expect(options()).toEqual(["note 2 now", "open", "on hold", '""', "NULL"]);
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(edits.list()).toEqual([{ row: 1, col: 1, value: "open" }]);
+    await expect.element(screen.getByRole("grid")).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}{F2}hold");
+    expect(options()).toEqual(["on hold"]);
+    await userEvent.keyboard("{Enter}");
+    expect(edits.at(2, 1)?.value).toBe("on hold");
+    await cell("note 4").dblClick();
+    await list.getByRole("option", { name: "NULL" }).click();
+    expect(edits.at(3, 1)?.value).toBeNull();
+  });
+
+  it("keeps nothing that is not on the list, and says so", async () => {
+    const { edits, screen, cell } = await editable(["open", "closed"]);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    await userEvent.keyboard("{ArrowDown}{F2}other{Enter}");
+    await expect.element(screen.getByText(/No value matches/)).toBeVisible();
+    await expect.element(field).toHaveFocus();
+    await cell("note 5").click();
+    await expect.element(field).not.toBeInTheDocument();
+    expect(edits.count).toBe(0);
+    // Typed in full, it is kept like any other text when the person goes on.
+    await cell("note 3").dblClick();
+    await userEvent.keyboard("closed");
+    expect(edits.count).toBe(0);
+    await cell("note 10").click();
+    expect(edits.list()).toEqual([{ row: 2, col: 1, value: "closed" }]);
+  });
+
+  it("opens the list from the arrow of the cell in use, and Escape keeps the value", async () => {
+    const { edits, screen, cell } = await editable(["open"]);
+    await cell("note 2").click();
+    const arrow = screen.container.querySelector("[data-choose]");
+    expect(arrow).not.toBeNull();
+    await userEvent.click(arrow!);
+    const field = screen.getByRole("combobox", { name: "New value" });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(field).not.toBeInTheDocument();
+    expect(edits.count).toBe(0);
   });
 
   it("draws its focus frame over the header and the rows", async () => {

@@ -6,7 +6,10 @@
 use crate::{
     StoredValue,
     cells::{float_text, single_text},
-    mysql::rows::{opt_text, opt_uint, text},
+    mysql::{
+        declared::enum_members,
+        rows::{opt_text, opt_uint, text},
+    },
 };
 use mirno_contracts::ColumnType;
 use mysql_async::{Row, Value};
@@ -318,7 +321,7 @@ impl Kind {
             },
             "enum" => Kind::Enum {
                 charset: charset?,
-                members: members(&declared)?,
+                members: enum_members(&declared)?,
             },
             "json" => Kind::Json,
             "date" => Kind::Date,
@@ -424,37 +427,6 @@ fn is_a_day(text: &str) -> bool {
         .is_some_and(|day| !day.starts_with("0000") && !day.contains("-00"))
 }
 
-/// The members of a declaration such as `enum('a','it''s')`. `None` when it cannot be read.
-fn members(declared: &str) -> Option<Vec<String>> {
-    let mut rest = declared.strip_prefix("enum(")?.strip_suffix(')')?;
-    // The server writes some characters with a backslash, in a way that depends on its version.
-    if rest.contains('\\') {
-        return None;
-    }
-    let mut found = Vec::new();
-    loop {
-        rest = rest.strip_prefix('\'')?;
-        let mut member = String::new();
-        loop {
-            let end = rest.find('\'')?;
-            member.push_str(&rest[..end]);
-            rest = &rest[end + 1..];
-            match rest.strip_prefix('\'') {
-                Some(after) => {
-                    member.push('\'');
-                    rest = after;
-                }
-                None => break,
-            }
-        }
-        found.push(member);
-        if rest.is_empty() {
-            return Some(found);
-        }
-        rest = rest.strip_prefix(',')?;
-    }
-}
-
 /// As the server takes it.
 pub(super) fn bound(value: &StoredValue) -> Value {
     let (kind, text) = match value {
@@ -489,24 +461,6 @@ mod tests {
             StoredValue::Typed { kind, text } => (kind, text),
             other => panic!("{other:?}"),
         })
-    }
-
-    #[test]
-    fn the_members_of_an_enum_are_read_from_its_declaration() {
-        assert_eq!(members("enum('a','b c')").unwrap(), ["a", "b c"]);
-        assert_eq!(
-            members("enum('it''s',''',','')").unwrap(),
-            ["it's", "',", ""]
-        );
-        for broken in [
-            "enum(",
-            "enum('a",
-            "enum('a' 'b')",
-            "set('a')",
-            r"enum('a\\b')",
-        ] {
-            assert_eq!(members(broken), None, "{broken}");
-        }
     }
 
     #[test]

@@ -84,6 +84,44 @@ async fn catalog_describes_tables_views_keys_and_generated_columns() {
 
 #[tokio::test]
 #[ignore = "needs a server"]
+async fn a_column_says_which_values_it_takes_when_the_definition_lists_them() {
+    let scratch = Scratch::with(
+        "CREATE TABLE picks (id INT PRIMARY KEY, \
+           mood ENUM('fine', 'it''s ok') NOT NULL, \
+           state VARCHAR(16) CHECK (state IN ('on', 'it''s off')), \
+           phase VARCHAR(16) CHECK (phase IN ('open', 'on hold')), \
+           level INT, plain VARCHAR(16), \
+           loose VARCHAR(16), CONSTRAINT loose_list CHECK (loose IN ('a')) NOT ENFORCED, \
+           CONSTRAINT levels CHECK (level IN (-1, 0, 1)), \
+           CONSTRAINT other CHECK (plain <> 'x'))",
+    )
+    .await;
+    let mut session = scratch.agent().await;
+    let tables = session.catalog(Duration::from_secs(10)).await.unwrap();
+    let choices: Vec<_> = tables[0]
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c.choices.join("|")))
+        .filter(|(_, choices)| !choices.is_empty())
+        .collect();
+    // MySQL gives the check of `state` with backslashes that could mean two things, because one of
+    // its values has a quote. No list is better than a wrong one.
+    let expected = [
+        ("mood", "fine|it's ok"),
+        ("phase", "open|on hold"),
+        ("level", "-1|0|1"),
+    ];
+    let found: Vec<_> = choices
+        .iter()
+        .map(|(name, all)| (*name, all.as_str()))
+        .collect();
+    assert_eq!(found, expected);
+    drop(session);
+    scratch.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
 async fn catalog_never_lists_the_server_schemas_or_other_databases_and_hides_unreadable_columns() {
     let scratch = Scratch::bare().await;
     scratch

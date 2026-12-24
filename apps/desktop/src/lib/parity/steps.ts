@@ -350,7 +350,7 @@ export const STEPS: Step[] = [
       r.kind === "getEditing" && r.editing.kind === "editable"
         ? [
             r.editing.table.name,
-            r.editing.columns.map((column) => [column.nullable, column.readOnly]),
+            r.editing.columns.map((column) => [column.nullable, column.readOnly, column.choices]),
           ]
         : r,
   },

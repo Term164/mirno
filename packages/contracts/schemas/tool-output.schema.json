@@ -347,6 +347,14 @@
             "string",
             "null"
           ]
+        },
+        "choices": {
+          "description": "The only values the column can hold, as a person would type them: the members of an enum,\nor the list of a CHECK. Empty when it takes others, or when they are not known.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
         }
       },
       "additionalProperties": false,

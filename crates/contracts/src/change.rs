@@ -143,6 +143,9 @@ contract! {
         pub nullable: bool,
         /// Why its cells cannot be edited, if so. A sentence for people.
         pub read_only: Option<String>,
+        /// The only values it takes besides NULL, for a person to pick from. Empty when it takes
+        /// others, or when they are not known.
+        pub choices: Vec<String>,
     }
 }
 

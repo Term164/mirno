@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, Copy, Download, Pencil, X } from "@lucide/svelte";
+  import { ArrowDown, ArrowUp, ChevronDown, Copy, Download, Pencil, X } from "@lucide/svelte";
   import {
     defaults,
     toServiceError,
@@ -33,6 +33,7 @@
   import type { GridEditing } from "../grid/edits.svelte";
   import type { RowSource } from "../grid/rows.svelte";
   import CellEditor from "./CellEditor.svelte";
+  import ChoiceEditor from "./ChoiceEditor.svelte";
   import CellInspector from "./CellInspector.svelte";
   import GridMenu, { type GridMenuItem } from "./GridMenu.svelte";
 
@@ -108,12 +109,31 @@
     return editorPlacement({
       column: { start: g.starts[col] ?? 0, width: g.widths[col] ?? 0 },
       scrollLeft: g.scrollLeft,
-      minWidth: defaults.grid.editorMinPx,
+      minWidth:
+        g.editor.choices.length > 0 ? defaults.grid.choicesMinPx : defaults.grid.editorMinPx,
       body: { width: g.bodyW, height: g.bodyH },
       gutter: g.gutter,
       rowTop: itemTop(g.rows, g.editorRow, rowHeight),
       itemSize: rowHeight,
     });
+  });
+
+  /** What both kinds of editor start with. */
+  const editorProps = $derived.by(() => {
+    const { editor } = g;
+    if (!editor || !editorPlace) return null;
+    return {
+      column: columns[editor.col]?.name ?? "column",
+      row: editor.row + 1,
+      text: editor.text,
+      isNull: editor.isNull,
+      canBeNull: editor.canBeNull,
+      edited: editor.edited,
+      upwards: editorPlace.upwards,
+      onDone: (value: string | null, returnFocus: boolean) => g.keepEdit(value, returnFocus),
+      onUndo: () => g.undoEdit(),
+      onCancel: (returnFocus: boolean) => g.closeEditor(returnFocus),
+    };
   });
 
   const scope = $derived(scopeText(source, truncated !== null));
@@ -384,6 +404,7 @@
             class="body"
             role="presentation"
             onpointerdown={g.onBodyPointerDown}
+            onclick={g.onBodyClick}
             ondblclick={g.onBodyDoubleClick}
             oncontextmenu={g.onBodyContextMenu}
             style:top="{g.headerH}px"
@@ -452,6 +473,17 @@
                           {#if before !== null}
                             <span class="mirno-sr-only">(edited, was {before})</span>
                           {/if}
+                          {#if g.focusCell?.row === r && g.focusCell.col === c && g.choicesOf(c).length > 0}
+                            <!-- For the pointer. The keyboard opens the same list with the edit key. -->
+                            <span
+                              class="choose"
+                              data-choose=""
+                              title="Pick a value"
+                              aria-hidden="true"
+                            >
+                              <ChevronDown size={14} />
+                            </span>
+                          {/if}
                         {:else}
                           <span class="text">Loading</span>
                         {/if}
@@ -464,7 +496,7 @@
             {#if g.view.count === 0 && g.filterApplied.trim() !== ""}
               <p class="empty">No loaded rows match this filter.</p>
             {/if}
-            {#if g.editor && editorPlace}
+            {#if g.editor && editorPlace && editorProps}
               <!-- A second row for the same cell, so the editor is in a cell for a screen reader too. -->
               <div
                 class="editor"
@@ -477,19 +509,11 @@
               >
                 {#key g.editor}
                   <div role="gridcell" aria-colindex={g.editor.col + 1}>
-                    <CellEditor
-                      column={columns[g.editor.col]?.name ?? "column"}
-                      row={g.editor.row + 1}
-                      text={g.editor.text}
-                      isNull={g.editor.isNull}
-                      canBeNull={g.editor.canBeNull}
-                      isText={g.editor.isText}
-                      edited={g.editor.edited}
-                      upwards={editorPlace.upwards}
-                      onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
-                      onUndo={() => g.undoEdit()}
-                      onCancel={(returnFocus) => g.closeEditor(returnFocus)}
-                    />
+                    {#if g.editor.choices.length > 0}
+                      <ChoiceEditor {...editorProps} choices={g.editor.choices} />
+                    {:else}
+                      <CellEditor {...editorProps} isText={g.editor.isText} />
+                    {/if}
                   </div>
                 {/key}
               </div>
@@ -866,6 +890,20 @@
   .cell .text {
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .choose {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    align-self: stretch;
+    width: var(--mirno-hit);
+    margin: 0 calc(-1 * var(--mirno-space-2)) 0 auto;
+    color: var(--mirno-muted);
+    cursor: pointer;
+  }
+  .choose:hover {
+    color: var(--mirno-ink);
   }
   .cell.null .text {
     font-style: italic;

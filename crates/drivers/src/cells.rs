@@ -2,8 +2,18 @@
 //!
 //! A change to how a float or a long text is shown is made here, once.
 
+use crate::limits::MAX_COLUMN_CHOICES;
 use mirno_contracts::Cell;
 use std::fmt::Write;
+
+/// The values a column can be picked from, or none when there are too many to look through.
+pub(crate) fn bounded_choices(values: Vec<String>) -> Vec<String> {
+    if values.len() > MAX_COLUMN_CHOICES {
+        Vec::new()
+    } else {
+        values
+    }
+}
 
 /// Shortest text that parses back to the same `f64`.
 pub(crate) fn float_text(value: f64) -> String {

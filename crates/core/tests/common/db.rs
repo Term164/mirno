@@ -113,6 +113,7 @@ pub fn column(name: &str, ty: &str) -> CatalogColumn {
         generated: false,
         restricted: false,
         comment: None,
+        choices: Vec::new(),
     }
 }
 
