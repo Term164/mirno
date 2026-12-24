@@ -17,7 +17,8 @@ export function baseOption(palette: ChartPalette, animate: boolean) {
     animationDuration: 200,
     animationDurationUpdate: 200,
     textStyle,
-    aria: { enabled: true },
+    // Needed for the patterns. The chart has a summary of its own, which this text would replace.
+    aria: { enabled: true, label: { enabled: false } },
     // Dates are drawn as the database gave them. The clock of this computer has no part in it.
     useUTC: true,
     tooltip: {

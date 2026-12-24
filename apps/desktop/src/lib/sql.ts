@@ -25,9 +25,6 @@ export function sameStatement(a: string, b: string): boolean {
   return bare(a) === bare(b);
 }
 
-/** SQL as a single line, to be looked at. It is not the text that runs. */
-export const oneLine = (sql: string): string => sql.replace(/\s+/g, " ").trim();
-
 /** Schema for CodeMirror completion: schema, then table, then column names. */
 export function completionSchema(
   tables: readonly { schema: string; name: string; columns: readonly { name: string }[] }[],

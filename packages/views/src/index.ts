@@ -5,6 +5,7 @@ export { default as TargetIcon } from "./components/TargetIcon.svelte";
 export { default as ResultGrid } from "./components/ResultGrid.svelte";
 export { default as CellInspector } from "./components/CellInspector.svelte";
 export { default as ResultChart } from "./components/ResultChart.svelte";
+export { default as SqlLineText } from "./components/SqlLineText.svelte";
 export { default as SqlView } from "./components/SqlView.svelte";
 export { default as StateNotice } from "./components/StateNotice.svelte";
 export { default as ChangeReviewCard } from "./components/ChangeReviewCard.svelte";
@@ -21,6 +22,7 @@ export {
   mirnoHighlighting,
   sqlDialect,
   sqlLanguage,
+  sqlOnOneLine,
 } from "./sql/theme";
 export { attachEditorHost, type EditorHost } from "./sql/shadow";
 export { keywordsFor, sqlCompletion } from "./sql/complete";

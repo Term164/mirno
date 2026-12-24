@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { inert } from "@mirno/views";
-  import { oneLine } from "../lib/sql";
+  import { SqlLineText, inert } from "@mirno/views";
+  import { useApp } from "../context";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import RunControls from "./RunControls.svelte";
 
@@ -9,12 +9,14 @@
   }
 
   let { tab }: Props = $props();
+  const app = useApp();
+  const dialect = $derived(app.connection(tab.connectionId)?.dialect ?? null);
 </script>
 
 <!-- The SQL of a tab whose rows are the point. It always shows what gave the rows. -->
 <div class="line">
   <div class="sql">
-    <code title={inert(tab.sql)}>{inert(oneLine(tab.sql))}</code>
+    <span class="text" title={inert(tab.sql)}><SqlLineText sql={tab.sql} {dialect} /></span>
     <button type="button" class="m-btn quiet" onclick={() => tab.editSql()}>Edit SQL</button>
   </div>
   <RunControls {tab} />
@@ -39,11 +41,9 @@
   .sql .m-btn {
     flex: none;
   }
-  code {
+  .text {
     min-width: 0;
     overflow: hidden;
-    font-family: var(--mirno-font-mono);
-    font-size: var(--mirno-text-code);
     text-overflow: ellipsis;
     white-space: nowrap;
   }

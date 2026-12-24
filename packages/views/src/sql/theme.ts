@@ -1,7 +1,7 @@
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { tags as t } from "@lezer/highlight";
+import { highlightCode, tagHighlighter, tags as t, type Tag } from "@lezer/highlight";
 import { MySQL, PostgreSQL, SQLite, sql, type SQLDialect } from "@codemirror/lang-sql";
 import { unknownKind, type Dialect } from "@mirno/contracts";
 
@@ -31,11 +31,18 @@ export function dialectLabel(dialect: Dialect): string {
   }
 }
 
+interface TokenStyle {
+  tag: Tag[];
+  color: string;
+  fontWeight?: string;
+  fontStyle?: string;
+}
+
 /**
  * The colours of SQL are tokens of their own. Mirno's themes leave them at the semantic colour
  * each one falls back to; another theme may set them. Weight and slant belong to Mirno.
  */
-const highlight = HighlightStyle.define([
+const TOKEN_STYLES: readonly TokenStyle[] = [
   {
     tag: [t.keyword, t.operatorKeyword, t.modifier],
     color: "var(--mirno-syntax-keyword)",
@@ -49,9 +56,47 @@ const highlight = HighlightStyle.define([
     fontStyle: "italic",
   },
   { tag: [t.typeName, t.standard(t.name)], color: "var(--mirno-syntax-type)", fontWeight: "600" },
-  { tag: t.operator, color: "var(--mirno-syntax-operator)" },
+  { tag: [t.operator], color: "var(--mirno-syntax-operator)" },
   { tag: [t.punctuation, t.separator], color: "var(--mirno-muted)" },
-]);
+];
+
+const highlight = HighlightStyle.define([...TOKEN_STYLES]);
+
+/** Names each token by its place in the list, for SQL that is drawn without an editor. */
+const byPlace = tagHighlighter(
+  TOKEN_STYLES.flatMap(({ tag }, place) => tag.map((one) => ({ tag: one, class: `${place}` }))),
+);
+
+export interface SqlToken {
+  text: string;
+  /** Null for what has no colour of its own, such as a name. */
+  style: TokenStyle | null;
+}
+
+/**
+ * SQL on one line, with the colours the editor gives it. It is read with its line breaks and joined
+ * afterwards, because a comment ends where its line does.
+ */
+export function sqlOnOneLine(text: string, dialect: Dialect | null): SqlToken[] {
+  if (dialect === null) return [{ text: text.replace(/\s+/g, " ").trim(), style: null }];
+  const tokens: SqlToken[] = [];
+  const add = (part: string, style: TokenStyle | null) => {
+    const last = tokens.at(-1);
+    const spaced = part.replace(/\s+/g, " ");
+    const joined = !last || last.text.endsWith(" ") ? spaced.trimStart() : spaced;
+    if (joined !== "") tokens.push({ text: joined, style });
+  };
+  highlightCode(
+    text,
+    sqlDialect(dialect).language.parser.parse(text),
+    byPlace,
+    (part, classes) => add(part, TOKEN_STYLES[Number(classes.split(" ")[0] || Number.NaN)] ?? null),
+    () => add(" ", null),
+  );
+  const last = tokens.at(-1);
+  if (last) last.text = last.text.trimEnd();
+  return tokens;
+}
 
 /** Editor chrome shared by the read-only view and the desktop editor. */
 export const mirnoEditorTheme: Extension = EditorView.theme({
