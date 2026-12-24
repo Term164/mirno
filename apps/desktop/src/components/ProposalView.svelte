@@ -278,6 +278,8 @@
     overflow: auto;
     padding: 16px 20px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: 12px;
     align-content: start;
     max-width: 880px;

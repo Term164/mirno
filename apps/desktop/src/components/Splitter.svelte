@@ -38,9 +38,11 @@
   }
 </script>
 
+<!-- A separator with a value that can take the focus is a control. Svelte takes every separator for a line. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="splitter"
-  role="slider"
+  role="separator"
   aria-orientation="vertical"
   aria-label={label}
   aria-valuenow={Math.round(value)}

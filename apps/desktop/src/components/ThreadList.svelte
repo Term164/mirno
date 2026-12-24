@@ -124,13 +124,13 @@
   {/if}
 
   {#if pinned.length > 0}
-    <h3 class="group">Pinned</h3>
+    <h2 class="group">Pinned</h2>
     <ul>
       {#each pinned as thread (thread.id)}{@render row(thread)}{/each}
     </ul>
   {/if}
   {#each groups as group (group.group)}
-    <h3 class="group">{group.group}</h3>
+    <h2 class="group">{group.group}</h2>
     <ul>
       {#each group.items as thread (thread.id)}{@render row(thread)}{/each}
     </ul>

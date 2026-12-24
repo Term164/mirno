@@ -1,0 +1,238 @@
+import { MirnoClient, defaults, type ProposalState } from "@mirno/contracts";
+import type { Component } from "svelte";
+import { page, userEvent } from "vitest/browser";
+import { render } from "vitest-browser-svelte";
+import App from "../../App.svelte";
+import ReviewApp from "../../components/review/ReviewApp.svelte";
+import SetupApp from "../../components/setup/SetupApp.svelte";
+import { SetupClient } from "../setup/client";
+import Components from "./Components.svelte";
+import { FIXTURE_NAMES, fixture, type Fixture, type FixtureName } from "./fixtures";
+import { createMemoryTransport } from "./memory-transport";
+import { createMemoryReview, sampleTest, type MemoryReviewOptions } from "./review-memory";
+import { existing } from "./setup-harness";
+import { createMemorySetupTransport, passedReport, type MemorySetupOptions } from "./setup-memory";
+import { until } from "./wait";
+
+/** Opens one state of a window and comes back when it shows. */
+export type Scenes = Record<string, () => Promise<void>>;
+
+/** Draws a window in the frame that `index.html` gives it, which is as high as the window. */
+async function draw<Props extends Record<string, unknown>>(
+  window: Component<Props>,
+  props: Props,
+): Promise<void> {
+  // Named as properties, because a window can have one that is called like an option of `render`.
+  const options = { props } as Parameters<typeof render<Component<Props>>>[1];
+  const { container } = await render(window, options);
+  container.id = "app";
+}
+
+type Role = Parameters<typeof page.getByRole>[0];
+
+const press = (role: Role, name: string | RegExp) =>
+  page
+    .getByRole(role, { name, exact: typeof name === "string" })
+    .first()
+    .click();
+const shows = (selector: string) => until(() => document.querySelector(selector) !== null);
+
+const LONG = "Kundendatenbankverwaltungsübersicht für wöchentliche Neuanmeldungen nach Ländern";
+
+/** A name as long as the service takes, as in a translation. */
+const long = (name: string, max: number) => `${name} ${LONG}`.slice(0, max);
+const { nameMaxChars, projectNameMaxChars } = defaults.setup;
+const { threadTitleMaxChars } = defaults.limits;
+
+function withLongNames({ seed, open }: Fixture): Fixture {
+  return {
+    open,
+    seed: {
+      ...seed,
+      projects: seed.projects.map((p) => ({ ...p, name: long(p.name, projectNameMaxChars) })),
+      connections: seed.connections.map((c) => ({ ...c, name: long(c.name, nameMaxChars) })),
+      threads: (seed.threads ?? []).map((t) => ({
+        ...t,
+        title: long(t.title, threadTitleMaxChars),
+      })),
+      artifacts: (seed.artifacts ?? []).map((t) => ({
+        ...t,
+        title: long(t.title, threadTitleMaxChars),
+      })),
+      proposals: (seed.proposals ?? []).map((t) => ({
+        ...t,
+        title: long(t.title, threadTitleMaxChars),
+      })),
+    },
+  };
+}
+
+async function openWindow(
+  name: FixtureName,
+  change: (from: Fixture) => Fixture = (from) => from,
+): Promise<void> {
+  const { seed, open } = change(fixture(name));
+  const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
+  await draw(App, {
+    client: new MirnoClient(transport),
+    transport,
+    startupError: null,
+    initial: open,
+  });
+  await shows("main");
+}
+
+/** A window with rows of a table that can be edited. */
+async function openRows(): Promise<void> {
+  await openWindow("fresh");
+  await press("button", "New SQL tab");
+  await page.getByRole("textbox", { name: /SQL/ }).first().click();
+  await userEvent.keyboard("SELECT * FROM accounts");
+  await press("button", /Run/);
+  await shows("[role='grid'] [role='gridcell']");
+}
+
+/** Opens the project pane where the window is too narrow to keep it open. */
+async function showProjectPane(): Promise<void> {
+  const show = page.getByRole("button", { name: "Show project pane" });
+  if (show.elements().length > 0) await show.click();
+  await shows("aside[aria-label='Project']");
+}
+
+const inSettings = (section: string) => async () => {
+  await openWindow("program-request");
+  await showProjectPane();
+  await press("button", "Settings");
+  await press("button", section);
+};
+
+const inRail = (view: string) => async () => {
+  await openWindow("receipt");
+  await showProjectPane();
+  await press("tab", view);
+};
+
+export const WINDOW_SCENES: Scenes = {
+  ...Object.fromEntries(FIXTURE_NAMES.map((name) => [name, () => openWindow(name)])),
+  "long names: a result": () => openWindow("investigation", withLongNames),
+  "long names: a preview": () => openWindow("preview", withLongNames),
+  "long names: a request": () => openWindow("program-request", withLongNames),
+  "settings: appearance": inSettings("Appearance"),
+  "settings: access": inSettings("Access grants"),
+  "settings: providers": inSettings("Providers"),
+  "settings: programs": inSettings("Programs"),
+  "settings: about": inSettings("About"),
+  "rail: explorer": inRail("Explorer"),
+  "rail: saved": inRail("Saved"),
+  "rail: changes": inRail("Changes"),
+  "project menu": async () => {
+    await openWindow("fresh");
+    await showProjectPane();
+    await press("button", /Change project/);
+    await shows("[role='menu']");
+  },
+  "thread menu": async () => {
+    await openWindow("investigation");
+    await showProjectPane();
+    await press("button", "Actions for Weekly signups");
+    await shows("[role='menu']");
+  },
+  "command palette": async () => {
+    await openWindow("fresh");
+    await userEvent.keyboard("{Meta>}k{/Meta}{Control>}k{/Control}");
+    await shows("[role='dialog']");
+  },
+  "result as a table": async () => {
+    await openWindow("investigation");
+    await press("tab", "Table");
+    await shows("[role='grid']");
+  },
+  "result as a plan": async () => {
+    await openWindow("investigation");
+    await press("tab", "Explain");
+  },
+  "rows of a table": openRows,
+  "an open cell editor": async () => {
+    await openRows();
+    await page.getByRole("gridcell").nth(1).dblClick();
+    await shows("[role='grid'] :is(input, textarea)");
+  },
+  "a failed run": async () => {
+    await openWindow("fresh");
+    await press("button", "New SQL tab");
+    await page.getByRole("textbox", { name: /SQL/ }).first().click();
+    await userEvent.keyboard("SELECT * FROM nothing");
+    await press("button", /Run/);
+    await shows("[role='alert']");
+  },
+};
+
+const openReview = (options: MemoryReviewOptions) => async () => {
+  const transport = createMemoryReview(options);
+  await draw(ReviewApp, {
+    transport,
+    startupError: null,
+    proposalId: "prp_accounts",
+    show: () => undefined,
+  });
+  await shows("main");
+};
+
+const failed: ProposalState = {
+  kind: "failed",
+  error: { code: "DATABASE_ERROR", message: "The database could not apply the change." },
+};
+
+export const REVIEW_SCENES: Scenes = {
+  "a preview": openReview({}),
+  "a preview after a test": openReview({ subject: { tests: [sampleTest()] } }),
+  "a refused change": openReview({
+    finds: { kind: "ineligible", reason: "accounts has a trigger." },
+  }),
+  "an expired preview": openReview({ state: { kind: "expired" } }),
+  "a change that failed": openReview({ state: failed }),
+  "a discarded change": openReview({ state: { kind: "discarded" } }),
+  "a saved change": async () => {
+    await openReview({})();
+    await press("button", "Approve 3 updates once");
+    await until(() => document.body.innerText.includes("Saved"));
+  },
+};
+
+const openSetup = (options: MemorySetupOptions) => async () => {
+  await draw(SetupApp, {
+    client: new SetupClient(createMemorySetupTransport(options)),
+    startupError: null,
+    target: { projectId: "prj_mine", connectionId: options.draft?.connectionId ?? null },
+  });
+  await shows("form, main");
+};
+
+export const SETUP_SCENES: Scenes = {
+  "a new connection": openSetup({}),
+  "a stored connection": openSetup({
+    draft: existing(),
+    secrets: { password: "stored", sshPassphrase: "notSet" },
+  }),
+  "a checked connection": async () => {
+    await openSetup({ draft: existing(), reports: [passedReport()] })();
+    await press("button", "Check connection");
+    await until(() => document.body.innerText.includes("Connected."));
+  },
+  "a form with missing input": async () => {
+    await openSetup({})();
+    await press("button", "Add connection");
+    await shows("[aria-invalid='true']");
+  },
+};
+
+export const SHARED_SCENES: Scenes = {
+  "the shared views": async () => void (await render(Components, {})),
+};
+
+export const ALL_SCENES: Scenes = {
+  ...WINDOW_SCENES,
+  ...REVIEW_SCENES,
+  ...SETUP_SCENES,
+  ...SHARED_SCENES,
+};

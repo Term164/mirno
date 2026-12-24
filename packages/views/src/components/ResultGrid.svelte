@@ -307,27 +307,32 @@
               <p class="empty">No loaded rows match this filter.</p>
             {/if}
             {#if g.editor && editorPlace}
+              <!-- A second row for the same cell, so the editor is in a cell for a screen reader too. -->
               <div
                 class="editor"
+                role="row"
+                aria-rowindex={g.editor.row + 2}
                 style:left="{editorPlace.left}px"
                 style:width="{editorPlace.width}px"
                 style:top={editorPlace.upwards ? "auto" : `${editorPlace.edge}px`}
                 style:bottom={editorPlace.upwards ? `${editorPlace.edge}px` : "auto"}
               >
                 {#key g.editor}
-                  <CellEditor
-                    column={columns[g.editor.col]?.name ?? "column"}
-                    row={g.editor.row + 1}
-                    text={g.editor.text}
-                    isNull={g.editor.isNull}
-                    canBeNull={g.editor.canBeNull}
-                    isText={g.editor.isText}
-                    edited={g.editor.edited}
-                    upwards={editorPlace.upwards}
-                    onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
-                    onUndo={() => g.undoEdit()}
-                    onCancel={(returnFocus) => g.closeEditor(returnFocus)}
-                  />
+                  <div role="gridcell" aria-colindex={g.editor.col + 1}>
+                    <CellEditor
+                      column={columns[g.editor.col]?.name ?? "column"}
+                      row={g.editor.row + 1}
+                      text={g.editor.text}
+                      isNull={g.editor.isNull}
+                      canBeNull={g.editor.canBeNull}
+                      isText={g.editor.isText}
+                      edited={g.editor.edited}
+                      upwards={editorPlace.upwards}
+                      onDone={(value, returnFocus) => g.keepEdit(value, returnFocus)}
+                      onUndo={() => g.undoEdit()}
+                      onCancel={(returnFocus) => g.closeEditor(returnFocus)}
+                    />
+                  </div>
                 {/key}
               </div>
             {/if}
@@ -433,7 +438,7 @@
     white-space: nowrap;
   }
   .scope {
-    flex: 1 1 16ch;
+    flex: 1 1 36ch;
     min-width: 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);

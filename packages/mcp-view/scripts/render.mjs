@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
+import axe from "axe-core";
 import { chromium } from "playwright";
 import { buildTools } from "../../../scripts/lib/tools.mjs";
 import { App } from "../../../tests/agents/harness.mjs";
@@ -55,6 +56,22 @@ async function settle(page) {
   await page.waitForTimeout(350);
 }
 
+/** What a checker finds wrong with the view: names, contrast, structure and the size of targets. */
+async function accessibilityProblems(frame) {
+  // The policy of the view allows no script from outside. The browser's own tools may add one.
+  return frame.locator("html").evaluate(async (root, source) => {
+    new Function(source)();
+    const { violations, passes } = await window.axe.run(root, {
+      rules: { "target-size": { enabled: true } },
+    });
+    // Nothing wrong must not mean that nothing was looked at.
+    if (passes.length === 0) return ["the checker found nothing to check"];
+    return violations.flatMap(({ id, nodes }) =>
+      nodes.map(({ target, failureSummary }) => `${id}: ${target.join(" ")}: ${failureSummary}`),
+    );
+  }, axe.source);
+}
+
 async function shoot(page, name) {
   const file = path.join(outDir, `${name}.png`);
   await page.screenshot({ path: file, fullPage: true });
@@ -87,6 +104,7 @@ for (const width of [320, 720]) {
         doc.scrollWidth <= doc.clientWidth,
         `${name} ${width} ${theme}: page scrolls sideways (${doc.scrollWidth} > ${doc.clientWidth})`,
       );
+      assert.deepEqual(await accessibilityProblems(frame), [], `${name} ${width} ${theme}`);
       assert.equal(doc.theme, theme, "follows the host theme");
       assert.equal(
         doc.bodyBackground,

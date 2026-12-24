@@ -108,6 +108,11 @@ export class App {
     this.#socket.send(JSON.stringify(message));
   }
 
+  /** The process of the service. */
+  get pid() {
+    return this.#bridge.pid;
+  }
+
   async request(request) {
     this.#requests += 1;
     const requestId = `test-${this.#requests}`;

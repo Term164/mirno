@@ -218,6 +218,7 @@
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-ui);
     text-transform: uppercase;
+    overflow-wrap: anywhere;
     color: var(--mirno-muted);
   }
   .crumbs .env {
@@ -339,7 +340,7 @@
     color: var(--mirno-accent);
   }
   .test {
-    border-color: var(--mirno-rule);
+    border-color: var(--mirno-edge);
     background: var(--mirno-surface);
     color: var(--mirno-accent);
   }

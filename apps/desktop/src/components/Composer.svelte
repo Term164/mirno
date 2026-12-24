@@ -143,6 +143,7 @@
 <style>
   .composer {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 6px;
     padding: 8px 12px 12px;
     border-top: 1px solid var(--mirno-rule);
@@ -162,6 +163,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+  }
+  .target {
+    min-width: 0;
   }
   .stop {
     border-color: var(--mirno-ink);
@@ -207,6 +211,7 @@
   }
   .hint {
     margin: 0;
+    overflow-wrap: anywhere;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }

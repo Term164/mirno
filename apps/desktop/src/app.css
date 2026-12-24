@@ -251,6 +251,8 @@ p {
 .mirno-menu {
   z-index: var(--mirno-z-float);
   min-width: 200px;
+  max-width: min(420px, 100vw);
+  overflow-wrap: anywhere;
   padding: 4px;
   border: 1px solid var(--mirno-rule);
   border-radius: var(--mirno-radius-panel);

@@ -24,7 +24,7 @@
     trackPointer(event, {
       onMove: (e) => {
         const { top, height } = frame.getBoundingClientRect();
-        onChange(clamp((e.clientY - top) / height));
+        onChange(clamp((e.clientY - top + frame.scrollTop) / height));
       },
     });
   }
@@ -42,9 +42,11 @@
   }
 </script>
 
+<!-- A separator with a value that can take the focus is a control. Svelte takes every separator for a line. -->
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
   class="hsplit"
-  role="slider"
+  role="separator"
   aria-orientation="horizontal"
   aria-label={label}
   aria-valuenow={Math.round(value * 100)}

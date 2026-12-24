@@ -271,7 +271,10 @@ pub async fn request(
             }
         }
     };
-    Ok(session.handle(envelope).await)
+    let answer = session.handle(envelope).await;
+    // `scripts/measure.mjs` reads when the window has what it asked for at the start.
+    tracing::debug!("answered the window");
+    Ok(answer)
 }
 
 #[tauri::command]

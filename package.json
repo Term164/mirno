@@ -28,7 +28,9 @@
     "test:servers": "node scripts/servers.mjs test",
     "dev:web": "node scripts/dev-web.mjs",
     "dev:desktop": "cargo build -p mirno-mcp && cd apps/desktop && tauri dev",
-    "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json"
+    "build:desktop": "cd apps/desktop && tauri build --debug --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
+    "build:release": "cd apps/desktop && tauri build --bundles app --no-sign --config src-tauri/tauri.bundle.conf.json",
+    "measure": "node scripts/measure.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1",

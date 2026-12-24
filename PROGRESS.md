@@ -9,7 +9,7 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | M2 · Database parity   | Gate met    |
 | M3 · Live integrations | In progress |
 | M4 · Recovery          | Gate met    |
-| M5 · Release candidate | Not started |
+| M5 · Release candidate | In progress |
 
 **Next incomplete criterion:** M3, a real answer from Codex, which needs an account with usage left. Every part of M4 is built and was looked at in the macOS app.
 
@@ -61,7 +61,8 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 
 - Tests on real SQLite files, PostgreSQL 18 and MySQL 8.4 cover conflicts, one-time approval, expiry, rights, a refused journal, a lost answer, a stop at the commit and a restart. They are in `crates/core/tests` (`changes.rs`, `edits.rs`, `dump_tests.rs`), `crates/drivers/tests` and `crates/bridge/tests/setup_servers.rs`.
 - By hand on sample data on 2026-12-23 and 2026-12-24, in a browser and in the macOS app: a change was proposed by an agent and by editing cells, reviewed, saved and reverted on each engine. An edit from outside stopped the revert. A change for Production was tested on its dump, and Production kept its rows.
-- An audit of the code on 2026-12-24 found five faults and six places that were hard to maintain. All are fixed. What was decided is in [`docs/decisions.md`](docs/decisions.md). The macOS app was not built again and looked at after these fixes or the six before them.
+- An audit of the code on 2026-12-24 found five faults and six places that were hard to maintain. All are fixed. What was decided is in [`docs/decisions.md`](docs/decisions.md). In the macOS app on the same day, an approval that was pressed after the question had run out changed nothing, and Mirno said why.
+- Of the six fixes before that audit, the whole focus frames of the table were seen in the macOS app. Covered by tests but not seen there: a change whose connection was removed, a preview that expires in the main window, the name of a MySQL database in the system dialog, the focus in the project menu, and the words of the removal dialog.
 
 | Part of M4                        | State                                                                                        |
 | --------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -70,6 +71,16 @@ Updated 2026-12-24. What was decided on the way is in [`docs/decisions.md`](docs
 | A person writes the change        | As an `UPDATE` in a tab, or by editing cells of a result. Both with Propose change.          |
 | An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits. |
 | Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                        |
+
+**M5 · Release candidate.** "Platform packaging, accessibility, performance, documentation, license review. Matrix and known limitations published internally, no untested production write pathway enabled." In progress.
+
+| Part of M5     | State                                                                                                                                                                                                     |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Accessibility  | Every state of the windows is checked on four screens at each merge. Not tried with a screen reader. See [`docs/accessibility.md`](docs/accessibility.md).                                                |
+| Performance    | Start, memory, scrolling, first page and stopping were measured on one Mac and meet the goals. The first start after switching the computer on is open. See [`docs/performance.md`](docs/performance.md). |
+| Packaging      | Not started                                                                                                                                                                                               |
+| Documentation  | Not started                                                                                                                                                                                               |
+| License review | Not started                                                                                                                                                                                               |
 
 ## Known gaps
 
