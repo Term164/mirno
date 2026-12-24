@@ -4,7 +4,8 @@
 //! or never.
 
 use super::{
-    ChangeSet, ChangedRow, CommitOutcome, Resolved, RowDigest, RowNow, RowState, StoredValue, hex,
+    ChangeSet, ChangedRow, CommitOutcome, NotApplied, Resolved, RowDigest, RowNow, RowState,
+    StoredValue, hex,
 };
 use crate::{DriverError, messages::change as say};
 use mirno_contracts::{Cell, ErrorCode, TableRef};
@@ -262,6 +263,30 @@ pub(crate) fn wrong_database() -> DriverError {
         ErrorCode::IdentityMismatch,
         "The account for changes reaches another database than the one that is read.",
     )
+}
+
+/// What was made from the statement of a set, once that statement is known to be the one the
+/// table gives. Only [`Confirmed::of`] makes one, and only a `Confirmed` can be run.
+///
+/// The writers prepare or explain the stored statement first and compare it with the text built
+/// again from the table afterwards, on purpose: the server takes the lock of the table when it
+/// reads the statement, and the comparison is only worth something under that lock. Nothing runs
+/// before the comparison. A statement that was changed after the review is not run at all.
+pub(crate) struct Confirmed<T>(T);
+
+impl<T> Confirmed<T> {
+    /// `made` comes from the `stored` text of the set, and `built` is the text the table gives now.
+    pub fn of(made: T, stored: &str, built: &str) -> Result<Self, NotApplied> {
+        if stored == built {
+            Ok(Self(made))
+        } else {
+            Err(NotApplied::TableChanged)
+        }
+    }
+
+    pub fn get(&self) -> &T {
+        &self.0
+    }
 }
 
 /// A commit that was asked for, until it is answered.

@@ -19,8 +19,8 @@ use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
     change::common::{
-        Commit, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
-        wrong_database,
+        Commit, Confirmed, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long,
+        unfit_account, wrong_database,
     },
     messages::change as say,
 };
@@ -29,7 +29,7 @@ use futures_util::future::try_join_all;
 use mirno_contracts::ErrorCode;
 use std::{sync::Arc, time::Duration};
 use tokio::time::timeout;
-use tokio_postgres::{Client, error::Severity};
+use tokio_postgres::{Client, Statement, error::Severity};
 
 const BEGIN: &str = "BEGIN ISOLATION LEVEL READ COMMITTED READ WRITE";
 
@@ -167,7 +167,7 @@ impl PgWriter {
         self.begin(client).await?;
         // The server locks the table while it reads this statement. Until the transaction ends
         // nobody can alter the table or give it a trigger, a rule or another foreign key.
-        let update = client.prepare(&set.sql).await.map_err(|error| {
+        let unconfirmed = client.prepare(&set.sql).await.map_err(|error| {
             match error.code().map(|code| code.code()) {
                 // Not for a missing right, which nobody finds by looking at the table.
                 Some(code) if code.starts_with("42") && code != "42501" => NotApplied::TableChanged,
@@ -190,9 +190,7 @@ impl PgWriter {
         else {
             return Err(NotApplied::TableChanged);
         };
-        if shape.update_row(&chosen) != set.sql {
-            return Err(NotApplied::TableChanged);
-        }
+        let update = Confirmed::of(unconfirmed, &set.sql, &shape.update_row(&chosen))?;
         let reader = RowReader::new(
             client,
             &shape,
@@ -209,16 +207,7 @@ impl PgWriter {
         if before.iter().any(|row| row.state != RowState::Before) {
             return Err(NotApplied::Conflict(before));
         }
-        let written = try_join_all(set.rows.iter().map(|row| {
-            let values: Vec<_> = row.after.iter().chain(&row.key).map(bound).collect();
-            let update = &update;
-            async move { client.execute(update, &references(&values)).await }
-        }))
-        .await
-        .map_err(engine)?;
-        if written.iter().any(|&rows| rows != 1) {
-            return Err(not_as_reviewed().into());
-        }
+        self.update(client, &update).await?;
         // A rule that the table checks at the end is checked now, while the change can still be
         // refused with a reason.
         client
@@ -227,6 +216,24 @@ impl PgWriter {
             .map_err(engine)?;
         let after = reader.compare(set).await.map_err(engine)?;
         if after.iter().any(|row| row.state != RowState::After) {
+            return Err(not_as_reviewed().into());
+        }
+        Ok(())
+    }
+
+    /// Updates each row by its key.
+    async fn update(
+        &self,
+        client: &Client,
+        update: &Confirmed<Statement>,
+    ) -> Result<(), NotApplied> {
+        let written = try_join_all(self.set.rows.iter().map(|row| {
+            let values: Vec<_> = row.after.iter().chain(&row.key).map(bound).collect();
+            async move { client.execute(update.get(), &references(&values)).await }
+        }))
+        .await
+        .map_err(|error| NotApplied::Failed(write_error(&error)))?;
+        if written.iter().any(|&rows| rows != 1) {
             return Err(not_as_reviewed().into());
         }
         Ok(())
