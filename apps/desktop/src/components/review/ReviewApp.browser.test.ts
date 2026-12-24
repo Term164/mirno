@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 import type { ProposalState } from "@mirno/contracts";
@@ -18,6 +18,11 @@ async function open(options: MemoryReviewOptions = {}) {
 }
 
 const approve = () => page.getByRole("button", { name: "Approve 3 updates once" });
+/** Counts how often the window was asked to close, and keeps it open. */
+const closing = () => vi.spyOn(window, "close").mockImplementation(() => undefined);
+
+afterEach(() => vi.restoreAllMocks());
+
 const kinds = (review: { requests: { kind: string }[] }) => review.requests.map((r) => r.kind);
 
 describe("ReviewApp", () => {
@@ -53,6 +58,21 @@ describe("ReviewApp", () => {
       { kind: "askApproval", proposalId: "prp_accounts", previewId: "prv_1" },
     ]);
     expect(approve().elements()).toHaveLength(0);
+  });
+
+  it("closes after a change was saved, and stays when it was not or when it was a test", async () => {
+    const closed = closing();
+    const no = await open({ answer: "cancel" });
+    await approve().click();
+    await expect.element(page.getByText(/You did not approve/)).toBeVisible();
+    expect(closed).not.toHaveBeenCalled();
+    no.close?.();
+    document.body.replaceChildren();
+
+    await open();
+    await approve().click();
+    await expect.element(page.getByText("Saved", { exact: true })).toBeVisible();
+    await expect.poll(() => closed.mock.calls.length).toBe(1);
   });
 
   it("says that nothing changed after a no, and can ask again", async () => {

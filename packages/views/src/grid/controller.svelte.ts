@@ -68,6 +68,8 @@ interface Copied {
   message: string;
   /** The same in a few words, shown next to the copy button. */
   notice: string;
+  /** Some values are cut or only described in the text. */
+  incomplete: boolean;
 }
 
 /** The menu of a cell, with where on the screen it was asked for. */
@@ -388,6 +390,7 @@ export class GridController {
       text: result.text,
       message: copyAnnouncement(result, { headers: withHeaders, spreadsheet }),
       notice: copyNotice(result),
+      incomplete: result.incomplete,
     };
   }
 
@@ -407,8 +410,15 @@ export class GridController {
     return this.#copy(bounds, withHeaders, false);
   }
 
+  /** Every row and column as they are shown: sorted, filtered and with the edits in them. */
+  copyTable(): Copied | null {
+    if (this.view.count === 0) return null;
+    const bounds = { top: 0, bottom: this.view.count - 1, left: 0, right: this.#lastCol() };
+    return this.#copy(bounds, true, true);
+  }
+
   /** Says something to everyone: read out, and shown for a moment. */
-  #tell(message: string, notice: string): void {
+  tell(message: string, notice: string): void {
     this.announcement = message;
     this.notice = notice;
     clearTimeout(this.#noticeTimer);
@@ -417,14 +427,14 @@ export class GridController {
 
   async writeClipboard(copied: Copied | null): Promise<void> {
     if (!copied) {
-      this.#tell(SELECT_CELLS_FIRST, SELECT_CELLS_FIRST);
+      this.tell(SELECT_CELLS_FIRST, SELECT_CELLS_FIRST);
       return;
     }
     try {
       await navigator.clipboard.writeText(copied.text);
-      this.#tell(copied.message, copied.notice);
+      this.tell(copied.message, copied.notice);
     } catch {
-      this.#tell(COPY_REFUSED, COPY_REFUSED);
+      this.tell(COPY_REFUSED, COPY_REFUSED);
     }
   }
 
@@ -443,7 +453,7 @@ export class GridController {
     if (!copied || !event.clipboardData) return;
     event.clipboardData.setData("text/plain", copied.text);
     event.preventDefault();
-    this.#tell(copied.message, copied.notice);
+    this.tell(copied.message, copied.notice);
   };
 
   /* ---------- keyboard ---------- */

@@ -1,7 +1,7 @@
-import type { SavedQuery } from "@mirno/contracts";
+import type { Cell, SavedQuery } from "@mirno/contracts";
 import { analyze } from "../analyze";
 import { keptPages, shownBy } from "../edits";
-import { Failure } from "../failure";
+import { Failure, sleep } from "../failure";
 import type { Handlers } from "./types";
 
 const PLAN_NOTE = "This is a plan estimate. The query was not run and nothing was measured.";
@@ -113,6 +113,23 @@ export const artifactHandlers = {
       code: "RESULT_EXPIRED",
       message: "This value is too long to show in full. Select a part of it in the query.",
     });
+  },
+  saveResult: async (service, request) => {
+    const { pages, title } = shownBy(service, request.resultId);
+    if (service.options.confirmDelayMs > 0) await sleep(service.options.confirmDelayMs);
+    if (service.options.confirmChoice === "cancel") return { kind: "saveResult", saved: null };
+    const cells = pages.flat(2);
+    const whole = (cell: Cell) =>
+      cell.t !== "bytes" && cell.t !== "unsupported" && !(cell.t === "text" && cell.truncated);
+    const name = title.replace(/[^\p{L}\p{N}_-]+/gu, " ").trim() || "result";
+    return {
+      kind: "saveResult",
+      saved: {
+        name: `${name}.${request.format === "json" ? "json" : "csv"}`,
+        rows: pages.flat().length,
+        notWhole: cells.filter((cell) => !whole(cell)).length,
+      },
+    };
   },
   explainArtifact: (service, request) => {
     const artifact = service.artifactOf(request.artifactId);

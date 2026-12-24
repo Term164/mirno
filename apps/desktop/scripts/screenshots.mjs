@@ -110,9 +110,11 @@ try {
   // A change that the agent proposes and a person reviews.
   await ask("Disable the three test accounts.");
   await button(/Disable 3 test accounts/).click();
-  const opened = page.waitForEvent("popup");
-  await button("Open review window").click();
-  const review = await opened;
+  // Waited for together, so that a failed click still ends in the cleaning up below.
+  const [review] = await Promise.all([
+    page.waitForEvent("popup"),
+    page.getByRole("button", { name: "Review change", exact: true }).click(),
+  ]);
   await review.setViewportSize(REVIEW);
   await review.getByRole("button", { name: "Approve 3 updates once" }).waitFor();
   await shoot(review, "review");

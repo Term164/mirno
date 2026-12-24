@@ -504,6 +504,30 @@
           ]
         },
         {
+          "description": "`None` when the person closed the dialog.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "saveResult"
+            },
+            "saved": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/SavedFile"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
           "type": "object",
           "properties": {
             "kind": {
@@ -3077,6 +3101,32 @@
         "sequence",
         "firstRow",
         "rows"
+      ]
+    },
+    "SavedFile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "description": "As the person named it, without its folder.",
+          "type": "string"
+        },
+        "rows": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "notWhole": {
+          "description": "Values that are cut or only described in the file, such as binary ones.",
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "rows",
+        "notWhole"
       ]
     },
     "ExplainPlan": {

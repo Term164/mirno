@@ -219,6 +219,8 @@ pub struct Limits {
     pub result_handles_max: usize,
     /// How much of the first prompt becomes the thread title.
     pub thread_title_max_chars: usize,
+    /// Longest name Mirno gives a file with the rows of a result, without its ending.
+    pub export_name_max_chars: usize,
     /// Longest title or measure of a chart.
     pub chart_text_max_chars: usize,
     pub sessions: SessionLimits,

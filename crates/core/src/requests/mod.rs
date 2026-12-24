@@ -230,6 +230,9 @@ impl Service {
             } => Response::GetCellValue {
                 value: self.fetch_cell_value(&result_id, row, &column_id).await?,
             },
+            Request::SaveResult { result_id, format } => Response::SaveResult {
+                saved: self.save_result(request_id, &result_id, format).await?,
+            },
 
             // Access
             Request::ResolveAccess {

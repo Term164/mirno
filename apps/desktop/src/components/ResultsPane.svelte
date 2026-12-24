@@ -150,6 +150,8 @@
               {rowHeight}
               {editing}
               loadFull={(row, column) => app.runner.fullValue(result, row, column)}
+              save={(format) => app.runner.saveResult(result, format)}
+              unfinished={result.status !== "ready"}
             />
           </div>
           <EditBar {result} />

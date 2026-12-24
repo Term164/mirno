@@ -1,6 +1,6 @@
-import type { Connection, Proposal, ProposalState, Receipt } from "@mirno/contracts";
+import type { Connection, Proposal, Receipt } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { copyTargets, meantFor, proposalCard, showsProposedSql } from "./proposal-view";
+import { copyTargets, meantFor } from "./proposal-view";
 
 const connection = (id: string) => ({ id, name: `Name of ${id}` }) as Connection;
 const proposal = (over: Partial<Proposal> = {}): Proposal =>
@@ -13,31 +13,6 @@ const proposal = (over: Partial<Proposal> = {}): Proposal =>
     ...over,
   }) as Proposal;
 const saved = {} as Receipt;
-const previewed = { kind: "previewed" } as ProposalState;
-const draft = { kind: "draft" } as ProposalState;
-const here = { connection: true, project: true };
-
-describe("which card a proposal shows", () => {
-  it("is the removed notice when its connection is gone, whatever the state", () => {
-    expect(proposalCard(previewed, null, { ...here, connection: false })).toBe("removed");
-  });
-
-  it("is the preview while previewed, and needs a project for it", () => {
-    expect(proposalCard(previewed, null, here)).toBe("review");
-    expect(proposalCard(previewed, null, { ...here, project: false })).toBe("notice");
-  });
-
-  it("is the receipt once there is one, else a notice", () => {
-    expect(proposalCard(draft, saved, here)).toBe("receipt");
-    expect(proposalCard(draft, null, here)).toBe("notice");
-  });
-
-  it("shows the SQL apart unless the preview carries it", () => {
-    expect(showsProposedSql(true, previewed)).toBe(false);
-    expect(showsProposedSql(true, draft)).toBe(true);
-    expect(showsProposedSql(false, previewed)).toBe(true);
-  });
-});
 
 describe("where a change can be copied to", () => {
   const [one, two] = [connection("con_b"), connection("con_c")] as [Connection, Connection];

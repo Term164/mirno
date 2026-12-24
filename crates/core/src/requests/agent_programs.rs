@@ -68,13 +68,11 @@ impl Service {
         self.use_program(request_id, provider_id, None).await
     }
 
-    fn no_open_dialog(&self) -> Result<MutexGuard<'_, ()>, ServiceError> {
-        self.choosing_program.try_lock().map_err(|_| {
-            ServiceError::new(
-                ErrorCode::Busy,
-                "Finish choosing a program in the open dialog first.",
-            )
-        })
+    /// Two file dialogs on top of each other could be mixed up.
+    pub(crate) fn no_open_dialog(&self) -> Result<MutexGuard<'_, ()>, ServiceError> {
+        self.file_dialog
+            .try_lock()
+            .map_err(|_| ServiceError::new(ErrorCode::Busy, "Finish the open file dialog first."))
     }
 
     fn with_program(&self, provider_id: &str) -> Result<Provider, ServiceError> {

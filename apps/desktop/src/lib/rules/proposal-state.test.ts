@@ -86,9 +86,9 @@ describe("what a state means for the windows", () => {
     }
   });
 
-  it("lets a person throw away only a change that has not been previewed or has gone stale", () => {
+  it("lets a person throw away only a change that was not made or refused yet", () => {
     const discardable = states.filter(canDiscard).map((state) => state.kind);
-    expect(discardable).toEqual(["draft", "expired", "ineligible"]);
+    expect(discardable).toEqual(["draft", "previewed", "expired", "ineligible"]);
   });
 
   it("offers fresh values only where they can help", () => {

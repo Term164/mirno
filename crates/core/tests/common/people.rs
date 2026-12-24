@@ -143,6 +143,8 @@ pub struct TestSetupHost {
     pub chosen: Mutex<VecDeque<Option<PathBuf>>>,
     /// The agents a program was asked for, with the program in use then.
     pub programs: Mutex<Vec<(String, Option<PathBuf>)>>,
+    /// The names suggested for files.
+    pub suggested: Mutex<Vec<String>>,
     /// Nobody answers the dialog for a program.
     pub keeps_open: AtomicBool,
 }
@@ -165,6 +167,10 @@ impl SetupHost for TestSetupHost {
         if self.keeps_open.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
+        Ok(self.chosen.lock().unwrap().pop_front().flatten())
+    }
+    async fn choose_save_path(&self, name: &str) -> Result<Option<PathBuf>, ServiceError> {
+        self.suggested.lock().unwrap().push(name.to_owned());
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
     }
     async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {

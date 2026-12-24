@@ -12,7 +12,8 @@
 
 {#if newestFirst.length === 0}
   <p class="empty">
-    Proposed changes and their receipts appear here. Use Propose change on a tab to draft one.
+    Proposed changes and their receipts appear here. Edit a cell in a result, or write an UPDATE and
+    choose Review change.
   </p>
 {:else}
   <ul>

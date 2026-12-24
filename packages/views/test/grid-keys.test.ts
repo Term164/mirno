@@ -130,7 +130,7 @@ describe("grid wording and widths", () => {
     );
     expect(
       copyAnnouncement({ ...base, formulaRisk: true }, { headers: true, spreadsheet: false }),
-    ).toContain("Use Copy for spreadsheets.");
+    ).toContain("Use Copy selection for spreadsheets");
     expect(
       copyAnnouncement({ ...base, formulaRisk: true }, { headers: true, spreadsheet: true }),
     ).not.toContain("formula");

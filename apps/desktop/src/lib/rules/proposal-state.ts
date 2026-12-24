@@ -18,6 +18,8 @@ const notice = (
   body?: string,
 ): NoticeSpec => ({ tone, title, live, compact: false, buttons: [], ...(body ? { body } : {}) });
 
+const rowsText = (count: number): string => (count === 1 ? "1 row" : `${count} rows`);
+
 type Kind = ProposalState["kind"];
 type Of<K extends Kind> = Extract<ProposalState, { kind: K }>;
 
@@ -64,11 +66,17 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
   },
   previewed: {
     reviewable: true,
-    discardable: false,
+    discardable: true,
     reviewCard: true,
     refreshLabel: null,
     status: () => "Waiting for review",
-    notice: () => null,
+    notice: ({ plan }, connectionName) =>
+      notice(
+        "review",
+        "Waiting for your review. No changes have been made.",
+        "status",
+        `The review window shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
+      ),
     test: () => NOT_CHANGED,
   },
   expired: {

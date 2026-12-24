@@ -94,7 +94,7 @@ export function resultNotices(input: ResultStateInput): PlacedNotice[] {
         body: runError.message,
         live: "alert",
         buttons: input.canPropose
-          ? [{ label: "Propose this change", effect: { kind: "proposeChange" }, disabled: null }]
+          ? [{ label: "Review this change", effect: { kind: "proposeChange" }, disabled: null }]
           : [],
         followUp: runError.nextAction,
       }),

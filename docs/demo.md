@@ -70,7 +70,7 @@ sqlite3 .mirno/dev/sample/lumen_production.sqlite "UPDATE accounts SET display_n
 
 For the native app the file is in `sample` in [Mirno's folder](backup.md#what-is-where).
 
-Open **Changes**, then **Disable 3 test accounts**, then **Revert**, then **Open review window**. Mirno names row 118, says that another column changed, and updates no row, not even the other two.
+Open **Changes**, then **Disable 3 test accounts**, then **Revert**. The review opens. Mirno names row 118, says that another column changed, and updates no row, not even the other two.
 
 ## 8. A revert that works
 

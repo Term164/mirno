@@ -1,10 +1,20 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, Pencil, X } from "@lucide/svelte";
-  import { defaults, type ResultColumn, type TruncationReason } from "@mirno/contracts";
+  import { ArrowDown, ArrowUp, Copy, Download, Pencil, X } from "@lucide/svelte";
+  import {
+    defaults,
+    toServiceError,
+    type ExportFormat,
+    type ResultColumn,
+    type SavedFile,
+    type TruncationReason,
+  } from "@mirno/contracts";
   import { alignmentFor, displayCell, formatCount, isMonoColumn } from "../format/cell";
   import { ScannedColumns } from "../format/infer";
   import { inert } from "../format/inert";
   import {
+    COPY_INCOMPLETE,
+    savedCaveat,
+    savedNotice,
     scopeLabel,
     scopeText,
     sortLabel as sortText,
@@ -40,6 +50,13 @@
      * it, and the column. Without it the inspector says the preview is all there is.
      */
     loadFull?: ((row: number, column: number) => Promise<string>) | undefined;
+    /**
+     * Saves every row of the result as a file. Null when the person changed their mind. Without it
+     * there is no Export button.
+     */
+    save?: ((format: ExportFormat) => Promise<SavedFile | null>) | undefined;
+    /** Rows are still coming in, or never all came, so they cannot be saved. */
+    unfinished?: boolean;
   }
 
   let {
@@ -50,6 +67,8 @@
     rowHeight = defaults.grid.rowHeightPx,
     editing = undefined,
     loadFull = undefined,
+    save = undefined,
+    unfinished = false,
   }: Props = $props();
 
   const uid = $props.id();
@@ -149,6 +168,59 @@
     );
     return items;
   });
+
+  const FORMATS: { format: ExportFormat; label: string }[] = [
+    { format: "csv", label: "Save as CSV…" },
+    { format: "spreadsheetCsv", label: "Save as CSV for spreadsheets…" },
+    { format: "json", label: "Save as JSON…" },
+  ];
+  let exportButton = $state<HTMLButtonElement>();
+  let exportMenu = $state.raw<{ x: number; y: number } | null>(null);
+  let saving = $state(false);
+  /** What went wrong or is missing after a copy or an export. It stays until the next one. */
+  let caveat = $state.raw<{ source: RowSource; text: string } | null>(null);
+  const caveatText = $derived(caveat?.source === source ? caveat.text : "");
+  const loading = $derived(source.loadedCount < source.rowCount);
+
+  function toggleExport(): void {
+    if (exportMenu || !exportButton) {
+      exportMenu = null;
+      return;
+    }
+    const rect = exportButton.getBoundingClientRect();
+    exportMenu = { x: rect.left, y: rect.bottom };
+  }
+
+  function closeExport(): void {
+    exportMenu = null;
+    exportButton?.focus();
+  }
+
+  async function copyTable(): Promise<void> {
+    const copied = g.copyTable();
+    caveat = copied?.incomplete ? { source, text: COPY_INCOMPLETE } : null;
+    await g.writeClipboard(copied);
+  }
+
+  async function saveAs(format: ExportFormat): Promise<void> {
+    if (!save || saving) return;
+    saving = true;
+    caveat = null;
+    const from = source;
+    try {
+      const file = await save(format);
+      if (!file) return;
+      const text = savedCaveat(file, truncated !== null);
+      caveat = { source: from, text };
+      const notice = savedNotice(file);
+      g.tell(`${notice}. ${text}`.trim(), notice);
+    } catch (error) {
+      caveat = { source: from, text: toServiceError(error).message };
+    } finally {
+      saving = false;
+    }
+  }
+
   const sortLabel = $derived(g.sort ? sortText(g.sort, columns[g.sort.col]?.name ?? "column") : "");
   const truncationText = $derived(truncated ? truncationWording(truncated) : "");
 </script>
@@ -199,13 +271,27 @@
     </span>
     <button
       type="button"
-      class="copy-sheet"
-      disabled={!g.bounds}
-      title="Copies the selection with headers. Text that starts with = + - or @ gets an apostrophe so a spreadsheet cannot run it as a formula."
-      onclick={() => void g.writeClipboard(g.copySelection(true, true))}
+      class="tool"
+      disabled={g.view.count === 0 || loading}
+      title="Copies all rows shown here with headers, to paste into a spreadsheet. Text that starts with = + - or @ gets an apostrophe so it cannot run as a formula."
+      onclick={() => void copyTable()}
     >
-      Copy for spreadsheets
+      <Copy size={14} aria-hidden="true" /> Copy table
     </button>
+    {#if save}
+      <button
+        bind:this={exportButton}
+        type="button"
+        class="tool"
+        aria-haspopup="menu"
+        aria-expanded={exportMenu !== null}
+        disabled={unfinished || saving}
+        title="Saves every row as the query returned it. Sorting, filters and edits here are left out."
+        onclick={toggleExport}
+      >
+        <Download size={14} aria-hidden="true" /> Export
+      </button>
+    {/if}
   </div>
 
   <div
@@ -441,6 +527,19 @@
     />
   {/if}
 
+  {#if exportMenu}
+    <GridMenu
+      {...exportMenu}
+      label="Export"
+      opener={exportButton}
+      items={FORMATS.map(({ format, label }) => ({ label, run: () => void saveAs(format) }))}
+      onClose={closeExport}
+    />
+  {/if}
+
+  {#if caveatText !== ""}
+    <p class="refusal" role="alert">{caveatText}</p>
+  {/if}
   {#if g.refusal !== null}
     <p class="refusal">{g.refusal}</p>
   {/if}
@@ -489,7 +588,10 @@
   .toolbar {
     min-width: 0;
   }
-  .copy-sheet {
+  .tool {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     flex: none;
     min-height: var(--mirno-hit);
     padding: 0 var(--mirno-space-2);
@@ -499,7 +601,7 @@
     color: var(--mirno-ink);
     white-space: nowrap;
   }
-  .copy-sheet:disabled {
+  .tool:disabled {
     color: var(--mirno-muted);
     cursor: not-allowed;
   }
