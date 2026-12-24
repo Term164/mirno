@@ -476,3 +476,41 @@ describe("the agent pane", () => {
     await expect.element(pane(screen)).toBeVisible();
   });
 });
+
+describe("a narrow window", () => {
+  const project = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
+    screen.getByRole("complementary", { name: "Project" });
+
+  beforeEach(async () => {
+    await page.viewport(620, 900);
+    prefs.setLayout(defaultLayout());
+  });
+
+  it("shows the whole target beside Ask, however long the title is", async () => {
+    const screen = await mountWindow("investigation", (seed) => {
+      for (const artifact of seed.artifacts ?? []) artifact.title = "Signups by country ".repeat(6);
+    });
+    const ask = screen.getByRole("button", { name: "Ask the agent" });
+    await expect.element(ask).toBeVisible();
+    const head = ask.element().closest("header")!;
+    const allowed = head.querySelector(".perm")!.getBoundingClientRect();
+    expect(allowed.right).toBeLessThan(ask.element().getBoundingClientRect().left);
+  });
+
+  it("shows the tables when somebody wants to browse them", async () => {
+    const screen = await mountWindow();
+    await conversation(screen).getByRole("button", { name: "Browse tables" }).click();
+    await expect.element(project(screen).getByRole("tree")).toBeVisible();
+  });
+
+  it("puts the project pane away once a thread is chosen", async () => {
+    const screen = await mountWindow();
+    await conversation(screen).getByRole("button", { name: "Show project pane" }).click();
+    await project(screen)
+      .getByRole("button", { name: /Weekly signups/ })
+      .first()
+      .click();
+    await expect.element(project(screen)).not.toBeInTheDocument();
+    await expect.element(conversation(screen)).toBeVisible();
+  });
+});

@@ -64,7 +64,10 @@
     attachActiveTab: () => attachCurrent(),
     togglePane: (which) => toggle(which),
     togglePalette: () => (ui.paletteOpen = !ui.paletteOpen),
-    showRailView: (view) => (ui.railView = view),
+    showRailView: (view) => {
+      ui.railView = view;
+      if (!layout.railDocked && ui.overlay !== "rail") toggle("rail");
+    },
     openSettings: (section) => ui.openSettings(section),
     closeOverlay: () => {
       if (!ui.overlay) return false;
@@ -152,7 +155,8 @@
   }
 
   function showAgent(): void {
-    if (!home && !layout.agentDocked && ui.overlay !== "agent") toggle("agent");
+    if (home) ui.overlay = null;
+    else if (!layout.agentDocked && ui.overlay !== "agent") toggle("agent");
   }
 
   async function newThread(): Promise<void> {

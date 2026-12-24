@@ -35,6 +35,8 @@ const REVIEW = {
 const MAIN_NARROW = { width: 620, height: 1000 };
 /** The review and the receipt have less in them, so they fit the width of a phone. */
 const REVIEW_NARROW = { width: 400, height: 720 };
+/** As narrow as its place on the page, and high enough for the whole question. */
+const ACCESS = { width: 400, height: 1000 };
 /** The website shows the review without the empty room below three rows. */
 const REVIEW_SHORT = { width: REVIEW.width, height: 640 };
 const DENSITY = 2;
@@ -200,8 +202,7 @@ async function forSite({ page, button, ask, converter, review: propose }) {
   // The agent asks for access, and the answer is a chart.
   await ask("Which country gained the most signups last week?");
   await button("Allow…").waitFor();
-  // As narrow as its place on the page.
-  await page.setViewportSize(REVIEW_NARROW);
+  await page.setViewportSize(ACCESS);
   await shoot(page, "access", keep, page.getByRole("region", { name: "Access request" }));
   await page.setViewportSize(MAIN);
   await button("Allow…").click();

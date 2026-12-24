@@ -119,7 +119,9 @@
     padding: 0 12px 0 20px;
     border-bottom: 1px solid var(--mirno-rule);
   }
+  /* The title gives way first, then the name of the connection. */
   .title {
+    flex: 0 10000 auto;
     font-size: var(--mirno-text-heading);
     line-height: var(--mirno-leading-heading);
     font-weight: 700;
