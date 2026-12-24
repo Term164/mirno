@@ -85,6 +85,10 @@ export class QueryTab implements TabBase {
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   sqlOpen = $state(false);
+  /** The text as it was last kept in Saved, or null when this tab was not saved. */
+  savedSql = $state<string | null>(null);
+  /** Something arrived in this tab while another was in front, and it has not been looked at. */
+  unseen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
   /** Whether the tab may close, and why not. */
@@ -336,7 +340,18 @@ export type Tab = QueryTab | SchemaTab | ProposalTab;
 /** Open tabs and which one is in front. */
 export class TabSet {
   tabs = $state.raw<Tab[]>([]);
-  activeId = $state<string | null>(null);
+  #activeId = $state<string | null>(null);
+
+  get activeId(): string | null {
+    return this.#activeId;
+  }
+
+  /** The tab in front has been looked at, so its mark for something new goes. */
+  set activeId(id: string | null) {
+    this.#activeId = id;
+    const tab = id === null ? undefined : this.find(id);
+    if (tab?.kind === "query") tab.unseen = false;
+  }
 
   get active(): Tab | null {
     return this.tabs.find((tab) => tab.id === this.activeId) ?? null;

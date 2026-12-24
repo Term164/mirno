@@ -213,18 +213,21 @@
     "rowHeightPx": 28,
     "comfortableRowHeightPx": 32,
     "headerExtraPx": 6,
+    "headerTypePx": 14,
     "gutterPx": 56,
     "overscanRows": 6,
     "overscanCols": 2,
     "defaultColumnPx": 120,
     "minColumnPx": 64,
     "maxColumnPx": 640,
+    "initialMaxColumnPx": 320,
     "resizeStepPx": 16,
     "resizeStepLargePx": 64,
     "fitSampleRows": 200,
     "editorMinPx": 320,
     "editorMaxHeightPx": 160,
-    "filterDelayMs": 150
+    "filterDelayMs": 150,
+    "noticeMs": 4000
   },
   "charts": { "maxRows": 10000 },
   "lineChart": {
@@ -271,11 +274,12 @@
   "shortcuts": {
     "commandPalette": "Mod-k",
     "runStatement": "Mod-Enter",
-    "runScript": "Mod-Shift-Enter",
     "attachSelection": "Mod-l",
     "cancelQuery": "Escape",
     "toggleRail": "Mod-b",
     "toggleAgent": "Mod-j",
-    "newThread": "Mod-n"
+    "newThread": "Mod-n",
+    "newTab": "Mod-t",
+    "closeTab": "Mod-w"
   }
 }

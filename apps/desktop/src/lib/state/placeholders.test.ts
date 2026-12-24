@@ -32,7 +32,7 @@ describe("values for placeholders", () => {
     const tab = (await app.queries.newQueryTab({ sql }))!;
     tab.setParam(0, text("a"));
     select(tab, "SELECT 1;\n");
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(runs.seen[0]).toMatchObject({ params: [] });
   });
 
@@ -44,7 +44,7 @@ describe("values for placeholders", () => {
     tab.setParam(0, text("a"));
     tab.setParam(1, text("b"));
     select(tab, "SELECT id FROM accounts WHERE id = ?");
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(runs.seen).toHaveLength(0);
     expect(tab.runError?.message).toContain("Select the whole statement");
   });
@@ -56,7 +56,7 @@ describe("values for placeholders", () => {
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
     const explaining = app.runner.explain(tab);
     await until(() => plans.seen.length === 1);
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     await plans.release();
     await explaining;
     expect(tab.explain.status).toBe("idle");

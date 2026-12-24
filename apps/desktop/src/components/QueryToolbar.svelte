@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Bookmark, Copy, History, Play, Square } from "@lucide/svelte";
+  import { Bookmark, BookmarkCheck, Copy, History, Play, Square } from "@lucide/svelte";
   import { DropdownMenu } from "bits-ui";
   import { TargetBadge, formatCount, formatDuration, formatUtc } from "@mirno/views";
   import { useApp } from "../context";
@@ -15,7 +15,6 @@
   const app = useApp();
   const commands = useCommands();
   const runStatement = $derived(commands.get("runStatement"));
-  const runScript = $derived(commands.get("runScript"));
   const cancelQuery = $derived(commands.get("cancelQuery"));
 
   const proposeChange = $derived(commands.get("proposeChange"));
@@ -26,6 +25,9 @@
   const blocked = $derived(app.runner.blockReason(tab));
   const runDisabled = $derived(blocked !== null);
   const others = $derived(app.projectConnections.filter((c) => c.id !== tab.connectionId));
+  /** Stays until the text is changed, so the answer to Save does not flash by. */
+  const saved = $derived(tab.savedSql !== null && tab.savedSql === tab.sql);
+
   const sameRevisionStale = $derived(
     connection !== null && connection.revision !== tab.artifact.target.revision,
   );
@@ -114,8 +116,19 @@
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
 
-    <button type="button" class="tool" onclick={() => void app.queries.saveQuery(tab, tab.title)}>
-      <Bookmark size={14} aria-hidden="true" /> Save
+    <button
+      type="button"
+      class="tool"
+      title={saved
+        ? "This text is in Saved. Change it to save again."
+        : "Keeps this text in Saved, under the name of the tab."}
+      onclick={() => void app.queries.saveQuery(tab, tab.title)}
+    >
+      {#if saved}
+        <BookmarkCheck size={14} aria-hidden="true" /> Saved
+      {:else}
+        <Bookmark size={14} aria-hidden="true" /> Save
+      {/if}
     </button>
     {#if tab.saveError}<span class="problem" role="alert">{tab.saveError.message}</span>{/if}
     {#if tab.closing.problem}<span class="problem">{tab.closing.problem}</span>{/if}
@@ -145,15 +158,6 @@
         Propose change
       </button>
     {/if}
-    <button
-      type="button"
-      class="tool secondary"
-      disabled={runScript.disabled !== undefined || tab.busy}
-      onclick={() => void runScript.run()}
-      title="Runs the whole editor text. {runScript.shortcutLabel}"
-    >
-      Run script
-    </button>
     {#if tab.busy}
       <button
         type="button"

@@ -3,7 +3,7 @@
   import { tick } from "svelte";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
-  import { roving } from "@mirno/views";
+  import { TargetIcon, presentTarget, roving } from "@mirno/views";
   import type { Tab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
   import InlineRename from "./InlineRename.svelte";
@@ -16,11 +16,15 @@
   const label = (tab: Tab): string => tab.label(app.tabLookup);
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));
 
-  // The tab in use stays in view when there are more tabs than fit.
+  // The tab in use stays in view when there are more tabs than fit: all of it, with its close
+  // button, and not only the name.
   $effect(() => {
     const id = app.tabs.activeId;
     if (id)
-      document.getElementById(`tab-${id}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      document
+        .getElementById(`tab-${id}`)
+        ?.closest(".tab")
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 
   function onKey(event: KeyboardEvent, index: number): void {
@@ -69,7 +73,9 @@
   >
     {#each app.tabs.tabs as tab, index (tab.id)}
       {const active = $derived(tab.id === app.tabs.activeId)}
-      <div class={["tab", active && "active"]} data-env={connectionOf(tab)?.environment}>
+      {const connection = $derived(connectionOf(tab))}
+      {const target = $derived(connection ? presentTarget(connection) : null)}
+      <div class={["tab", active && "active"]} data-tone={target?.tone}>
         {#if renaming === tab.id}
           <InlineRename
             class="m-input small rename"
@@ -87,14 +93,23 @@
             aria-selected={active}
             aria-keyshortcuts={tab.renamable ? "Delete F2" : "Delete"}
             tabindex={active ? 0 : -1}
-            title="{label(tab)} · {tab.typeLabel} · {connectionOf(tab)?.name ?? ''}"
+            title={[label(tab), tab.typeLabel, connection?.name, target?.text]
+              .filter(Boolean)
+              .join(" · ")}
             onclick={() => (app.tabs.activeId = tab.id)}
             ondblclick={() => tab.renamable && (renaming = tab.id)}
             onkeydown={(e) => onKey(e, index)}
           >
+            {#if connection}
+              <span class="target"><TargetIcon environment={connection.environment} /></span>
+            {/if}
             <span class="text">{label(tab)}</span>
-            {#if tab.busy}<span class="running" aria-label="Running"> ● </span>{/if}
-            <span class="env">{connectionOf(tab)?.name ?? ""}</span>
+            {#if tab.busy}
+              <span class="running" aria-label="Running"> ● </span>
+            {:else if tab.kind === "query" && tab.unseen}
+              <span class="unseen">new</span>
+            {/if}
+            <span class="env">{connection?.name ?? ""}</span>
           </button>
           <button
             type="button"
@@ -137,20 +152,42 @@
     align-self: stretch;
     align-items: stretch;
   }
+  /* A tab keeps its own width and the strip scrolls, so a target is never cut to "Pro…". */
   .tab {
     display: flex;
     align-items: center;
-    flex: 0 1 auto;
+    flex: none;
     max-width: 320px;
-    min-width: 170px;
     border-bottom: 2px solid transparent;
+    --tone: var(--mirno-accent);
+  }
+  .tab[data-tone="info"] {
+    --tone: var(--mirno-info);
+  }
+  .tab[data-tone="review"] {
+    --tone: var(--mirno-review);
+  }
+  .tab[data-tone="production"] {
+    --tone: var(--mirno-production);
   }
   .tab.active {
-    border-bottom-color: var(--mirno-accent);
+    border-bottom-color: var(--tone);
     background: var(--mirno-surface);
   }
-  .tab[data-env="production"].active {
-    border-bottom-color: var(--mirno-production);
+  .target {
+    display: inline-flex;
+    flex: none;
+    color: var(--tone);
+  }
+  .unseen {
+    flex: none;
+    padding: 0 5px;
+    border: 1px solid var(--mirno-info);
+    border-radius: 3px;
+    color: var(--mirno-info);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 14px;
   }
   .label {
     display: flex;
@@ -176,8 +213,8 @@
     white-space: nowrap;
   }
   .env {
-    flex: 0 1 auto;
-    min-width: 6ch;
+    flex: none;
+    max-width: 18ch;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

@@ -9,7 +9,7 @@ describe("what a person typed", () => {
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 100" }))!;
     await until(() => tab.statements.length > 0);
     tab.setSql("SELECT 200");
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(runs.seen).toMatchObject([{ sql: "SELECT 200" }]);
   });
 
@@ -17,7 +17,7 @@ describe("what a person typed", () => {
     const { app, transport } = await open("fresh");
     const runs = gate(transport, "runArtifact");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT 1" }))!;
-    await Promise.all([app.runner.run(tab, "statement"), app.runner.run(tab, "statement")]);
+    await Promise.all([app.runner.run(tab), app.runner.run(tab)]);
     expect(runs.seen).toHaveLength(1);
   });
 

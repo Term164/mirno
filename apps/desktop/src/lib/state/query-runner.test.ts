@@ -7,7 +7,7 @@ describe("running queries", () => {
   it("names the target in the run label and streams rows to ready", async () => {
     const { app } = await open("investigation");
     const tab = app.tabs.activeQuery!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     await until(
       () =>
         tab.activeResult?.status === "ready" && tab.activeVersion === tab.versions.at(-1)?.version,
@@ -25,11 +25,11 @@ describe("running queries", () => {
   it("offers Reconnect for a connection that is down and nothing for a service that is not reachable", async () => {
     const { app } = await open("disconnected");
     const tab = app.tabs.activeQuery!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(tab.runError).toMatchObject({ code: "DISCONNECTED", nextAction: "reconnect" });
     expect(tab.busy).toBe(false);
     app.linkChanged("disconnected");
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(tab.runError?.message).toBe("The service is not reachable.");
     expect(tab.runError?.nextAction).toBeUndefined();
   });
@@ -48,7 +48,7 @@ describe("running queries", () => {
           }
         : c,
     );
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(tab.runError).toBeNull();
     await until(() => !tab.busy);
     expect(tab.activeResult?.status).toBe("ready");
@@ -58,7 +58,7 @@ describe("running queries", () => {
     const { app } = await open("fresh");
     const tab = (await app.queries.newQueryTab({ sql: "SELECT * FROM accounts WHERE id = ?" }))!;
     await until(() => tab.statementParams.length > 0);
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     expect(tab.missingBindings).toBe(true);
     expect(tab.busy).toBe(false);
   });
@@ -70,7 +70,7 @@ describe("running queries", () => {
       connectionId: local.id,
       sql: "SELECT * FROM activity_samples",
     }))!;
-    await app.runner.run(tab, "statement");
+    await app.runner.run(tab);
     await until(() => tab.busy && (tab.activeResult?.rows.loadedCount ?? 0) > 0);
     await app.runner.cancel(tab);
     await until(() => tab.activeResult?.status === "cancelled");

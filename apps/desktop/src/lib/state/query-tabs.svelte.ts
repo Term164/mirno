@@ -89,17 +89,28 @@ export class QueryTabs {
 
   /**
    * A result from the agent opens by itself only when nothing else is open. It never takes focus
-   * from a tab the person is using.
+   * from a tab the person is using. A tab that got something new behind another one is marked
+   * until it is looked at.
    */
   artifactChanged(artifact: Artifact): void {
     const home = this.#host.homeOf(artifact.id);
     if (home) {
-      this.openArtifact(home, artifact, false);
+      const before = home.tabs.find(artifact.id);
+      const known = before?.kind === "query" ? before.versions.length : 0;
+      const tab = this.openArtifact(home, artifact, false);
+      if (artifact.versions.length > known) this.#markUnseen(home, tab);
       return;
     }
     const workspace = this.#host.workspaceOf(artifact.target.connectionId);
-    if (workspace && !workspace.closedTabs.has(artifact.id))
-      this.openArtifact(workspace, artifact, workspace.tabs.active === null);
+    if (!workspace || workspace.closedTabs.has(artifact.id)) return;
+    const tab = this.openArtifact(workspace, artifact, workspace.tabs.active === null);
+    this.#markUnseen(workspace, tab);
+  }
+
+  #markUnseen(workspace: Workspace, tab: QueryTab): void {
+    if (workspace.tabs.activeId === tab.id) return;
+    tab.unseen = true;
+    if (workspace === this.#host.workspace) announcer.say(`New result in the tab ${tab.title}.`);
   }
 
   /* ---------- opening ---------- */
@@ -237,7 +248,8 @@ export class QueryTabs {
     if (tab.kind === "query") {
       const target = version ?? tab.versions.at(-1)?.version ?? null;
       if (target !== null) this.#runner.selectVersion(tab, target);
-      tab.view = "table";
+      // The message points at a result. It opens the way that result is best read.
+      tab.view = tab.active?.chart ? "chart" : "table";
       tab.sqlOpen = version !== null;
     }
   }
@@ -305,8 +317,10 @@ export class QueryTabs {
 
   /* ---------- saved queries ---------- */
 
-  async saveQuery(tab: QueryTab, title: string): Promise<void> {
+  /** Keeps the text of a tab in Saved. Returns whether it is there now. */
+  async saveQuery(tab: QueryTab, title: string): Promise<boolean> {
     const { workspace } = this.#host;
+    const { sql } = tab;
     try {
       await tab.editor.save();
       const response = await this.#host.client.request({
@@ -315,8 +329,12 @@ export class QueryTabs {
         title,
       });
       workspace.saved = upsertById(workspace.saved, response.savedQuery);
+      tab.savedSql = sql;
+      announcer.say(`Saved as ${response.savedQuery.title}.`);
+      return true;
     } catch (error) {
       tab.editor.saveError = toServiceError(error);
+      return false;
     }
   }
 
