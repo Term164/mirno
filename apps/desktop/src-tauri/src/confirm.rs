@@ -386,6 +386,12 @@ fn render(prompt: &AccessPrompt) -> String {
     } else {
         "Results stay on this device.".to_owned()
     };
+    let once = prompt
+        .whole_conversation
+        .map_or_else(String::new, |lasts| {
+            let minutes = lasts.as_secs().div_ceil(60);
+            format!("This covers the whole conversation, for up to {minutes} minutes. Mirno does not ask again for each table.\n\n")
+        });
     format!(
         "{who} asks for access.\n\n\
          Project: {project}\n\
@@ -395,6 +401,7 @@ fn render(prompt: &AccessPrompt) -> String {
          Allowed: {actions}\n\
          Never readable: {denied}\n\n\
          {data}\n\n\
+         {once}\
          {speaker} says: {reason}",
         speaker = if is_program {
             "The program"
@@ -461,6 +468,7 @@ mod tests {
             connection_name: connection.to_owned(),
             environment: Environment::Production,
             denied_columns: vec!["accounts.recovery_code".to_owned()],
+            whole_conversation: None,
         }
     }
 
@@ -624,6 +632,18 @@ mod tests {
             CANCEL_FIRST,
             cfg!(any(target_os = "macos", target_os = "windows"))
         );
+    }
+
+    #[test]
+    fn a_yes_for_a_whole_conversation_says_so_and_how_long_it_lasts() {
+        const COVERS: &str = "covers the whole conversation";
+        let mut once = prompt("Lumen", "Local", true);
+        once.request.tables.clear();
+        once.whole_conversation = Some(std::time::Duration::from_secs(3600));
+        let text = render(&once);
+        assert!(text.contains(COVERS) && text.contains("for up to 60 minutes"));
+        assert!(text.contains("Every table in this database"));
+        assert!(!render(&prompt("Lumen", "Production", true)).contains(COVERS));
     }
 
     #[test]

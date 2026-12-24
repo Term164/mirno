@@ -351,6 +351,8 @@ How it works is in [Changing data](changes.md).
   Why: `SELECT *` reads the restricted column too, so the SQL of the tab is held back. The agent then did not know which table the person was looking at. (2026-12-24)
 - The request for access folds its columns into one line, which says how many it includes.
   Why: With 27 columns, Deny and Allow were out of sight below the list. (2026-12-24)
+- On a connection marked Local, an agent asks once in a conversation. The yes covers the definitions and read-only queries on every table, and ends with the grant, after `grants.defaultTtlSeconds`. The card and the system dialog both say so. Restricted columns stay closed, changes need their review, paired programs are asked as before, and so is every other environment.
+  Why: The real Claude Code asked three times in one short conversation about a local database. The owner chose one question. A paired program has no conversation, and Mirno cannot see where it sends what it reads. (2026-12-24)
 - The rows of a table are drawn in a layer that cannot make its pane scroll.
   Why: In a pane that is a part of a pixel smaller than measured, the scrollbars came and went without end, and the page stopped following. (2026-12-24)
 - The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.

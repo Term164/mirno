@@ -20,6 +20,8 @@ A program runs for one answer, in an empty folder, with the environment variable
 
 Each tool call goes to the same tool host every other caller uses, so grants, limits and the SQL check apply. The agent gets text, never the data of a view.
 
+A call that no grant covers puts a question to the person. It names the tables the call needs. On a connection marked Local it is asked once in a conversation instead, and covers reads of every table. `asks_once_per_conversation` in the environment rules decides that, and `request_access` is the only place that widens a question.
+
 When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything in its process group is stopped.
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.

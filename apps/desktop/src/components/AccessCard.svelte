@@ -1,8 +1,14 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
+  import { defaults } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
   import { useApp } from "../context";
-  import { actionLabel, hideableColumns, tablesText } from "../lib/rules/grants";
+  import {
+    actionLabel,
+    coversConversation,
+    hideableColumns,
+    tablesText,
+  } from "../lib/rules/grants";
   import { tableKey } from "../lib/sql";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
@@ -35,6 +41,7 @@
   let choosing = $state(false);
   const numberOf = (count: number) => (count === 1 ? "1 column" : `${count} columns`);
   const pending = $derived(card.decision === "pending");
+  const minutes = Math.ceil(defaults.grants.defaultTtlSeconds / 60);
 
   function toggleColumn(name: string): void {
     const next = new Set(denied);
@@ -101,6 +108,12 @@
     </dd>
   </dl>
 
+  {#if pending && coversConversation(request)}
+    <p class="once">
+      Mirno asks once for this conversation, because this connection is marked Local. The access
+      ends after {minutes} minutes.
+    </p>
+  {/if}
   {#if pending && alwaysHidden.length > 0}
     <p class="always">
       Always hidden from agents and programs:
@@ -214,7 +227,8 @@
     font-size: var(--mirno-text-chat);
     font-weight: 700;
   }
-  .reason {
+  .reason,
+  .once {
     margin: 0;
   }
   dl {

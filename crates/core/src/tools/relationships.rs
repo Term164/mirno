@@ -166,8 +166,8 @@ impl Service {
         };
         Ok(Done {
             summary: format!(
-                "Showed how {} connect",
-                plural(visible.len(), "table", "tables")
+                "Showed how {}",
+                plural(visible.len(), "table connects", "tables connect")
             ),
             detail: Some(
                 asked

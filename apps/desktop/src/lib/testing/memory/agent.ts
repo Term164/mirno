@@ -135,7 +135,10 @@ export class SimulatedAgent {
           await say(fillText(step.text, values));
           return null;
         case "requireAccess": {
-          if (!this.#access.needsGrant(connection) || this.#access.hasGrant(connection.id))
+          if (
+            !this.#access.needsGrant(connection, providerId) ||
+            this.#access.hasGrant(connection.id, threadId)
+          )
             return null;
           const { request, decision } = this.#access.request(
             connection,

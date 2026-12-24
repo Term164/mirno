@@ -302,6 +302,15 @@ impl Service {
         }
     }
 
+    /// How long access lasts when nobody ends it before.
+    pub(super) fn grant_lasts(&self) -> Duration {
+        let seconds = self
+            .grants
+            .default_ttl_seconds
+            .min(self.grants.maximum_ttl_seconds);
+        Duration::from_secs(u64::try_from(seconds).unwrap_or(0))
+    }
+
     pub(super) async fn create_grant(
         &self,
         request: &AccessRequest,
@@ -310,10 +319,7 @@ impl Service {
         authorization: &str,
     ) -> Result<Grant, ServiceError> {
         let now = self.clock.now();
-        let ttl = self
-            .grants
-            .default_ttl_seconds
-            .min(self.grants.maximum_ttl_seconds);
+        let lasts = self.grant_lasts();
         let grant = Grant {
             id: GrantId::generate(),
             actor: request.actor.clone(),
@@ -324,10 +330,9 @@ impl Service {
             tables: request.tables.clone(),
             denied_columns,
             created_at: stamp(now),
-            expires_at: stamp(now + chrono::Duration::seconds(ttl)),
+            expires_at: stamp(now + lasts),
             revoked_at: None,
         };
-        let lasts = Duration::from_secs(u64::try_from(ttl).unwrap_or(0));
         self.grant_deadlines.start(&grant.id, lasts);
         let stored = grant.clone();
         self.db(move |db| db.insert_grant(&stored)).await?;

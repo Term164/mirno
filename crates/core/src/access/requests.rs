@@ -14,6 +14,9 @@ use mirno_contracts::{
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;
 
+/// All that an agent can do with a database before a change. Writing is never part of a grant.
+const EVERY_READ: &[GrantAction] = &[GrantAction::ReadMetadata, GrantAction::RunQuery];
+
 const DENIED: &str = "The person denied access.";
 
 fn person_said_no() -> ServiceError {
@@ -33,6 +36,21 @@ impl Answer {
             Self::No => Err(person_said_no()),
         }
     }
+}
+
+/// Whether one question covers the conversation. A paired program has no conversation, and Mirno
+/// cannot see where it sends what it reads, so it asks for each table.
+fn asks_once(wanted: &Wanted<'_>) -> bool {
+    matches!(wanted.actor, Actor::Agent { .. }) && wanted.rt.rules().asks_once_per_conversation
+}
+
+/// Whether a request is for a whole conversation, as `asks_once` makes them.
+fn covers_the_conversation(request: &AccessRequest) -> bool {
+    matches!(request.actor, Actor::Agent { .. })
+        && request.tables.is_empty()
+        && EVERY_READ
+            .iter()
+            .all(|action| request.actions.contains(action))
 }
 
 fn describe_tables(tables: &[TableRef]) -> String {
@@ -88,14 +106,26 @@ impl Service {
         wanted: Wanted<'_>,
         purpose: &str,
     ) -> Result<(), ServiceError> {
+        // What set the question off is said, also when the question is about more.
+        let reason = format!("{purpose} on {}.", describe_tables(wanted.tables));
+        let every_read = self.required_actions(wanted.actor, EVERY_READ);
+        let question_about = if asks_once(&wanted) {
+            Wanted {
+                actions: &every_read,
+                tables: &[],
+                ..wanted
+            }
+        } else {
+            wanted
+        };
         let Some(asker) = self.asker(wanted.actor)? else {
             return self
-                .ask_person(wanted, purpose, None)
+                .ask_person(question_about, &reason, None)
                 .await
                 .and_then(Answer::granted);
         };
         let question = asker.asking().take_turn().await;
-        if let Some(told) = question.ended_meanwhile(Asked::of_wanted(&wanted)) {
+        if let Some(told) = question.ended_meanwhile(Asked::of_wanted(&question_about)) {
             return Err(told.clone());
         }
         if asker.asking().stopped() {
@@ -108,9 +138,12 @@ impl Service {
             return Ok(());
         }
         match asker {
-            Asker::Turn(_) => self.ask_one(wanted, purpose, &asker, question).await,
+            Asker::Turn(_) => {
+                self.ask_one(question_about, &reason, &asker, question)
+                    .await
+            }
             Asker::Client(_) => {
-                self.ask_beyond_the_call(wanted, purpose, asker, question)
+                self.ask_beyond_the_call(question_about, &reason, asker, question)
                     .await
             }
         }
@@ -122,14 +155,14 @@ impl Service {
     async fn ask_beyond_the_call(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
-        purpose: &str,
+        reason: &str,
         asker: Asker,
         question: Question,
     ) -> Result<(), ServiceError> {
         let service = Arc::clone(self);
         let (actor, rt) = (wanted.actor.clone(), Arc::clone(wanted.rt));
         let (actions, tables) = (wanted.actions.to_vec(), wanted.tables.to_vec());
-        let (columns, purpose) = (wanted.columns.to_vec(), purpose.to_owned());
+        let (columns, reason) = (wanted.columns.to_vec(), reason.to_owned());
         let asked = tokio::spawn(async move {
             let wanted = Wanted {
                 actor: &actor,
@@ -138,7 +171,7 @@ impl Service {
                 tables: &tables,
                 columns: &columns,
             };
-            service.ask_one(wanted, &purpose, &asker, question).await
+            service.ask_one(wanted, &reason, &asker, question).await
         });
         asked
             .await
@@ -148,11 +181,11 @@ impl Service {
     async fn ask_one(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
-        purpose: &str,
+        reason: &str,
         asker: &Asker,
         question: Question,
     ) -> Result<(), ServiceError> {
-        let answer = self.ask_person(wanted, purpose, Some(asker)).await;
+        let answer = self.ask_person(wanted, reason, Some(asker)).await;
         // Calls that waited for this question are told how it ended, a no or running out of time.
         let ended = match &answer {
             Ok(Answer::Yes) => None,
@@ -166,7 +199,7 @@ impl Service {
     async fn ask_person(
         self: &Arc<Self>,
         wanted: Wanted<'_>,
-        purpose: &str,
+        reason: &str,
         asker: Option<&Asker>,
     ) -> Result<Answer, ServiceError> {
         let turn = asker.and_then(Asker::turn);
@@ -192,18 +225,13 @@ impl Service {
             target: rt.target(),
             actions: wanted.actions.to_vec(),
             tables: tables.to_vec(),
-            reason: format!("{purpose} on {}.", describe_tables(tables)),
+            reason: reason.to_owned(),
             provider_name: leaves_device.then_some(provider_name).flatten(),
             leaves_device,
         };
         if rt.rules().grants_local_agents && !leaves_device {
-            // A local database is one scope: the grant covers every table.
-            let local = AccessRequest {
-                tables: Vec::new(),
-                ..request.clone()
-            };
             let grant = self
-                .create_grant(&local, rt, Vec::new(), "auto-local")
+                .create_grant(&request, rt, Vec::new(), "auto-local")
                 .await?;
             if let Some(turn) = turn {
                 self.push_part(
@@ -394,6 +422,7 @@ impl Service {
             connection_name,
             environment,
             denied_columns: denied.clone(),
+            whole_conversation: covers_the_conversation(&request).then(|| self.grant_lasts()),
         };
         let pressed = self
             .pressed(self.confirmation.confirm_access(question))

@@ -9,18 +9,22 @@ import { createMemoryTransport } from "../lib/testing/memory-transport";
 
 const apps: AppState[] = [];
 
-/** Drives the real flow: the memory agent asks for access to Production. */
-async function setup(confirmChoice: "allow" | "cancel" = "allow") {
+/** Drives the real flow: the memory agent asks for access. */
+async function setup(
+  confirmChoice: "allow" | "cancel" = "allow",
+  environment: "production" | "local" = "production",
+) {
   const transport = createMemoryTransport(fixture("fresh").seed, {
     confirmDelayMs: 400,
     agentDelayMs: 0,
     confirmChoice,
+    asksOnLocal: true,
   });
   const app = new AppState(new MirnoClient(transport));
   apps.push(app);
   await app.start();
-  const production = app.projectConnections.find((c) => c.environment === "production")!;
-  await app.setDefaultConnection(production.id);
+  const connection = app.projectConnections.find((c) => c.environment === environment)!;
+  await app.setDefaultConnection(connection.id);
   await app.queries.newQueryTab();
   app.threads.composer.text = "Which country gained the most signups last week?";
   await app.threads.composer.send();
@@ -42,6 +46,35 @@ describe("AccessCard", () => {
     await expect.element(page.getByRole("button", { name: "Allow…" })).toBeEnabled();
     await expect.element(page.getByRole("button", { name: "Deny" })).toBeEnabled();
     await expect.element(page.getByText("Allowed.")).not.toBeInTheDocument();
+  });
+
+  it("asks once for a conversation on a local database, and says so", async () => {
+    const { app, request } = await setup("allow", "local");
+    const answered = (times: number) =>
+      vi.waitFor(() => {
+        const { messages, running } = app.threads.conversations.active!;
+        expect(messages.filter((message) => message.role === "agent")).toHaveLength(times);
+        expect(running).toBe(false);
+      });
+    const screen = await render(AccessCardHarness, { app, requestId: request.id });
+    await expect.element(page.getByText(/asks once for this conversation/)).toBeVisible();
+    await expect.element(page.getByText(/^Every table/)).toBeVisible();
+    await expect.element(page.getByText(/Rows you allow leave this device/)).toBeVisible();
+    await screen.getByRole("button", { name: "Allow…" }).click();
+    await expect.element(page.getByText("Allowed.")).toBeVisible();
+    // A second question in the same conversation is answered without another request.
+    await answered(1);
+    app.threads.composer.text = "Which country gained the most signups last week?";
+    await app.threads.composer.send();
+    await answered(2);
+    expect(app.access.cards).toHaveLength(1);
+  });
+
+  it("promises no more than the tables it names on production", async () => {
+    const { app, request } = await setup();
+    await render(AccessCardHarness, { app, requestId: request.id });
+    await expect.element(page.getByText("core.signup_comparison")).toBeVisible();
+    expect(page.getByText(/asks once/).elements()).toHaveLength(0);
   });
 
   it("folds the columns, and says how many the access includes", async () => {

@@ -26,14 +26,30 @@ export class AccessDesk {
     this.#state = state;
   }
 
-  hasGrant(connectionId: string): boolean {
+  /** Whether the agent was given access in this conversation. */
+  hasGrant(connectionId: string, threadId: string): boolean {
     const now = Date.now();
-    return this.#state.grants.some((g) => g.connectionId === connectionId && isGrantActive(g, now));
+    return this.#state.grants.some(
+      (g) =>
+        g.connectionId === connectionId &&
+        g.actor.kind === "agent" &&
+        g.actor.threadId === threadId &&
+        isGrantActive(g, now),
+    );
   }
 
-  /** Local and sandbox targets are open to agents. Everything else needs a grant. */
-  needsGrant(connection: Connection): boolean {
-    return connection.environment !== "local" && connection.environment !== "sandbox";
+  /**
+   * Local and sandbox targets are open to an agent on this device. Everything else needs a grant,
+   * and so does a local database once its rows would leave the device.
+   */
+  needsGrant(connection: Connection, providerId: string): boolean {
+    if (connection.environment === "local")
+      return this.#state.options.asksOnLocal && this.#leavesDevice(providerId);
+    return connection.environment !== "sandbox";
+  }
+
+  #leavesDevice(providerId: string): boolean {
+    return this.#state.providers.find((p) => p.id === providerId)?.leavesDevice ?? false;
   }
 
   request(
@@ -44,15 +60,21 @@ export class AccessDesk {
   ): { request: AccessRequest; decision: Promise<boolean> } {
     const state = this.#state;
     const provider = state.providers.find((p) => p.id === providerId);
+    const leavesDevice = this.#leavesDevice(providerId);
+    // A local database is asked for once in a conversation, for every table.
+    const once = connection.environment === "local";
     const request: AccessRequest = {
       id: state.id("acc"),
       actor: { kind: "agent", providerId, threadId },
       target: state.targetOf(connection),
-      actions: ask.actions,
-      tables: ask.tables,
+      actions: [
+        ...(once ? (["readMetadata", "runQuery"] as const) : ask.actions),
+        ...(once && leavesDevice ? (["shareWithProvider"] as const) : []),
+      ],
+      tables: once ? [] : ask.tables,
       reason: ask.reason,
-      providerName: provider?.leavesDevice ? provider.name : null,
-      leavesDevice: provider?.leavesDevice ?? false,
+      providerName: leavesDevice ? (provider?.name ?? null) : null,
+      leavesDevice,
     };
     return { request, decision: this.open(request) };
   }

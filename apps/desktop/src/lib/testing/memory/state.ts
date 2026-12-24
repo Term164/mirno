@@ -29,6 +29,11 @@ export interface MemoryOptions {
   confirmDelayMs: number;
   /** What the person does in the native dialog. */
   confirmChoice: "allow" | "cancel";
+  /**
+   * Whether an agent whose rows leave the device asks for a local database, as the service has it.
+   * Left out, the window starts as if that had been allowed.
+   */
+  asksOnLocal: boolean;
   /** Delay between streamed agent words. */
   agentDelayMs: number;
   /** Emit query events before the runArtifact response, as a fast service might. */
@@ -39,6 +44,7 @@ export const defaultMemoryOptions: MemoryOptions = {
   streamDelayMs: defaults.simulator.chunkDelayMs,
   confirmDelayMs: defaults.memoryService.confirmDelayMs,
   confirmChoice: "allow",
+  asksOnLocal: false,
   agentDelayMs: defaults.memoryService.agentDelayMs,
   eventsBeforeResponse: false,
 };

@@ -31,10 +31,14 @@
     ),
   ]);
 
-  /** In a tab the answer comes first. Notes stand below it, and access that was given is over. */
+  /**
+   * In a tab the answer comes first. Notes stand below it, access that was given is over, and a map
+   * of a single table shows nothing that the words do not say.
+   */
   const aside = (part: UiPart): boolean =>
     place === "tab" &&
     (part.kind === "notice" ||
+      (part.kind === "map" && part.tables.length < 2) ||
       ((part.kind === "artifact" || part.kind === "proposal") && !made.includes(part)) ||
       (part.kind === "access" && app.access.get(part.request.id)?.decision === "allowed"));
 

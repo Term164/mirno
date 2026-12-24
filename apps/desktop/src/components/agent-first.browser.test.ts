@@ -231,26 +231,52 @@ describe("a change to review", () => {
   });
 });
 
+/** An answer as it stands in the window, with nothing left to come. */
+const answerWith = (parts: UiMessage["parts"]): UiMessage => ({
+  id: "msg_answer",
+  role: "agent",
+  author: "Codex",
+  target: null,
+  createdAt: "2026-12-24T12:00:00Z",
+  parts,
+  streaming: false,
+  outcome: "completed",
+  error: null,
+  turnId: null,
+});
+
+describe("a map in the answer about a table", () => {
+  it("is left out of the tab when the table connects to nothing", async () => {
+    const app = new AppState(new MirnoClient(createMemoryTransport(fixture("fresh").seed)));
+    const table = { schema: "core", name: "accounts" };
+    const events = { schema: "core", name: "events" };
+    const drawn = async (tables: (typeof table)[], place: "conversation" | "tab") => {
+      const connectionId = "con_lumen_local";
+      const message = answerWith([
+        { kind: "map", connectionId, asked: [table], tables },
+        { kind: "text", text: "The answer." },
+      ]);
+      const shown = await render(MessageHarness, { app, message, place });
+      const text = shown.container.textContent ?? "";
+      await shown.unmount();
+      return text.includes("How accounts connects");
+    };
+    expect(await drawn([table], "tab")).toBe(false);
+    expect(await drawn([table, events], "tab")).toBe(true);
+    expect(await drawn([table], "conversation")).toBe(true);
+    app.dispose();
+  });
+});
+
 describe("notes of Mirno in an answer", () => {
   it("stand once, and below the answer in a tab", async () => {
     const note = "Allowed reads on Local automatically because it is a local database.";
     const app = new AppState(new MirnoClient(createMemoryTransport(fixture("fresh").seed)));
-    const message: UiMessage = {
-      id: "msg_note",
-      role: "agent",
-      author: "Codex",
-      target: null,
-      createdAt: "2026-12-24T12:00:00Z",
-      parts: [
-        { kind: "notice", text: note },
-        { kind: "text", text: "The answer." },
-        { kind: "notice", text: note },
-      ],
-      streaming: false,
-      outcome: "completed",
-      error: null,
-      turnId: null,
-    };
+    const message = answerWith([
+      { kind: "notice", text: note },
+      { kind: "text", text: "The answer." },
+      { kind: "notice", text: note },
+    ]);
     for (const place of ["conversation", "tab"] as const) {
       const shown = await render(MessageHarness, { app, message, place });
       const text = shown.container.textContent ?? "";

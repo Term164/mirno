@@ -9,7 +9,8 @@
   const problems = $derived(
     activities.filter((a) => a.state === "failed" || a.state === "denied").length,
   );
-  const summary = $derived(activities.map((a) => a.summary).join(" · "));
+  /** Two equal steps are said once. The list below has each of them. */
+  const summary = $derived([...new Set(activities.map((a) => a.summary))].join(" · "));
 </script>
 
 <div class="activity">

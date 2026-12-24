@@ -21,6 +21,17 @@ fn only_a_local_database_is_granted_without_asking() {
 }
 
 #[test]
+fn only_a_local_database_is_asked_for_once_in_a_conversation() {
+    for environment in ALL {
+        assert_eq!(
+            EnvironmentRules::of(environment).asks_once_per_conversation,
+            environment == Environment::Local,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
 fn values_from_production_never_stay_on_disk() {
     for environment in ALL {
         let holds_real_data = !matches!(environment, Environment::Local | Environment::Sandbox);

@@ -149,8 +149,8 @@
         <h2>Ask about your data</h2>
         {#if asking || wide}
           <p>
-            The agent can read what you allow, run read-only queries and draw charts. It cannot
-            change data, and each access is asked for first.
+            The agent can read what you allow, run read-only queries and draw charts. It asks before
+            it reads, and it cannot change data.
           </p>
         {/if}
         {#if asking && !wide}{@render questions()}{/if}

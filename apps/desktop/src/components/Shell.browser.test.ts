@@ -597,7 +597,7 @@ describe("the agent pane", () => {
       .toHaveFocus();
     await expect.element(pane(screen).getByText("accounts", { exact: true })).toBeVisible();
     // Help with a first question comes with the question.
-    await expect.element(pane(screen).getByText(/each access is asked for first/)).toBeVisible();
+    await expect.element(pane(screen).getByText(/asks before\s+it reads/)).toBeVisible();
   });
 
   it("is there beside a thread", async () => {

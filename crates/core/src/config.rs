@@ -17,6 +17,7 @@ use mirno_link::Gateway;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 /// The account that makes approved changes. Reading never uses it.
@@ -103,6 +104,9 @@ pub struct AccessPrompt {
     pub connection_name: String,
     pub environment: Environment,
     pub denied_columns: Vec<String>,
+    /// How long the access lasts, when one yes covers everything the agent reads in its
+    /// conversation. `None` when the question is about what the request names.
+    pub whole_conversation: Option<Duration>,
 }
 
 /// What the person is asked before a connection is removed.

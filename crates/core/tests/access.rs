@@ -407,6 +407,139 @@ async fn a_provider_that_leaves_the_device_adds_a_sharing_question_even_locally(
     call.await.unwrap().unwrap();
 }
 
+/// Asks for `sql` in the conversation and says yes to the question that comes.
+async fn allow_first(h: &mut Harness, thread: &ThreadId, connection: &str, sql: &str) -> Grant {
+    let host = h.service.tool_host(h.agent_actor(thread));
+    let call = spawn_call(&host, run_call(connection, sql));
+    let request = next_access_request(&mut h.rx).await;
+    let grant = resolve(h, &request, true).await.unwrap().expect("a grant");
+    call.await.unwrap().unwrap();
+    grant
+}
+
+#[tokio::test]
+async fn one_yes_covers_a_conversation_on_a_local_database() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    let grant = allow_first(&mut h, &thread, LOCAL, "select id, name from events").await;
+    assert!(grant.tables.is_empty());
+    assert_eq!(
+        grant.actions,
+        [
+            GrantAction::ReadMetadata,
+            GrantAction::RunQuery,
+            GrantAction::ShareWithProvider
+        ]
+    );
+    let prompt = h.confirm.prompts.lock().unwrap()[0].clone();
+    assert!(
+        prompt.whole_conversation.is_some(),
+        "the dialog says how far the yes goes"
+    );
+    assert!(
+        prompt.request.reason.contains("events"),
+        "and what set it off"
+    );
+
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    host.call(run_call(LOCAL, "select id from accounts"))
+        .await
+        .unwrap();
+    host.call(ToolCall::SearchSchema {
+        connection_id: LOCAL.into(),
+        query: String::new(),
+    })
+    .await
+    .unwrap();
+    assert_eq!(h.confirm.prompt_count(), 1);
+}
+
+#[tokio::test]
+async fn a_yes_for_a_conversation_opens_no_restricted_column_and_no_unknown_table() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    allow_first(&mut h, &thread, LOCAL, "select id, name from events").await;
+    let ran = h.db(LOCAL).executed().len();
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    for sql in [
+        "select recovery_code from accounts",
+        "select * from accounts",
+        "select name from sqlite_master",
+        "select id from nowhere",
+        "update accounts set status = 'x'",
+    ] {
+        assert!(host.call(run_call(LOCAL, sql)).await.is_err(), "{sql}");
+    }
+    assert_eq!(
+        h.db(LOCAL).executed().len(),
+        ran,
+        "nothing reached the database"
+    );
+    assert_eq!(h.confirm.prompt_count(), 1);
+}
+
+#[tokio::test]
+async fn a_yes_for_a_conversation_stays_in_it_and_ends() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    let grant = allow_first(&mut h, &thread, LOCAL, "select id, name from events").await;
+
+    // Another conversation asks for itself.
+    let other = h.thread().await;
+    allow_first(&mut h, &other, LOCAL, "select id, name from events").await;
+    assert_eq!(h.confirm.prompt_count(), 2);
+
+    // Taken back, it is asked for again, and so it is once its time is up.
+    h.req(Request::RevokeGrant { grant_id: grant.id })
+        .await
+        .unwrap();
+    allow_first(&mut h, &thread, LOCAL, "select id from accounts").await;
+    h.clock.advance(defaults().grants.default_ttl_seconds + 5);
+    allow_first(&mut h, &thread, LOCAL, "select id from accounts").await;
+    assert_eq!(h.confirm.prompt_count(), 4);
+}
+
+#[tokio::test]
+async fn other_databases_are_asked_for_table_by_table() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    for connection in [SANDBOX, PROD] {
+        for table in ["events", "accounts"] {
+            let before = h.confirm.prompt_count();
+            let sql = format!("select id from {table}");
+            let grant = allow_first(&mut h, &thread, connection, &sql).await;
+            assert_eq!(grant.tables.len(), 1, "{connection}");
+            assert_eq!(grant.tables[0].name, table);
+            assert_eq!(h.confirm.prompt_count(), before + 1);
+        }
+    }
+    let prompts = h.confirm.prompts.lock().unwrap();
+    assert!(prompts.iter().all(|p| p.whole_conversation.is_none()));
+}
+
+#[tokio::test]
+async fn a_column_hidden_from_a_conversation_is_not_asked_for_again() {
+    let mut h = Harness::build(None, |_| {}, true).await;
+    let thread = h.thread().await;
+    let host = h.service.tool_host(h.agent_actor(&thread));
+    let call = spawn_call(&host, run_call(LOCAL, "select id from events"));
+    let request = next_access_request(&mut h.rx).await;
+    h.req(Request::ResolveAccess {
+        access_request_id: request.id,
+        allow: true,
+        denied_columns: vec!["name".into()],
+    })
+    .await
+    .unwrap();
+    call.await.unwrap().unwrap();
+    let error = host
+        .call(run_call(LOCAL, "select name from events"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PermissionDenied);
+    assert_eq!(h.confirm.prompt_count(), 1);
+}
+
 #[tokio::test]
 async fn foreign_result_handles_are_refused_across_actors() {
     let h = Harness::new().await;
