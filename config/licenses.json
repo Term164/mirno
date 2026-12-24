@@ -1,0 +1,98 @@
+{
+  "accepted": {
+    "0BSD": "No conditions.",
+    "Apache-2.0": "Give a copy of the license and of any NOTICE file.",
+    "Apache-2.0 WITH LLVM-exception": "As Apache-2.0, with fewer conditions.",
+    "BSD-3-Clause": "Give the copyright notice and the license.",
+    "BSL-1.0": "No conditions for a compiled program.",
+    "CC0-1.0": "No conditions.",
+    "CDLA-Permissive-2.0": "Give the license with the data.",
+    "ISC": "Give the copyright notice and the license.",
+    "MIT": "Give the copyright notice and the license.",
+    "MIT-0": "No conditions.",
+    "MPL-2.0": "Say where the source of these files is. Publish our changes to them, if we make any.",
+    "OFL-1.1": "Give the license with the font. Never sell the font on its own.",
+    "Unicode-3.0": "Give the copyright notice and the license.",
+    "Unlicense": "No conditions.",
+    "Zlib": "Do not claim to have written it."
+  },
+  "sourceOffered": ["MPL-2.0"],
+  "programs": {
+    "crates": ["mirno-desktop", "mirno-mcp"],
+    "windows": ["apps/desktop", "packages/mcp-view"],
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "aarch64-pc-windows-msvc",
+      "x86_64-pc-windows-msvc",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-unknown-linux-gnu"
+    ]
+  },
+  "refusedFeatures": {
+    "libdbus-sys": {
+      "feature": "vendored",
+      "why": "It compiles libdbus in, which is under AFL-2.1 or GPL-2.0. Without it the program uses the libdbus of the system."
+    }
+  },
+  "clarified": {
+    "svelte-toolbelt": {
+      "license": "MIT",
+      "why": "Its package.json names no license. Its LICENSE file is the MIT License."
+    }
+  },
+  "missingTexts": {
+    "alloc-stdlib": "rust-alloc-no-stdlib.txt",
+    "block2": "objc2.txt",
+    "delegate": "delegate.txt",
+    "dispatch2": "objc2.txt",
+    "dlopen2": "dlopen2.txt",
+    "dlopen2_derive": "dlopen2.txt",
+    "keyed_priority_queue": "keyed_priority_queue.txt",
+    "objc2": "objc2.txt",
+    "objc2-app-kit": "objc2.txt",
+    "objc2-core-foundation": "objc2.txt",
+    "objc2-encode": "objc2.txt",
+    "objc2-exception-helper": "objc2.txt",
+    "objc2-foundation": "objc2.txt",
+    "objc2-quartz-core": "objc2.txt",
+    "objc2-system-configuration": "objc2.txt",
+    "objc2-uniform-type-identifiers": "objc2.txt",
+    "objc2-web-kit": "objc2.txt",
+    "pageant": "Apache-2.0.txt",
+    "russh": "Apache-2.0.txt",
+    "russh-cryptovec": "Apache-2.0.txt",
+    "russh-util": "Apache-2.0.txt",
+    "selectors": "MPL-2.0.txt",
+    "ts-rs": "ts-rs.txt",
+    "ts-rs-macros": "ts-rs.txt",
+    "webview2-com": "webview2-rs.txt",
+    "webview2-com-macros": "webview2-rs.txt",
+    "webview2-com-sys": "webview2-rs.txt"
+  },
+  "compiledIn": [
+    {
+      "name": "Rust standard library",
+      "version": "1.95.0",
+      "follows": { "toolchain": true },
+      "license": "MIT OR Apache-2.0",
+      "url": "https://github.com/rust-lang/rust",
+      "text": "rust-std.txt"
+    },
+    {
+      "name": "SQLite",
+      "version": "3.55.0",
+      "follows": { "crate": "libsqlite3-sys", "version": "0.41.0" },
+      "license": "Public domain",
+      "url": "https://sqlite.org/copyright.html"
+    },
+    {
+      "name": "Microsoft WebView2 loader (Windows)",
+      "version": "1.0.3800.47",
+      "follows": { "crate": "webview2-com-sys", "version": "0.39.1" },
+      "license": "BSD-3-Clause",
+      "url": "https://www.nuget.org/packages/Microsoft.Web.WebView2",
+      "text": "webview2-sdk.txt"
+    }
+  ]
+}

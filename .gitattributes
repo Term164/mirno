@@ -5,3 +5,4 @@
 *.ico binary
 packages/contracts/src/generated/** linguist-generated=true
 packages/contracts/schemas/** linguist-generated=true
+THIRD_PARTY_NOTICES.txt linguist-generated=true

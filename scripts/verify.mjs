@@ -1,16 +1,17 @@
 #!/usr/bin/env node
 // Runs the checks that have to pass before a merge, and prints the output of those that fail.
 //
-//   pnpm verify [web] [rust] [tools] [servers] [installed]
+//   pnpm verify [web] [licenses] [rust] [tools] [servers] [installed]
 //
 // web        Format, types, component tests, the window's build, and the bundled view.
+// licenses   What ships from others: its licenses, and the notices about it.
 // rust       Generated contracts, Clippy and the Rust tests.
 // tools      The programs as others start them: MCP, agents, and the two services compared.
 // servers    The tests on PostgreSQL and MySQL. Needs Docker.
 // installed  The Claude Code and Codex installed here, with a script as their model. No account.
 //
-// Without a name it runs web, rust and tools. Cargo runs one command at a time, so its checks wait
-// for each other. The rest runs beside them.
+// Without a name it runs web, licenses, rust and tools. Cargo runs one command at a time, so its
+// checks wait for each other. The rest runs beside them.
 
 import { spawn } from "node:child_process";
 import { failAs, root } from "./lib/project.mjs";
@@ -18,6 +19,7 @@ import { buildTools } from "./lib/tools.mjs";
 
 const GROUPS = {
   web: { beside: ["pnpm format:check", "pnpm check", "pnpm test", "pnpm build:web"] },
+  licenses: { beside: ["pnpm licenses:check", "pnpm test:licenses"] },
   rust: {
     inTurn: ["pnpm contracts:check", "pnpm lint:rust", "pnpm test:rust"],
   },
@@ -25,7 +27,7 @@ const GROUPS = {
   servers: { inTurn: ["pnpm test:servers"] },
   installed: { withPrograms: ["pnpm test:agents:codex", "pnpm test:agents:views"] },
 };
-const USUAL = ["web", "rust", "tools"];
+const USUAL = ["web", "licenses", "rust", "tools"];
 
 const names = process.argv.slice(2);
 const unknown = names.find((name) => !(name in GROUPS));

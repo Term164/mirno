@@ -1,6 +1,7 @@
 <script lang="ts">
   import { environmentLabel } from "@mirno/views";
   import { useApp } from "../../context";
+  import ThirdPartyNotices from "./ThirdPartyNotices.svelte";
 
   const app = useApp();
 </script>
@@ -17,8 +18,9 @@
       </div>{/each}
   </dd>
   <dt>Licence</dt>
-  <dd>Source under MIT. Official binaries are free for personal use.</dd>
+  <dd>The source code is under the MIT licence.</dd>
 </dl>
+<ThirdPartyNotices />
 
 <style>
   .about {

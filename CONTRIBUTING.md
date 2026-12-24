@@ -28,7 +28,7 @@ pnpm --filter @mirno/desktop exec playwright install chromium
 pnpm verify
 ```
 
-It runs the first three groups of this table and prints the output of what failed. `pnpm verify web` runs one group.
+It runs the first four groups of this table and prints the output of what failed. `pnpm verify web` runs one group.
 
 | Group       | Command                                | Covers                                                                               |
 | ----------- | -------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -36,6 +36,8 @@ It runs the first three groups of this table and prints the output of what faile
 |             | `pnpm check`                           | Types, and that the bundled view matches its source                                  |
 |             | `pnpm test`                            | The views, the view for other programs, and the window, in a browser                 |
 |             | `pnpm build:web`                       | The window as it ships, without the development bridge                               |
+| `licenses`  | `pnpm licenses:check`                  | That every licence that ships is accepted, and the notices are current               |
+|             | `pnpm test:licenses`                   | The rules of that check                                                              |
 | `rust`      | `pnpm contracts:check`                 | That the generated contracts match `crates/contracts`                                |
 |             | `pnpm lint:rust`                       | Clippy, without warnings                                                             |
 |             | `pnpm test:rust`                       | The Rust tests                                                                       |
@@ -50,6 +52,8 @@ It runs the first three groups of this table and prints the output of what faile
 |             | `pnpm test:agents:live`                | A conversation with the real Claude Code. Uses your sign-in and counts to your usage |
 
 Run `servers` after a change to a driver or to the SQL check (its SSH tests need OpenSSH's `sshd` and say so when it is missing), and `installed` after a change to agents, views or paired programs. After a change to `packages/views` or `packages/mcp-view`, run `pnpm --filter @mirno/mcp-view build`: `mirno-mcp` ships the built file.
+
+After adding or updating a dependency that ships, run `pnpm licenses:generate`. [docs/licenses.md](docs/licenses.md) says what to do when it refuses one.
 
 - Use synthetic fixtures and disposable databases only.
 - Change contracts in `crates/contracts`, then run `pnpm contracts:generate`.
