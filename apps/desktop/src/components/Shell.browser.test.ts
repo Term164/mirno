@@ -137,6 +137,18 @@ describe("closing a tab from the tab strip", () => {
     await expect.poll(() => strip.getByRole("tab").elements().length).toBe(1);
     await expect.poll(() => document.activeElement).toBe(front());
   });
+
+  it("moves the focus to the question field when it was the last tab", async () => {
+    const screen = await mountWindow();
+    await conversation(screen).getByRole("button", { name: "New SQL tab" }).click();
+    const tab = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    await expect.element(tab).toBeVisible();
+    tab.element().focus();
+    await userEvent.keyboard("{Delete}");
+    await expect
+      .element(conversation(screen).getByRole("textbox", { name: "Message the agent" }))
+      .toHaveFocus();
+  });
 });
 
 describe("renaming a tab in the tab strip", () => {
