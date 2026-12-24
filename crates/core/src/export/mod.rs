@@ -166,11 +166,14 @@ fn not_written(error: &io::Error) -> ServiceError {
 /// characters first, and some accept the full-width forms, so both count. The grid has the same
 /// rule for what it copies.
 fn starts_like_formula(text: &str) -> bool {
-    if text.starts_with(['\t', '\r', '\n']) {
-        return true;
-    }
+    text.starts_with(['\t', '\r', '\n']) || starts_with_sign(text, |_| false)
+}
+
+/// Whether the first character that counts is one that starts a formula. `skipped` names others
+/// that do not count.
+fn starts_with_sign(text: &str, skipped: impl Fn(char) -> bool) -> bool {
     text.chars()
-        .find(|c| !c.is_whitespace() && !is_unsafe_char(*c))
+        .find(|c| !c.is_whitespace() && !is_unsafe_char(*c) && !skipped(*c))
         .is_some_and(|c| {
             matches!(
                 c,

@@ -329,8 +329,8 @@ How it works is in [Changing data](changes.md).
   Why: The window has no right to write files. A save dialog needs a command in the host. (2026-12-24)
 - Rows are saved as a file by the service, from the rows it kept. A window names a result and a format. The person names the file in a system dialog, and the window is told its name without the folder.
   Why: The window keeps having no right to write files, and it cannot put anything else in one. (2026-12-24)
-- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. JSON keeps every digit of a number.
-  Why: One file cannot be both exact and safe to open in a spreadsheet. (2026-12-24)
+- CSV has two kinds: with every value as it is, and for spreadsheets with an apostrophe before text that could run as a formula. It also stands inside a text, after a semicolon, a bar, a tab or a line break. JSON keeps every digit of a number.
+  Why: One file cannot be both exact and safe to open in a spreadsheet. Some computers split a CSV file at the semicolon and do not see the quotes then. (2026-12-24)
 - A file is written at the chosen place itself, without a second file beside it.
   Why: The system dialog allows the one file that was picked. On a Mac another one in the same folder can make the system ask. (2026-12-24)
 - The cell in use stays in view when the grid gets smaller. Its row and its column are kept separately, and only if they were in view before.

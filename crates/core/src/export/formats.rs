@@ -1,7 +1,7 @@
 //! The kept rows of a result as text. Every value is written digit for digit, as the database
 //! gave it.
 
-use super::starts_like_formula;
+use super::{starts_like_formula, starts_with_sign};
 use crate::results::KeptPage;
 use mirno_contracts::{Cell, ExportFormat, ResultColumn};
 use serde::de::IgnoredAny;
@@ -9,6 +9,11 @@ use std::{borrow::Cow, collections::HashSet};
 
 /// Says to a spreadsheet that the file is UTF-8. Without it some read it in an older encoding.
 const BYTE_ORDER_MARK: &str = "\u{FEFF}";
+
+/// Where a spreadsheet can start a new cell, besides at the comma. Which one it uses depends on the
+/// language of the computer. Then the quotes around a value do not hold it together. A comma does
+/// need its quotes, and they do hold where the comma is the one in use.
+const OTHER_SEPARATORS: [char; 5] = [';', '|', '\t', '\r', '\n'];
 
 pub(super) struct Rendered {
     pub content: Vec<u8>,
@@ -91,21 +96,43 @@ fn each_row<'a>(
     (rows, not_whole)
 }
 
+fn in_quotes(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// Puts an apostrophe before everything in a text that a spreadsheet could run as a formula: at
+/// its start, and wherever the text could be split into another cell.
+fn without_formulas(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 1);
+    if starts_like_formula(text) {
+        out.push('\'');
+    }
+    for (at, part) in text.split_inclusive(OTHER_SEPARATORS).enumerate() {
+        // The quotes that such a cell would start with are taken off when it is read.
+        if at > 0 && starts_with_sign(part, |c| c == '"') {
+            out.push('\'');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
 fn quoted(text: &str) -> Cow<'_, str> {
     if text.contains(['"', ',', '\r', '\n']) || text.starts_with(' ') || text.ends_with(' ') {
-        Cow::Owned(format!("\"{}\"", text.replace('"', "\"\"")))
+        Cow::Owned(in_quotes(text))
     } else {
         Cow::Borrowed(text)
     }
 }
 
 /// One line for each row, after a line with the names. An empty text is two quotes and NULL is
-/// nothing, so the two stay apart.
+/// nothing, so the two stay apart. For a spreadsheet every text has quotes, so that none is split
+/// by a program that takes more than one separator.
 fn csv(columns: &[ResultColumn], pages: &[KeptPage], for_spreadsheet: bool) -> Rendered {
     // Numbers and dates are never touched: only a text could be meant as something else.
     let safe = |text: &str| {
-        if for_spreadsheet && starts_like_formula(text) {
-            quoted(&format!("'{text}")).into_owned()
+        if for_spreadsheet {
+            in_quotes(&without_formulas(text))
         } else {
             quoted(text).into_owned()
         }
@@ -270,8 +297,32 @@ mod tests {
         let (content, ..) = text(ExportFormat::SpreadsheetCsv, &["=name"], &[page(rows, &[])]);
         assert_eq!(
             content,
-            "\u{FEFF}'=name\r\n'=1+1\r\n'@home\r\n' +1\r\n'\u{200B}-1\r\n'\u{FF1D}1\r\n'\tx\r\n-3\r\na-b\r\n"
+            "\u{FEFF}\"'=name\"\r\n\"'=1+1\"\r\n\"'@home\"\r\n\"' +1\"\r\n\"'\u{200B}-1\"\r\n\"'\u{FF1D}1\"\r\n\"'\tx\"\r\n-3\r\n\"a-b\"\r\n"
         );
+    }
+
+    #[test]
+    fn a_spreadsheet_with_another_separator_finds_no_formula_inside_a_text() {
+        for (given, written) in [
+            ("x;=1+1", "x;'=1+1"),
+            ("a,b;=1+1", "a,b;'=1+1"),
+            ("x|@y", "x|'@y"),
+            ("x\t =1", "x\t' =1"),
+            ("x\r\n=1;-2", "x\r\n'=1;'-2"),
+            ("x;\"=1\"", "x;'\"\"=1\"\""),
+            ("=1;=2", "'=1;'=2"),
+            // Nothing here can start a cell with a sign.
+            ("a, -b; c=1", "a, -b; c=1"),
+        ] {
+            let pages = [page(vec![vec![Cell::int(1), Cell::text(given)]], &[])];
+            let (content, ..) = text(ExportFormat::SpreadsheetCsv, &["id", "t;=n"], &pages);
+            assert_eq!(
+                content,
+                format!("\u{FEFF}\"id\",\"t;'=n\"\r\n1,\"{written}\"\r\n")
+            );
+            let (exact, ..) = text(ExportFormat::Csv, &["id", "t"], &pages);
+            assert!(!exact.contains('\''), "the exact file changes nothing");
+        }
     }
 
     #[test]
