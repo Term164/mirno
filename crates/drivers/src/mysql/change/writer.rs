@@ -13,7 +13,7 @@ use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowNow, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
     change::common::{
-        Commit, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
+        Commit, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
         wrong_database,
     },
     limits,
@@ -206,7 +206,7 @@ impl MysqlWriter {
             chosen: &chosen,
             compared: &set.compared_columns,
             bytes_max: limits::CONFLICT_VALUE_BYTES,
-            lock: true,
+            lock: RowLock::Held,
         };
         // Waits for other writers and then reads what they left, so nobody can write between
         // this comparison and the update.

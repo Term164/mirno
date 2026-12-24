@@ -139,6 +139,13 @@ fn digest<'a>(marks: impl Iterator<Item = &'a Mark>) -> RowDigest {
     RowDigest::finish(hash)
 }
 
+/// Whether a row that was read stays as it is until the transaction ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RowLock {
+    Free,
+    Held,
+}
+
 /// The key of a row that a change matches, with its new values as the columns would hold them.
 pub(crate) struct Matched {
     pub key: Vec<StoredValue>,

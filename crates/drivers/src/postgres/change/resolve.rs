@@ -3,14 +3,16 @@
 use super::{
     super::{
         error::unexpected,
-        run::{Env, checked, quote_ident},
+        run::{Env, Reads, checked, quote_ident},
     },
     rows::{RowReader, mark_of, stored},
     shape::{Chosen, Shape},
 };
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, Resolved, StatementNames, StoredValue,
-    change::common::{Facts, Matched, Unfit, columns_not_told_apart, count_fits, positions},
+    change::common::{
+        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    },
     messages::change as say,
 };
 use mirno_contracts::{Dialect, ErrorCode};
@@ -89,7 +91,7 @@ pub(in crate::postgres) async fn resolve(
 ) -> Result<Resolved, DriverError> {
     // In a transaction of its own, so that its locks are not taken for those of the caller's text.
     let first = {
-        let tx = env.open(client, false).await?;
+        let tx = env.open(client, Reads::Latest).await?;
         match Subject::load(env, &tx, &request.statement).await? {
             Ok(subject) => {
                 // Read by the server and never run. It refuses a value whose type the column does
@@ -116,20 +118,27 @@ pub(in crate::postgres) async fn resolve(
         request.value_max_bytes,
     );
     // Everything after this comes from the state of the database that these rows are of.
-    checked(env, client, true, &sql, &[], async |tx, statement, _| {
-        let rows = env.sup.run(tx.query(statement, &[])).await?;
-        env.confirm_scope().await?;
-        let subject = match Subject::load(env, tx, &request.statement).await? {
-            Ok(subject) if subject.shape.definition == first.shape.definition => subject,
-            _ => {
-                return Err(DriverError::new(
-                    ErrorCode::Conflict,
-                    say::ALTERED_WHILE_READ,
-                ));
-            }
-        };
-        settle(env, tx, &rows, subject, request).await
-    })
+    checked(
+        env,
+        client,
+        Reads::Snapshot,
+        &sql,
+        &[],
+        async |tx, statement, _| {
+            let rows = env.sup.run(tx.query(statement, &[])).await?;
+            env.confirm_scope().await?;
+            let subject = match Subject::load(env, tx, &request.statement).await? {
+                Ok(subject) if subject.shape.definition == first.shape.definition => subject,
+                _ => {
+                    return Err(DriverError::new(
+                        ErrorCode::Conflict,
+                        say::ALTERED_WHILE_READ,
+                    ));
+                }
+            };
+            settle(env, tx, &rows, subject, request).await
+        },
+    )
     .await
 }
 
@@ -158,7 +167,12 @@ async fn settle(
     let reader = env
         .sup
         .run(RowReader::new(
-            tx, &shape, &chosen, &compared, bytes_max, false,
+            tx,
+            &shape,
+            &chosen,
+            &compared,
+            bytes_max,
+            RowLock::Free,
         ))
         .await?;
     let found = env
@@ -228,7 +242,7 @@ pub(in crate::postgres) async fn compare(
     set: &ChangeSet,
     bytes_max: usize,
 ) -> Result<Compared, DriverError> {
-    let tx = env.open(client, true).await?;
+    let tx = env.open(client, Reads::Snapshot).await?;
     let Ok(shape) = env
         .sup
         .run(Shape::load(&tx, &set.table, env.schema))
@@ -254,7 +268,7 @@ pub(in crate::postgres) async fn compare(
             &chosen,
             &set.compared_columns,
             bytes_max,
-            false,
+            RowLock::Free,
         ))
         .await?;
     env.sup.run(reader.compare(set)).await.map(Compared::Rows)

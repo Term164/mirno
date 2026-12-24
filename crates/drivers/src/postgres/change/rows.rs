@@ -8,7 +8,7 @@ use crate::{
     ChangeSet, RowNow, StoredValue,
     cells::{self, NotUtf8},
     change::{
-        common::{Mark, Marks, Standing, Unfit, keys_of, row_now},
+        common::{Mark, Marks, RowLock, Standing, Unfit, keys_of, row_now},
         hex,
     },
     messages::change as say,
@@ -99,17 +99,16 @@ pub(super) struct RowReader<'a, C> {
 }
 
 impl<'a, C: GenericClient + Sync> RowReader<'a, C> {
-    /// With `lock`, a row that was read stays as it is until the transaction ends.
     pub(super) async fn new(
         client: &'a C,
         shape: &Shape,
         chosen: &Chosen,
         compared: &[String],
         bytes_max: usize,
-        lock: bool,
+        lock: RowLock,
     ) -> Result<Self, tokio_postgres::Error> {
         let mut sql = shape.select_row(chosen, compared, bytes_max);
-        if lock {
+        if lock == RowLock::Held {
             sql.push_str(" FOR UPDATE");
         }
         Ok(Self {

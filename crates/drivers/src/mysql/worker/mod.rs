@@ -31,7 +31,7 @@ mod statements;
 mod streaming;
 mod task;
 
-use checked::{Admitted, Check};
+use checked::{Admitted, Check, Checks, Statistics};
 use lifecycle::Ctx;
 use streaming::{Collected, Delivery};
 

@@ -1,9 +1,11 @@
 //! What a change means, and how rows stand to it later. Both only read.
 
-use super::{Check, Ctx, Worker};
+use super::{Check, Checks, Ctx, Statistics, Worker};
 use crate::{
     ChangeRequest, ChangeSet, Compared, DriverError, ReadScope, Resolved,
-    change::common::{Facts, Matched, Unfit, columns_not_told_apart, count_fits, positions},
+    change::common::{
+        Facts, Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions,
+    },
     messages::change as say,
     messages::label,
     mysql::{
@@ -100,7 +102,14 @@ impl Worker {
     ) -> Result<Resolved, DriverError> {
         // In a transaction of its own, so that its locks are not taken for those of the caller's
         // text.
-        self.begin(conn, ctx, request.timeout, false, false).await?;
+        self.begin(
+            conn,
+            ctx,
+            request.timeout,
+            Statistics::Cached,
+            Checks::Skipped,
+        )
+        .await?;
         let first = match self.subject(conn, ctx, request).await? {
             Ok(subject) => subject,
             Err(unfit) => return Ok(unfit.into()),
@@ -118,9 +127,9 @@ impl Worker {
             u64::from(request.rows_max) + 1,
             request.value_max_bytes,
         );
-        let checked = self.needs_check(&request.scope);
+        let checks = self.checks_for(&request.scope);
         let baseline = self
-            .begin(conn, ctx, request.timeout, false, checked)
+            .begin(conn, ctx, request.timeout, Statistics::Cached, checks)
             .await?;
         let statement = self.prepare(conn, ctx, &sql, &request.scope).await?;
         let check = Check::of(&request.scope, baseline.as_ref());
@@ -179,7 +188,7 @@ impl Worker {
             chosen,
             compared: &compared,
             bytes_max,
-            lock: false,
+            lock: RowLock::Free,
         };
         let found = self
             .step(ctx, Phase::Run, reader.standing(conn, &matched))
@@ -204,7 +213,8 @@ impl Worker {
         bytes_max: usize,
         timeout: Duration,
     ) -> Result<Compared, DriverError> {
-        self.begin(conn, ctx, timeout, false, false).await?;
+        self.begin(conn, ctx, timeout, Statistics::Cached, Checks::Skipped)
+            .await?;
         let shape = self
             .step(
                 ctx,
@@ -229,7 +239,7 @@ impl Worker {
             chosen: &chosen,
             compared: &set.compared_columns,
             bytes_max,
-            lock: false,
+            lock: RowLock::Free,
         };
         self.step(ctx, Phase::Run, reader.compare(conn, set))
             .await

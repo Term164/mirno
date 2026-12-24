@@ -19,7 +19,7 @@ use crate::{
     ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
     ServerEndpoint, ServerIdentity, WriteLimits,
     change::common::{
-        Commit, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
+        Commit, RowLock, cannot_write, ended_early, not_as_reviewed, took_too_long, unfit_account,
         wrong_database,
     },
     messages::change as say,
@@ -199,7 +199,7 @@ impl PgWriter {
             &chosen,
             &set.compared_columns,
             crate::limits::CONFLICT_VALUE_BYTES,
-            true,
+            RowLock::Held,
         )
         .await
         .map_err(engine)?;

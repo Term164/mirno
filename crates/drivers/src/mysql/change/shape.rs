@@ -2,7 +2,7 @@
 
 use super::column::{COLUMNS_SQL, Column};
 use crate::{
-    change::common::{Definition, Unfit},
+    change::common::{Definition, RowLock, Unfit},
     messages::{change as say, label},
     mysql::{
         account::quote,
@@ -345,7 +345,7 @@ impl Shape {
         compared: &[String],
         bytes_max: usize,
         count: usize,
-        lock: bool,
+        lock: RowLock,
     ) -> String {
         let texts = self.chosen(chosen).flat_map(|column| {
             let held = quote(&column.name);
@@ -363,7 +363,11 @@ impl Shape {
             "FROM {} WHERE {}{}",
             quoted(&self.table),
             self.key_condition(),
-            if lock { " FOR UPDATE" } else { "" }
+            if lock == RowLock::Held {
+                " FOR UPDATE"
+            } else {
+                ""
+            }
         );
         (0..count)
             .map(|at| format!("(SELECT {at}, {wanted} {source})"))
