@@ -329,7 +329,7 @@
           "type": "string"
         },
         "changeUser": {
-          "description": "Another account of the same server, used only to make a change the person approved.\nWithout one this connection only reads. PostgreSQL only.",
+          "description": "Another account of the same server, used only to make a change the person approved.\nWithout one this connection only reads.",
           "type": [
             "string",
             "null"

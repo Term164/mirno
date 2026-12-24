@@ -324,6 +324,34 @@ fn content_whose_key_is_gone_is_set_aside_not_deleted() {
     }
 }
 
+/// The steps of `docs/backup.md`: copy the closed file, and later put the copy in its place.
+#[test]
+fn a_copy_of_the_closed_file_can_be_put_back() {
+    let (files, secrets) = (Files::new(), MemorySecrets::new());
+    write(&Store::open(&files.path(), &secrets).unwrap());
+    let kept = tempfile::tempdir().unwrap();
+    let copy = kept.path().join("copy");
+    assert_eq!(files.count(), 1);
+    std::fs::copy(files.path(), &copy).unwrap();
+
+    // Work goes on, and then the present file is moved away with its journal.
+    let store = Store::open(&files.path(), &secrets).unwrap();
+    store
+        .with(|db| db.update_thread(&"thr".into(), Some("Later"), None, NOW))
+        .unwrap();
+    drop(store);
+    for entry in std::fs::read_dir(files.dir.path()).unwrap() {
+        let path = entry.unwrap().path();
+        std::fs::rename(&path, kept.path().join(path.file_name().unwrap())).unwrap();
+    }
+    std::fs::copy(&copy, files.path()).unwrap();
+
+    let store = Store::open(&files.path(), &secrets).unwrap();
+    assert_eq!(store.content(), &ContentStorage::Kept);
+    let thread = store.with(|db| db.get_thread(&"thr".into())).unwrap();
+    assert!(thread.is_some_and(|thread| thread.title.contains(MARK)));
+}
+
 #[test]
 fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
     let (files, secrets) = (Files::new(), MemorySecrets::new());

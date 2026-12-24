@@ -1,6 +1,6 @@
 # Security
 
-Mirno is pre-release software. It currently opens synthetic sample databases only.
+Mirno is pre-release software. There are no official builds. It opens the databases you add, and it was only tested on disposable ones with made-up data. Read [what works and what does not](docs/capabilities.md) before you connect it to anything that matters, and have a backup of that database.
 
 ## Reporting a problem
 
@@ -10,4 +10,4 @@ Please report vulnerabilities privately through the repository's **Security → 
 
 The guarantee covers operations that go through Mirno. An agent that has its own shell access and its own database credentials can act outside it.
 
-The threat model, including what is not yet enforced, is in [`docs/threat-model.md`](docs/threat-model.md).
+The threat model, including what is not yet enforced, is in [`docs/threat-model.md`](docs/threat-model.md). The safest set-up is an account that can only read, see [accounts for Mirno](docs/accounts.md).

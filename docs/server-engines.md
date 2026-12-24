@@ -122,7 +122,7 @@ Not covered, and why:
 - Views can call any function their author put in them, and so can index expressions and operator-class functions. They are trusted as much as the account that owns them, so a view's author should be someone who may read what the view reads.
 - MySQL does not show triggers to an account that cannot create them, so the catalog leaves them out. A change finds them by what they do, and is refused on a table that cannot be read as a whole, see [changing data](changes.md#triggers-on-mysql).
 - The rule for tables that take no lock on MySQL reads the shape of `EXPLAIN FORMAT=JSON` and was checked on 8.4. A server that prints another shape makes the statement refuse, never pass.
-- Tests run on PostgreSQL 18 and MySQL 8.4. The oldest versions Mirno accepts, PostgreSQL 14 and MySQL 8.0.16, have not been tested.
+- Tests run on PostgreSQL 18 and MySQL 8.4. Reading is offered from PostgreSQL 14 and MySQL 8.0.16, which have not been tested. [Changes](changes.md) are only offered on the tested versions.
 - On MySQL a `PROXY` grant and `partial_revokes` are covered by unit tests only.
 - `FOR SHARE` takes locks on a server but is not a write. The SQL check refuses it; the MySQL driver alone would not.
 - MariaDB is not MySQL here. It is refused with a reason.

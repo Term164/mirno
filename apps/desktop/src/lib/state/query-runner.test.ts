@@ -34,26 +34,24 @@ describe("running queries", () => {
     expect(tab.runError?.nextAction).toBeUndefined();
   });
 
-  it("gives a connection that cannot limit reads its own code, without Reconnect", async () => {
+  it("runs a person's query with an account that agents may not use", async () => {
     const { app } = await open("investigation");
     const tab = app.tabs.activeQuery!;
-    const connection = app.connection(tab.connectionId)!;
     app.connections.list = app.connections.list.map((c) =>
-      c.id === connection.id
+      c.id === tab.connectionId
         ? {
             ...c,
             capabilities: {
               ...c.capabilities,
-              safeReads: { kind: "disabled", reason: "Reads cannot be limited on this server." },
+              safeReads: { kind: "disabled", reason: "This account can change data." },
             },
           }
         : c,
     );
     await app.runner.run(tab, "statement");
-    expect(tab.runError).toEqual({
-      code: "CAPABILITY_DISABLED",
-      message: "Reads cannot be limited on this server.",
-    });
+    expect(tab.runError).toBeNull();
+    await until(() => !tab.busy);
+    expect(tab.activeResult?.status).toBe("ready");
   });
 
   it("refuses to run when a parameter has no value and prompts instead", async () => {

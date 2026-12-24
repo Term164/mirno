@@ -1,0 +1,86 @@
+# What works, and what does not
+
+What Mirno can do on each database, which versions were tested, and the limits that are known. When something is off for one connection, Mirno gives the reason: the connection window after a check, the review for a change.
+
+## On each database
+
+| Capability                              | SQLite                            | PostgreSQL                                       | MySQL                                             |
+| --------------------------------------- | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
+| Browse tables, keys and indexes         | Yes                               | Yes, one schema for each connection              | Yes. Triggers are not shown to a reader           |
+| Run a read, and stop it                 | Yes                               | Yes                                              | Yes                                               |
+| Plan of a statement, without running it | `EXPLAIN QUERY PLAN`              | `EXPLAIN`, never `ANALYZE`                       | `EXPLAIN`, never `ANALYZE`                        |
+| Reads by agents and programs            | Yes, held by the engine itself    | With an account that can only read               | With an account that can only read                |
+| Restricted columns                      | Yes, also behind a view           | When the account cannot read them                | When the account cannot read them                 |
+| Change rows after a review              | Yes, when the file can be written | With a second account, on the main server, on 18 | With a second account, on the main server, on 8.4 |
+| Undo a change for seven days            | Wherever a change is possible     | Wherever a change is possible                    | Wherever a change is possible                     |
+| Test a change on a dump first           | Yes                               | Yes                                              | Yes                                               |
+| Encrypted connection                    | A file, so there is none          | TLS with a checked certificate, or an SSH tunnel | TLS with a checked certificate, or an SSH tunnel  |
+
+- **Reading** always means one statement that cannot change anything. A person's own query is held to that as well.
+- **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
+- **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).
+- Mirno changes data only on the server versions it was tested on. On any other version it reads, and the connection says why it does not change anything. A way back that was made before an upgrade of the server cannot be used after it, until the new version is tested too.
+- Changes are off everywhere when Mirno cannot keep its own file encrypted, because the way back could not be kept either.
+
+## What the environment changes
+
+A person sets the environment of a connection. A new one is Unknown until then.
+
+| Environment     | An agent that stays on this computer | An agent with a remote model, or a paired program | Values in saved queries |
+| --------------- | ------------------------------------ | ------------------------------------------------- | ----------------------- |
+| Local           | Reads without asking                 | Asks                                              | Kept, encrypted         |
+| Sandbox         | Asks                                 | Asks                                              | Kept, encrypted         |
+| Production dump | Asks                                 | Asks                                              | Not kept                |
+| Production      | Asks                                 | Asks                                              | Not kept                |
+| Unknown         | Asks, like production                | Asks, like production                             | Not kept                |
+
+Claude Code and Codex use a remote model. The only agent that stays on this computer is the simulated one in the sample data. Moving a connection from Production or Unknown to another environment needs a system dialog. Every change needs a review and a system dialog, in every environment.
+
+## Versions
+
+| Part        | Accepted             | Tested                         | Not tested                                                |
+| ----------- | -------------------- | ------------------------------ | --------------------------------------------------------- |
+| SQLite      | The one inside Mirno | 3.55.0                         |                                                           |
+| PostgreSQL  | 14 or later          | 18                             | 14 to 17, and hosted services                             |
+| MySQL       | 8.0.16 or later      | 8.4                            | 8.0.16 to 8.3, 9, and hosted services. MariaDB is refused |
+| macOS       |                      | 27.3 on Apple silicon          | Older versions, and Intel                                 |
+| Windows     |                      | Rust tests only, some time ago | The app has not been started there                        |
+| Linux       |                      | Rust tests only, some time ago | The app has not been started there                        |
+| Claude Code | 2.1.248 or later     | 2.1.356                        | Everything else                                           |
+| Codex       | 0.180.0 or later     | 0.180.0, without a real answer | A real answer. It needs an account with usage left        |
+
+On Windows, agents and paired programs are off. The reason is in [agents](agents.md#limits). Only the ssh-agent of OpenSSH is used there, not Pageant.
+
+## Known limits
+
+### Reading
+
+- The SQL check refuses some harmless PostgreSQL queries: when a column shares its name with a table or alias in the same statement, it is treated as reading the whole row.
+- A qualified PostgreSQL column that shares a function's name, such as `orders.date`, and a SQLite column called `rank` both count as reading the whole row. This refuses a query only when the grant denies a column.
+- SQLite's 512 MiB memory cap covers the whole process, including Mirno's own metadata file. One heavy query can take most of it, so other queries can fail while it runs. Audit records and result summaries wait for memory and try again; other metadata writes report the error. A cap per query needs a separate process.
+- SQLite identity checks do not notice an in-place overwrite that keeps the same file and header.
+- Rows can be copied, also for a spreadsheet. There is no export to a file.
+- More about servers is in [PostgreSQL and MySQL](server-engines.md#known-limits).
+
+### Changing
+
+- See [the limits of changes](changes.md#limits). A receipt is not a backup, see [backup and recovery](backup.md).
+
+### Agents and programs
+
+- See the limits of [agents](agents.md#limits) and of [paired programs](programs.md#limits).
+- A view has not been looked at in T3 Code itself, and the window coming forward for a program has not been seen in the native app.
+- Provider terms have not been reviewed: Anthropic's for running Claude Code in a product and OpenAI's for Codex. Therefore an official build must wait for the owner and a lawyer.
+
+### The app
+
+- There are no installers yet, and nothing is signed.
+- Quit from the Dock and logging out end the app without asking about unsaved input.
+- The native windows and dialogs were only seen on macOS. On Linux, Enter presses Allow because Allow has the default focus.
+- It was not tried with a screen reader. See [accessibility](accessibility.md).
+
+### The tests
+
+- The checks run on one Mac. The Rust tests passed on Linux before pairing was added, and not since. On Windows eight failed because of how the tests were written. They were changed, and that has not been confirmed there.
+- The browser tests run in Chromium. The macOS app draws with WebKit, where layout can differ, and that is only looked at by hand.
+- The tests use a stand-in for the credential store. The macOS Keychain was only used by hand.

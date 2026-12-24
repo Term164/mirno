@@ -129,7 +129,7 @@ contract! {
         pub schema: Option<String>,
         pub user: String,
         /// Another account of the same server, used only to make a change the person approved.
-        /// Without one this connection only reads. PostgreSQL only.
+        /// Without one this connection only reads.
         pub change_user: Option<String>,
         pub tls: DraftTls,
         pub ssh: Option<DraftSsh>,
@@ -220,8 +220,8 @@ contract! {
         pub identifier_max_chars: usize,
         pub user_max_chars: usize,
         pub path_max_chars: usize,
-        /// Longest password or passphrase.
-    pub entry_max_chars: usize,
+            /// Longest password or passphrase.
+        pub entry_max_chars: usize,
         pub restricted_columns_max: usize,
     }
 }
