@@ -59,7 +59,8 @@
     const observer = new MutationObserver(bump);
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["data-theme"],
+      // The first says light or dark, the second which theme of that kind.
+      attributeFilter: ["data-theme", "data-theme-id"],
     });
     return () => {
       media.removeEventListener("change", bump);

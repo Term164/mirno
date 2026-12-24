@@ -1,0 +1,91 @@
+/*
+ * Written by test/theme-css.test.ts from src/theme/mirno.ts and the shares in src/theme/check.ts.
+ * Change those, then run `pnpm --filter @mirno/views exec vitest run -u theme-css`.
+ */
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --mirno-canvas: #f6f5ef;
+  --mirno-surface: #fffefa;
+  --mirno-rail: #eeefe9;
+  --mirno-ink: #142f33;
+  --mirno-muted: #526569;
+  --mirno-rule: #d4dbd6;
+  --mirno-edge: #6c7e7c;
+  --mirno-accent: #00665d;
+  --mirno-on-accent: #ffffff;
+  --mirno-selected: #d7eee6;
+  --mirno-sun: #b3451f;
+  --mirno-production: #aa3037;
+  --mirno-on-production: #ffffff;
+  --mirno-review: #835205;
+  --mirno-info: #315d9d;
+  --mirno-success: #246648;
+  --mirno-shadow-color: color-mix(in srgb, var(--mirno-ink) 18%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --mirno-canvas: #101e21;
+    --mirno-surface: #15282c;
+    --mirno-rail: #122327;
+    --mirno-ink: #f4f4eb;
+    --mirno-muted: #acc0bf;
+    --mirno-rule: #30474b;
+    --mirno-edge: #799492;
+    --mirno-accent: #78ddc4;
+    --mirno-on-accent: #102528;
+    --mirno-selected: #204740;
+    --mirno-sun: #ffa674;
+    --mirno-production: #ff9692;
+    --mirno-on-production: #3a1013;
+    --mirno-review: #f5c674;
+    --mirno-info: #9cc4ff;
+    --mirno-success: #8ddfab;
+    --mirno-shadow-color: rgb(0 0 0 / 0.5);
+  }
+}
+
+:root[data-theme="dark"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --mirno-canvas: #101e21;
+  --mirno-surface: #15282c;
+  --mirno-rail: #122327;
+  --mirno-ink: #f4f4eb;
+  --mirno-muted: #acc0bf;
+  --mirno-rule: #30474b;
+  --mirno-edge: #799492;
+  --mirno-accent: #78ddc4;
+  --mirno-on-accent: #102528;
+  --mirno-selected: #204740;
+  --mirno-sun: #ffa674;
+  --mirno-production: #ff9692;
+  --mirno-on-production: #3a1013;
+  --mirno-review: #f5c674;
+  --mirno-info: #9cc4ff;
+  --mirno-success: #8ddfab;
+  --mirno-shadow-color: rgb(0 0 0 / 0.5);
+}
+
+/* Mixed where a theme is set, so that an element with a theme of its own gets its own. */
+:root,
+[data-theme] {
+  --mirno-hover: color-mix(in srgb, var(--mirno-ink) 6%, transparent);
+  --mirno-active: color-mix(in srgb, var(--mirno-ink) 10%, transparent);
+  --mirno-header-fill: color-mix(in srgb, var(--mirno-ink) 6%, var(--mirno-surface));
+  --mirno-accent-wash: color-mix(in srgb, var(--mirno-accent) 10%, var(--mirno-surface));
+  --mirno-production-wash: color-mix(in srgb, var(--mirno-production) 10%, var(--mirno-surface));
+  --mirno-review-wash: color-mix(in srgb, var(--mirno-review) 12%, var(--mirno-surface));
+  --mirno-info-wash: color-mix(in srgb, var(--mirno-info) 10%, var(--mirno-surface));
+  --mirno-success-wash: color-mix(in srgb, var(--mirno-success) 12%, var(--mirno-surface));
+  --mirno-focus: var(--mirno-accent);
+  --mirno-syntax-keyword: var(--mirno-accent);
+  --mirno-syntax-string: var(--mirno-info);
+  --mirno-syntax-number: var(--mirno-review);
+  --mirno-syntax-comment: var(--mirno-muted);
+  --mirno-syntax-type: var(--mirno-ink);
+  --mirno-syntax-operator: var(--mirno-muted);
+}

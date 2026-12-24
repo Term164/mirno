@@ -202,6 +202,14 @@
     "scriptPreviewRows": 14
   },
   "palette": { "threadsListed": 20 },
+  "themes": {
+    "fileMaxBytes": 16384,
+    "nameMaxChars": 40,
+    "customMax": 12,
+    "textContrast": 4.5,
+    "boundaryContrast": 3,
+    "toneDifference": 0.1
+  },
   "composer": { "maxHeightPx": 160 },
   "agentPane": { "stickToBottomPx": 48, "suggestedQuestions": 3 },
   "clock": { "tickMs": 1000 },
