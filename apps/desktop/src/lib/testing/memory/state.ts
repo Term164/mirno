@@ -34,6 +34,8 @@ export interface MemoryOptions {
    * Left out, the window starts as if that had been allowed.
    */
   asksOnLocal: boolean;
+  /** Rows in the table accounts. More than one look at a table shows them in pages. */
+  accountRows: number;
   /** Delay between streamed agent words. */
   agentDelayMs: number;
   /** Emit query events before the runArtifact response, as a fast service might. */
@@ -45,6 +47,7 @@ export const defaultMemoryOptions: MemoryOptions = {
   confirmDelayMs: defaults.memoryService.confirmDelayMs,
   confirmChoice: "allow",
   asksOnLocal: false,
+  accountRows: 240,
   agentDelayMs: defaults.memoryService.agentDelayMs,
   eventsBeforeResponse: false,
 };

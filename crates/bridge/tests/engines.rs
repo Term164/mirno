@@ -206,12 +206,17 @@ impl Rig {
         }
     }
 
-    async fn begin(&self, tab: &ArtifactId, sql: &str) -> Result<QueryId, ServiceError> {
+    async fn begin(
+        &self,
+        tab: &ArtifactId,
+        sql: &str,
+        params: Vec<QueryParam>,
+    ) -> Result<QueryId, ServiceError> {
         match self
             .ask(Request::RunArtifact {
                 artifact_id: tab.clone(),
                 sql: sql.into(),
-                params: vec![],
+                params,
             })
             .await?
         {
@@ -250,8 +255,16 @@ impl Rig {
 
     /// Runs SQL typed by a person and returns the summary and rows.
     async fn person(&mut self, sql: &str) -> Result<(ResultSummary, Vec<Vec<Cell>>), ServiceError> {
+        self.person_with(sql, vec![]).await
+    }
+
+    async fn person_with(
+        &mut self,
+        sql: &str,
+        params: Vec<QueryParam>,
+    ) -> Result<(ResultSummary, Vec<Vec<Cell>>), ServiceError> {
         let tab = self.tab(sql).await;
-        let query = self.begin(&tab, sql).await?;
+        let query = self.begin(&tab, sql, params).await?;
         match self.outcome(&query).await {
             QueryEvent::Finished { summary, .. } => {
                 let rows = self.rows(&summary).await;
@@ -440,7 +453,7 @@ async fn attached_tab_as_a_chart(dialect: Dialect) {
         (&grouped, "Show actions by kind as a chart.", ChartType::Bar),
     ] {
         let tab = rig.tab(sql).await;
-        let query = rig.begin(&tab, sql).await.unwrap();
+        let query = rig.begin(&tab, sql, vec![]).await.unwrap();
         let ended = rig.outcome(&query).await;
         assert!(
             matches!(ended, QueryEvent::Finished { .. }),
@@ -514,7 +527,7 @@ async fn things_on_screen(dialect: Dialect) {
 
     let sql = format!("SELECT id, kind FROM {events} LIMIT 5");
     let tab = rig.tab(&sql).await;
-    let query = rig.begin(&tab, &sql).await.unwrap();
+    let query = rig.begin(&tab, &sql, vec![]).await.unwrap();
     assert!(matches!(
         rig.outcome(&query).await,
         QueryEvent::Finished { .. }
@@ -679,6 +692,34 @@ async fn exact_values(dialect: Dialect) {
     rig.service.shutdown().await;
 }
 
+/// What the window writes to sort, filter and page through a table. A test of the window keeps the
+/// file, so these are its own statements.
+async fn looks_at_a_table(dialect: Dialect) {
+    let mut rig = Rig::start(dialect).await;
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../../../tests/table-looks.json")).unwrap();
+    assert!(!cases.is_empty());
+    let engine = serde_json::to_value(dialect).unwrap();
+    for case in cases {
+        let name = &case["name"];
+        let statement = &case["statements"][engine.as_str().unwrap()];
+        let params = serde_json::from_value(statement["params"].clone()).unwrap();
+        let (_, rows) = rig
+            .person_with(statement["sql"].as_str().unwrap(), params)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let ids: Vec<Cell> = rows.into_iter().map(|mut row| row.remove(0)).collect();
+        let wanted: Vec<Cell> = case["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| Cell::int(id.as_i64().unwrap()))
+            .collect();
+        assert_eq!(ids, wanted, "{name}");
+    }
+    rig.service.shutdown().await;
+}
+
 async fn cancelling(dialect: Dialect) {
     let mut rig = Rig::start(dialect).await;
     let samples = rig.table("activity_samples");
@@ -686,7 +727,7 @@ async fn cancelling(dialect: Dialect) {
         "SELECT COUNT(*) FROM {samples} AS a JOIN {samples} AS b ON a.id % 997 = b.id % 997"
     );
     let tab = rig.tab(&slow).await;
-    let query = rig.begin(&tab, &slow).await.unwrap();
+    let query = rig.begin(&tab, &slow, vec![]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     let asked = std::time::Instant::now();
     rig.ask(Request::CancelQuery {
@@ -700,7 +741,7 @@ async fn cancelling(dialect: Dialect) {
     }
     assert!(asked.elapsed() < Duration::from_secs(3));
     // The same tab is usable again.
-    let query = rig.begin(&tab, "SELECT 1").await.unwrap();
+    let query = rig.begin(&tab, "SELECT 1", vec![]).await.unwrap();
     assert!(matches!(
         rig.outcome(&query).await,
         QueryEvent::Finished { .. }
@@ -805,7 +846,7 @@ macro_rules! on_engine {
         mod $engine {
             use super::*;
             on_engine!(@tests $dialect, [$($ignored)?],
-                last_week_question, weekly_chart, attached_tab_as_a_chart, things_on_screen, refusals, exact_values, cancelling,
+                last_week_question, weekly_chart, attached_tab_as_a_chart, things_on_screen, refusals, exact_values, looks_at_a_table, cancelling,
                 definitions_and_plan);
         }
     };

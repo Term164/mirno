@@ -1,0 +1,636 @@
+[
+  {
+    "name": "the first page",
+    "ids": [
+      1,
+      2,
+      3
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nORDER BY \"id\"\nLIMIT 3",
+        "params": []
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nORDER BY \"id\"\nLIMIT 3",
+        "params": []
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nORDER BY `id`\nLIMIT 3",
+        "params": []
+      }
+    }
+  },
+  {
+    "name": "a later page",
+    "ids": [
+      1040,
+      1041
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nORDER BY \"id\"\nLIMIT 3 OFFSET 1039",
+        "params": []
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nORDER BY \"id\"\nLIMIT 3 OFFSET 1039",
+        "params": []
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nORDER BY `id`\nLIMIT 3 OFFSET 1039",
+        "params": []
+      }
+    }
+  },
+  {
+    "name": "from the end",
+    "ids": [
+      1041,
+      1040,
+      1039
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nORDER BY \"id\" DESC\nLIMIT 3",
+        "params": []
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nORDER BY \"id\" DESC\nLIMIT 3",
+        "params": []
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nORDER BY `id` DESC\nLIMIT 3",
+        "params": []
+      }
+    }
+  },
+  {
+    "name": "one column, whatever the case",
+    "ids": [
+      1040,
+      1041
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%USER0104%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%USER0104%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%USER0104%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "any column",
+    "ids": [
+      1040
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"id\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"display_name\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"country\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"status\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"is_test\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"created_at\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"id\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"display_name\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"country\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"status\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"is_test\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"created_at\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`id` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`display_name` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`country` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`status` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`is_test` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`created_at` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`deleted_at` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 2",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 3",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 4",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 5",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 6",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 7",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          },
+          {
+            "label": "Parameter 8",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%user01040@%",
+              "truncated": false,
+              "bytes": 12
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "a percent sign is itself",
+    "ids": [],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"id\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"display_name\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"country\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"status\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"is_test\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"created_at\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"id\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"display_name\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"country\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"status\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"is_test\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"created_at\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`id` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`display_name` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`country` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`status` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`is_test` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`created_at` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`deleted_at` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 2",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 3",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 4",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 5",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 6",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 7",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          },
+          {
+            "label": "Parameter 8",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!%%",
+              "truncated": false,
+              "bytes": 4
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "so is a line",
+    "ids": [],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%r!_1040@%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%r!_1040@%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%r!_1040@%",
+              "truncated": false,
+              "bytes": 10
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "and what marks them",
+    "ids": [],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"id\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"display_name\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"country\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"status\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"is_test\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"created_at\" AS TEXT) LIKE ?1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"id\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"display_name\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"country\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"status\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"is_test\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"created_at\" AS text) ILIKE $1 ESCAPE '!'\n   OR CAST(\"deleted_at\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`id` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`display_name` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`country` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`status` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`is_test` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`created_at` AS CHAR) LIKE ? ESCAPE '!'\n   OR CAST(`deleted_at` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 2",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 3",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 4",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 5",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 6",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 7",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          },
+          {
+            "label": "Parameter 8",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%!!'\\%",
+              "truncated": false,
+              "bytes": 6
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "sorted by a column where many are the same, then by the key",
+    "ids": [
+      104,
+      118,
+      150
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nORDER BY \"is_test\" DESC, \"id\"\nLIMIT 3",
+        "params": []
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nORDER BY \"is_test\" DESC, \"id\"\nLIMIT 3",
+        "params": []
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nORDER BY `is_test` DESC, `id`\nLIMIT 3",
+        "params": []
+      }
+    }
+  },
+  {
+    "name": "a later page of a sorted table",
+    "ids": [
+      24,
+      30,
+      35
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nORDER BY \"country\" ASC, \"id\"\nLIMIT 3 OFFSET 3",
+        "params": []
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nORDER BY \"country\" ASC, \"id\"\nLIMIT 3 OFFSET 3",
+        "params": []
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nORDER BY `country` ASC, `id`\nLIMIT 3 OFFSET 3",
+        "params": []
+      }
+    }
+  },
+  {
+    "name": "filtered and sorted",
+    "ids": [
+      542,
+      150,
+      203
+    ],
+    "statements": {
+      "sqlite": {
+        "sql": "SELECT *\nFROM \"accounts\"\nWHERE CAST(\"email\" AS TEXT) LIKE ?1 ESCAPE '!'\nORDER BY \"country\" DESC, \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%qa.%",
+              "truncated": false,
+              "bytes": 5
+            }
+          }
+        ]
+      },
+      "postgres": {
+        "sql": "SELECT \"id\", \"email\", \"display_name\", \"country\", \"status\", \"is_test\", \"created_at\", \"deleted_at\"\nFROM \"core\".\"accounts\"\nWHERE CAST(\"email\" AS text) ILIKE $1 ESCAPE '!'\nORDER BY \"country\" DESC, \"id\"\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%qa.%",
+              "truncated": false,
+              "bytes": 5
+            }
+          }
+        ]
+      },
+      "mysql": {
+        "sql": "SELECT `id`, `email`, `display_name`, `country`, `status`, `is_test`, `created_at`, `deleted_at`\nFROM `lumen_production`.`accounts`\nWHERE CAST(`email` AS CHAR) LIKE ? ESCAPE '!'\nORDER BY `country` DESC, `id`\nLIMIT 3",
+        "params": [
+          {
+            "label": "Parameter 1",
+            "type": "text",
+            "value": {
+              "t": "text",
+              "v": "%qa.%",
+              "truncated": false,
+              "bytes": 5
+            }
+          }
+        ]
+      }
+    }
+  }
+]

@@ -2,7 +2,6 @@
   import { SqlView, formatUtc } from "@mirno/views";
   import { Popover } from "bits-ui";
   import { useApp, useUi } from "../context";
-  import { sameStatement } from "../lib/sql";
   import type { QueryTab } from "../lib/state/tabs.svelte";
 
   /** Where a result came from, for whoever wants to know. It takes no room until then. */
@@ -13,13 +12,13 @@
   let shown = $state(false);
 
   const connection = $derived(app.connection(tab.connectionId));
-  const version = $derived(tab.active);
-  const summary = $derived(tab.activeResult?.summary ?? null);
+  const version = $derived(tab.shown);
+  const summary = $derived(tab.shownResult?.summary ?? null);
   const settingsChanged = $derived(
     connection !== null &&
       connection.revision !== (summary?.target.revision ?? tab.artifact.target.revision),
   );
-  const edited = $derived(version !== null && !sameStatement(version.sql, tab.sql));
+  const edited = $derived(version !== null && !tab.replacing && !tab.holds(version.sql));
   const { threadId } = $derived(tab.artifact);
 
   async function openSource(thread: string): Promise<void> {

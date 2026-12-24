@@ -12,6 +12,7 @@ export type CommandName =
   | "addConnection"
   | "newTab"
   | "closeTab"
+  | "reopenTab"
   | "showTabs"
   | "newThread"
   | "askAgent"
@@ -68,6 +69,9 @@ export interface CommandContext {
   newTab(): void | Promise<void>;
   /** Closes the tab in front, once it agrees. */
   closeTab(): void | Promise<void>;
+  /** Whether a closed tab can be opened again. */
+  readonly hasClosedTab: boolean;
+  reopenTab(): void | Promise<void>;
   /** Opens the list of all open tabs. */
   showTabs(): void;
   addConnection(): void | Promise<void>;
@@ -174,6 +178,12 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       shortcut: "closeTab",
       disabled: ctx.hasTab ? undefined : "No tab is open.",
       run: () => ctx.closeTab(),
+    }),
+    reopenTab: define("reopenTab", {
+      label: "Reopen closed tab",
+      shortcut: "reopenTab",
+      disabled: ctx.hasClosedTab ? undefined : "No tab was closed.",
+      run: () => ctx.reopenTab(),
     }),
     showTabs: define("showTabs", {
       label: "Show open tabs",

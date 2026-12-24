@@ -430,9 +430,9 @@ const NAMES = [
   "Marta Bianchi",
 ];
 
-export function accountsDataset(): Dataset {
+export function accountsDataset(count = 240): Dataset {
   const countries = ["Slovenia", "Italy", "Austria"];
-  const rows: Cell[][] = Array.from({ length: 240 }, (_, k) => {
+  const rows: Cell[][] = Array.from({ length: count }, (_, k) => {
     const name = NAMES[k % NAMES.length];
     return [
       i(100 + k),

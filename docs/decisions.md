@@ -469,3 +469,13 @@ How it works is in [Changing data](changes.md).
   Why: That a model gets no rows from a view depends on those programs. An update could change it. (2026-12-23)
 - The known limits are listed once, in [`docs/capabilities.md`](capabilities.md). The account scripts in [`docs/accounts.md`](accounts.md) are written by the code that shows them in the app, and a test compares the two.
   Why: A list in two places was already different in one of them, and a wrong script for rights is worse than none. (2026-12-24)
+- Sorting, filtering and paging a table from the Explorer write a new statement and run it, as a person would. The tab shows that statement, and the window reads its state back from the text.
+  Why: Sorting 100 loaded rows of a large table looked like an answer about all of them. With the state in the statement, a tab is the same after a restart, and there is no second way to read rows. (2026-12-24)
+- On PostgreSQL and MySQL that statement names the columns of a table that has a restricted one, without it.
+  Why: The account has no right to that column, so the server refused `SELECT *`, and the table could not be opened at all. SQLite masks the value. (2026-12-24)
+- Once a person edits that statement, sorting and filtering are about the loaded rows again.
+  Why: Mirno cannot add to a statement of someone else without the risk of changing its meaning. (2026-12-24)
+- A connection URL can be pasted as the host. A URL that asks for no encryption gets it only for this computer, and one that cannot be read is refused without repeating it.
+  Why: Hosting services hand out URLs. They hold a password, and a setting in one must not weaken a connection unseen. (2026-12-24)
+- A review is offered for an `UPDATE` only.
+  Why: Mirno offered it for an `INSERT` and refused after the click. (2026-12-24)

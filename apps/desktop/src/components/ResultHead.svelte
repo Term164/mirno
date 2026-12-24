@@ -17,7 +17,7 @@
 
   const app = useApp();
 
-  const result = $derived(tab.activeResult);
+  const result = $derived(tab.shownResult);
   const describes = $derived(
     canDescribeChange(tab, app.connection(tab.connectionId), canBeAsked(app.providers.selected)),
   );

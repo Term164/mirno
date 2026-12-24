@@ -87,6 +87,11 @@ export class QueryTab implements TabBase {
   /** Where the run is. Changed only through `advanceRun`. */
   runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
+  /**
+   * Other rows of the same table are on their way. Until they are here the ones before stay in
+   * view, and they come back when the new ones do not arrive.
+   */
+  replacing = $state.raw<{ version: number; sql: string; params: QueryParam[] } | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   /** What was asked of an agent here: for a query, a change of rows, a chart, and about the plan. */
   readonly asks = {
@@ -168,6 +173,18 @@ export class QueryTab implements TabBase {
 
   get activeResult(): ResultSet | null {
     return this.activeVersion === null ? null : (this.results.get(this.activeVersion) ?? null);
+  }
+
+  /** The version whose rows are in view. */
+  get shown(): ArtifactVersion | null {
+    const { replacing } = this;
+    if (!replacing) return this.active;
+    return this.versions.find((v) => v.version === replacing.version) ?? this.active;
+  }
+
+  get shownResult(): ResultSet | null {
+    const { shown } = this;
+    return shown ? (this.results.get(shown.version) ?? null) : null;
   }
 
   get busy(): boolean {
@@ -257,7 +274,7 @@ export class QueryTab implements TabBase {
   }
 
   /**
-   * The statement at the caret when it would change data. It can be proposed, never run here. For
+   * The statement at the caret when it is a change that can be reviewed. It can be proposed, never run here. For
    * display only, because it lags behind while someone types.
    */
   get writeAtCaret(): string | null {
@@ -268,6 +285,20 @@ export class QueryTab implements TabBase {
   async currentWrite(): Promise<string | null> {
     const { caret } = this;
     return writeAt(await this.editor.statementsOf(this.editor.text), caret);
+  }
+
+  /** Whether the text still has this statement, alone or among others. */
+  holds(sql: string): boolean {
+    return (
+      sameStatement(sql, this.sql) || this.statements.some((one) => sameStatement(one.sql, sql))
+    );
+  }
+
+  /** Puts a whole statement with its values in the place of everything typed here. */
+  setStatement(sql: string, params: QueryParam[]): void {
+    this.setSql(sql);
+    this.editor.setParams(params);
+    this.missingBindings = false;
   }
 
   setSql(sql: string): void {

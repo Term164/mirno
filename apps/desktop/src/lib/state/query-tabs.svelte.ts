@@ -131,6 +131,7 @@ export class QueryTabs {
       return existing;
     }
     closedTabs.delete(artifact.id);
+    workspace.reopenable = workspace.reopenable.filter((id) => id !== artifact.id);
     const tab = tabs.open(new QueryTab(artifact, this.#editorFor(artifact)), activate);
     if (tab.sql.trim() !== "") tab.editor.refresh();
     this.#runner.ensureResult(tab);
@@ -280,8 +281,11 @@ export class QueryTabs {
 
   /* ---------- closing ---------- */
 
-  /** Closes a tab once it agrees. A query tab also lets go of its artifact and stops its run. */
-  async closeTab(id: string): Promise<void> {
+  /**
+   * Closes a tab once it agrees. A query tab also lets go of its artifact and stops its run. A tab
+   * that Mirno puts away by itself, and an empty one, are not offered to be opened again.
+   */
+  async closeTab(id: string, by: "person" | "app" = "person"): Promise<void> {
     const workspace = this.#host.homeOf(id);
     const tab = workspace?.tabs.find(id);
     if (!workspace || !tab) return;
@@ -295,11 +299,29 @@ export class QueryTabs {
     workspace.tabs.close(id);
     if (tab.kind !== "query") return;
     workspace.closedTabs.add(tab.artifactId);
+    if (by === "person" && tab.sql.trim() !== "")
+      workspace.reopenable = [...workspace.reopenable, tab.artifactId];
     this.#release(tab);
     const running = tab.advanceRun({ kind: "close" });
     if (running) void this.#runner.cancelQuery(running);
     try {
       await this.#host.client.request({ kind: "closeArtifact", artifactId: tab.artifactId });
+    } catch (error) {
+      this.#host.report(error);
+    }
+  }
+
+  /** Opens the tab again that was closed last, with its text and its versions. */
+  async reopenTab(): Promise<void> {
+    const { workspace } = this.#host;
+    const artifactId = workspace.reopenable.at(-1);
+    if (artifactId === undefined) return;
+    workspace.reopenable = workspace.reopenable.slice(0, -1);
+    try {
+      const { artifact } = await this.#host.client.request({ kind: "openArtifact", artifactId });
+      const tab = this.openArtifact(workspace, artifact, true);
+      tab.foldUntouched();
+      announcer.say(`Opened ${tab.title} again.`);
     } catch (error) {
       this.#host.report(error);
     }

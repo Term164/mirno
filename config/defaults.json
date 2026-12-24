@@ -227,7 +227,7 @@
   "clock": { "tickMs": 1000 },
   "tooltip": { "delayMs": 400, "skipDelayMs": 200 },
   "threads": { "searchDelayMs": 200 },
-  "explorer": { "previewRows": 100 },
+  "explorer": { "previewRows": 500 },
   "map": {
     "boxWidthPx": 224,
     "headerPx": 36,
@@ -329,6 +329,7 @@
     "toggleAgent": "Mod-j",
     "newThread": "Mod-n",
     "newTab": "Mod-t",
-    "closeTab": "Mod-w"
+    "closeTab": "Mod-w",
+    "reopenTab": "Mod-Shift-t"
   }
 }

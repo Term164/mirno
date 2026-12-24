@@ -25,6 +25,8 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     proposeChange: () => note("propose")(),
     newTab: note("newTab"),
     closeTab: note("closeTab"),
+    hasClosedTab: false,
+    reopenTab: note("reopenTab"),
     showTabs: note("showTabs"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
@@ -96,7 +98,7 @@ describe("the command list", () => {
   });
 
   it("proposes only a statement that would change something, and never runs it", async () => {
-    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(/changes nothing/);
+    expect(buildCommands(fake().context).proposeChange.disabled).toMatch(/no UPDATE at the cursor/);
     expect(buildCommands(fake({}, null).context).proposeChange.disabled).toMatch(/SQL tab/);
     const { context, calls } = fake({}, { writeAtCaret: "UPDATE a SET b = 1" });
     const command = buildCommands(context).proposeChange;

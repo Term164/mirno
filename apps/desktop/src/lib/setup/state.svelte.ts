@@ -18,6 +18,7 @@ import {
   type SetupRequestOf,
   type SetupResponseOf,
 } from "@mirno/contracts";
+import { readConnectionUrl } from "./url";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
@@ -282,6 +283,33 @@ export class SetupState {
     const left = this.#leftWhilePressed ?? [];
     this.#leftWhilePressed = null;
     for (const field of left) this.touch(field);
+  }
+
+  /**
+   * Fills in the form from a connection URL that was pasted or typed as the host. Returns whether
+   * the text was one. It can hold a password, so it never stays in the host field.
+   */
+  takeUrl(text: string): boolean {
+    const read = readConnectionUrl(text);
+    if (!read) return false;
+    if (read.kind === "unreadable") {
+      this.fieldProblems = { ...this.fieldProblems, host: read.message };
+      announcer.say(read.message, "assertive");
+      return true;
+    }
+    const { values, password } = read.parts;
+    this.clearProblem("host");
+    Object.assign(this.values, values);
+    if (password) {
+      this.secrets.choose("password", "set");
+      this.secrets.type("password", password);
+    }
+    announcer.say(
+      password
+        ? "Filled in from the URL, with the password."
+        : "Filled in from the URL. It has no password.",
+    );
+    return true;
   }
 
   clearProblem(field: string): void {

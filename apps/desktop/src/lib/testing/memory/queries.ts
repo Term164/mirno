@@ -16,9 +16,11 @@ import {
   activitySample,
   eventsDataset,
   ledgerDataset,
+  lumenTables,
   signupDataset,
   type Dataset,
 } from "../lumen";
+import { readLook, type TableLook } from "../../table-look";
 import { analyze } from "./analyze";
 import { disconnected, Failure, sleep } from "./failure";
 import type { MemoryState } from "./state";
@@ -33,6 +35,29 @@ function signupChart(): ChartSpec {
     title: "Signup gain by country",
     measure: "Absolute change in signups, two complete weeks in UTC",
   };
+}
+
+/** What a database gives for a look at a table. */
+function rowsOf({ filter, order, offset, limit }: TableLook, data: Dataset): Cell[][] {
+  const at = (name: string): number => data.columns.findIndex((column) => column.name === name);
+  const textOf = (cell: Cell | undefined): string =>
+    cell && "v" in cell ? String(cell.v).toLowerCase() : "";
+  let { rows } = data;
+  if (filter) {
+    const { column } = filter;
+    const wanted = filter.text.toLowerCase();
+    rows = rows.filter((row) =>
+      (column === null ? row : [row[at(column)]]).some((cell) => textOf(cell).includes(wanted)),
+    );
+  }
+  if (order) {
+    const col = at(order.column);
+    const sign = order.direction === "asc" ? 1 : -1;
+    rows = rows.toSorted(
+      (a, b) => sign * textOf(a[col]).localeCompare(textOf(b[col]), "en", { numeric: true }),
+    );
+  }
+  return rows.slice(offset, offset + limit);
 }
 
 /** Runs read statements against the synthetic datasets and streams them the way the service does. */
@@ -66,13 +91,19 @@ export class QueryEngine {
   }
 
   datasetFor(connection: Connection, sql: string, params: readonly QueryParam[]): Dataset | "slow" {
+    const data = this.#everyRow(connection, sql, params);
+    const shown = readLook(connection.dialect, lumenTables(), { sql, params });
+    return shown && data !== "slow" ? { ...data, rows: rowsOf(shown.look, data) } : data;
+  }
+
+  #everyRow(connection: Connection, sql: string, params: readonly QueryParam[]): Dataset | "slow" {
     const text = sql.toLowerCase();
     if (/pg_sleep|activity_samples|slow_sign_in/.test(text)) return "slow";
     if (/signup_comparison|previous_week|signups/.test(text)) return signupDataset(connection.id);
     // A name may be quoted, as the first look at a table from the Explorer writes it.
     const from = (table: string): RegExp => new RegExp(`\\bfrom\\s+(?:"?core"?\\.)?"?${table}\\b`);
     if (from("accounts").test(text)) {
-      const data = accountsDataset();
+      const data = accountsDataset(this.#state.options.accountRows);
       const country = params[0]?.value;
       if (country && country.t === "text" && /country\s*=\s*[?$]/.test(text)) {
         const at = data.columns.findIndex((c) => c.id === "country");

@@ -6,7 +6,7 @@ What Mirno can do on each database, which versions were tested, and the limits t
 
 | Capability                                       | SQLite                            | PostgreSQL                                       | MySQL                                             |
 | ------------------------------------------------ | --------------------------------- | ------------------------------------------------ | ------------------------------------------------- |
-| Browse tables, views, keys, indexes, check rules | Yes                               | Yes, one schema for each connection              | Yes                                               |
+| Browse tables, views, keys, indexes, check rules | Yes                               | Yes                                              | Yes                                               |
 | Browse triggers                                  | Yes                               | Yes                                              | With an account that has rights on them           |
 | Browse functions and procedures                  | SQLite keeps none                 | Yes                                              | With an account that has rights on them           |
 | Browse types and sequences                       | SQLite has none                   | Enum types, domains and sequences                | Enum columns are shown at the column              |
@@ -25,7 +25,8 @@ What Mirno can do on each database, which versions were tested, and the limits t
 - **A MySQL account that can only read** usually has no rights on functions and triggers. MySQL then hides them, and the Explorer says that some may be missing.
 - **The code** of a view, a function or a trigger can be read and copied. Mirno does not run a function from the Explorer. An agent sees the names of functions, not their code.
 - **The map** shows foreign keys, and nothing where a database has none. It holds at most 60 tables.
-- **A first look at a table** from the Explorer is such a read: all columns, at most 100 rows.
+- **A table from the Explorer** is such a read: all columns, 500 rows at a time, in the order of its key. When the table has more, **Next** and **Previous** go through it, and sorting and filtering ask the database for other rows. Without a key the order is not fixed, so pages can share rows or miss some. **Export** saves the rows that are shown.
+- **The schema of a PostgreSQL connection** is where names without a schema are looked up. The Explorer lists every schema the account can see.
 - **Changing** means one `UPDATE` of at most 100 rows in one table with a primary key. [Changing data](changes.md#what-can-be-changed) lists what is refused. Inserting, deleting and changing definitions are not offered on any engine. They can be drafted and copied.
 - **Reader accounts** and the account for changes are explained in [accounts for Mirno](accounts.md).
 - Mirno changes data only on the server versions it was tested on. On any other version it reads, and the connection says why it does not change anything. A way back that was made before an upgrade of the server cannot be used after it, until the new version is tested too.

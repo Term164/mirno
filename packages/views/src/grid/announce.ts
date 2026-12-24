@@ -39,6 +39,8 @@ export function editedText(cells: number, rows: number): string {
   return `${plural(cells, "edited cell", "edited cells")} in ${plural(rows, "row", "rows")}`;
 }
 
+export const CANNOT_SORT =
+  "The values of this column are hidden, so the table cannot be sorted by it.";
 export const SELECT_CELLS_FIRST = "Select cells first.";
 export const COPY_REFUSED = "The browser did not allow copying.";
 
@@ -121,9 +123,12 @@ export function savedNotice(file: Pick<SavedFile, "name" | "rows">): string {
 }
 
 /** What a saved file does not hold, or nothing when it holds everything. */
-export function savedCaveat(file: Pick<SavedFile, "notWhole">, truncated: boolean): string {
+export function savedCaveat(
+  file: Pick<SavedFile, "notWhole">,
+  missing: "query" | "table" | null,
+): string {
   const said: string[] = [];
-  if (truncated) said.push("The file has the rows shown here. The query has more.");
+  if (missing) said.push(`The file has the rows shown here. The ${missing} has more.`);
   if (file.notWhole > 0)
     said.push(
       `${plural(file.notWhole, "value is", "values are")} not whole in the file: very long text is cut, and binary values are only described.`,

@@ -93,7 +93,7 @@ describe("proposals", () => {
     tab.setSql("SELECT 1");
     await app.proposals.propose(tab);
     expect(app.proposals.list).toHaveLength(1);
-    expect(app.railError?.message).toMatch(/changes nothing/);
+    expect(app.railError?.message).toMatch(/no UPDATE at the cursor/);
   });
 
   it("drafts edited cells as one change, opens its review and lets go of them", async () => {

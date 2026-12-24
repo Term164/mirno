@@ -1,6 +1,7 @@
 import { assertNever, defaults, type Cell, type ResultColumn } from "@mirno/contracts";
 import { untrack } from "svelte";
 import {
+  CANNOT_SORT,
   COPY_REFUSED,
   SELECT_CELLS_FIRST,
   copyAnnouncement,
@@ -31,6 +32,7 @@ import {
   type SortState,
 } from "./model";
 import type { RowSource } from "./rows.svelte";
+import type { WholeTable } from "./whole";
 import {
   columnAtOffset,
   columnStarts,
@@ -49,6 +51,8 @@ export interface GridInputs {
   rowHeight: number;
   /** Present when a person may edit cells here. */
   editing?: GridEditing | undefined;
+  /** Present when the rows are a part of a table, and the database sorts and filters it. */
+  whole?: WholeTable | undefined;
 }
 
 /** What the editor of one cell starts with. */
@@ -98,6 +102,7 @@ export class GridController {
   clientW = $state(800);
   clientH = $state(400);
   widths = $state<number[]>([]);
+  /** How the loaded rows are sorted here. */
   sort = $state<SortState | null>(null);
   filterInput = $state("");
   filterApplied = $state("");
@@ -130,6 +135,10 @@ export class GridController {
 
   get editing(): GridEditing | undefined {
     return this.#inputs().editing;
+  }
+
+  get whole(): WholeTable | undefined {
+    return this.#inputs().whole;
   }
 
   get rowHeight(): number {
@@ -187,6 +196,25 @@ export class GridController {
     return at < 0 ? null : at;
   });
 
+  /** How the rows are sorted, here or by the database. */
+  shownSort = $derived.by((): SortState | null => {
+    const { whole } = this;
+    if (!whole) return this.sort;
+    const { sort } = whole;
+    const col = sort ? this.columns.findIndex((column) => column.name === sort.column) : -1;
+    return sort && col >= 0 ? { col, direction: sort.direction } : null;
+  });
+
+  /** The filter field holds something else than what the database was asked for. */
+  filterWaits = $derived(
+    this.whole !== undefined && this.filterInput.trim() !== (this.whole.filter?.text ?? ""),
+  );
+
+  /** The number of a row of the grid, counted over the table when the grid holds a part of it. */
+  rowNumber(row: number): number {
+    return (this.whole?.offset ?? 0) + row + 1;
+  }
+
   /** Effects the grid needs. Called once while the component is being set up. */
   install(): void {
     // A drag that is still going when the grid goes away stops listening.
@@ -237,10 +265,10 @@ export class GridController {
         this.editor = null;
         this.menu = null;
         this.#refused = null;
-        this.filterInput = "";
-        this.filterApplied = "";
-        this.filterColumn = null;
+        this.#takeFilter();
         this.#userSized = false;
+        // Other rows of a table are read from the top.
+        if (this.whole && this.scroller) this.scroller.scrollTop = 0;
       });
     });
 
@@ -266,8 +294,40 @@ export class GridController {
     );
   }
 
+  /** A new result comes with the filter it was asked for, or without one. */
+  #takeFilter(): void {
+    const filter = this.whole?.filter ?? null;
+    this.filterApplied = "";
+    this.filterInput = filter?.text ?? "";
+    this.filterColumn = filter?.column
+      ? this.columns.findIndex((column) => column.name === filter.column)
+      : null;
+  }
+
+  /** Asks the database for the rows that hold what is in the filter field. */
+  search(): void {
+    const { whole } = this;
+    if (!whole) return;
+    const text = this.filterInput.trim();
+    const column =
+      this.filterColumn === null ? null : (this.columns[this.filterColumn]?.name ?? null);
+    const now = whole.filter;
+    if (text === (now?.text ?? "") && (text === "" || column === now?.column)) return;
+    whole.onFilter(text === "" ? null : { text, column });
+  }
+
+  onFilterColumn = (): void => {
+    if (this.whole) this.search();
+    else this.onFilterInput();
+  };
+
   onFilterInput = (): void => {
     clearTimeout(this.#filterTimer);
+    if (this.whole) {
+      // Every key would be a query of the whole table, so only an emptied field asks at once.
+      if (this.filterInput === "") this.search();
+      return;
+    }
     this.#filterTimer = setTimeout(() => {
       this.filterApplied = this.filterInput;
       this.#announceFilter();
@@ -276,6 +336,10 @@ export class GridController {
 
   clearFilter(): void {
     this.filterInput = "";
+    if (this.whole) {
+      this.search();
+      return;
+    }
     this.filterApplied = "";
     this.announcement = filterAnnouncement("", 0, 0);
   }
@@ -347,6 +411,17 @@ export class GridController {
   /* ---------- sort and width ---------- */
 
   applySort(col: number, direction?: "asc" | "desc"): void {
+    const { whole } = this;
+    if (whole) {
+      const column = this.columns[col]?.name;
+      const next = direction ? { col, direction } : nextSort(this.shownSort, col);
+      if (column === undefined || !whole.columns.includes(column)) {
+        this.announcement = CANNOT_SORT;
+        return;
+      }
+      whole.onSort(next && { column, direction: next.direction });
+      return;
+    }
     this.sort = direction ? { col, direction } : nextSort(this.sort, col);
     this.selection = null;
     if (this.scroller) this.scroller.scrollTop = 0;
@@ -354,6 +429,10 @@ export class GridController {
   }
 
   clearSort(): void {
+    if (this.whole) {
+      if (this.shownSort) this.whole.onSort(null);
+      return;
+    }
     this.sort = null;
     this.announcement = "Sort cleared.";
   }

@@ -6,7 +6,13 @@ import App from "../App.svelte";
 import { defaultLayout } from "../lib/layout";
 import { prefs } from "../lib/prefs.svelte";
 import { fixture, type FixtureName } from "../lib/testing/fixtures";
-import { createMemoryTransport, type MemorySeed } from "../lib/testing/memory-transport";
+import {
+  createMemoryTransport,
+  type MemoryOptions,
+  type MemorySeed,
+} from "../lib/testing/memory-transport";
+
+const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
 
 beforeEach(async () => {
   await page.viewport(1440, 900);
@@ -20,10 +26,11 @@ afterEach(() => {
 async function mountWindow(
   name: FixtureName = "fresh",
   change: (seed: MemorySeed) => void = () => undefined,
+  options: Partial<MemoryOptions> = {},
 ) {
   const { seed, open } = fixture(name);
   change(seed);
-  const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
+  const transport = createMemoryTransport(seed, { agentDelayMs: 0, ...options });
   const screen = render(App, {
     client: new MirnoClient(transport),
     transport,
@@ -448,8 +455,6 @@ describe("the Explorer", () => {
 });
 
 describe("keys for tabs", () => {
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
-
   it("opens a SQL tab and closes the one in front", async () => {
     const screen = await mountWindow();
     await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
@@ -469,7 +474,6 @@ describe("keys for tabs", () => {
 });
 
 describe("the list of open tabs", () => {
-  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Meta" : "Control";
   const openTabs = async (count: number): Promise<void> => {
     for (let i = 0; i < count; i += 1) await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
   };
@@ -561,7 +565,9 @@ describe("a table from the Explorer", () => {
     const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
     expect(tabs.elements().length).toBe(1);
     const sql = screen.getByRole("region", { name: "SQL", exact: true });
-    await expect.element(sql.getByText('SELECT * FROM "accounts" LIMIT 100;')).toBeVisible();
+    await expect
+      .element(sql.getByText('SELECT * FROM "accounts" ORDER BY "id" LIMIT 500'))
+      .toBeVisible();
     await expect.element(sql.getByRole("button", { name: /Run on Local/ })).toBeVisible();
     expect(sql.getByRole("textbox").elements()).toEqual([]);
   });
@@ -577,6 +583,143 @@ describe("a table from the Explorer", () => {
     await screen.getByRole("button", { name: "Show the SQL on one line" }).click();
     await expect.element(editor).not.toBeInTheDocument();
     await expect.element(screen.getByRole("button", { name: "Edit SQL" })).toBeVisible();
+  });
+});
+
+describe("a table with more rows than one page", () => {
+  async function openAccounts(accountRows = 1240) {
+    const screen = await mountWindow("fresh", undefined, { accountRows });
+    await screen.getByRole("tab", { name: "Explorer" }).click();
+    await screen.getByRole("treeitem", { name: /^accounts/ }).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    return { screen, pager: screen.getByRole("group", { name: "Rows of the table" }) };
+  }
+  const firstEmail = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
+    screen.getByRole("row").nth(1).getByRole("gridcell").nth(1);
+
+  it("shows the next rows and the ones before, with the focus where it was", async () => {
+    const { screen, pager } = await openAccounts();
+    await expect.element(pager.getByText(/^Rows 1 to 500/)).toBeVisible();
+    const next = pager.getByRole("button", { name: "Next" });
+    await next.click();
+    await expect.element(pager.getByText(/^Rows 501 to 1,000/)).toBeVisible();
+    await expect.element(firstEmail(screen)).toHaveTextContent("user600@example.test");
+    await expect.element(screen.getByRole("rowheader", { name: "501", exact: true })).toBeVisible();
+    await expect.element(next).toHaveFocus();
+    await next.click();
+    await expect.element(pager.getByText("Rows 1,001 to 1,240")).toBeVisible();
+    await expect.element(next).toHaveAttribute("aria-disabled", "true");
+    await pager.getByRole("button", { name: "Previous" }).click();
+    await expect.element(pager.getByText(/^Rows 501 to 1,000/)).toBeVisible();
+  });
+
+  it("sorts the table and not only the rows that are here", async () => {
+    const { screen } = await openAccounts();
+    const email = screen.getByRole("columnheader", { name: /^id/ });
+    await email.getByRole("button").click();
+    await expect.element(email).toHaveAttribute("aria-sort", "ascending");
+    await email.getByRole("button").click();
+    await expect.element(email).toHaveAttribute("aria-sort", "descending");
+    await expect.element(firstEmail(screen)).toHaveTextContent("user1339@example.test");
+  });
+
+  it("finds a row that is on no page yet, and comes back when the filter is emptied", async () => {
+    const { screen, pager } = await openAccounts();
+    const filter = screen.getByRole("searchbox", { name: "Filter the table" });
+    await filter.fill("user1300@");
+    await screen.getByRole("button", { name: "Search", exact: true }).click();
+    await expect.element(pager.getByText("1 matching row")).toBeVisible();
+    await expect.element(firstEmail(screen)).toHaveTextContent("user1300@example.test");
+    // The value of the filter is not asked for a second time.
+    await expect.element(screen.getByText("Parameters")).not.toBeInTheDocument();
+    await filter.fill("nobody");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(pager.getByText("No matching rows")).toBeVisible();
+    await expect.element(filter).toHaveFocus();
+    await filter.fill("");
+    await expect.element(pager.getByText(/^Rows 1 to 500/)).toBeVisible();
+  });
+
+  it("comes to the front again as it was left", async () => {
+    const { screen, pager } = await openAccounts();
+    await pager.getByRole("button", { name: "Next" }).click();
+    await expect.element(pager.getByText(/^Rows 501/)).toBeVisible();
+    await screen.getByRole("treeitem", { name: /^accounts/ }).click();
+    const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    expect(tabs.elements().length).toBe(1);
+    await expect.element(pager.getByText(/^Rows 501/)).toBeVisible();
+  });
+
+  it("knows the table also when the Explorer was never open", async () => {
+    const screen = await mountWindow("fresh", undefined, { accountRows: 1240 });
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    await screen
+      .getByRole("textbox", { name: /^SQL for/ })
+      .fill('SELECT *\nFROM "accounts"\nORDER BY "id"\nLIMIT 500');
+    await screen.getByRole("button", { name: /^Run on Local/ }).click();
+    await expect.element(screen.getByText(/^Rows 1 to 500/)).toBeVisible();
+  });
+
+  it("needs nothing of this when the whole table is here", async () => {
+    const { screen, pager } = await openAccounts(240);
+    await expect
+      .element(screen.getByRole("searchbox", { name: "Filter loaded rows" }))
+      .toBeVisible();
+    await expect.element(pager).not.toBeInTheDocument();
+  });
+});
+
+describe("a tab with several statements", () => {
+  it("knows the one that ran, until that one is changed", async () => {
+    const screen = await mountWindow();
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    await userEvent.keyboard("SELECT 1 AS a; SELECT 1 AS b");
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: /^Run on Local/ }).click();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    await expect.element(screen.getByText("SQL edited since")).not.toBeInTheDocument();
+    await screen.getByRole("textbox", { name: /^SQL for/ }).click();
+    await userEvent.keyboard(`{${mod}>}a{/${mod}}SELECT 2`);
+    await expect.element(screen.getByText("SQL edited since")).toBeVisible();
+  });
+
+  it("offers no review for an INSERT, which has none", async () => {
+    const screen = await mountWindow();
+    await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+    await userEvent.keyboard("INSERT INTO accounts VALUES 1");
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: /^Run on Local/ }).click();
+    await expect.element(screen.getByText(/can only change rows with an UPDATE/)).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^Review (this )?change/ }))
+      .not.toBeInTheDocument();
+  });
+});
+
+describe("a tab that was closed", () => {
+  const closeKey = `{${mod}>}w{/${mod}}`;
+  const reopenKey = `{${mod}>}{Shift>}t{/Shift}{/${mod}}`;
+
+  it("comes back with its text, the last one first", async () => {
+    const screen = await mountWindow();
+    const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    for (const text of ["SELECT 1", "SELECT 2"]) {
+      await userEvent.keyboard(`{${mod}>}t{/${mod}}`);
+      await userEvent.keyboard(text);
+      await expect
+        .element(screen.getByRole("textbox", { name: /^SQL for/ }))
+        .toHaveTextContent(text);
+      await userEvent.keyboard("{Escape}");
+      await userEvent.keyboard(closeKey);
+      await expect.element(tabs.first()).not.toBeInTheDocument();
+    }
+    for (const text of ["SELECT 2", "SELECT 1"]) {
+      await userEvent.keyboard(reopenKey);
+      await expect
+        .element(screen.getByRole("textbox", { name: /^SQL for/ }))
+        .toHaveTextContent(text);
+    }
+    expect(tabs.elements().length).toBe(2);
   });
 });
 

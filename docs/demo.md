@@ -18,7 +18,7 @@ The agent is simulated. It knows a few questions and answers from the sample dat
 
 ## Look around first
 
-Open **Explorer** and click a table. Its first 100 rows open in a tab, with the SQL on one line above them. **Edit SQL** opens the editor. That is a read like any other, and it runs at once. The arrow in front of a table shows its columns, keys, indexes and what points at it. Two symbols at the end of its row open a map of the tables around it and its structure. The symbol above the list draws all tables. The field above the list filters by name.
+Open **Explorer** and click a table. Its first 500 rows open in a tab, with the SQL on one line above them. **Next** below the rows shows more of a larger table. **Edit SQL** opens the editor. That is a read like any other, and it runs at once. The arrow in front of a table shows its columns, keys, indexes and what points at it. Two symbols at the end of its row open a map of the tables around it and its structure. The symbol above the list draws all tables. The field above the list filters by name.
 
 In the rows, a right click on a cell copies its value or its row, and **Enter** shows the whole value. **Settings**, then **Shortcuts**, lists the keys.
 

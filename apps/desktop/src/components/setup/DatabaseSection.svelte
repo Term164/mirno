@@ -22,7 +22,12 @@
     />
   {:else}
     <div class="pair">
-      <Field id="setup-host" label="Host" error={setup.problem("host")}>
+      <Field
+        id="setup-host"
+        label="Host"
+        hint="Or paste a connection URL here to fill in the form."
+        error={setup.problem("host")}
+      >
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
@@ -33,6 +38,14 @@
             aria-describedby={describedby}
             aria-invalid={invalid}
             bind:value={setup.values.host}
+            onpaste={(event) => {
+              if (setup.takeUrl(event.clipboardData?.getData("text") ?? "")) event.preventDefault();
+            }}
+            oninput={() => setup.clearProblem("host")}
+            onchange={() => {
+              if (setup.takeUrl(setup.values.host) && setup.values.host.includes("://"))
+                setup.values.host = "";
+            }}
             onblur={() => setup.touch("host")}
           />
         {/snippet}

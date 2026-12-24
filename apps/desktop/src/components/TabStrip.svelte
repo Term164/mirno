@@ -13,6 +13,7 @@
   const app = useApp();
   const ui = useUi();
   const commands = useCommands();
+  const reopenTab = $derived(commands.get("reopenTab"));
   let renaming = $state<string | null>(null);
   let strip: HTMLElement | undefined;
   let list: HTMLElement;
@@ -217,6 +218,14 @@
               </DropdownMenu.Item>
             {/each}
           </DropdownMenu.Group>
+          {#if !reopenTab.disabled}
+            <DropdownMenu.Separator class="mirno-menu-sep" />
+            <DropdownMenu.Item class="mirno-menu-item" onSelect={() => void reopenTab.run()}>
+              <span class="check"></span>
+              <span class="item-text">{reopenTab.label}</span>
+              <span class="item-meta">{reopenTab.shortcutLabel}</span>
+            </DropdownMenu.Item>
+          {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

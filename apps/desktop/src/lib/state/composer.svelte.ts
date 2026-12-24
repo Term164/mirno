@@ -162,7 +162,7 @@ export class Composer {
     const { queries } = this.#host;
     for (const id of results(answer.parts)) {
       const tab = kept.has(id) ? undefined : queries.all().find((t) => t.artifactId === id);
-      if (tab?.unseen) void queries.closeTab(tab.id);
+      if (tab?.unseen) void queries.closeTab(tab.id, "app");
     }
   }
 

@@ -9,6 +9,9 @@
   import { canDescribeChange, fixableProblem } from "../lib/ask-about";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { changeSince } from "../lib/rules/stale";
+  import { lookAgain, tableOfStatement } from "../lib/preview-tab";
+  import { sameStatement } from "../lib/sql";
+  import { isPart, pagerOf, sortable, type TableLook } from "../lib/table-look";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import { canBeAsked } from "../lib/rules/provider";
@@ -18,6 +21,7 @@
   import ChartAsk from "./ChartAsk.svelte";
   import ChartBuilder from "./ChartBuilder.svelte";
   import EditBar from "./EditBar.svelte";
+  import TablePager from "./TablePager.svelte";
   import QueryAsk from "./QueryAsk.svelte";
   import OtherEdits from "./OtherEdits.svelte";
   import ResultHead from "./ResultHead.svelte";
@@ -35,8 +39,8 @@
   const ui = useUi();
 
   const connection = $derived(app.connection(tab.connectionId));
-  const version = $derived(tab.active);
-  const result = $derived(tab.activeResult);
+  const version = $derived(tab.shown);
+  const result = $derived(tab.shownResult);
   const rowHeight = $derived(
     prefs.density === "comfortable"
       ? defaults.grid.comfortableRowHeightPx
@@ -87,6 +91,31 @@
   });
 
   const truncation = $derived(result?.summary?.truncated ?? null);
+
+  /** The rows are some of a table, so sorting, filtering and paging ask the database again. */
+  const part = $derived.by(() => {
+    const summary = result?.summary;
+    if (!version || !summary || tab.removed) return null;
+    if (!tab.replacing && !sameStatement(version.sql, tab.sql)) return null;
+    const shown = tableOfStatement(app, tab, version);
+    const size = { rows: summary.rows, truncated: summary.truncated !== null };
+    if (!shown || !isPart(shown.look, size)) return null;
+    return { shown, pager: pagerOf(shown, size) };
+  });
+  const whole = $derived.by(() => {
+    if (!part) return undefined;
+    const { table, look } = part.shown;
+    const again = (next: Partial<TableLook>): void =>
+      void lookAgain(app, tab, table, { ...look, offset: 0, ...next });
+    return {
+      sort: look.order,
+      filter: look.filter,
+      columns: sortable(table),
+      offset: look.offset,
+      onSort: (order: TableLook["order"]) => again({ order }),
+      onFilter: (filter: TableLook["filter"]) => again({ filter }),
+    };
+  });
 
   const runName = $derived(connection ? `Run on ${connection.name}` : "Run");
 
@@ -180,9 +209,18 @@
               loadFull={(row, column) => app.runner.fullValue(result, row, column)}
               save={(format) => app.runner.saveResult(result, format)}
               unfinished={result.status !== "ready"}
+              {whole}
             />
           </div>
           <EditBar {result} />
+          {#if part}
+            <TablePager
+              shown={part.shown}
+              pager={part.pager}
+              busy={tab.busy}
+              onLook={(look) => void lookAgain(app, tab, part.shown.table, look)}
+            />
+          {/if}
         {/if}
       {:else}
         <div class="chart">

@@ -3,6 +3,7 @@
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { completionSchema } from "../lib/sql";
+  import { tableOfStatement } from "../lib/preview-tab";
   import { prefs } from "../lib/prefs.svelte";
   import { EDITOR_MIN_PX, RESULTS_MIN_PX, SPLIT_RANGE } from "../lib/layout";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -26,6 +27,11 @@
   const connection = $derived(app.connection(tab.connectionId));
   const editorDialect = $derived(connection?.dialect ?? tab.removed?.dialect ?? null);
   const catalog = $derived(app.connections.catalogs.get(tab.connectionId)?.catalog ?? null);
+  // Names are completed from it, and it tells the rows of a table from other results.
+  $effect(() => {
+    if (connection?.status.kind === "connected" && !app.connections.catalogs.has(connection.id))
+      void app.connections.loadCatalog(connection.id);
+  });
   const completion = $derived(completionSchema(catalog?.tables ?? []));
   const params = $derived(tab.statementParams);
   const split = $derived(prefs.layout.editorSplit);
@@ -47,7 +53,8 @@
   {#if folded}
     <section aria-label="SQL">
       <SqlLine {tab} />
-      {@render parameters()}
+      <!-- The filter of a table is typed above its rows. -->
+      {#if !tableOfStatement(app, tab, tab)}{@render parameters()}{/if}
     </section>
   {:else}
     <section

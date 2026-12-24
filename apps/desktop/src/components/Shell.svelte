@@ -46,6 +46,10 @@
       const id = app.tabs.activeId;
       if (id) await app.queries.closeTab(id);
     },
+    get hasClosedTab() {
+      return app.workspace.reopenable.length > 0;
+    },
+    reopenTab: () => app.queries.reopenTab(),
     showTabs: () => {
       app.tabs.show();
       ui.tabListOpen = true;

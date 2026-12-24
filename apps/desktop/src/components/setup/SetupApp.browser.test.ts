@@ -57,6 +57,45 @@ afterEach(() => {
 });
 
 describe("the setup form", () => {
+  it("fills in the form from a pasted URL, and keeps the password out of the host", async () => {
+    await mountSetup({ draft: newDraft("prj_mine") });
+    const host = page.getByLabelText("Host");
+    await host.click();
+    const paste = (text: string) => {
+      const data = new DataTransfer();
+      data.setData("text", text);
+      host
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+    };
+    paste(`mysql://reader:${SECRET}@db.example.test/billing`);
+    await expect.element(host).toHaveValue("db.example.test");
+    await expect.element(page.getByLabelText("Port")).toHaveValue("3306");
+    await expect.element(page.getByLabelText("Database")).toHaveValue("billing");
+    await expect.element(page.getByLabelText("User name", { exact: true })).toHaveValue("reader");
+    const password = page.getByRole("group", { name: "Password" }).element();
+    expect(password.querySelector("input")?.value).toBe(SECRET);
+    expect(document.body.textContent).not.toContain(SECRET);
+
+    paste(`redis://reader:${SECRET}@db.example.test`);
+    await expect.element(page.getByText(/URLs that start with postgres/).first()).toBeVisible();
+    await expect.element(host).toHaveValue("db.example.test");
+  });
+
+  it("takes a URL that was typed or dropped as the host", async () => {
+    await mountSetup({ draft: newDraft("prj_mine") });
+    const host = page.getByLabelText("Host");
+    await host.fill(`postgres://reader:${SECRET}@db.example.test/billing`);
+    await userEvent.tab();
+    await expect.element(host).toHaveValue("db.example.test");
+    await host.fill(`postgres://reader:${SECRET}#@db.example.test/billing`);
+    await userEvent.tab();
+    await expect.element(host).toHaveValue("");
+    await expect.element(page.getByText(/could not be read/).first()).toBeVisible();
+  });
+
   it("shows that it was saved, also when Save is pressed far down", async () => {
     await mountSetup();
     await fillServer();

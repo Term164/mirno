@@ -3,6 +3,7 @@ export { default as Wordmark } from "./components/Wordmark.svelte";
 export { default as TargetBadge } from "./components/TargetBadge.svelte";
 export { default as TargetIcon } from "./components/TargetIcon.svelte";
 export { default as ResultGrid } from "./components/ResultGrid.svelte";
+export type { WholeTable } from "./grid/whole";
 export { default as CellInspector } from "./components/CellInspector.svelte";
 export { default as ResultChart } from "./components/ResultChart.svelte";
 export { default as SqlLineText } from "./components/SqlLineText.svelte";

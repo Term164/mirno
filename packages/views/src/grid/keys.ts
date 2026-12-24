@@ -57,7 +57,7 @@ const KEY_HELP: readonly KeyHelp[] = [
   { shortcuts: ["Control+Alt+C"], sentence: "Adding Alt copies for a spreadsheet." },
   {
     shortcuts: ["Alt+ArrowUp", "Alt+ArrowDown"],
-    sentence: "Alt with up or down arrow sorts the loaded rows by the current column.",
+    sentence: "Alt with up or down arrow sorts by the current column.",
   },
   {
     shortcuts: ["Alt+ArrowLeft", "Alt+ArrowRight"],

@@ -15,6 +15,6 @@ export async function useQueryHere(
   if (tab.busy) return;
   tab.replaceStatement(tab.askedSql, sql, params);
   const made = app.tabs.queryTabs().find((t) => t.artifactId === from && t.unseen);
-  if (made) void app.queries.closeTab(made.id);
+  if (made) void app.queries.closeTab(made.id, "app");
   await app.runner.run(tab, { sql, params });
 }

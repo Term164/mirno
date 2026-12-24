@@ -6,6 +6,7 @@ import {
   type QueryId,
   type QueryParam,
   type SavedFile,
+  type ServiceError,
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { bindingsFor } from "../params";
@@ -27,6 +28,11 @@ interface RunRequest {
   sql: string;
   params: QueryParam[];
 }
+
+const EDITS_FIRST: ServiceError = {
+  code: "INVALID_REQUEST",
+  message: "Review or discard the edited cells first. Then Mirno can show other rows.",
+};
 
 /** Starts, stops and explains queries for tabs, and keeps their results. */
 export class QueryRunner {
@@ -80,7 +86,11 @@ export class QueryRunner {
       if (kind === "started" && binding.version !== null && tab.runningQueryId === null) {
         tab.activeVersion = binding.version;
       }
-      if (kind !== "started") tab.advanceRun({ kind: "ended", queryId });
+      if (kind !== "started") {
+        tab.advanceRun({ kind: "ended", queryId });
+        // Before the answer to the run itself, its version is not known yet. That comes back here.
+        if (!tab.busy) this.#settleReplaced(tab);
+      }
     }
     // News about a query nobody can see is not read out.
     if (!tab || !this.#host.workspace.tabs.find(tab.id)) return;
@@ -154,6 +164,40 @@ export class QueryRunner {
       announcer.say(tab.runError.message, "assertive");
     } finally {
       tab.advanceRun({ kind: "abandoned" });
+    }
+  }
+
+  /**
+   * Shows other rows of the table a tab is on. The rows before stay in view until the new ones are
+   * here. When they do not come the tab goes back to them, with the reason above. Edited cells
+   * would go out of view with their rows, so they are settled first.
+   */
+  async replaceRows(tab: QueryTab, statement: RunRequest): Promise<void> {
+    if (tab.busy) return;
+    const { active, activeResult } = tab;
+    if (activeResult && activeResult.cells.edits.count > 0) {
+      activeResult.cells.error = EDITS_FIRST;
+      return;
+    }
+    const before = { sql: tab.sql, params: tab.params };
+    tab.setStatement(statement.sql, statement.params);
+    if (active && activeResult?.status === "ready")
+      tab.replacing = { version: active.version, ...before };
+    await this.run(tab, statement);
+    this.#settleReplaced(tab);
+  }
+
+  #settleReplaced(tab: QueryTab): void {
+    const { replacing, activeResult: run } = tab;
+    if (!replacing) return;
+    const failed = run?.status === "failed" || run?.status === "cancelled";
+    if (tab.runError || (failed && tab.activeVersion !== replacing.version)) {
+      tab.runError ??= run?.error ?? null;
+      tab.replacing = null;
+      tab.activeVersion = replacing.version;
+      tab.setStatement(replacing.sql, replacing.params);
+    } else if (tab.activeVersion !== replacing.version && run && run.status !== "running") {
+      tab.replacing = null;
     }
   }
 
@@ -273,6 +317,7 @@ export class QueryRunner {
   /* ---------- results ---------- */
 
   selectVersion(tab: QueryTab, version: number): void {
+    tab.replacing = null;
     tab.activeVersion = version;
     tab.runError = null;
     this.ensureResult(tab);

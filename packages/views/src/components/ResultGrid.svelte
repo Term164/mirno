@@ -1,5 +1,14 @@
 <script lang="ts">
-  import { ArrowDown, ArrowUp, ChevronDown, Copy, Download, Pencil, X } from "@lucide/svelte";
+  import {
+    ArrowDown,
+    ArrowUp,
+    ChevronDown,
+    Copy,
+    Download,
+    Pencil,
+    Search,
+    X,
+  } from "@lucide/svelte";
   import {
     defaults,
     toServiceError,
@@ -11,6 +20,7 @@
   import { alignmentFor, displayCell, formatCount, isMonoColumn } from "../format/cell";
   import { ScannedColumns } from "../format/infer";
   import { inert } from "../format/inert";
+  import { isComposing } from "../keys";
   import {
     COPY_INCOMPLETE,
     savedCaveat,
@@ -32,6 +42,7 @@
   } from "../grid/model";
   import type { GridEditing } from "../grid/edits.svelte";
   import type { RowSource } from "../grid/rows.svelte";
+  import type { WholeTable } from "../grid/whole";
   import CellEditor from "./CellEditor.svelte";
   import ChoiceEditor from "./ChoiceEditor.svelte";
   import CellInspector from "./CellInspector.svelte";
@@ -58,6 +69,8 @@
     save?: ((format: ExportFormat) => Promise<SavedFile | null>) | undefined;
     /** Rows are still coming in, or never all came, so they cannot be saved. */
     unfinished?: boolean;
+    /** The rows are a part of a table. Sorting and filtering then ask for other rows of it. */
+    whole?: WholeTable | undefined;
   }
 
   let {
@@ -70,10 +83,11 @@
     loadFull = undefined,
     save = undefined,
     unfinished = false,
+    whole = undefined,
   }: Props = $props();
 
   const uid = $props.id();
-  const g = new GridController(() => ({ columns, source, rowHeight, editing }));
+  const g = new GridController(() => ({ columns, source, rowHeight, editing, whole }));
   g.install();
 
   const activeId = $derived(g.focusCell ? cellId(g.focusCell.row, g.focusCell.col) : undefined);
@@ -124,7 +138,7 @@
     if (!editor || !editorPlace) return null;
     return {
       column: columns[editor.col]?.name ?? "column",
-      row: editor.row + 1,
+      row: g.rowNumber(editor.row),
       text: editor.text,
       isNull: editor.isNull,
       canBeNull: editor.canBeNull,
@@ -138,8 +152,9 @@
 
   const scope = $derived(scopeText(source, truncated !== null));
   const filtering = $derived(g.filterApplied.trim() !== "");
+  /** Below a part of a table the caller says which rows these are. */
   const scopeShort = $derived(
-    scopeLabel(source, truncated !== null, filtering ? g.view.count : null),
+    whole ? null : scopeLabel(source, truncated !== null, filtering ? g.view.count : null),
   );
 
   /** The request for the whole value of one cell, when the caller can make it. */
@@ -230,7 +245,7 @@
     try {
       const file = await save(format);
       if (!file) return;
-      const text = savedCaveat(file, truncated !== null);
+      const text = savedCaveat(file, whole ? "table" : truncated !== null ? "query" : null);
       caveat = { source: from, text };
       const notice = savedNotice(file);
       g.tell(`${notice}. ${text}`.trim(), notice);
@@ -241,20 +256,24 @@
     }
   }
 
-  const sortLabel = $derived(g.sort ? sortText(g.sort, columns[g.sort.col]?.name ?? "column") : "");
+  const sortLabel = $derived(
+    g.shownSort ? sortText(g.shownSort, columns[g.shownSort.col]?.name ?? "column") : "",
+  );
+  const filterLabel = $derived(whole ? "Filter the table" : "Filter loaded rows");
   const truncationText = $derived(truncated ? truncationWording(truncated) : "");
 </script>
 
 <div class="wrap mirno-view">
-  <div class="toolbar" role="group" aria-label="Loaded rows: sort and filter">
+  <div class="toolbar" role="group" aria-label="{whole ? 'Table' : 'Loaded rows'}: sort and filter">
     <input
       class="filter"
       type="search"
-      placeholder="Filter loaded rows"
-      aria-label="Filter loaded rows"
+      placeholder={filterLabel}
+      aria-label={filterLabel}
       bind:value={g.filterInput}
       oninput={g.onFilterInput}
       onkeydown={(e) => {
+        if (e.key === "Enter" && !isComposing(e)) g.search();
         if (e.key === "Escape" && g.filterInput !== "") {
           e.stopPropagation();
           g.clearFilter();
@@ -265,14 +284,27 @@
       class="filter-col"
       aria-label="Filter column"
       bind:value={g.filterColumn}
-      onchange={g.onFilterInput}
+      onchange={g.onFilterColumn}
     >
       <option value={null}>All columns</option>
       {#each columns as column, i (column.id)}
-        <option value={i}>{inert(column.name)}</option>
+        {#if !whole || whole.columns.includes(column.name)}
+          <option value={i}>{inert(column.name)}</option>
+        {/if}
       {/each}
     </select>
-    {#if g.sort}
+    {#if g.filterWaits}
+      <button
+        type="button"
+        class="tool"
+        aria-label="Search"
+        title="Search the table"
+        onclick={() => g.search()}
+      >
+        <Search size={14} aria-hidden="true" />
+      </button>
+    {/if}
+    {#if g.shownSort}
       <button
         type="button"
         class="chip"
@@ -286,7 +318,10 @@
     {/if}
     <span class="gap"></span>
     <!-- Read out by the live region below, so it is not announced twice. -->
-    <span class={["scope", g.notice !== "" && "said"]} title={g.notice === "" ? scope : undefined}>
+    <span
+      class={["scope", g.notice !== "" && "said"]}
+      title={g.notice === "" && !whole ? scope : undefined}
+    >
       {g.notice === "" ? scopeShort : g.notice}
     </span>
     <button
@@ -296,7 +331,8 @@
       title="Copies all rows shown here with headers, to paste into a spreadsheet. Text that starts with = + - or @ gets an apostrophe so it cannot run as a formula."
       onclick={() => void copyTable()}
     >
-      <Copy size={14} aria-hidden="true" /> Copy table
+      <Copy size={14} aria-hidden="true" />
+      {whole ? "Copy rows" : "Copy table"}
     </button>
     {#if save}
       <button
@@ -306,7 +342,9 @@
         aria-haspopup="menu"
         aria-expanded={exportMenu !== null}
         disabled={unfinished || saving}
-        title="Saves every row as the query returned it. Sorting, filters and edits here are left out."
+        title={whole
+          ? "Saves the rows shown here. Edits are left out."
+          : "Saves every row as the query returned it. Sorting, filters and edits here are left out."}
         onclick={toggleExport}
       >
         <Download size={14} aria-hidden="true" /> Export
@@ -355,8 +393,8 @@
                     class={["hcell", aligns[c] === "end" && "end"]}
                     role="columnheader"
                     aria-colindex={c + 1}
-                    aria-sort={g.sort?.col === c
-                      ? g.sort.direction === "asc"
+                    aria-sort={g.shownSort?.col === c
+                      ? g.shownSort.direction === "asc"
                         ? "ascending"
                         : "descending"
                       : "none"}
@@ -367,13 +405,15 @@
                       type="button"
                       class="hbtn"
                       tabindex="-1"
-                      title="{inert(column.name)} · {inert(column.databaseType)}. Sort loaded rows."
+                      title="{inert(column.name)} · {inert(column.databaseType)}. Sort {whole
+                        ? 'the table'
+                        : 'loaded rows'}."
                       onclick={() => g.applySort(c)}
                     >
                       <span class="hline">
                         <span class="hname">{inert(column.name)}</span>
-                        {#if g.sort?.col === c}
-                          {#if g.sort.direction === "asc"}<ArrowUp
+                        {#if g.shownSort?.col === c}
+                          {#if g.shownSort.direction === "asc"}<ArrowUp
                               size={14}
                               aria-hidden="true"
                             />{:else}<ArrowDown size={14} aria-hidden="true" />{/if}
@@ -426,7 +466,7 @@
                   data-rowhead=""
                   data-r={r}
                 >
-                  {formatCount(viewRow(g.view, r) + 1)}
+                  {formatCount(g.rowNumber(viewRow(g.view, r)))}
                 </div>
                 <div class="cells" role="presentation" style:left="{g.gutter}px">
                   {#each { length: g.cols.end - g.cols.first } as _, k (k)}
@@ -532,7 +572,7 @@
         column={col}
         cell={value.cell}
         stored={value.edited ? value.stored : undefined}
-        row={viewRow(g.view, g.focusCell.row) + 1}
+        row={g.rowNumber(viewRow(g.view, g.focusCell.row))}
         loadFull={value.edited ? undefined : fullOf(g.focusCell)}
         onClose={() => {
           g.closeInspector();
@@ -585,6 +625,8 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
+    /* A long toolbar gives way instead of widening the pane. */
+    min-width: 0;
     height: 100%;
     background: var(--mirno-surface);
     color: var(--mirno-ink);

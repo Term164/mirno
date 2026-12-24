@@ -48,6 +48,8 @@ export class Workspace {
   };
   /** Tabs the person closed. News about them does not open them again. */
   readonly closedTabs = new Set<ArtifactId>();
+  /** The tabs with something in them that the person closed, the last one at the end. */
+  reopenable = $state.raw<readonly ArtifactId[]>([]);
   /** Only the answer to the newest load of the project is shown. */
   readonly loads = new Latest();
   /** Only the answer to the newest thread search is shown. */
