@@ -18,7 +18,8 @@
     /** Timezone and date boundaries, or another note about reading the result. */
     note?: string | null;
     sqlOpen?: boolean;
-    onToggleSql?: () => void;
+    /** Left out where the SQL shows already. */
+    onToggleSql?: (() => void) | undefined;
     /** Opens the message that produced this version. */
     onOpenMessage?: (() => void) | undefined;
   }

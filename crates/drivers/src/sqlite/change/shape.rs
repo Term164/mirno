@@ -1,12 +1,12 @@
 //! Whether a table can take part in a change, and what it looks like.
 
-use super::super::catalog::SCHEMA;
+use super::super::{catalog::SCHEMA, value::column_type};
 use super::quoted;
 use crate::{
     change::{common::Unfit, hex},
     messages::change as say,
 };
-use mirno_contracts::TableRef;
+use mirno_contracts::{ColumnType, TableRef};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 
@@ -59,6 +59,7 @@ impl Affinity {
 struct Column {
     name: String,
     affinity: Affinity,
+    boolean: bool,
 }
 
 /// An ordinary table with a primary key and nothing that changes data on its own.
@@ -131,6 +132,7 @@ impl Shape {
             columns.push(Column {
                 name: column,
                 affinity: Affinity::of(&declared, strict),
+                boolean: column_type(Some(&declared)) == ColumnType::Bool,
             });
         }
         if keys.is_empty() {
@@ -221,6 +223,14 @@ impl Shape {
         positions
             .iter()
             .map(|&position| self.columns[position].name.clone())
+            .collect()
+    }
+
+    pub(super) fn booleans(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .filter(|column| column.boolean)
+            .map(|column| column.name.clone())
             .collect()
     }
 

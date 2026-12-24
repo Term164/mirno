@@ -28,6 +28,7 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     showTabs: note("showTabs"),
     addConnection: note("addConnection"),
     newThread: note("newThread"),
+    askAgent: note("askAgent"),
     attachActiveTab: note("attach"),
     togglePane: note("toggle"),
     togglePalette: note("palette"),

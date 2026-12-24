@@ -85,6 +85,8 @@ export class QueryTab implements TabBase {
   runError = $state.raw<ServiceError | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
   sqlOpen = $state(false);
+  /** The person came for the rows, so the SQL takes one line. */
+  folded = $state(false);
   /** The text as it was last kept in Saved, or null when this tab was not saved. */
   savedSql = $state<string | null>(null);
   /** Something arrived in this tab while another was in front, and it has not been looked at. */
@@ -240,6 +242,17 @@ export class QueryTab implements TabBase {
   /** An unexecuted copy has no versions yet. */
   get isCopy(): boolean {
     return this.artifact.copiedFrom !== null && this.artifact.versions.length === 0;
+  }
+
+  /** Whether one line can stand for the SQL: nothing about it has to be read or filled in first. */
+  get canFold(): boolean {
+    return this.versions.length > 0 && this.removed === null && this.statementParams.length === 0;
+  }
+
+  /** Shows the editor in full, with the caret in it. */
+  editSql(): void {
+    this.folded = false;
+    this.focus.request();
   }
 
   /** Replaces the stored artifact. The text being edited is never overwritten. */

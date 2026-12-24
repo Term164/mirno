@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ProvenanceLine, SqlView } from "@mirno/views";
   import { useApp } from "../context";
+  import { sameStatement } from "../lib/sql";
   import type { QueryTab } from "../lib/state/tabs.svelte";
 
   interface Props {
@@ -15,13 +16,8 @@
   const version = $derived(tab.active);
   const result = $derived(tab.activeResult);
   const targetName = $derived(connection?.name ?? "Unknown connection");
-  // The editor already shows this version's SQL, so it is shown once: View SQL goes to the editor.
-  const sameSql = $derived(version !== null && version.sql === tab.sql);
-
-  function toggleSql(): void {
-    if (sameSql) tab.focus.request();
-    else tab.sqlOpen = !tab.sqlOpen;
-  }
+  /** The SQL above is what gave these rows, so it is not offered a second time. */
+  const sameSql = $derived(version !== null && sameStatement(version.sql, tab.sql));
 
   async function openSource(): Promise<void> {
     const threadId = tab.artifact.threadId;
@@ -39,7 +35,7 @@
       origin={version.messageId ? (version.author ?? "an agent") : null}
       note={version.note}
       sqlOpen={tab.sqlOpen && !sameSql}
-      onToggleSql={toggleSql}
+      onToggleSql={sameSql ? undefined : () => (tab.sqlOpen = !tab.sqlOpen)}
       onOpenMessage={version.messageId && tab.artifact.threadId
         ? () => void openSource()
         : undefined}

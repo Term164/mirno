@@ -129,6 +129,8 @@ async function openApp({ bridge: program }) {
   const button = (name) => page.getByRole("button", { name });
   await button(/^New tabs/).click();
   await page.getByRole("menuitem", { name: /^Production(?! dump)/ }).click();
+  // The pane of the agent is closed until there is a thread.
+  await button("Ask the agent").first().click();
   const ask = async (question) => {
     await page.getByRole("textbox", { name: "Message the agent" }).fill(question);
     await button("Send").click();

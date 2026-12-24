@@ -1,6 +1,13 @@
 import { defaults } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { clampSaved, computeLayout, defaultLayout, maxPaneWidth, resizePane } from "./layout";
+import {
+  clampSaved,
+  computeLayout,
+  defaultLayout,
+  maxPaneWidth,
+  resizePane,
+  withThread,
+} from "./layout";
 
 const saved = defaultLayout();
 
@@ -14,6 +21,15 @@ describe("computeLayout", () => {
       agentPx: 360,
     });
     expect(layout.centerPx).toBe(1440 - 240 - 360);
+  });
+
+  it("keeps the agent pane closed until there is a thread, unless the person decided", () => {
+    const docked = (layout: typeof saved, hasThread: boolean) =>
+      computeLayout(1440, withThread(layout, hasThread)).agentDocked;
+    expect(docked(saved, false)).toBe(false);
+    expect(docked(saved, true)).toBe(true);
+    expect(docked({ ...saved, agentOpen: true }, false)).toBe(true);
+    expect(docked({ ...saved, agentOpen: false }, true)).toBe(false);
   });
 
   it("collapses the agent first on narrow windows", () => {

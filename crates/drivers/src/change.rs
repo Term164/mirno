@@ -185,9 +185,27 @@ pub struct ChangeSet {
     /// some. Empty when that is every column.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) compared_columns: Vec<String>,
+    /// Columns declared as booleans on an engine that keeps them as numbers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) booleans: Vec<String>,
 }
 
 impl ChangeSet {
+    /// A value of a column as a result shows it. Any number but 0 and 1 stays a number.
+    #[must_use]
+    pub fn typed(&self, column: &str, cell: Cell) -> Cell {
+        match cell {
+            Cell::Int { v } if matches!(v.as_str(), "0" | "1") && self.is_boolean(column) => {
+                Cell::Bool { v: v == "1" }
+            }
+            cell => cell,
+        }
+    }
+
+    fn is_boolean(&self, column: &str) -> bool {
+        self.booleans.iter().any(|name| name == column)
+    }
+
     /// The way back.
     #[must_use]
     pub fn inverse(&self) -> Self {
@@ -217,7 +235,7 @@ pub struct ChangeRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Resolved {
     Ready {
-        set: ChangeSet,
+        set: Box<ChangeSet>,
         /// Rows that match and hold the new values already. They are not part of the set.
         unchanged: u32,
         /// What a person should know before approving. Sentences without a value of a row.

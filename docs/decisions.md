@@ -307,6 +307,16 @@ How it works is in [Changing data](changes.md).
   Why: Long names lay over each other and pushed the environment out of the window. (2026-12-24)
 - One click on a table in the Explorer reads its first rows. The arrow opens its columns, and a button its structure.
   Why: That is what a person expects of a list of tables. The read is bounded and cannot change anything, like any other. (2026-12-24)
+- A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. A tab a person writes in, and a result of the agent, still show SQL and result together.
+  Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows. This departs from "Show SQL and results together by default" in section 03 of the design language, for this one case. (2026-12-24)
+- The agent pane is closed until there is a thread, and **Ask** opens it. Once a person has opened or closed it, that decides.
+  Why: An empty conversation took a quarter of the window. The design language has the pane in its standard layout, and the owner chose this instead. (2026-12-24)
+- Each region says a fact once, at the control it matters for. A shortcut is named in the menu or the tooltip of its command, and help comes when somebody turns to the thing it helps with.
+  Why: The database was named some eleven times in one window, and lines of help stayed long after they were read. The name stays where something can go wrong: in the title bar, on the tab, on Run, and at the message to the agent. (2026-12-24)
+- Only the main button of a region is filled. A chosen tab has ink and a grey line.
+  Why: When everything has the colour, nothing stands out. Targets keep their tones, because those are a warning. (2026-12-24)
+- The number of rows is written above a result only when some are missing or filtered out.
+  Why: The line below the result has the count. Above it, only a difference is news. (2026-12-24)
 - Tabs keep their width and the strip scrolls.
   Why: A tab always has to show its name and the database it is on. Squeezed tabs cut both. (2026-12-24)
 - A result of an agent never comes to the front. Its tab is marked as new until somebody looks at it.

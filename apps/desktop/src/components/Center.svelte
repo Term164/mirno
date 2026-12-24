@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { PanelLeft, PanelRight } from "@lucide/svelte";
+  import { MessageSquare, PanelLeft } from "@lucide/svelte";
   import { Mark, TargetBadge } from "@mirno/views";
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
@@ -21,6 +21,7 @@
   const commands = useCommands();
   const toggleRail = $derived(commands.get("toggleRail"));
   const toggleAgent = $derived(commands.get("toggleAgent"));
+  const askAgent = $derived(commands.get("askAgent"));
   const tab = $derived(app.tabs.active);
 
   const identity = $derived.by(() => {
@@ -73,13 +74,16 @@
       </div>
     {/if}
     {#if !agentDocked}
-      <IconButton
-        icon={PanelRight}
-        label="Show agent pane"
-        shortcut={toggleAgent.shortcutLabel ?? undefined}
-        expanded={agentOpen}
-        onclick={() => void toggleAgent.run()}
-      />
+      <button
+        type="button"
+        class="m-btn"
+        aria-label={askAgent.label}
+        aria-expanded={agentOpen}
+        title="{askAgent.label}. {toggleAgent.shortcutLabel} shows or hides the pane."
+        onclick={() => void (agentOpen ? toggleAgent : askAgent).run()}
+      >
+        <MessageSquare size={14} aria-hidden="true" /> Ask
+      </button>
     {/if}
   </header>
 

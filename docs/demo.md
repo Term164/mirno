@@ -18,7 +18,7 @@ The agent is simulated. It knows a few questions and answers from the sample dat
 
 ## Look around first
 
-Open **Explorer** and click a table. Its first 100 rows open in a tab. That is a read like any other, and it runs at once. The arrow in front of a table shows its columns, keys and indexes, and the symbol at the end of its row opens its structure. The field above the list filters tables by their name or the name of a column.
+Open **Explorer** and click a table. Its first 100 rows open in a tab, with the SQL on one line above them. **Edit SQL** opens the editor. That is a read like any other, and it runs at once. The arrow in front of a table shows its columns, keys and indexes, and the symbol at the end of its row opens its structure. The field above the list filters tables by their name or the name of a column.
 
 In the rows, a right click on a cell copies its value or its row, and **Enter** shows the whole value. **Settings**, then **Shortcuts**, lists the keys.
 
@@ -30,7 +30,7 @@ Click **New tabs · Local**. The project Lumen has Local, Sandbox, Production du
 
 ## 2. Ask a question
 
-Open the agent pane, choose **Show weekly signups by country for the last eight complete weeks.** and send it.
+Click **Ask**, choose **Show weekly signups by country for the last eight complete weeks.** and send it.
 
 1. The agent asks for access. The question names the database, the table and what it wants to do, and offers to keep columns hidden. Choose **Allow**.
 2. A chart opens. Slovenia ends at 67, Italy at 41 and Austria at 21. The week of 16 November is empty and shown as zero. When you are working in another tab, the result opens behind it, and its tab says **new** until you look at it.

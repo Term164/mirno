@@ -90,20 +90,19 @@ export function scopeText(
 
 /**
  * The same in a few words, for the toolbar. With a filter it counts what the filter kept, because
- * that is what the person is looking at.
+ * that is what the person is looking at. `null` when all rows are here, which needs no words.
  */
 export function scopeLabel(
   source: { rowCount: number; loadedCount: number },
   truncated: boolean,
   matched: number | null,
-): string {
+): string | null {
   const loaded = formatCount(source.loadedCount);
   if (matched !== null) return `${formatCount(matched)} of ${loaded} loaded rows`;
   if (truncated) return source.loadedCount === 1 ? "First row" : `First ${loaded} rows`;
   if (source.loadedCount < source.rowCount)
     return `${loaded} of ${formatCount(source.rowCount)} rows loaded`;
-  if (source.rowCount === 1) return "1 row";
-  return `All ${formatCount(source.rowCount)} rows`;
+  return null;
 }
 
 /** What a copy did, short enough to show next to the button. */

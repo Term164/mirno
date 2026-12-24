@@ -94,8 +94,8 @@
     color: var(--mirno-ink);
   }
   .vtab[aria-selected="true"] {
-    color: var(--mirno-accent);
-    border-bottom-color: var(--mirno-accent);
+    color: var(--mirno-ink);
+    border-bottom-color: var(--mirno-muted);
     font-weight: 600;
   }
   .figures {

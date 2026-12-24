@@ -153,6 +153,21 @@ export const WINDOW_SCENES: Scenes = {
     await press("tab", "Explain");
   },
   "rows of a table": openRows,
+  "a table from the Explorer": async () => {
+    await openWindow("fresh");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await page
+      .getByRole("treeitem", { name: /^accounts/ })
+      .first()
+      .dblClick();
+    await shows("[role='grid'] [role='gridcell']");
+  },
+  "a first question": async () => {
+    await openWindow("fresh");
+    await press("button", "Ask the agent");
+    await shows("aside[aria-label='Agent'] textarea:focus");
+  },
   "an open cell editor": async () => {
     await openRows();
     await page.getByRole("gridcell").nth(1).dblClick();

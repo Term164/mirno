@@ -24,6 +24,8 @@
 
   let scroller: HTMLDivElement;
   let pinned = true;
+  /** Help with a first question comes once the person turns to the field, and then it stays. */
+  let asking = $state(false);
 
   const provider = $derived(app.providers.selected);
   const conversation = $derived(app.threads.conversations.active);
@@ -138,12 +140,14 @@
 
     {#if messages.length === 0}
       <div class="starter">
-        <h2>Ask about {app.promptConnection?.name ?? "your data"}</h2>
-        <p>
-          The agent can read what you allow, run read-only queries and draw charts. It cannot change
-          data, and each access is asked for first.
-        </p>
-        {#if suggestions.length > 0}
+        <h2>Ask about your data</h2>
+        {#if asking}
+          <p>
+            The agent can read what you allow, run read-only queries and draw charts. It cannot
+            change data, and each access is asked for first.
+          </p>
+        {/if}
+        {#if asking && suggestions.length > 0}
           <ul>
             {#each suggestions as suggestion (suggestion)}
               <li>
@@ -165,7 +169,7 @@
     {/if}
   </div>
 
-  <Composer />
+  <div onfocusin={() => (asking = true)}><Composer /></div>
 </div>
 
 <style>

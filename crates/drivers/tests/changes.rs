@@ -120,7 +120,7 @@ async fn resolve(path: &Path, text: &str) -> Result<Resolved, DriverError> {
 
 async fn ready(path: &Path, text: &str) -> ChangeSet {
     match resolve(path, text).await.unwrap() {
-        Resolved::Ready { set, .. } => set,
+        Resolved::Ready { set, .. } => *set,
         Resolved::Refused { reason } => panic!("{text}: {reason}"),
     }
 }

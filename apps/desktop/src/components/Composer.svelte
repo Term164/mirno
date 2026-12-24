@@ -95,7 +95,7 @@
     bind:this={area}
     rows="2"
     aria-label="Message the agent"
-    placeholder="Ask about your data"
+    placeholder="Write a question"
     bind:value={app.threads.composer.text}
     onkeydown={onKey}></textarea>
   <div class="row">
@@ -126,6 +126,7 @@
         class="m-btn primary"
         disabled={!canSend}
         aria-describedby={reason ? "composer-reason" : undefined}
+        title="Enter sends, Shift+Enter adds a line."
         onclick={() => void app.threads.composer.send()}
       >
         <ArrowUp size={14} aria-hidden="true" /> Send
@@ -135,9 +136,6 @@
   {#if reason && app.threads.composer.text.trim() !== ""}<p id="composer-reason" class="reason">
       {reason}
     </p>{/if}
-  <p class="hint">
-    Reads run on {target?.name ?? "no connection"}. Enter sends, Shift+Enter adds a line.
-  </p>
 </div>
 
 <style>
@@ -207,12 +205,6 @@
     margin: 0;
     color: var(--mirno-review);
     font-weight: 600;
-    font-size: var(--mirno-text-meta);
-  }
-  .hint {
-    margin: 0;
-    overflow-wrap: anywhere;
-    color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }
 </style>

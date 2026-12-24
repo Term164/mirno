@@ -112,11 +112,17 @@
   {:else}
     <div class="which">
       <DropdownMenu.Root>
-        <DropdownMenu.Trigger
-          class="explorer-pick"
-          aria-label="{connection?.name}. Connection to explore"
-        >
-          <span class="pick-name">{connection?.name}</span>
+        <DropdownMenu.Trigger class="explorer-pick">
+          {#if connection}
+            <TargetBadge
+              environment={connection.environment}
+              permission={connection.permission}
+              snapshotAt={connection.snapshotAt ?? null}
+              name={connection.name}
+              showName
+            />
+          {/if}
+          <span class="mirno-sr-only">. Connection to explore</span>
           <ChevronDown size={14} aria-hidden="true" />
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
@@ -167,6 +173,15 @@
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
+    </div>
+    <div class="fresh">
+      {#if catalog}
+        <span>
+          Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
+            ? " · refreshing"
+            : ""}
+        </span>
+      {/if}
       <IconButton
         icon={RefreshCw}
         label="Refresh the index for {connection?.name ?? 'this connection'}"
@@ -174,16 +189,6 @@
         onclick={() => connection && void app.connections.loadCatalog(connection.id, true)}
       />
     </div>
-    {#if connection}
-      <div class="target">
-        <TargetBadge
-          environment={connection.environment}
-          permission={connection.permission}
-          snapshotAt={connection.snapshotAt ?? null}
-        />
-      </div>
-    {/if}
-
     {#if cat?.status === "loading" && !catalog}
       <p class="empty" role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
@@ -195,11 +200,6 @@
     {/if}
 
     {#if catalog}
-      <p class="fresh">
-        Indexed {relativeTime(catalog.indexedAt, app.clock.now)}{cat?.status === "loading"
-          ? " · refreshing"
-          : ""}
-      </p>
       <label class="find">
         <Search size={14} aria-hidden="true" />
         <input
@@ -313,10 +313,16 @@
     background: var(--mirno-surface);
     color: var(--mirno-ink);
   }
-  .pick-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .fresh > span {
+    flex: 1;
+  }
+  :global(.explorer-pick > svg) {
+    flex: none;
+  }
+  /* A narrow pane has no room for "Production dump · 18 Dec snapshot" on one line. */
+  :global(.explorer-pick .badge) {
+    flex-wrap: wrap;
+    row-gap: 0;
   }
   .pick-check {
     display: inline-flex;
@@ -326,11 +332,11 @@
   .pick-badge {
     margin-left: auto;
   }
-  .target {
-    padding: 4px 0;
-  }
   .fresh {
-    padding: 0 4px 8px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0 0 4px 4px;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
   }

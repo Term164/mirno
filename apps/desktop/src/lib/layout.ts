@@ -82,6 +82,14 @@ export function clampSaved(saved: SavedLayout, config: LayoutConfig = layoutConf
 }
 
 /**
+ * What the person saved, with the agent pane closed while there is no thread to show in it. Once
+ * the person has opened or closed the pane, that decides.
+ */
+export function withThread(saved: SavedLayout, hasThread: boolean): SavedLayout {
+  return saved.agentOpen === null && !hasThread ? { ...saved, agentOpen: false } : saved;
+}
+
+/**
  * Decides which panes are docked. A pane below its collapse width stays collapsed unless the
  * person opened it and the saved sizes still leave the centre at its minimum width. A pane the
  * person closed stays closed at any width.

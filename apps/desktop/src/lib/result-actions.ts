@@ -33,7 +33,7 @@ function perform(
           ? void app.runner.runVersionAgain(tab, tab.activeVersion)
           : void app.runner.run(tab);
     case "editSql":
-      return () => tab.focus.request();
+      return () => tab.editSql();
     case "proposeChange":
       return () => void app.proposals.propose(tab);
     case "fillBindings":

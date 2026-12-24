@@ -246,7 +246,7 @@ impl Service {
                 notes,
             }) => Found::Ready {
                 warnings: [warnings(&statement, unchanged), notes].concat(),
-                preview: self.preview_of(rt, proposal, session, set),
+                preview: self.preview_of(rt, proposal, session, *set),
             },
             Ok(Resolved::Refused { reason }) => ineligible(reason),
             // Nothing outside can change these two, so they are properties of the text.

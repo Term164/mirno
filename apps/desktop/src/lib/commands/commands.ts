@@ -14,6 +14,7 @@ export type CommandName =
   | "closeTab"
   | "showTabs"
   | "newThread"
+  | "askAgent"
   | "attachSelection"
   | "toggleRail"
   | "toggleAgent"
@@ -70,6 +71,8 @@ export interface CommandContext {
   showTabs(): void;
   addConnection(): void | Promise<void>;
   newThread(): void | Promise<void>;
+  /** Shows the agent pane, with the caret in its field. */
+  askAgent(): void;
   attachActiveTab(): void;
   togglePane(which: "rail" | "agent"): void;
   togglePalette(): void;
@@ -179,6 +182,7 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       shortcut: "newThread",
       run: () => ctx.newThread(),
     }),
+    askAgent: define("askAgent", { label: "Ask the agent", run: () => ctx.askAgent() }),
     attachSelection: define("attachSelection", {
       label: "Attach this tab to the message",
       shortcut: "attachSelection",

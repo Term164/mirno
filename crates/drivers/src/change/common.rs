@@ -44,7 +44,7 @@ impl Facts {
             return Resolved::refused(say::NOTHING_NEW);
         }
         Resolved::Ready {
-            set: ChangeSet {
+            set: Box::new(ChangeSet {
                 table: self.table,
                 key_columns: self.key_columns,
                 changed_columns: self.changed_columns,
@@ -52,7 +52,8 @@ impl Facts {
                 sql: self.sql,
                 definition: self.definition,
                 compared_columns: self.compared_columns,
-            },
+                booleans: Vec::new(),
+            }),
             unchanged,
             notes,
         }

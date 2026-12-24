@@ -18,11 +18,13 @@ afterEach(() => {
 });
 
 async function mountWindow(name: FixtureName = "fresh") {
-  const transport = createMemoryTransport(fixture(name).seed, { agentDelayMs: 0 });
+  const { seed, open } = fixture(name);
+  const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
   const screen = render(App, {
     client: new MirnoClient(transport),
     transport,
     startupError: null,
+    initial: open,
   });
   return Object.assign(await screen, { service: transport.service });
 }
@@ -347,5 +349,63 @@ describe("the list of open tabs", () => {
     await expect
       .poll(() => tabs.elements().filter((tab) => tab.ariaSelected === "true").length)
       .toBe(1);
+  });
+});
+
+describe("a table from the Explorer", () => {
+  async function openAccounts() {
+    const screen = await mountWindow();
+    await screen.getByRole("tab", { name: "Explorer" }).click();
+    const accounts = screen.getByRole("treeitem", { name: /^accounts/ });
+    await accounts.dblClick();
+    await expect.element(screen.getByRole("grid")).toBeVisible();
+    return screen;
+  }
+
+  it("opens once on a double click, with its SQL on one line", async () => {
+    const screen = await openAccounts();
+    const tabs = screen.getByRole("tablist", { name: "Open tabs" }).getByRole("tab");
+    expect(tabs.elements().length).toBe(1);
+    const sql = screen.getByRole("region", { name: "SQL", exact: true });
+    await expect.element(sql.getByText('SELECT * FROM "accounts" LIMIT 100;')).toBeVisible();
+    await expect.element(sql.getByRole("button", { name: /Run on Local/ })).toBeVisible();
+    expect(sql.getByRole("textbox").elements()).toEqual([]);
+  });
+
+  it("shows the editor with the caret in it on Edit SQL, and folds it again", async () => {
+    const screen = await openAccounts();
+    await screen.getByRole("button", { name: "Edit SQL" }).click();
+    const editor = screen.getByRole("textbox", { name: /SQL for accounts/ });
+    // The editor lives in a shadow root, whose host is what the page calls focused.
+    await expect
+      .poll(() => document.activeElement?.shadowRoot?.activeElement)
+      .toBe(editor.element());
+    await screen.getByRole("button", { name: "Show the SQL on one line" }).click();
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(screen.getByRole("button", { name: "Edit SQL" })).toBeVisible();
+  });
+});
+
+describe("the agent pane", () => {
+  const pane = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
+    screen.getByRole("complementary", { name: "Agent" });
+
+  it("stays away until there is a thread, and Ask brings it with the caret in its field", async () => {
+    prefs.setLayout(defaultLayout());
+    const screen = await mountWindow();
+    await expect.element(screen.getByRole("complementary", { name: "Project" })).toBeVisible();
+    await expect.element(pane(screen)).not.toBeInTheDocument();
+    await screen.getByRole("button", { name: "Ask the agent" }).first().click();
+    await expect
+      .element(pane(screen).getByRole("textbox", { name: "Message the agent" }))
+      .toHaveFocus();
+    // Help with a first question comes with the question.
+    await expect.element(pane(screen).getByText(/each access is asked for first/)).toBeVisible();
+  });
+
+  it("is there beside a thread", async () => {
+    prefs.setLayout(defaultLayout());
+    const screen = await mountWindow("investigation");
+    await expect.element(pane(screen)).toBeVisible();
   });
 });

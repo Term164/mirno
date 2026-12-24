@@ -4,7 +4,14 @@
   import { onMount } from "svelte";
   import { provideUi, useApp } from "../context";
   import { announcer } from "../lib/announce.svelte";
-  import { AGENT_RANGE, RAIL_RANGE, computeLayout, maxPaneWidth, resizePane } from "../lib/layout";
+  import {
+    AGENT_RANGE,
+    RAIL_RANGE,
+    computeLayout,
+    maxPaneWidth,
+    resizePane,
+    withThread,
+  } from "../lib/layout";
   import { prefs } from "../lib/prefs.svelte";
   import { Commands, provideCommands } from "../lib/commands/commands.svelte";
   import { UiState } from "../lib/state/ui.svelte";
@@ -41,6 +48,10 @@
     showTabs: () => (ui.tabListOpen = true),
     addConnection: () => app.openSetup({ projectId: app.addTarget }),
     newThread: () => newThread(),
+    askAgent: () => {
+      showAgent();
+      ui.composerFocus.request();
+    },
     attachActiveTab: () => attachCurrent(),
     togglePane: (which) => toggle(which),
     togglePalette: () => (ui.paletteOpen = !ui.paletteOpen),
@@ -61,7 +72,9 @@
     typeof window === "undefined" ? defaults.layout.fallbackWidthPx : window.innerWidth,
   );
 
-  const layout = $derived(computeLayout(width, prefs.layout));
+  const layout = $derived(
+    computeLayout(width, withThread(prefs.layout, app.threads.conversations.active !== null)),
+  );
 
   $effect(() => app.workFocus.consume(() => (ui.overlay = null)));
 

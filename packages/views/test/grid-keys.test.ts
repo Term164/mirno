@@ -146,8 +146,7 @@ describe("grid wording and widths", () => {
   });
 
   it("says the same in a few words for the toolbar", () => {
-    expect(scopeLabel({ rowCount: 14, loadedCount: 14 }, false, null)).toBe("All 14 rows");
-    expect(scopeLabel({ rowCount: 1, loadedCount: 1 }, false, null)).toBe("1 row");
+    expect(scopeLabel({ rowCount: 14, loadedCount: 14 }, false, null)).toBeNull();
     expect(scopeLabel({ rowCount: 7883, loadedCount: 7883 }, true, null)).toBe("First 7,883 rows");
     expect(scopeLabel({ rowCount: 7883, loadedCount: 1000 }, false, null)).toBe(
       "1,000 of 7,883 rows loaded",

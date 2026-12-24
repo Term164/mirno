@@ -8,7 +8,13 @@
   const app = useApp();
   const commands = useCommands();
   const defaultConnection = $derived(app.defaultConnection);
-  const defaultTone = $derived(defaultConnection ? presentTarget(defaultConnection).tone : null);
+  const shownConnection = $derived(app.tabs.active?.connectionOf(app.tabLookup) ?? null);
+  /** Coloured only when a new tab would start somewhere else than the tab in front. */
+  const defaultTone = $derived(
+    defaultConnection && shownConnection !== null && shownConnection !== defaultConnection.id
+      ? presentTarget(defaultConnection).tone
+      : null,
+  );
 </script>
 
 <div class="picker">
@@ -165,8 +171,11 @@
     border: 0;
     border-radius: var(--mirno-radius-control);
     background: none;
-    color: var(--mirno-accent);
+    color: var(--mirno-muted);
     font-weight: 500;
+  }
+  :global(.newtabs-btn[data-tone="accent"]) {
+    color: var(--mirno-accent);
   }
   :global(.newtabs-btn[data-tone="info"]) {
     color: var(--mirno-info);

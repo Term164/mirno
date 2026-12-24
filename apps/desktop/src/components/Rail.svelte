@@ -177,7 +177,7 @@
   }
   .tab[aria-selected="true"] {
     color: var(--mirno-ink);
-    border-bottom-color: var(--mirno-accent);
+    border-bottom-color: var(--mirno-muted);
   }
   .panel {
     flex: 1;

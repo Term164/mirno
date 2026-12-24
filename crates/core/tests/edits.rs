@@ -160,6 +160,43 @@ async fn a_column_with_fixed_values_offers_them_and_a_boolean_has_two() {
     assert_eq!(receipt(&subject).rows, 1);
 }
 
+/// SQLite keeps a boolean as a number. The review shows it as the table does.
+#[tokio::test]
+async fn the_review_shows_a_boolean_as_the_result_does() {
+    let mut b = Bench::new().await;
+    b.sql(
+        LOCAL,
+        "CREATE TABLE lamps (id INTEGER PRIMARY KEY, lit BOOLEAN, watts INTEGER);
+         INSERT INTO lamps VALUES (1, 1, 1), (2, 7, 0)",
+    );
+    let result = b
+        .read(LOCAL, "SELECT id, lit, watts FROM lamps ORDER BY id")
+        .await;
+    let edits = vec![
+        cell(&result, 0, 1, Some("false")),
+        cell(&result, 0, 2, Some("0")),
+        cell(&result, 1, 1, Some("true")),
+        cell(&result, 1, 2, Some("1")),
+    ];
+    let draft = b.edit(&result.result_id, edits).await.unwrap();
+    let subject = b.preview(&draft).await.unwrap();
+    let ProposalState::Previewed { plan, .. } = &subject.proposal.state else {
+        panic!("{:?}", subject.proposal.state)
+    };
+    let shown = |row: usize, name: &str| {
+        let of = |cells: &[NamedCell]| {
+            let found = cells.iter().find(|cell| cell.column == name);
+            found.map(|cell| cell.value.clone()).unwrap()
+        };
+        (of(&plan.rows[row].before), of(&plan.rows[row].after))
+    };
+    let bool = |v| Cell::Bool { v };
+    assert_eq!(shown(0, "lit"), (bool(true), bool(false)));
+    assert_eq!(shown(0, "watts"), (Cell::int(1), Cell::int(0)));
+    // A number that stands for neither stays what it is.
+    assert_eq!(shown(1, "lit"), (Cell::int(7), bool(true)));
+}
+
 /// What a column is called in the result says nothing about which one it is.
 #[tokio::test]
 async fn an_edit_goes_to_the_column_the_value_is_from() {

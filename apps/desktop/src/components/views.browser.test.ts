@@ -515,10 +515,11 @@ describe("ResultGrid toolbar and cell menu", () => {
       label: "Menu rows",
     });
 
-  it("counts the rows, then what a filter kept, and keeps one height when a sort is added", async () => {
+  it("counts what a filter kept, and keeps one height when a sort is added", async () => {
     const screen = await mount();
     const toolbar = screen.getByRole("group", { name: /Loaded rows/ });
-    await expect.element(toolbar.getByText("All 30 rows")).toBeVisible();
+    // All rows are here, which needs no words.
+    expect(toolbar.element().textContent).not.toMatch(/30 rows/);
     const height = toolbar.element().getBoundingClientRect().height;
     await screen.getByRole("button", { name: /note/ }).click();
     await expect.element(toolbar.getByRole("button", { name: /Clear sort/ })).toBeVisible();

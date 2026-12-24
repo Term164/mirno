@@ -163,6 +163,7 @@ impl Ctx {
                 columns_after: print_after.columns,
             });
         }
+        let booleans = shape.booleans();
         let facts = Facts {
             sql: shape.update_row(&changed),
             key_columns: shape.key_names(),
@@ -171,7 +172,11 @@ impl Ctx {
             table: shape.table,
             compared_columns: Vec::new(),
         };
-        Ok(facts.resolve(rows, unchanged, Vec::new()))
+        let mut resolved = facts.resolve(rows, unchanged, Vec::new());
+        if let Resolved::Ready { set, .. } = &mut resolved {
+            set.booleans = booleans;
+        }
+        Ok(resolved)
     }
 
     /// Runs the conditions and new values of the change, which are text of a caller, under the

@@ -8,12 +8,19 @@ use mirno_drivers::{ChangeSet, ChangedRow, RowNow, RowState, StoredValue};
 /// A key longer than this is cut in a sentence. The rows below it show it in full.
 const KEY_MAX_CHARS: usize = 60;
 
-fn named(columns: &[String], values: impl Iterator<Item = Cell>) -> Vec<NamedCell> {
+fn named(
+    set: &ChangeSet,
+    columns: &[String],
+    values: impl Iterator<Item = Cell>,
+) -> Vec<NamedCell> {
     columns
         .iter()
         .cloned()
         .zip(values)
-        .map(|(column, value)| NamedCell { column, value })
+        .map(|(column, value)| NamedCell {
+            value: set.typed(&column, value),
+            column,
+        })
         .collect()
 }
 
@@ -25,9 +32,9 @@ pub(super) fn row_changes(set: &ChangeSet) -> Vec<RowChange> {
     set.rows
         .iter()
         .map(|row| RowChange {
-            key: named(&set.key_columns, cells(&row.key)),
-            before: named(&set.changed_columns, cells(&row.before)),
-            after: named(&set.changed_columns, cells(&row.after)),
+            key: named(set, &set.key_columns, cells(&row.key)),
+            before: named(set, &set.changed_columns, cells(&row.before)),
+            after: named(set, &set.changed_columns, cells(&row.after)),
             also_changed: Vec::new(),
         })
         .collect()
@@ -114,9 +121,10 @@ pub(super) fn differences(
     let rows = differing
         .into_iter()
         .map(|(row, now)| RowChange {
-            key: named(&set.key_columns, cells(&row.key)),
-            before: named(&set.changed_columns, cells(&row.before)),
+            key: named(set, &set.key_columns, cells(&row.key)),
+            before: named(set, &set.changed_columns, cells(&row.before)),
             after: named(
+                set,
                 &set.changed_columns,
                 now.values.unwrap_or_default().into_iter(),
             ),

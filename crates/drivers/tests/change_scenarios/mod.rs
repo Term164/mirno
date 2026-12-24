@@ -113,7 +113,7 @@ pub trait Engine: Sized {
 
     async fn ready_with_notes(&self, text: &str) -> (ChangeSet, Vec<String>) {
         match self.resolve(text).await {
-            Ok(Resolved::Ready { set, notes, .. }) => (set, notes),
+            Ok(Resolved::Ready { set, notes, .. }) => (*set, notes),
             Ok(Resolved::Refused { reason }) => panic!("{text}: {reason}"),
             Err(error) => panic!("{text}: {error:?}"),
         }

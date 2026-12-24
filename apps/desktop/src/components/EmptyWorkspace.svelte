@@ -22,9 +22,15 @@
     <StateNotice
       tone="neutral"
       title="No tab is open"
-      body="Open a thread, pick a table in Explorer, or start a query. New tabs start on {app
+      body="Pick a table in Explorer, write a query, or ask the agent. New tabs start on {app
         .defaultConnection?.name ?? 'the first connection'}."
-      actions={[{ label: "New SQL tab", onclick: () => void commands.get("newTab").run() }]}
+      actions={[
+        { label: "New SQL tab", onclick: () => void commands.get("newTab").run() },
+        {
+          label: commands.get("askAgent").label,
+          onclick: () => void commands.get("askAgent").run(),
+        },
+      ]}
     />
   {/if}
 </div>
