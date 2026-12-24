@@ -58,6 +58,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: PostgreSQL, MySQL and SQLite look at outputs first. A real agent wrote such a query at once and was refused. (2026-12-23)
 - Values from a server are bounded by what they become, not by what was sent. Rows are counted one by one while they are decoded.
   Why: Ten bytes from PostgreSQL can stand for a number with 131,072 digits, and 28 bytes for an array that takes minutes to walk. (2026-12-22)
+- The SQL check names every clause and operator that its parser knows, without a rule for the rest.
+  Why: An update of the parser can add one. Then the check does not compile, instead of letting it through. (2026-12-24)
 
 ## Asking a person
 
@@ -153,6 +155,10 @@ How it works is in [Changing data](changes.md).
   Why: Otherwise the review would leave out a value that changes, and the revert would not put it back. (2026-12-23)
 - The left pane lists all changes of a project.
   Why: A change that a person wrote and a revert belong to no thread, so closing the tab would have hidden the receipt and its revert. (2026-12-23)
+- What may happen to a change in each of its states is one table in the service, and what a state means for the windows is one table there. Neither compiles until a new state is answered for.
+  Why: The same questions were answered in eight places, and a new state could be forgotten in one of them. (2026-12-24)
+- Only one system dialog is on the screen at a time, also when nobody waits for its answer any more. An approval that comes too late is answered with a notice that nothing was done.
+  Why: A dialog cannot be taken off the screen by Mirno. Two of them could be mixed up, and a late press would otherwise look like an approval. (2026-12-24)
 
 ## Adding a connection
 
@@ -179,6 +185,10 @@ How it works is in [Changing data](changes.md).
   Why: The brief: no secure storage, no sensitive persistence. Using the same names keeps one path for every query. Copying costs disk space but destroys nothing. (2026-12-22)
 - A column of text in Mirno's own file is either encrypted or named in a test as harmless.
   Why: A new column cannot be left in plain text by accident. (2026-12-22)
+- A stored change, its receipt and its way back carry the number of their format. A test compares the form with a pinned copy and reads one sample of every state.
+  Why: Renaming a field in the code changed what old files mean, and nothing said so. A way back that cannot be read is a change that cannot be undone. (2026-12-24)
+- A stored change that cannot be read is left out of a list, with a line in the log that does not quote it. It is never overwritten.
+  Why: One such record kept Mirno from starting. (2026-12-24)
 
 ## Agents that Mirno starts
 
@@ -218,6 +228,8 @@ How it works is in [Changing data](changes.md).
   Why: A window that could name a program could start any file on the computer. (2026-12-23)
 - A picked program that is gone is not replaced by one that Mirno finds.
   Why: The person said which one they want. Another version or sign-in would answer without a word. (2026-12-23)
+- An agent that ends without a word and without using a tool has failed, not answered.
+  Why: The conversation showed nothing at all, and a changed program would have gone unnoticed. (2026-12-24)
 
 ## Programs a person pairs
 
@@ -267,6 +279,8 @@ How it works is in [Changing data](changes.md).
   Why: It was installed and hardly used, so there were two ways to style one thing. (2026-12-22)
 - Buttons and fields are the classes in `packages/views/src/theme/controls.css`, in a CSS layer between the reset and the components. Both windows and the shared views use them. An unavailable button has a dashed edge.
   Why: Each window had its own copy and they had drifted apart. A component's own style wins without a stronger selector. Colour alone does not show that a button is unavailable. (2026-12-22)
+- What an event brings while a list is being fetched is laid over the answer.
+  Why: The answer can be older than the event, and a saved change went back to waiting for review. (2026-12-24)
 
 ## Development and tests
 
@@ -284,6 +298,8 @@ How it works is in [Changing data](changes.md).
   Why: Every test run rewrote 124 tracked files without formatting. (2026-12-22)
 - `pnpm test:parity` sends the same requests to the real service and to the one in memory that the component tests use, and compares the answers, with the words of an error. A new kind of request does not compile until it has a step there or a reason to have none.
   Why: Tests against a stand-in prove nothing once the stand-in behaves differently. (2026-12-22)
+- The list of all contract types is generated with them.
+  Why: It was written by hand, with a script that checked it. (2026-12-24)
 - What Tauri's own file repeats from `config/defaults.json` is compared in a test.
   Why: Tauri cannot read the defaults. (2026-12-23)
 - The installed Codex is tested with a script as its model.
