@@ -4,5 +4,5 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   // The session class uses runes, so its file goes through the Svelte compiler.
   plugins: [svelte()],
-  test: { include: ["test/**/*.test.ts"], environment: "node" },
+  test: { include: ["test/**/*.test.{ts,js}"], environment: "node" },
 });
