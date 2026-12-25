@@ -29,6 +29,7 @@ async function ask(threadId, agent, steps, summary = null) {
     connectionId: OPEN,
     providerId: agent.id,
     model: null,
+    effort: null,
     text: questionOf(steps),
     summary,
     attachments: [],

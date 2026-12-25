@@ -203,7 +203,8 @@ export class Composer {
       kind: "sendPrompt",
       connectionId: connection.id,
       providerId: provider.id,
-      model: this.#host.providers.model,
+      model: this.#host.providers.model?.id ?? null,
+      effort: this.#host.providers.effort,
       ...question,
     });
     this.#store.conversation(question.threadId).addUserMessage(message);

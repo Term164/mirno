@@ -142,9 +142,6 @@ pub struct LiveAgent {
     /// Variables of the person's environment that only this program gets, on top of the common
     /// list. Each program is told where its own settings are and where the other's are not.
     pub environment: Vec<String>,
-    /// The first one is used until a person chooses another. Empty for a program that lists its
-    /// models itself.
-    pub models: Vec<String>,
     pub capabilities: crate::ProviderCapabilities,
     /// Whether what it reads goes to a provider outside this computer.
     pub leaves_device: bool,

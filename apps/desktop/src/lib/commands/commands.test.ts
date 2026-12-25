@@ -31,6 +31,8 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     addConnection: note("addConnection"),
     newThread: note("newThread"),
     askAgent: note("askAgent"),
+    chooseModel: note("chooseModel"),
+    hasProvider: true,
     hideTabs: note("hideTabs"),
     attachActiveTab: note("attach"),
     togglePane: note("toggle"),
@@ -123,6 +125,16 @@ describe("the command list", () => {
     expect(handleWindowKey(buildCommands(none.context), event)).toBe(true);
     expect(event.defaultPrevented).toBe(true);
     expect(none.calls).toEqual([]);
+  });
+
+  it("lets a person choose a model where there is a program to ask", async () => {
+    const { context, calls } = fake();
+    const command = buildCommands(context).chooseModel;
+    expect(command.shortcut).toBe("chooseModel");
+    await command.run();
+    expect(calls).toEqual(["chooseModel"]);
+    const without = buildCommands(fake({ hasProvider: false }).context);
+    expect(without.chooseModel.disabled).toBe("No provider is set up.");
   });
 
   it("can stop only what runs", () => {

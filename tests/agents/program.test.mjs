@@ -42,6 +42,7 @@ it("a picked program answers, also after a restart, and nothing takes its place"
     connectionId: OPEN,
     providerId: agent.id,
     model: null,
+    effort: null,
     text: JSON.stringify([{ say: "Hello" }]),
     summary: null,
     attachments: [],

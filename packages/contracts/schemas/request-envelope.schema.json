@@ -742,6 +742,7 @@
           ]
         },
         {
+          "description": "`effort` is how hard the model thinks. Without a `model` or an `effort` the program chooses.",
           "type": "object",
           "properties": {
             "kind": {
@@ -758,6 +759,12 @@
               "type": "string"
             },
             "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "effort": {
               "type": [
                 "string",
                 "null"

@@ -122,6 +122,7 @@ impl Rig {
             connection_id: PRODUCTION.into(),
             provider_id: SIMULATOR_ID.into(),
             model: None,
+            effort: None,
             text,
             summary: None,
             attachments,

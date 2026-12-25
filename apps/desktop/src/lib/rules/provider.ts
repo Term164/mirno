@@ -1,4 +1,4 @@
-import { unknownKind, type Provider } from "@mirno/contracts";
+import { defaults, unknownKind, type Provider, type ProviderModel } from "@mirno/contracts";
 
 /** Whether a question can be asked, as far as is known. One that is still being checked may be ready. */
 export function canBeAsked(provider: Provider | null): boolean {
@@ -24,6 +24,24 @@ export function providerStatusText(status: Provider["status"] | undefined): stri
     default:
       return unknownKind(status, "Unavailable", "provider status");
   }
+}
+
+const EFFORT_NAMES = new Map(Object.entries(defaults.agents.effortNames));
+
+/** How hard a model thinks, in a word. A program can have levels that Mirno has no word for. */
+export function effortName(effort: string): string {
+  return EFFORT_NAMES.get(effort) ?? effort.charAt(0).toUpperCase() + effort.slice(1);
+}
+
+/** Who answers the next question, as short as it can be said. */
+export function answererLabel(
+  provider: Provider | null,
+  model: ProviderModel | null,
+  effort: string | null,
+): string {
+  if (!provider) return "No provider";
+  if (!model || provider.status.kind !== "ready") return provider.name;
+  return effort === null ? model.name : `${model.name} · ${effortName(effort)}`;
 }
 
 /** What is in the way of using a provider and what a person can do. Null when nothing is. */

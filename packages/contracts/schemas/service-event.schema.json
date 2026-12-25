@@ -2844,9 +2844,10 @@
           "type": "boolean"
         },
         "models": {
+          "description": "What the program lists. The first one is its own choice. Empty when it lists none, or\nMirno has not asked yet.",
           "type": "array",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/ProviderModel"
           }
         },
         "disclosure": {
@@ -3047,6 +3048,40 @@
       "required": [
         "install",
         "account"
+      ]
+    },
+    "ProviderModel": {
+      "description": "A model as its program describes it.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "What the program calls it.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What a person reads.",
+          "type": "string"
+        },
+        "description": {
+          "description": "What it is good for. `None` when the program does not say.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "efforts": {
+          "description": "How hard it can think, from the least to the most. Empty when there is nothing to choose.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "efforts"
       ]
     },
     "MenuAction": {

@@ -12,6 +12,8 @@ export class UiState {
   settingsOpen = $state(false);
   /** The list of all open tabs, at the end of the tab strip. */
   tabListOpen = $state(false);
+  /** The list of agents and models, at the message field. */
+  modelPickerOpen = $state(false);
   settingsSection = $state<SettingsSection>("appearance");
   #railView = $state<RailView | null>(null);
   /** Asks the composer to take focus. */

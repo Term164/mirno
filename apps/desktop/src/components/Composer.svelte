@@ -4,8 +4,8 @@
   import { StateNotice, TargetBadge, isComposing } from "@mirno/views";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { prefs } from "../lib/prefs.svelte";
   import { providerStatusText } from "../lib/rules/provider";
+  import ModelPicker from "./ModelPicker.svelte";
   import ProviderDisclosure from "./ProviderDisclosure.svelte";
   import SummaryOffer from "./SummaryOffer.svelte";
 
@@ -148,26 +148,7 @@
     {/if}
     <div class="who">
       {#if !ready}<span class="status">{statusText}</span>{/if}
-      <label class="mirno-sr-only" for="provider-select">Provider</label>
-      <select
-        id="provider-select"
-        title={provider?.name}
-        value={provider?.id ?? ""}
-        onchange={(e) => prefs.setProvider(e.currentTarget.value, null)}
-        disabled={app.providers.list.length === 0}
-      >
-        {#each app.providers.list as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-      </select>
-      {#if provider && provider.models.length > 0}
-        <label class="mirno-sr-only" for="model-select">Model</label>
-        <select
-          id="model-select"
-          value={app.providers.model ?? ""}
-          onchange={(e) => prefs.setProvider(provider.id, e.currentTarget.value)}
-        >
-          {#each provider.models as model (model)}<option value={model}>{model}</option>{/each}
-        </select>
-      {/if}
+      <ModelPicker />
     </div>
   </div>
 </div>
@@ -256,21 +237,6 @@
   .status {
     color: var(--mirno-review);
     font-weight: 600;
-  }
-  select {
-    min-width: 0;
-    min-height: var(--mirno-hit);
-    padding: 0 4px;
-    border: 1px solid transparent;
-    border-radius: var(--mirno-radius-control);
-    background: none;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    text-overflow: ellipsis;
-  }
-  select:hover:not(:disabled) {
-    border-color: var(--mirno-edge);
-    color: var(--mirno-ink);
   }
   .reason {
     margin: 0;

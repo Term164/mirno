@@ -87,6 +87,7 @@ const STORED = {
   ),
   provider: text("mirno.provider"),
   model: text("mirno.model"),
+  effort: text("mirno.effort"),
 };
 
 export function parseLayout(raw: string | null): SavedLayout {
@@ -144,6 +145,8 @@ class Preferences {
   layout = $state<SavedLayout>(defaultLayout());
   provider = $state<string | null>(null);
   model = $state<string | null>(null);
+  /** How hard a model should think, where it can. Null leaves that to the program. */
+  effort = $state<string | null>(null);
 
   /** Every theme there is to choose from: those that come with Mirno, then a person's own. */
   get themes(): readonly Theme[] {
@@ -167,6 +170,7 @@ class Preferences {
     this.layout = this.#storedLayout.read();
     this.provider = STORED.provider.read();
     this.model = STORED.model.read();
+    this.effort = STORED.effort.read();
     this.checkForUpdates = STORED.checkForUpdates.read();
     this.#storePaint();
     this.apply();
@@ -294,6 +298,11 @@ class Preferences {
     this.model = model;
     STORED.provider.write(provider);
     STORED.model.write(model);
+  }
+
+  setEffort(effort: string | null): void {
+    this.effort = effort;
+    STORED.effort.write(effort);
   }
 }
 

@@ -64,29 +64,14 @@ impl Launch<'_> {
 
     /// Runs a short question such as `--version` to its end and returns what it printed.
     pub(super) async fn ask(self) -> io::Result<String> {
-        let mut running = Running::start(self.command())?;
-        drop(running.input.take());
-        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
-        let mut text = String::new();
-        let limit = Duration::from_millis(defaults().agents.probe_timeout_ms);
-        let read = async {
-            (&mut running.output)
-                .take(most)
-                .read_to_string(&mut text)
-                .await?;
-            Ok::<_, io::Error>(())
-        };
-        match tokio::time::timeout(limit, read).await {
-            Ok(result) => {
-                running.finish().await;
-                result?;
-                Ok(text)
-            }
-            Err(_) => {
-                running.end().await;
-                Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"))
-            }
-        }
+        self.start()?.read_all().await
+    }
+
+    /// The same for a program that takes its question as a line of input.
+    pub(super) async fn ask_with(self, line: &str) -> io::Result<String> {
+        let mut running = self.start()?;
+        running.say(line).await?;
+        running.read_all().await
     }
 
     pub(super) fn start(self) -> io::Result<Running> {
@@ -127,6 +112,32 @@ impl Running {
             output,
             line: Vec::new(),
         })
+    }
+
+    /// Tells the program that nothing more comes, and returns what it prints until it is done.
+    async fn read_all(mut self) -> io::Result<String> {
+        drop(self.input.take());
+        let most = u64::try_from(defaults().agents.message_max_bytes).unwrap_or(u64::MAX);
+        let mut text = String::new();
+        let limit = Duration::from_millis(defaults().agents.probe_timeout_ms);
+        let read = async {
+            (&mut self.output)
+                .take(most)
+                .read_to_string(&mut text)
+                .await?;
+            Ok::<_, io::Error>(())
+        };
+        match tokio::time::timeout(limit, read).await {
+            Ok(result) => {
+                self.finish().await;
+                result?;
+                Ok(text)
+            }
+            Err(_) => {
+                self.end().await;
+                Err(io::Error::new(io::ErrorKind::TimedOut, "no answer in time"))
+            }
+        }
     }
 
     pub(super) async fn say(&mut self, line: &str) -> io::Result<()> {

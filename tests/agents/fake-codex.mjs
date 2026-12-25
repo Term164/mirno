@@ -40,11 +40,22 @@ async function answer(question) {
   send({ method: "turn/completed", params: { turn: { status: "completed", error: null } } });
 }
 
+let chosen = null;
 const requests = {
   initialize: () => ({}),
   "account/read": () => ({ account: { type: "chatgpt" }, requiresOpenaiAuth: true }),
-  "model/list": () => ({ data: [{ model: "stand-in", isDefault: true }] }),
-  "thread/start": ({ isolatedDynamicTools, ephemeral, dynamicTools }) => {
+  "model/list": () => ({
+    data: [
+      {
+        model: "stand-in",
+        displayName: "Stand-in",
+        isDefault: true,
+        supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+      },
+    ],
+  }),
+  "thread/start": ({ isolatedDynamicTools, ephemeral, dynamicTools, model }) => {
+    chosen = model;
     writeFileSync(join(here, "pid"), String(process.pid));
     note(
       "tools.ndjson",
@@ -52,7 +63,8 @@ const requests = {
     );
     return { isolatedDynamicTools, instructionSources: [], thread: { id: "t1", ephemeral } };
   },
-  "turn/start": ({ input }) => {
+  "turn/start": ({ input, effort }) => {
+    note("chosen.ndjson", { model: chosen, effort });
     note("questions.ndjson", input[0].text);
     void answer(input[0].text);
     return {};

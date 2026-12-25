@@ -4,7 +4,7 @@
 use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
 use crate::AgentProvider;
-use mirno_contracts::{ToolCall, ToolOutput};
+use mirno_contracts::{ProviderModel, ToolCall, ToolOutput};
 use mirno_link::Gateway;
 use std::{fs, os::unix::fs::PermissionsExt, time::Instant};
 use tempfile::TempDir;
@@ -62,8 +62,7 @@ impl Script<'_> {
         let bin = dir.path().join("Some Programs");
         fs::create_dir(&bin).unwrap();
         let program = bin.join("codex");
-        let models =
-            r#"{"data":[{"model":"small","isDefault":false},{"model":"large","isDefault":true}]}"#;
+        let models = r#"{"data":[{"model":"small","displayName":"Small","description":"","isDefault":false,"supportedReasoningEfforts":[]},{"model":"large","displayName":"Large 2","description":"For hard work","isDefault":true,"supportedReasoningEfforts":[{"reasoningEffort":"low","description":"Quick"},{"reasoningEffort":"ultra","description":"Slow"}]}]}"#;
         let script = format!(
             "#!/bin/sh\nhere='{here}'\nif [ \"$1\" = --version ]; then echo '{version}'; exit; fi\n\
              printf '%s\\n' \"$*\" > \"$here/arguments\"\nenv > \"$here/environment\"\npwd > \"$here/folder\"\necho $$ > \"$here/pid\"\n\
@@ -153,7 +152,17 @@ async fn status_says_what_is_missing_and_which_models_there_are() {
             version: "0.180.0".to_owned()
         }
     );
-    assert_eq!(found.models, ["large", "small"], "its own choice is first");
+    let model = |id: &str, name: &str, description: Option<&str>, efforts: &[&str]| ProviderModel {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        description: description.map(str::to_owned),
+        efforts: efforts.iter().map(|&effort| effort.to_owned()).collect(),
+    };
+    let expected = [
+        model("large", "Large 2", Some("For hard work"), &["low", "ultra"]),
+        model("small", "Small", None, &[]),
+    ];
+    assert_eq!(found.models, expected, "its own choice is first");
     let pid = ready.wrote("pid");
     assert!(!is_running(&pid), "looking leaves nothing running");
 
@@ -294,11 +303,13 @@ async fn a_listed_model_and_the_question_are_passed_on() {
     fake.agent.discover().await;
     fs::remove_file(fake.dir.path().join("told")).unwrap();
     let mut asked = prompt();
-    asked.model = Some("small".to_owned());
+    asked.model = Some("large".to_owned());
+    asked.effort = Some("ultra".to_owned());
     let message = briefing::message(&asked);
     run(&fake, asked).await.outcome.unwrap();
-    assert_eq!(fake.told("thread/start")["model"], "small");
+    assert_eq!(fake.told("thread/start")["model"], "large");
     let question = fake.told("turn/start");
+    assert_eq!(question["effort"], "ultra");
     assert_eq!(question["threadId"], "t1");
     assert_eq!(
         question["input"],

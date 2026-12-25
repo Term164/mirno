@@ -20,6 +20,7 @@ export type CommandName =
   | "attachSelection"
   | "toggleRail"
   | "toggleAgent"
+  | "chooseModel"
   | "showExplorer"
   | "showThreads"
   | "showSaved"
@@ -80,6 +81,10 @@ export interface CommandContext {
   newThread(): void | Promise<void>;
   /** Shows the agent pane, with the caret in its field. */
   askAgent(): void;
+  /** Whether there is a program that could answer. */
+  readonly hasProvider: boolean;
+  /** Opens the list of agents and models. */
+  chooseModel(): void;
   /** Puts the open tabs aside, so the conversation has the window. */
   hideTabs(): void;
   attachActiveTab(): void;
@@ -201,6 +206,12 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       run: () => ctx.newThread(),
     }),
     askAgent: define("askAgent", { label: "Ask the agent", run: () => ctx.askAgent() }),
+    chooseModel: define("chooseModel", {
+      label: "Choose the agent and model",
+      shortcut: "chooseModel",
+      disabled: ctx.hasProvider ? undefined : "No provider is set up.",
+      run: () => ctx.chooseModel(),
+    }),
     hideTabs: define("hideTabs", {
       label: "Show only the conversation",
       disabled: ctx.hasTab ? undefined : "The conversation has the window already.",

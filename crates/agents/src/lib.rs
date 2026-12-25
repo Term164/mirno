@@ -79,6 +79,8 @@ pub struct Prompt {
     pub thread_id: ThreadId,
     pub text: String,
     pub model: Option<String>,
+    /// How hard the model thinks. `None` leaves that to the provider.
+    pub effort: Option<String>,
     /// Seeds new work. The agent still names a connection on every call.
     pub connection: Connection,
     /// What this provider and the person said before, oldest first, with the summaries the person

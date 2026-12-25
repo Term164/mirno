@@ -13,6 +13,7 @@ import {
   type Dialect,
   type Project,
   type Provider,
+  type ProviderModel,
   type ResultColumn,
   type Target,
 } from "@mirno/contracts";
@@ -96,6 +97,13 @@ function setupOf({ setup }: Pick<(typeof defaults.agents)["codex"], "setup">, pr
   };
 }
 
+const model = (
+  id: string,
+  name: string,
+  description: string | null,
+  efforts: string[],
+): ProviderModel => ({ id, name, description, efforts });
+
 export function providers(): Provider[] {
   return [
     {
@@ -106,7 +114,10 @@ export function providers(): Provider[] {
       program: { path: "/opt/homebrew/bin/codex", chosen: false },
       setup: setupOf(defaults.agents.codex, "/opt/homebrew/bin/codex"),
       leavesDevice: true,
-      models: ["Default model", "Fast model"],
+      models: [
+        model("standard", "Standard", "For everyday questions", ["low", "medium", "high"]),
+        model("fast", "Fast", "Quicker answers", []),
+      ],
       disclosure: null,
       examples: [],
     },
@@ -118,7 +129,10 @@ export function providers(): Provider[] {
       program: { path: "/opt/homebrew/bin/claude", chosen: false },
       setup: setupOf(defaults.agents.claudeCode, "/opt/homebrew/bin/claude"),
       leavesDevice: true,
-      models: ["Default model"],
+      models: [
+        model("large", "Large", "For complex work", ["low", "high", "max"]),
+        model("small", "Small", null, ["low", "high"]),
+      ],
       disclosure:
         "This provider cannot isolate its tools from your shell. Mirno still decides which tables it may read.",
       examples: [],

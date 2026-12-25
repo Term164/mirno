@@ -27,6 +27,7 @@ async fn prompt_with(
         connection_id: connection.into(),
         provider_id: provider.into(),
         model: None,
+        effort: None,
         text: text.into(),
         summary: summary.map(str::to_owned),
         attachments: vec![],

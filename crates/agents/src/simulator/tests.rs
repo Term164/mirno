@@ -99,6 +99,7 @@ fn prompt(text: &str, dialect: Dialect) -> Prompt {
         thread_id: ThreadId::from("thr_test"),
         text: text.to_owned(),
         model: None,
+        effort: None,
         connection: connection(dialect),
         history: Vec::new(),
         attached: Vec::new(),

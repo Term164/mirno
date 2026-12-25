@@ -73,7 +73,8 @@ contract! {
         ChooseProgram { provider_id: String },
         /// Lets Mirno look for the program again.
         ForgetProgram { provider_id: String },
-        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId>, #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] about: Option<Subject> },
+        /// `effort` is how hard the model thinks. Without a `model` or an `effort` the program chooses.
+        SendPrompt { thread_id: ThreadId, connection_id: ConnectionId, provider_id: String, model: Option<String>, effort: Option<String>, text: String, summary: Option<String>, attachments: Vec<ArtifactId>, #[serde(default, skip_serializing_if = "Option::is_none")] #[ts(optional)] about: Option<Subject> },
         /// What a provider has not seen of a thread, because another one answered it.
         DraftSummary { thread_id: ThreadId, provider_id: String },
         StopTurn { thread_id: ThreadId },

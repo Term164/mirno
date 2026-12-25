@@ -256,6 +256,12 @@ How it works is in [Changing data](changes.md).
   Why: Each needs to know where its own settings are, and nothing about the other. (2026-12-23)
 - A model that an agent does not list any more is refused before anything is sent.
   Why: The answer came from another model without a word. (2026-12-23)
+- The models and their thinking levels come from the programs. The settings hold none.
+  Why: The list for Claude Code in the settings lacked a model that Claude Code offered. (2026-12-25)
+- Agent, model and thinking level are chosen in one list at the message field. It shows the first few models of each program and folds the others.
+  Why: Two bare dropdowns showed names such as "default". The programs list up to 14 models, with the current ones first. (2026-12-25)
+- A thinking level is kept as the word the program uses. Mirno shows it with a capital letter, or with the name in `agents.effortNames`.
+  Why: Codex says that its levels are open. A fixed set would hide a new one. (2026-12-25)
 - One connection, or one answer of Codex, may have `link.callsWaitingMax` calls open. A call counts until its answer is written, and a refusal is written before the next call is read.
   Why: A program that never reads its answers would otherwise fill the app's memory. (2026-12-23)
 - A provider can name the questions it is made for. The window suggests those first.

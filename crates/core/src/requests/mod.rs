@@ -117,6 +117,7 @@ impl Service {
                 connection_id,
                 provider_id,
                 model,
+                effort,
                 text,
                 summary,
                 attachments,
@@ -124,6 +125,7 @@ impl Service {
             } => {
                 let asked = Asked {
                     model,
+                    effort,
                     text,
                     summary,
                     attachments,

@@ -10,7 +10,13 @@ import {
 } from "./grants";
 import { providers } from "../testing/lumen";
 import { secondsUntil } from "./preview";
-import { nextStep, providerObstacle, providerStatusText } from "./provider";
+import {
+  answererLabel,
+  effortName,
+  nextStep,
+  providerObstacle,
+  providerStatusText,
+} from "./provider";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
 const grant = (id: string, expiresAt: string, revokedAt: string | null = null): Grant =>
@@ -42,6 +48,29 @@ describe("preview countdown", () => {
   it("counts whole seconds and stops at zero", () => {
     expect(secondsUntil("2026-12-22T10:01:30.900Z", NOW)).toBe(90);
     expect(secondsUntil("2026-12-22T09:59:00Z", NOW)).toBe(0);
+  });
+});
+
+describe("who answers", () => {
+  const provider = providers()[0]!;
+  const model = provider.models[0]!;
+
+  it("is named by the model and how hard it thinks", () => {
+    expect(answererLabel(provider, model, "high")).toBe("Standard · High");
+    expect(answererLabel(provider, model, null)).toBe("Standard");
+  });
+
+  it("is named by the program while there is no model to name", () => {
+    expect(answererLabel(provider, null, null)).toBe("Codex");
+    const out = { ...provider, status: { kind: "notAuthenticated", version: "1" } } as Provider;
+    expect(answererLabel(out, model, "high")).toBe("Codex");
+    expect(answererLabel(null, null, null)).toBe("No provider");
+  });
+
+  it("has a word for each level, also for one that Mirno does not know", () => {
+    expect(effortName("xhigh")).toBe("Extra high");
+    expect(effortName("ultra")).toBe("Ultra");
+    expect(effortName("constructor")).toBe("Constructor");
   });
 });
 

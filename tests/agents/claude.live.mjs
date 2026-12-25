@@ -25,6 +25,7 @@ async function ask(threadId, text, allow) {
     connectionId: CONNECTION,
     providerId: defaults.agents.claudeCode.id,
     model: MODEL,
+    effort: null,
     text,
     summary: null,
     attachments: [],

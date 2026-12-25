@@ -1,11 +1,12 @@
 //! Claude Code, through its documented print mode with JSON lines in both directions.
 
+mod models;
 mod stream;
 
 use super::{
     LiveProgram, Surroundings, briefing,
     gate::Gate,
-    installation::Installation,
+    installation::{Found, Installation, ModelChoice},
     process::Running,
     session::{Speech, conclude, say, until_stopped},
     trouble::failed,
@@ -13,7 +14,7 @@ use super::{
 };
 use crate::{Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
-use mirno_contracts::{ProviderStatus, ServiceError, TurnOutcome, defaults};
+use mirno_contracts::{ProviderModel, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{KEY_VARIABLE, Pass, SOCKET_VARIABLE};
 use serde::Deserialize;
 use serde_json::json;
@@ -66,6 +67,30 @@ fn tool_timeout_ms() -> u64 {
         .saturating_add(limits.metadata.timeout_ms.saturating_mul(2))
 }
 
+/// Everything that makes a session Mirno's: no tools of its own, no settings, servers or skills of
+/// the person, nothing saved, and no question that nobody would answer.
+fn bare_session() -> Vec<OsString> {
+    [
+        "--print",
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--tools",
+        "",
+        "--restricted",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        "--permission-mode",
+        "dontAsk",
+    ]
+    .map(OsString::from)
+    .to_vec()
+}
+
 impl ClaudeCode {
     #[must_use]
     pub fn new(surroundings: Arc<Surroundings>) -> Self {
@@ -82,34 +107,28 @@ impl ClaudeCode {
         self
     }
 
-    /// Everything that makes the session Mirno's: no tools of its own, no settings, servers or
-    /// skills of the person, nothing saved, and no question that nobody would answer.
-    fn arguments(&self, prompt: &Prompt, model: Option<&str>) -> Vec<OsString> {
+    /// Asks which models there are. It can answer without a list, with the model it would choose
+    /// itself, so there is no error.
+    async fn list_models(&self, found: &Found, folder: &Path) -> Vec<ProviderModel> {
+        let launch = self
+            .installation
+            .launch(&found.program, folder, bare_session());
+        let printed = launch.ask_with(&models::question()).await;
+        let models = printed.map(|text| models::read(&text)).unwrap_or_default();
+        if models.is_empty() {
+            tracing::warn!("Claude Code did not list its models");
+        }
+        models
+    }
+
+    fn arguments(&self, prompt: &Prompt, model: &ModelChoice) -> Vec<OsString> {
         let servers = json!({ "mcpServers": { server(): {
             "type": "stdio",
             "command": self.surroundings.gateway.tool_server(),
             "args": [],
             "timeout": tool_timeout_ms(),
         }}});
-        let mut arguments: Vec<OsString> = [
-            "--print",
-            "--input-format",
-            "stream-json",
-            "--output-format",
-            "stream-json",
-            "--include-partial-messages",
-            "--verbose",
-            "--tools",
-            "",
-            "--restricted",
-            "--strict-mcp-config",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            "--permission-mode",
-            "dontAsk",
-        ]
-        .map(OsString::from)
-        .to_vec();
+        let mut arguments = bare_session();
         arguments.extend([
             "--mcp-config".into(),
             servers.to_string().into(),
@@ -118,8 +137,11 @@ impl ClaudeCode {
             "--system-prompt".into(),
             briefing::instructions(prompt).into(),
         ]);
-        if let Some(model) = model {
-            arguments.extend(["--model".into(), model.into()]);
+        let chosen = [("--model", &model.id), ("--effort", &model.effort)];
+        for (flag, value) in chosen {
+            if let Some(value) = value {
+                arguments.extend([flag.into(), value.into()]);
+            }
         }
         arguments
     }
@@ -127,7 +149,7 @@ impl ClaudeCode {
     fn start(
         &self,
         prompt: &Prompt,
-        model: Option<&str>,
+        model: &ModelChoice,
         folder: &Path,
         pass: &Pass,
     ) -> Result<Running, ServiceError> {
@@ -239,7 +261,11 @@ impl LiveProgram for ClaudeCode {
             .await
             .map(|text| serde_json::from_str::<SignIn>(&text))
         {
-            Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
+            Ok(Ok(SignIn { logged_in: true })) => {
+                let models = self.list_models(&found, folder).await;
+                self.installation.set_models(models);
+                ProviderStatus::Ready { version }
+            }
             Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
             _ => self.installation.unclear("whether you are signed in"),
         }
@@ -248,7 +274,7 @@ impl LiveProgram for ClaudeCode {
     async fn answer(
         &self,
         prompt: Prompt,
-        model: Option<String>,
+        model: ModelChoice,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
@@ -257,7 +283,7 @@ impl LiveProgram for ClaudeCode {
         let patience = Duration::from_millis(defaults().agents.announce_wait_ms);
         let gate = Arc::new(Gate::new(tools, patience));
         let pass = link.admit(gate.clone());
-        let mut running = self.start(&prompt, model.as_deref(), folder, &pass)?;
+        let mut running = self.start(&prompt, &model, folder, &pass)?;
         let end = until_stopped(stop, converse(&mut running, &prompt, &gate, &events)).await;
         // The key goes first, so nothing is read while the program takes its time to leave.
         pass.end().await;

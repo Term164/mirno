@@ -7,8 +7,8 @@
 //   { "call": "tool_name", "arguments": {} }   calls a tool of Mirno
 //
 // It writes beside itself what it was asked (`questions.ndjson`), which tools it had
-// (`tools.ndjson`), what each call gave it (`heard.ndjson`: `{ text, refused }`) and its number
-// (`pid`).
+// (`tools.ndjson`), what each call gave it (`heard.ndjson`: `{ text, refused }`), which model
+// and level it was given (`chosen.ndjson`: `{ model, effort }`) and its number (`pid`).
 
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
@@ -46,7 +46,7 @@ export function describeAgent(agent, { version, install, finally: check }) {
     });
     after(() => app?.stop());
 
-    async function ask(threadId, connectionId, steps, at = app) {
+    async function ask(threadId, connectionId, steps, at = app, choice = {}) {
       await at.request({ kind: "connect", connectionId });
       await at.request({
         kind: "sendPrompt",
@@ -54,6 +54,8 @@ export function describeAgent(agent, { version, install, finally: check }) {
         connectionId,
         providerId: agent.id,
         model: null,
+        effort: null,
+        ...choice,
         text: JSON.stringify(steps),
         summary: null,
         attachments: [],
@@ -86,6 +88,21 @@ export function describeAgent(agent, { version, install, finally: check }) {
         const { status } = await app.provider(id);
         assert.equal(status.kind === "ready", id === agent.id, id);
       }
+    });
+
+    it("answers with the model and the level a person chose, and refuses one it does not list", async () => {
+      const { models } = await app.provider(agent.id);
+      const model = models.find(({ efforts }) => efforts.length > 0);
+      assert.ok(model, "a model with levels is listed");
+      const thread = await newThread(app);
+      const choice = { model: model.id, effort: model.efforts[0] };
+      await ask(thread, OPEN, [{ say: "Yes." }], app, choice);
+      assert.equal((await app.nextAgent("turnFinished")).outcome, "completed");
+      assert.deepEqual(app.notes("chosen.ndjson").at(-1), choice);
+      await ask(thread, OPEN, [{ say: "Yes." }], app, { ...choice, effort: "gone" });
+      const refused = await app.nextAgent("turnFinished");
+      assert.equal(refused.outcome, "failed");
+      assert.match(refused.error.message, /thinking level/);
     });
 
     it("reads only after a person allowed it, and not after that was taken back", async () => {

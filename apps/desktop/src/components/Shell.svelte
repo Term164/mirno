@@ -54,6 +54,13 @@
       layout.show("agent");
       ui.composerFocus.request();
     },
+    get hasProvider() {
+      return app.providers.list.length > 0;
+    },
+    chooseModel: () => {
+      layout.show("agent");
+      ui.modelPickerOpen = true;
+    },
     hideTabs: () => {
       app.tabs.hide();
       layout.closeOverlay();

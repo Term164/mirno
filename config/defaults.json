@@ -115,6 +115,7 @@
     "stopGraceMs": 1500,
     "announceWaitMs": 1000,
     "messageMaxBytes": 16777216,
+    "effortNames": { "xhigh": "Extra high" },
     "claudeCode": {
       "id": "claude-code",
       "name": "Claude Code",
@@ -126,7 +127,6 @@
         "account": "Needs a paid Claude plan or an Anthropic Console account."
       },
       "environment": ["CLAUDE_CONFIG_DIR"],
-      "models": ["default", "opus", "sonnet", "haiku"],
       "capabilities": {
         "resume": true,
         "partialText": true,
@@ -147,7 +147,6 @@
         "account": "Needs a paid ChatGPT plan or an OpenAI API key."
       },
       "environment": ["CODEX_HOME"],
-      "models": [],
       "capabilities": {
         "resume": true,
         "partialText": true,
@@ -261,7 +260,7 @@
     "boundaryContrast": 3,
     "toneDifference": 0.1
   },
-  "composer": { "maxHeightPx": 160 },
+  "composer": { "maxHeightPx": 160, "modelsShownMax": 4 },
   "agentPane": {
     "stickToBottomPx": 48,
     "suggestedQuestions": 3,
@@ -370,6 +369,7 @@
     "commandPalette": "Mod-k",
     "runStatement": "Mod-Enter",
     "attachSelection": "Mod-l",
+    "chooseModel": "Mod-Shift-m",
     "cancelQuery": "Escape",
     "toggleRail": "Mod-b",
     "toggleAgent": "Mod-j",

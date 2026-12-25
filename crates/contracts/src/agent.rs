@@ -47,6 +47,21 @@ contract! {
 }
 
 contract! {
+    /// A model as its program describes it.
+    #[derive(Eq)]
+    pub struct ProviderModel {
+        /// What the program calls it.
+        pub id: String,
+        /// What a person reads.
+        pub name: String,
+        /// What it is good for. `None` when the program does not say.
+        pub description: Option<String>,
+        /// How hard it can think, from the least to the most. Empty when there is nothing to choose.
+        pub efforts: Vec<String>,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct Provider {
         pub id: String,
@@ -59,7 +74,9 @@ contract! {
         pub setup: Option<ProviderSetup>,
         /// True when prompts and shared rows are sent to a remote service.
         pub leaves_device: bool,
-        pub models: Vec<String>,
+        /// What the program lists. The first one is its own choice. Empty when it lists none, or
+        /// Mirno has not asked yet.
+        pub models: Vec<ProviderModel>,
         /// Explains any isolation the provider cannot offer.
         pub disclosure: Option<String>,
         /// The questions a provider with fixed answers is made for. Empty for one that takes any.

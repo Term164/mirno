@@ -103,6 +103,7 @@ async fn the_signup_question_on_production_end_to_end() {
             connection_id: "con_lumen_production".into(),
             provider_id: SIMULATOR_ID.into(),
             model: None,
+            effort: None,
             text: prompt,
             summary: None,
             attachments: vec![],

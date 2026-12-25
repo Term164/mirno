@@ -22,11 +22,20 @@ if (first === "auth") {
 const emit = (line) => process.stdout.write(`${JSON.stringify(line)}\n`);
 const event = (value) => emit({ type: "stream_event", event: value });
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
-const question = JSON.parse((await lines.next()).value).message.content[0].text;
+const asked = JSON.parse((await lines.next()).value);
+if (asked.type === "control_request") {
+  const model = { value: "stand-in", displayName: "Stand-in", supportedEffortLevels: ["low"] };
+  emit({ type: "control_response", response: { response: { models: [model] } } });
+  process.exit(0);
+}
+const question = asked.message.content[0].text;
+const after = (flag) => process.argv[process.argv.indexOf(flag) + 1 || Infinity] ?? null;
+const chosen = { model: after("--model"), effort: after("--effort") };
+appendFileSync(join(here, "chosen.ndjson"), `${JSON.stringify(chosen)}\n`);
 writeFileSync(join(here, "pid"), String(process.pid));
 appendFileSync(join(here, "questions.ndjson"), `${JSON.stringify(question)}\n`);
 
-const config = JSON.parse(process.argv[process.argv.indexOf("--mcp-config") + 1]);
+const config = JSON.parse(after("--mcp-config"));
 const [[name, server]] = Object.entries(config.mcpServers);
 const tools = spawn(server.command, server.args, { stdio: ["pipe", "pipe", "ignore"] });
 const answers = createInterface({ input: tools.stdout })[Symbol.asyncIterator]();

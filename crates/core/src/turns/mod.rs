@@ -27,6 +27,7 @@ pub(crate) const NEW_THREAD_TITLE: &str = "New thread";
 /// What a person sends to an agent.
 pub(crate) struct Asked {
     pub model: Option<String>,
+    pub effort: Option<String>,
     pub text: String,
     /// What they let the agent know of a part that another one answered.
     pub summary: Option<String>,
@@ -140,6 +141,7 @@ impl Service {
             thread_id: thread_id.clone(),
             text: asked.text,
             model: asked.model,
+            effort: asked.effort,
             connection: rt.view(),
             history,
             attached,

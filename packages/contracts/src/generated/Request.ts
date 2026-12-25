@@ -78,6 +78,7 @@ export type Request =
       connectionId: ConnectionId;
       providerId: string;
       model: string | null;
+      effort: string | null;
       text: string;
       summary: string | null;
       attachments: Array<ArtifactId>;

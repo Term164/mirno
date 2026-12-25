@@ -57,7 +57,11 @@ A summary gives no access. The new agent asks for its own.
 3. Codex calls the tools over the pipe it speaks through. There is no socket and no key.
 4. If Codex asks for anything else, such as leave to run a command, or reports a step that is not speech, thought or a call of a tool Mirno gave it, Mirno stops it.
 
-The models are the ones Codex lists. The first one is its own choice.
+### Models and thinking levels
+
+Mirno has no list of its own. It asks each program for its models, their names and how hard each can think, when it checks the program. Claude Code answers this when a session begins and Codex in `model/list`. Neither needs a question, so it uses nothing of a plan. Of the answer of Claude Code, which also names the account, only the models are read.
+
+The first model is the program's own choice. "Automatic" leaves the thinking level to the program. A model or a level that is not listed any more is refused before anything is sent. A program that gives no list can still be asked, and then answers with its own choice.
 
 | Part                                      | Where                                    |
 | ----------------------------------------- | ---------------------------------------- |

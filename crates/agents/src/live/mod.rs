@@ -24,7 +24,7 @@ use crate::{
     platform::{SUPPORTED, UNSUPPORTED},
 };
 use async_trait::async_trait;
-use installation::Installation;
+use installation::{Installation, ModelChoice};
 use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{Gateway, LinkServer};
 use std::{
@@ -78,11 +78,11 @@ trait LiveProgram: Send + Sync {
     fn installation(&self) -> &Installation;
     /// Whether it is there, recent enough and signed in.
     async fn status(&self) -> ProviderStatus;
-    /// One answer, from a model the program offers. `None` leaves the choice to the program.
+    /// One answer, from a model the program offers.
     async fn answer(
         &self,
         prompt: Prompt,
-        model: Option<String>,
+        model: ModelChoice,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
@@ -111,7 +111,7 @@ impl<P: LiveProgram> AgentProvider for P {
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let model = self.installation().model_for(prompt.model.as_ref())?;
+        let model = self.installation().model_for(&prompt)?;
         self.answer(prompt, model, tools, events, stop).await
     }
 }

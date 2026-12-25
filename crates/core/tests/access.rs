@@ -206,6 +206,7 @@ async fn prompt(h: &Harness, thread: &ThreadId) {
         connection_id: PROD.into(),
         provider_id: PROVIDER.into(),
         model: None,
+        effort: None,
         text: "How many signups?".into(),
         summary: None,
         attachments: vec![],
