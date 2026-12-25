@@ -61,15 +61,18 @@ impl Service {
         let default_title = thread.title == NEW_THREAD_TITLE || thread.title.is_empty();
         let updated = self
             .db(move |db| {
-                let first = db.list_messages(&thread_id)?.is_empty();
-                db.insert_message(&user)?;
-                db.insert_message(&agent)?;
-                if first && default_title && !title.is_empty() {
-                    db.update_thread(&thread_id, Some(&title), None, &now)?;
-                } else {
-                    db.touch_thread(&thread_id, &now)?;
-                }
-                db.get_thread(&thread_id)
+                // A question without the place for its answer would be left behind otherwise.
+                db.transaction(|db| {
+                    let first = !db.has_messages(&thread_id)?;
+                    db.insert_message(&user)?;
+                    db.insert_message(&agent)?;
+                    if first && default_title && !title.is_empty() {
+                        db.update_thread(&thread_id, Some(&title), None, &now)?;
+                    } else {
+                        db.touch_thread(&thread_id, &now)?;
+                    }
+                    db.get_thread(&thread_id)
+                })
             })
             .await?;
         if let Some(summary) = updated {

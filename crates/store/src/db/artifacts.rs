@@ -75,7 +75,7 @@ impl Db<'_> {
         match row {
             None => Ok(None),
             Some(None) => Ok(Some(Actor::Person)),
-            Some(Some(text)) => Ok(Some(serde_json::from_str(&text)?)),
+            Some(Some(text)) => Ok(Some(unjson(&text)?)),
         }
     }
 
@@ -104,7 +104,8 @@ impl Db<'_> {
 
     /// Open artifacts of a project, most recently changed first.
     pub fn list_open_artifacts(&self, project: &ProjectId) -> Result<Vec<Artifact>, StoreError> {
-        self.query(
+        self.query_readable(
+            "tabs",
             &format!(
                 "{ARTIFACT_SELECT} WHERE project_id = ?1 AND closed = 0 ORDER BY updated_at DESC, id DESC"
             ),
@@ -241,7 +242,8 @@ impl Db<'_> {
     }
 
     fn with_versions(&self, mut artifact: Artifact) -> Result<Artifact, StoreError> {
-        artifact.versions = self.query(
+        artifact.versions = self.query_readable(
+            "versions of a tab",
             &format!(
                 "SELECT version, mirno_open('artifact_versions.sql', {VERSION_ROW}, sql) AS sql,
                     mirno_open('artifact_versions.params_json', {VERSION_ROW}, params_json) AS params_json,

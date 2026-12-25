@@ -1,0 +1,1124 @@
+{
+  "actor": {
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "person"
+          }
+        },
+        "required": ["kind"],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "agent"
+          },
+          "providerId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["kind", "providerId", "threadId"]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "externalClient"
+          },
+          "clientId": {
+            "$ref": "#/$defs/ClientId"
+          },
+          "sessionId": {
+            "$ref": "#/$defs/ClientSessionId"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["kind", "clientId", "sessionId", "name"]
+      }
+    ],
+    "$defs": {
+      "ClientId": {
+        "type": "string"
+      },
+      "ClientSessionId": {
+        "type": "string"
+      }
+    }
+  },
+  "chart": {
+    "type": "object",
+    "properties": {
+      "chart": {
+        "$ref": "#/$defs/ChartType"
+      },
+      "xColumnId": {
+        "type": ["string", "null"]
+      },
+      "yColumnId": {
+        "type": "string"
+      },
+      "seriesColumnId": {
+        "type": ["string", "null"]
+      },
+      "title": {
+        "type": "string"
+      },
+      "measure": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "required": ["chart", "yColumnId", "title", "measure"],
+    "$defs": {
+      "ChartType": {
+        "type": "string",
+        "enum": [
+          "line",
+          "area",
+          "bar",
+          "stacked",
+          "share",
+          "scatter",
+          "histogram",
+          "heatmap",
+          "number"
+        ]
+      }
+    }
+  },
+  "dialect": {
+    "type": "string",
+    "enum": ["sqlite", "postgres", "mysql"]
+  },
+  "endpoint": {
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "sqlite"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["kind", "path"]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "postgres"
+          },
+          "server": {
+            "$ref": "#/$defs/DraftServer"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["kind", "server"]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "mysql"
+          },
+          "server": {
+            "$ref": "#/$defs/DraftServer"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["kind", "server"]
+      }
+    ],
+    "$defs": {
+      "DraftServer": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": ["string", "null"]
+          },
+          "user": {
+            "type": "string"
+          },
+          "changeUser": {
+            "type": ["string", "null"]
+          },
+          "tls": {
+            "$ref": "#/$defs/DraftTls"
+          },
+          "ssh": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DraftSsh"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["host", "port", "database", "user", "tls"]
+      },
+      "DraftTls": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "verify"
+              },
+              "caFile": {
+                "type": ["string", "null"]
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "loopbackOnly"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "DraftSsh": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "user": {
+            "type": "string"
+          },
+          "hostKey": {
+            "type": ["string", "null"]
+          },
+          "auth": {
+            "$ref": "#/$defs/DraftSshAuth"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["host", "port", "user", "auth"]
+      },
+      "DraftSshAuth": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "agent"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "keyFile"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "path"]
+          }
+        ]
+      }
+    }
+  },
+  "environment": {
+    "type": "string",
+    "enum": ["local", "sandbox", "productionDump", "production", "unclassified"]
+  },
+  "grant": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "actor": {
+        "$ref": "#/$defs/Actor"
+      },
+      "projectId": {
+        "type": "string"
+      },
+      "connectionId": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "actions": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/GrantAction"
+        }
+      },
+      "tables": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/TableRef"
+        }
+      },
+      "deniedColumns": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "createdAt": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string"
+      },
+      "revokedAt": {
+        "type": ["string", "null"]
+      }
+    },
+    "additionalProperties": false,
+    "required": [
+      "id",
+      "actor",
+      "projectId",
+      "connectionId",
+      "revision",
+      "actions",
+      "tables",
+      "deniedColumns",
+      "createdAt",
+      "expiresAt"
+    ],
+    "$defs": {
+      "Actor": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "person"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "agent"
+              },
+              "providerId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "providerId", "threadId"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "externalClient"
+              },
+              "clientId": {
+                "$ref": "#/$defs/ClientId"
+              },
+              "sessionId": {
+                "$ref": "#/$defs/ClientSessionId"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "clientId", "sessionId", "name"]
+          }
+        ]
+      },
+      "ClientId": {
+        "type": "string"
+      },
+      "ClientSessionId": {
+        "type": "string"
+      },
+      "GrantAction": {
+        "type": "string",
+        "enum": ["readMetadata", "runQuery", "shareWithProvider", "showInHost"]
+      },
+      "TableRef": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["schema", "name"]
+      }
+    }
+  },
+  "messageParts": {
+    "type": "array",
+    "items": {
+      "$ref": "#/$defs/MessagePart"
+    },
+    "$defs": {
+      "MessagePart": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "text"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "text"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "summary"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "text"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "tool"
+              },
+              "activity": {
+                "$ref": "#/$defs/ToolActivity"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "activity"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "artifact"
+              },
+              "artifactId": {
+                "type": "string"
+              },
+              "version": {
+                "type": ["integer", "null"],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "artifactId", "title"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "proposal"
+              },
+              "proposalId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "proposalId", "title"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "map"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "asked": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/TableRef"
+                }
+              },
+              "tables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/TableRef"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "connectionId", "asked", "tables"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "access"
+              },
+              "request": {
+                "$ref": "#/$defs/AccessRequest"
+              },
+              "decision": {
+                "$ref": "#/$defs/AccessDecision"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "request", "decision"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "notice"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "text"]
+          }
+        ]
+      },
+      "ToolActivity": {
+        "type": "object",
+        "properties": {
+          "callId": {
+            "type": "string"
+          },
+          "tool": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "detail": {
+            "type": ["string", "null"]
+          },
+          "state": {
+            "$ref": "#/$defs/ToolState"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["callId", "tool", "summary", "state"]
+      },
+      "ToolState": {
+        "type": "string",
+        "enum": ["running", "succeeded", "denied", "failed", "cancelled"]
+      },
+      "TableRef": {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["schema", "name"]
+      },
+      "AccessRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "actor": {
+            "$ref": "#/$defs/Actor"
+          },
+          "target": {
+            "$ref": "#/$defs/Target"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/GrantAction"
+            }
+          },
+          "tables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/TableRef"
+            }
+          },
+          "reason": {
+            "type": "string"
+          },
+          "providerName": {
+            "type": ["string", "null"]
+          },
+          "leavesDevice": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "actor", "target", "actions", "tables", "reason", "leavesDevice"]
+      },
+      "Actor": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "person"
+              }
+            },
+            "required": ["kind"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "agent"
+              },
+              "providerId": {
+                "type": "string"
+              },
+              "threadId": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "providerId", "threadId"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "externalClient"
+              },
+              "clientId": {
+                "$ref": "#/$defs/ClientId"
+              },
+              "sessionId": {
+                "$ref": "#/$defs/ClientSessionId"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "clientId", "sessionId", "name"]
+          }
+        ]
+      },
+      "ClientId": {
+        "type": "string"
+      },
+      "ClientSessionId": {
+        "type": "string"
+      },
+      "Target": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["projectId", "connectionId", "revision", "database"]
+      },
+      "GrantAction": {
+        "type": "string",
+        "enum": ["readMetadata", "runQuery", "shareWithProvider", "showInHost"]
+      },
+      "AccessDecision": {
+        "type": "string",
+        "enum": ["pending", "allowed", "denied", "expired"]
+      }
+    }
+  },
+  "messageRole": {
+    "type": "string",
+    "enum": ["user", "agent"]
+  },
+  "params": {
+    "type": "array",
+    "items": {
+      "$ref": "#/$defs/QueryParam"
+    },
+    "$defs": {
+      "QueryParam": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/ColumnType"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Cell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["label", "type"]
+      },
+      "ColumnType": {
+        "type": "string",
+        "enum": [
+          "bool",
+          "int",
+          "decimal",
+          "float",
+          "text",
+          "json",
+          "date",
+          "time",
+          "timestamp",
+          "uuid",
+          "bytes",
+          "unknown"
+        ]
+      },
+      "Cell": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "null"
+              }
+            },
+            "required": ["t"],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "bool"
+              },
+              "v": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "int"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "decimal"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "float"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "text"
+              },
+              "v": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean",
+                "default": false
+              },
+              "bytes": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v", "bytes"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "json"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "date"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "time"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "timestamp"
+              },
+              "v": {
+                "type": "string"
+              },
+              "zoned": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v", "zoned"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "uuid"
+              },
+              "v": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "v"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "bytes"
+              },
+              "size": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "size"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "t": {
+                "type": "string",
+                "const": "unsupported"
+              },
+              "type": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["t", "type"]
+          }
+        ]
+      }
+    }
+  },
+  "result": {
+    "type": "object",
+    "properties": {
+      "resultId": {
+        "type": "string"
+      },
+      "target": {
+        "$ref": "#/$defs/Target"
+      },
+      "columns": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/ResultColumn"
+        }
+      },
+      "rows": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "pages": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "elapsedMs": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "truncated": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/TruncationReason"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "executedAt": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false,
+    "required": ["resultId", "target", "columns", "rows", "pages", "elapsedMs", "executedAt"],
+    "$defs": {
+      "Target": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "connectionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "database": {
+            "type": "string"
+          },
+          "schema": {
+            "type": ["string", "null"]
+          }
+        },
+        "additionalProperties": false,
+        "required": ["projectId", "connectionId", "revision", "database"]
+      },
+      "ResultColumn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/$defs/ColumnType"
+          },
+          "databaseType": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["id", "name", "type", "databaseType"]
+      },
+      "ColumnType": {
+        "type": "string",
+        "enum": [
+          "bool",
+          "int",
+          "decimal",
+          "float",
+          "text",
+          "json",
+          "date",
+          "time",
+          "timestamp",
+          "uuid",
+          "bytes",
+          "unknown"
+        ]
+      },
+      "TruncationReason": {
+        "type": "string",
+        "enum": ["rowLimit", "byteLimit"]
+      }
+    }
+  },
+  "target": {
+    "type": "object",
+    "properties": {
+      "projectId": {
+        "type": "string"
+      },
+      "connectionId": {
+        "type": "string"
+      },
+      "revision": {
+        "type": "integer",
+        "format": "uint32",
+        "minimum": 0
+      },
+      "database": {
+        "type": "string"
+      },
+      "schema": {
+        "type": ["string", "null"]
+      }
+    },
+    "additionalProperties": false,
+    "required": ["projectId", "connectionId", "revision", "database"]
+  }
+}

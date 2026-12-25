@@ -509,3 +509,7 @@ How it works is in [Changing data](changes.md).
   Why: No telemetry. What leaves the computer is what the person has seen. (2026-12-25)
 - The window names a place of help and never an address or a path. The host knows both.
   Why: A window that could open any address could carry data out of the app. (2026-12-25)
+- What is selected in a result ends when other rows take its place, as after a filter or another order.
+  Why: A selection is a block of the screen. Kept over other rows, a copy or a deletion would take rows that nobody picked. (2026-12-25)
+- A record that this version cannot read is left out with a line in the log. A message keeps its place and says why it is empty, and an access that cannot be read counts as not given.
+  Why: One bad record must not cost a person the rest of their work or the start of the app. The form of everything that is stored is pinned by tests, so a change of it is noticed first. (2026-12-25)

@@ -2,7 +2,7 @@
 
 use super::{Db, json, unjson};
 use crate::{AuditEvent, StoreError};
-use mirno_contracts::{Actor, ConnectionId, ProjectId};
+use mirno_contracts::{ConnectionId, ProjectId};
 use rusqlite::params;
 
 impl Db<'_> {
@@ -30,60 +30,29 @@ impl Db<'_> {
 
     /// Oldest first.
     pub fn list_audit(&self) -> Result<Vec<AuditEvent>, StoreError> {
-        let mut stmt = self.conn.prepare(
+        self.query_readable(
+            "audit events",
             "SELECT id, at, kind, actor_json, project_id, connection_id, revision, request_id, authorization, elapsed_ms, row_count, outcome
              FROM audit_events ORDER BY seq",
-        )?;
-        let rows = stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<String>>(5)?,
-                    r.get::<_, Option<u32>>(6)?,
-                    r.get::<_, String>(7)?,
-                    r.get::<_, String>(8)?,
-                    r.get::<_, u32>(9)?,
-                    r.get::<_, Option<u32>>(10)?,
-                    r.get::<_, String>(11)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        rows.into_iter()
-            .map(
-                |(
-                    id,
-                    at,
-                    kind,
-                    actor,
-                    project,
-                    connection,
-                    revision,
-                    request_id,
-                    authorization,
-                    elapsed_ms,
-                    rows,
-                    outcome,
-                )| {
-                    Ok(AuditEvent {
-                        id,
-                        at,
-                        kind,
-                        actor: unjson::<Actor>(&actor)?,
-                        project_id: project.map(ProjectId::from),
-                        connection_id: connection.map(ConnectionId::from),
-                        revision,
-                        request_id,
-                        authorization,
-                        elapsed_ms,
-                        rows,
-                        outcome,
-                    })
-                },
-            )
-            .collect()
+            [],
+            |r| {
+                Ok(AuditEvent {
+                    id: r.get("id")?,
+                    at: r.get("at")?,
+                    kind: r.get("kind")?,
+                    actor: unjson(&r.get::<_, String>("actor_json")?)?,
+                    project_id: r.get::<_, Option<String>>("project_id")?.map(ProjectId::from),
+                    connection_id: r
+                        .get::<_, Option<String>>("connection_id")?
+                        .map(ConnectionId::from),
+                    revision: r.get("revision")?,
+                    request_id: r.get("request_id")?,
+                    authorization: r.get("authorization")?,
+                    elapsed_ms: r.get("elapsed_ms")?,
+                    rows: r.get("row_count")?,
+                    outcome: r.get("outcome")?,
+                })
+            },
+        )
     }
 }
