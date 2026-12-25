@@ -239,6 +239,13 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", /Change project/);
     await shows("[role='menu']");
   },
+  "the model picker": async () => {
+    await openWindow("investigation");
+    await userEvent.keyboard(
+      "{Meta>}{Shift>}m{/Shift}{/Meta}{Control>}{Shift>}m{/Shift}{/Control}",
+    );
+    await shows("[role='menu'][aria-label='Agent and model']");
+  },
   "thread menu": async () => {
     await openWindow("investigation");
     await showProjectPane();
