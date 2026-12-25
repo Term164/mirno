@@ -96,9 +96,11 @@ impl Service {
             Err(reason) => return Ok(Err(reason.to_owned())),
         };
         let name = plain_name(&origin.table.name);
-        if rt.seed.dialect == Dialect::Mysql && rt.restricted.has_table(&origin.table.name) {
+        let engine = rt.engine();
+        if !engine.changes_restricted_tables && rt.restricted.has_table(&origin.table.name) {
             return Ok(Err(format!(
-                "{name} has a restricted column. On MySQL, Mirno does not change such a table."
+                "{name} has a restricted column. On {}, Mirno does not change such a table.",
+                engine.name
             )));
         }
         let mut reason = format!("Mirno does not find a table {name} in this database.");

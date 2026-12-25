@@ -5,7 +5,7 @@
 //! restricted columns, and it uses a placeholder where the password belongs. Every name is quoted
 //! for its place, so a hostile table or user name cannot add a statement.
 
-use crate::{restricted::RestrictedColumns, util::same_ignoring_case};
+use crate::{engine::EngineRules, restricted::RestrictedColumns, util::same_ignoring_case};
 use mirno_contracts::{AccessScript, CatalogTable, Dialect, RelationKind, defaults::Setup};
 use mirno_drivers::WriteRights;
 
@@ -116,19 +116,28 @@ fn script_user(input: &ScriptInput<'_>) -> String {
 }
 
 pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
-    if input.dialect == Dialect::Sqlite {
-        return AccessScript::NotNeeded;
+    match input.dialect {
+        Dialect::Sqlite => AccessScript::NotNeeded,
+        Dialect::Postgres => script(input, postgres_statements),
+        Dialect::Mysql => script(input, mysql_statements),
     }
-    let tables: Option<Vec<&CatalogTable>> = input.catalog.map(|catalog| {
-        catalog
-            .iter()
-            .filter(|t| match input.dialect {
-                // PostgreSQL keeps schemas that differ only in case apart.
-                Dialect::Postgres => t.schema == input.schema,
-                _ => same_ignoring_case(&t.schema, input.schema),
-            })
-            .collect()
-    });
+}
+
+/// Writes the statements that create `user` with these grants, and adds what to know about them.
+type Statements = fn(&ScriptInput<'_>, &str, &[Grant], &mut Vec<String>) -> Vec<String>;
+
+fn script(input: &ScriptInput<'_>, statements: Statements) -> AccessScript {
+    let keeps_case = EngineRules::of(input.dialect).names_keep_case;
+    let here = |schema: &str| {
+        if keeps_case {
+            schema == input.schema
+        } else {
+            same_ignoring_case(schema, input.schema)
+        }
+    };
+    let tables: Option<Vec<&CatalogTable>> = input
+        .catalog
+        .map(|catalog| catalog.iter().filter(|t| here(&t.schema)).collect());
     let user = script_user(input);
     let mut notes = vec![
         "Mirno never runs this script. Give it to your database administrator.".to_owned(),
@@ -141,69 +150,11 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
             }
         ),
     ];
-    let mut statements: Vec<String> = Vec::new();
     let grants = match grants(input, tables.as_deref(), &mut notes) {
         Ok(grants) => grants,
         Err(reason) => return AccessScript::Unavailable { reason },
     };
-    match input.dialect {
-        Dialect::Postgres => {
-            let (role, database, schema) = (
-                pg_ident(&user),
-                pg_ident(input.database),
-                pg_ident(input.schema),
-            );
-            statements.push(format!(
-                "CREATE ROLE {role} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;",
-                input.limits.script_password_placeholder
-            ));
-            statements.push(format!("GRANT CONNECT ON DATABASE {database} TO {role};"));
-            statements.push(format!("GRANT USAGE ON SCHEMA {schema} TO {role};"));
-            statements.extend(
-                grants
-                    .into_iter()
-                    .map(|g| g.postgres(input.purpose, &schema, &role)),
-            );
-            if input.purpose == Purpose::Change(WriteRights::EveryRow) {
-                // A key that a sequence numbers takes its next number with this.
-                statements.push(format!(
-                    "GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {role};"
-                ));
-            }
-            notes.push(
-                "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC."
-                    .to_owned(),
-            );
-        }
-        Dialect::Mysql => {
-            let account = format!(
-                "{}@{}",
-                my_string(&user),
-                input.limits.script_host_placeholder
-            );
-            let database = my_ident(input.database);
-            statements.push(format!(
-                "CREATE USER {account} IDENTIFIED BY {};",
-                input.limits.script_password_placeholder
-            ));
-            statements.extend(grants.into_iter().map(|g| {
-                g.mysql(
-                    input.purpose,
-                    &database,
-                    &my_database_pattern(input.database),
-                    &account,
-                )
-            }));
-            statements.push(format!(
-                "GRANT SELECT ON performance_schema.metadata_locks TO {account};"
-            ));
-            notes.push(format!(
-                "Replace {} with the quoted host Mirno connects from, for example '10.0.0.5'.",
-                input.limits.script_host_placeholder
-            ));
-        }
-        Dialect::Sqlite => return AccessScript::NotNeeded,
-    }
+    let statements = statements(input, &user, &grants, &mut notes);
     if !input.restricted.is_empty() {
         notes.push(
             "Only the tables the checked account could see are listed. A table created later needs its own grant."
@@ -214,6 +165,71 @@ pub(crate) fn access_script(input: &ScriptInput<'_>) -> AccessScript {
         sql: statements.join("\n") + "\n",
         notes,
     }
+}
+
+fn postgres_statements(
+    input: &ScriptInput<'_>,
+    user: &str,
+    grants: &[Grant],
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let (role, database, schema) = (
+        pg_ident(user),
+        pg_ident(input.database),
+        pg_ident(input.schema),
+    );
+    let mut statements = vec![
+        format!(
+            "CREATE ROLE {role} LOGIN PASSWORD {} NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;",
+            input.limits.script_password_placeholder
+        ),
+        format!("GRANT CONNECT ON DATABASE {database} TO {role};"),
+        format!("GRANT USAGE ON SCHEMA {schema} TO {role};"),
+    ];
+    statements.extend(
+        grants
+            .iter()
+            .map(|grant| grant.postgres(input.purpose, &schema, &role)),
+    );
+    if input.purpose == Purpose::Change(WriteRights::EveryRow) {
+        // A key that a sequence numbers takes its next number with this.
+        statements.push(format!(
+            "GRANT USAGE ON ALL SEQUENCES IN SCHEMA {schema} TO {role};"
+        ));
+    }
+    notes.push(
+        "Mirno refuses an account that can create objects. Before PostgreSQL 15 every role may create in the public schema; if Mirno refuses this account for that reason, your administrator has to revoke CREATE on that schema from PUBLIC."
+            .to_owned(),
+    );
+    statements
+}
+
+fn mysql_statements(
+    input: &ScriptInput<'_>,
+    user: &str,
+    grants: &[Grant],
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let host = &input.limits.script_host_placeholder;
+    let account = format!("{}@{host}", my_string(user));
+    let database = my_ident(input.database);
+    let pattern = my_database_pattern(input.database);
+    let mut statements = vec![format!(
+        "CREATE USER {account} IDENTIFIED BY {};",
+        input.limits.script_password_placeholder
+    )];
+    statements.extend(
+        grants
+            .iter()
+            .map(|grant| grant.mysql(input.purpose, &database, &pattern, &account)),
+    );
+    statements.push(format!(
+        "GRANT SELECT ON performance_schema.metadata_locks TO {account};"
+    ));
+    notes.push(format!(
+        "Replace {host} with the quoted host Mirno connects from, for example '10.0.0.5'."
+    ));
+    statements
 }
 
 /// One grant, before it is written for an engine.
@@ -281,12 +297,12 @@ fn grants(
                 .to_owned(),
         );
     };
+    let engine = EngineRules::of(input.dialect);
     if input.restricted.is_empty() {
-        notes.push(match input.dialect {
-            Dialect::Mysql => {
-                "The grant covers every table in this database, including tables created later."
-            }
-            _ => "The grant covers every table in this schema today. A table created later needs its own grant.",
+        notes.push(if engine.grants_cover_new_tables {
+            "The grant covers every table in this database, including tables created later."
+        } else {
+            "The grant covers every table in this schema today. A table created later needs its own grant."
         }.to_owned());
         return Ok(vec![Grant::Everything]);
     }
@@ -336,17 +352,17 @@ fn grants(
         "Each table that has a restricted column gets a column list without it. Tables created later need another grant."
             .to_owned(),
     );
-    if matches!(input.purpose, Purpose::Change(_)) && input.dialect == Dialect::Mysql {
+    if matches!(input.purpose, Purpose::Change(_)) && !engine.changes_restricted_tables {
         if !out.iter().any(|grant| matches!(grant, Grant::Table(_))) {
-            return Err(
-                "Every table has a restricted column, and on MySQL Mirno does not change such a table."
-                    .to_owned(),
-            );
+            return Err(format!(
+                "Every table has a restricted column, and on {} Mirno does not change such a table.",
+                engine.name
+            ));
         }
-        notes.push(
-            "On MySQL Mirno does not change a table that has a restricted column, so the account may only read those."
-                .to_owned(),
-        );
+        notes.push(format!(
+            "On {} Mirno does not change a table that has a restricted column, so the account may only read those.",
+            engine.name
+        ));
     }
     if views {
         notes.push("Views are not granted, because a view can show a restricted column with its owner's rights.".to_owned());

@@ -7,6 +7,7 @@ mod changes;
 mod clients;
 mod clock;
 mod config;
+mod engine;
 mod events;
 mod explain;
 mod export;

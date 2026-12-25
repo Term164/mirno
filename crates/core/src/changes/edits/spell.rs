@@ -1,6 +1,7 @@
 //! Writes values as SQL of the type of their column. What the database makes of them is read back
 //! by the review, so nothing here has to be believed.
 
+use crate::engine::EngineRules;
 use chrono::{DateTime, Utc};
 use mirno_contracts::{Cell, ColumnType, Dialect};
 use mirno_policy::text_literal;
@@ -25,9 +26,9 @@ fn is_number(text: &str, fraction: bool, exponent: bool) -> bool {
     power_fits && mantissa_fits
 }
 
-/// MySQL reads a `TIMESTAMP` in the zone of the session, which is UTC, and versions differ in
-/// whether they take an offset.
-fn mysql_time(text: &str) -> String {
+/// A time in UTC without its zone. MySQL reads a `TIMESTAMP` in the zone of the session, which is
+/// UTC, and versions differ in whether they take an offset.
+fn without_zone(text: &str) -> String {
     DateTime::parse_from_rfc3339(text).map_or_else(
         |_| text.replacen('T', " ", 1),
         |at| {
@@ -40,17 +41,17 @@ fn mysql_time(text: &str) -> String {
 
 /// The key of a row as the result shows it. `None` when that does not name the row for certain.
 pub(super) fn key(dialect: Dialect, cell: &Cell) -> Option<String> {
+    let engine = EngineRules::of(dialect);
     match cell {
         Cell::Int { v } => Some(v.clone()),
-        // SQLite would read digits as a binary number, and PostgreSQL has decimals that are words,
-        // such as NaN. As a text either gets the type of the column.
-        Cell::Decimal { v } if dialect != Dialect::Sqlite && is_number(v, true, false) => {
+        // A decimal can also be a word, such as NaN. As a text it gets the type of the column.
+        Cell::Decimal { v } if engine.keeps_every_digit && is_number(v, true, false) => {
             Some(v.clone())
         }
         Cell::Decimal { v } => text_literal(dialect, v),
         Cell::Bool { v } => Some(if *v { "TRUE" } else { "FALSE" }.to_owned()),
-        Cell::Timestamp { v, .. } if dialect == Dialect::Mysql => {
-            text_literal(dialect, &mysql_time(v))
+        Cell::Timestamp { v, .. } if engine.times_without_zone => {
+            text_literal(dialect, &without_zone(v))
         }
         Cell::Text {
             v,
@@ -105,6 +106,7 @@ pub(super) fn value(
         }
         _ => {}
     }
+    let engine = EngineRules::of(dialect);
     let kind = kind_of(declared, now, typed.trim());
     let text = |value: &str| text_literal(dialect, value).ok_or(NOT_A_TEXT);
     if kind == ColumnType::Text {
@@ -122,25 +124,20 @@ pub(super) fn value(
             _ => Err("Write true or false."),
         },
         ColumnType::Int if !is_number(typed, false, false) => Err("Write a whole number."),
-        // Beyond this SQLite would keep a rounded number.
-        ColumnType::Int if dialect == Dialect::Sqlite && typed.parse::<i64>().is_err() => {
+        // Beyond this the database would keep a rounded number.
+        ColumnType::Int if !engine.keeps_every_digit && typed.parse::<i64>().is_err() => {
             Err("This number is too large for the database.")
         }
         ColumnType::Int => Ok(typed.to_owned()),
         ColumnType::Decimal if !is_number(typed, true, false) => {
             Err("Write a number, such as 12.50, without an exponent.")
         }
-        ColumnType::Decimal if dialect == Dialect::Sqlite => text(typed),
+        ColumnType::Decimal if !engine.keeps_every_digit => text(typed),
         ColumnType::Decimal => Ok(typed.to_owned()),
-        ColumnType::Float => match dialect {
-            // PostgreSQL also has numbers that are written as words, and rounds a text only once.
-            Dialect::Postgres => text(typed),
-            Dialect::Sqlite | Dialect::Mysql if is_number(typed, true, true) => {
-                Ok(typed.to_owned())
-            }
-            Dialect::Sqlite | Dialect::Mysql => Err("Write a number, such as 12.5."),
-        },
-        ColumnType::Timestamp if dialect == Dialect::Mysql => text(&mysql_time(typed)),
+        ColumnType::Float if engine.floats_as_text => text(typed),
+        ColumnType::Float if is_number(typed, true, true) => Ok(typed.to_owned()),
+        ColumnType::Float => Err("Write a number, such as 12.5."),
+        ColumnType::Timestamp if engine.times_without_zone => text(&without_zone(typed)),
         ColumnType::Json
         | ColumnType::Date
         | ColumnType::Time

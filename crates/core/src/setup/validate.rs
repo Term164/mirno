@@ -1,6 +1,10 @@
 //! Refuses bad input in the service, whatever the window checked first.
 
-use crate::{rules::Rules, util::invalid};
+use crate::{
+    engine::{EngineRules, Schemas},
+    rules::Rules,
+    util::invalid,
+};
 use mirno_contracts::{
     ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh, DraftSshAuth,
     DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
@@ -165,7 +169,7 @@ impl Rules<'_> {
     ) -> Result<String, ServiceError> {
         let name = self.text(field, value, self.limits.identifier_max_chars)?;
         let lower = name.to_lowercase();
-        let reserved = dialect == Dialect::Postgres
+        let reserved = EngineRules::of(dialect).reserves_a_prefix
             && lower.starts_with(&self.limits.postgres_reserved_prefix.to_lowercase());
         if reserved
             || self
@@ -319,16 +323,17 @@ fn validate_server(
         }
         Some(other) => Some(rules.user("user name for changes", other)?),
     };
-    let schema = match (&server.schema, dialect) {
-        (Some(schema), Dialect::Postgres) if !schema.trim().is_empty() => {
-            Some(rules.namespace("schema", schema, dialect)?)
+    let engine = EngineRules::of(dialect);
+    let schema = match (&server.schema, engine.schemas) {
+        (Some(schema), _) if schema.trim().is_empty() => None,
+        (None, _) => None,
+        (Some(schema), Schemas::Several(_)) => Some(rules.namespace("schema", schema, dialect)?),
+        (Some(_), Schemas::Database | Schemas::One(_)) => {
+            return Err(invalid(format!(
+                "{} has no schema apart from the database. Leave the schema empty.",
+                engine.name
+            )));
         }
-        (Some(schema), Dialect::Mysql) if !schema.trim().is_empty() => {
-            return Err(invalid(
-                "MySQL has no schema apart from the database. Leave the schema empty.",
-            ));
-        }
-        _ => None,
     };
     let tls = match &server.tls {
         DraftTls::Verify { ca_file } => DraftTls::Verify {

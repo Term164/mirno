@@ -3,9 +3,9 @@
 use crate::{
     ChangeLogin, Service,
     changes::write_rights,
+    engine::EngineRules,
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
-    runtime::default_schema,
     setup::{
         script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
@@ -201,11 +201,8 @@ impl Service {
 
     fn report_from(&self, valid: &ValidDraft, found: Findings) -> CheckReport {
         let progress = found.0.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let schema = default_schema(
-            valid.dialect(),
-            valid.schema().as_deref(),
-            &valid.database(),
-        );
+        let schema = EngineRules::of(valid.dialect())
+            .default_schema(valid.schema().as_deref(), &valid.database());
         let known_users: Vec<&str> = valid
             .server()
             .into_iter()

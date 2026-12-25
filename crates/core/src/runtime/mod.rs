@@ -9,6 +9,7 @@ use sessions::{Held, Pinned};
 
 use crate::{
     ConnectionSeed,
+    engine::{EngineRules, Schemas},
     restricted::RestrictedColumns,
     util::{Guard, internal},
 };
@@ -110,20 +111,6 @@ fn not_connected() -> Capabilities {
     }
 }
 
-/// The schema unqualified names resolve to: SQLite always exposes `main`, PostgreSQL falls back to
-/// `public`, and MySQL's schema is its database. Setup and the runtime both ask this.
-pub(crate) fn default_schema(
-    dialect: mirno_contracts::Dialect,
-    schema: Option<&str>,
-    database: &str,
-) -> String {
-    match dialect {
-        mirno_contracts::Dialect::Sqlite => "main".to_owned(),
-        mirno_contracts::Dialect::Postgres => schema.unwrap_or("public").to_owned(),
-        mirno_contracts::Dialect::Mysql => schema.unwrap_or(database).to_owned(),
-    }
-}
-
 impl ConnRuntime {
     /// Waits until a statement in this role may run.
     pub(crate) async fn place(&self, role: SessionRole) -> Result<Place, ServiceError> {
@@ -202,19 +189,18 @@ impl ConnRuntime {
 
     /// The schema unqualified names resolve to.
     pub(crate) fn default_schema(&self) -> String {
-        default_schema(
-            self.seed.dialect,
-            self.seed.schema.as_deref(),
-            &self.seed.database,
-        )
+        self.engine()
+            .default_schema(self.seed.schema.as_deref(), &self.seed.database)
     }
 
-    /// Identifier comparison under the dialect's rules.
+    /// What differs on the engine behind this connection.
+    pub(crate) fn engine(&self) -> EngineRules {
+        EngineRules::of(self.seed.dialect)
+    }
+
+    /// Whether two names are the same to the database.
     pub(crate) fn same_name(&self, a: &str, b: &str) -> bool {
-        match self.seed.dialect {
-            mirno_contracts::Dialect::Postgres => a == b,
-            _ => a.eq_ignore_ascii_case(b),
-        }
+        self.engine().same_name(a, b)
     }
 
     /// The table that a name an agent wrote means: without a schema it is one of the default schema.
@@ -265,9 +251,9 @@ impl ConnRuntime {
             revision: self.record.revision,
             endpoint: self.seed.endpoint_label.clone(),
             database: self.seed.database.clone(),
-            schema: match self.seed.dialect {
-                mirno_contracts::Dialect::Sqlite => Some(self.default_schema()),
-                _ => self.seed.schema.clone(),
+            schema: match self.engine().schemas {
+                Schemas::One(name) => Some(name.to_owned()),
+                Schemas::Several(_) | Schemas::Database => self.seed.schema.clone(),
             },
             snapshot_at: self.seed.snapshot_at.clone(),
             permission: self.rules().permission,
