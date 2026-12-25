@@ -28,6 +28,7 @@ import {
   initialWidths,
   moveFocus,
   nextSort,
+  sameOrder,
   selectionToTsv,
   viewRow,
   withWidth,
@@ -113,7 +114,8 @@ export class GridController {
   filterInput = $state("");
   filterApplied = $state("");
   filterColumn = $state<number | null>(null);
-  selection = $state<Selection | null>(null);
+  /** The cells a person picked, with the order the rows had then. */
+  #picked = $state.raw<{ selection: Selection; order: readonly number[] | null } | null>(null);
   inspecting = $state(false);
   editor = $state.raw<OpenEditor | null>(null);
   /** The cell the person tried to edit and could not. */
@@ -127,6 +129,8 @@ export class GridController {
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   #userSized = false;
+  /** The order of the rows as they were last shown. */
+  #order: readonly number[] | null = null;
   #filterTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(inputs: () => GridInputs) {
@@ -175,7 +179,23 @@ export class GridController {
         ? null
         : { text: this.filterApplied, col: this.filterColumn };
     // Sorts and filters what the person sees. An edit does not move its row away at once.
-    return untrack(() => buildView({ rowCount, rowAt: this.#shownRows().rowAt }, sort, filter));
+    return untrack(() => {
+      const next = buildView({ rowCount, rowAt: this.#shownRows().rowAt }, sort, filter);
+      // Rows that stand where they stood keep their order, and with it what is selected.
+      if (sameOrder(this.#order, next.order)) return { ...next, order: this.#order };
+      this.#order = next.order;
+      return next;
+    });
+  });
+  /**
+   * What is selected. It is made of positions, so it ends when other rows come to stand there:
+   * nothing a person did not pick can be copied or deleted.
+   */
+  selection = $derived.by((): Selection | null => {
+    const picked = this.#picked;
+    if (!picked || picked.order !== this.view.order) return null;
+    const { anchor, focus } = picked.selection;
+    return Math.max(anchor.row, focus.row) < this.view.count ? picked.selection : null;
   });
   rows = $derived(
     rowWindow({
@@ -268,7 +288,7 @@ export class GridController {
       void this.columns;
       untrack(() => {
         this.sort = null;
-        this.selection = null;
+        this.#picked = null;
         this.inspecting = false;
         this.editor = null;
         this.menu = null;
@@ -405,7 +425,7 @@ export class GridController {
   /* ---------- selection ---------- */
 
   #select(anchor: CellPosition, focus: CellPosition): void {
-    this.selection = { anchor, focus };
+    this.#picked = { selection: { anchor, focus }, order: this.view.order };
     this.#refused = null;
     this.#rowsRefused = null;
   }
@@ -433,7 +453,7 @@ export class GridController {
       return;
     }
     this.sort = direction ? { col, direction } : nextSort(this.sort, col);
-    this.selection = null;
+    this.#picked = null;
     if (this.scroller) this.scroller.scrollTop = 0;
     this.announcement = sortAnnouncement(this.sort, this.columns[col]?.name ?? "column");
   }

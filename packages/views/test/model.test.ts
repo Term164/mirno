@@ -1,4 +1,5 @@
 import type { Cell, ResultColumn, RowChange } from "@mirno/contracts";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { exact, inert } from "../src/format/inert";
 import { differsOnlyInSpaces, otherDifference, staysAsItIs } from "../src/format/review";
@@ -9,6 +10,7 @@ import {
   isMonoColumn,
   formatBytes,
   signedNumber,
+  startsLikeFormula,
   tsvField,
   tsvHeader,
 } from "../src/format/cell";
@@ -350,5 +352,22 @@ describe("values that a person compares", () => {
     expect(otherDifference(row("bob", []), "Another")).toBe("Another");
     expect(otherDifference(row("rob", []), "Another")).toBeNull();
     expect(otherDifference(row(null, []), "Another")).toBeNull();
+  });
+});
+
+describe("text that a spreadsheet would run", () => {
+  it("is found behind the same characters as in the files the service writes", () => {
+    const file = new URL("../../../tests/shared/skipped-characters.json", import.meta.url);
+    const ranges = JSON.parse(readFileSync(file, "utf8")) as [number, number][];
+    const wrong: number[] = [];
+    for (let code = 0; code <= 0x10ffff; code += 1) {
+      if (code >= 0xd800 && code <= 0xdfff) continue;
+      const char = String.fromCodePoint(code);
+      const skipped =
+        startsLikeFormula(`${char}=`) && !/[=+\-@\uff1d\uff0b\uff0d\uff20]/.test(char);
+      if (skipped !== ranges.some(([first, last]) => code >= first && code <= last))
+        wrong.push(code);
+    }
+    expect(wrong).toEqual([]);
   });
 });

@@ -205,7 +205,14 @@ export function buildView(
     });
     return { order: decorated.map((entry) => entry.index), count: decorated.length };
   }
-  return { order: kept, count: kept.length };
+  // Every row where it was is no order of its own.
+  return { order: kept.length === source.rowCount ? null : kept, count: kept.length };
+}
+
+/** Whether two views show the same rows in the same places. */
+export function sameOrder(a: readonly number[] | null, b: readonly number[] | null): boolean {
+  if (a === b) return true;
+  return a !== null && b !== null && a.length === b.length && a.every((row, at) => row === b[at]);
 }
 
 /* ---------- Copy ---------- */

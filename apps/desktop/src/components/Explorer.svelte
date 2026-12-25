@@ -21,7 +21,7 @@
   } from "@lucide/svelte";
   import { assertNever, type CatalogTable } from "@mirno/contracts";
   import { TargetBadge, inert } from "@mirno/views";
-  import { useApp, useUi } from "../context";
+  import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import {
     buildTree,
@@ -41,9 +41,8 @@
 
   const app = useApp();
   const commands = useCommands();
-  const ui = useUi();
 
-  const connection = $derived(app.connection(ui.explorerConnectionId) ?? app.defaultConnection);
+  const connection = $derived(app.exploredConnection);
   const cat = $derived(connection ? app.connections.catalogs.get(connection.id) : undefined);
   const catalog = $derived(cat?.catalog ?? null);
 
@@ -167,7 +166,7 @@
           <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
             <DropdownMenu.RadioGroup
               value={connection?.id ?? ""}
-              onValueChange={(id) => (ui.explorerConnectionId = id)}
+              onValueChange={(id) => (app.workspace.exploredId = id)}
             >
               {#each app.projectConnections as c (c.id)}
                 <DropdownMenu.RadioItem class="mirno-menu-item" value={c.id}>

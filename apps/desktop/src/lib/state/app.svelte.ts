@@ -126,6 +126,11 @@ export class AppState implements StateHost {
     return project && !project.sampleData ? project.id : null;
   }
 
+  /** The connection whose tables the Explorer lists. Each project keeps its own. */
+  get exploredConnection(): Connection | null {
+    return this.connection(this.workspace.exploredId) ?? this.defaultConnection;
+  }
+
   connection(id: ConnectionId | null | undefined): Connection | null {
     return this.connections.get(id);
   }

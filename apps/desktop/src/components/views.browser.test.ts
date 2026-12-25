@@ -589,6 +589,74 @@ describe("ResultGrid toolbar and cell menu", () => {
   });
 });
 
+describe("ResultGrid selection", () => {
+  const animals = (i: number): Cell[] => {
+    const name = i % 10 === 0 ? `zebra ${i}` : `horse ${i}`;
+    return [
+      { t: "int", v: String(i) },
+      { t: "text", v: name, truncated: false, bytes: name.length },
+    ];
+  };
+
+  async function selected() {
+    const deleted: (readonly number[])[] = [];
+    const screen = await render(ResultGrid, {
+      columns,
+      source: new GeneratedRows(40, animals),
+      label: "Animals",
+      editing: {
+        edits: new CellEdits(),
+        onDelete: (rows) => deleted.push(rows),
+        rules: {
+          kind: "editable",
+          rows: { kind: "allowed", columns: [] },
+          table: { schema: "main", name: "animals" },
+          columns: [],
+        },
+      },
+    });
+    const cell = (name: string) => screen.getByRole("gridcell", { name, exact: true });
+    await cell("horse 1").click();
+    await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
+    await expect.element(cell("horse 3")).toHaveAttribute("aria-selected", "true");
+    const picked = () =>
+      screen.getByRole("grid").element().querySelectorAll('[role="gridcell"][aria-selected="true"]')
+        .length;
+    const remove = async (name: string) => {
+      await cell(name).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Delete/ }).click();
+      return deleted.at(-1);
+    };
+    return { screen, cell, picked, remove };
+  }
+
+  it("ends when a filter puts other rows in its place, so only a picked row is deleted", async () => {
+    const { screen, cell, picked, remove } = await selected();
+    await screen.getByRole("searchbox", { name: "Filter loaded rows" }).fill("zebra");
+    await expect.element(cell("horse 1")).not.toBeInTheDocument();
+    expect(picked()).toBe(0);
+    expect(await remove("zebra 20")).toEqual([20]);
+  });
+
+  it("ends when a sort is cleared", async () => {
+    const { screen, cell, picked } = await selected();
+    await userEvent.keyboard("{Alt>}{ArrowDown}{/Alt}");
+    expect(picked()).toBe(0);
+    await cell("zebra 30").click();
+    expect(picked()).toBe(1);
+    await screen.getByRole("button", { name: /Clear sort/ }).click();
+    await expect.poll(picked).toBe(0);
+  });
+
+  it("stays when a filter leaves every row where it was", async () => {
+    const { screen, picked, remove } = await selected();
+    await screen.getByRole("searchbox", { name: "Filter loaded rows" }).fill("e");
+    await expect.element(screen.getByText(/40 of 40/).first()).toBeVisible();
+    expect(picked()).toBe(3);
+    expect(await remove("horse 2")).toEqual([1, 2, 3]);
+  });
+});
+
 describe("ResultGrid that gets smaller", () => {
   const mount = async (height: number) => {
     const screen = await render(ResultGrid, {

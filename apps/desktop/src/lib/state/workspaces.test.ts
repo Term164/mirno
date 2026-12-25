@@ -46,6 +46,17 @@ describe("tabs and projects", () => {
     expect(again.versions).toHaveLength(1);
   });
 
+  it("lists the tables of each project's own connection in the Explorer", async () => {
+    const { app, transport } = await open("fresh");
+    const first = app.projectId!;
+    const picked = app.projectConnections.find((c) => c.id !== app.defaultConnection?.id)!;
+    app.workspace.exploredId = picked.id;
+    await app.selectProject(secondProject(app, transport).id);
+    expect(app.exploredConnection?.id).toBe("con_other");
+    await app.selectProject(first);
+    expect(app.exploredConnection?.id).toBe(picked.id);
+  });
+
   it("shows a tab another program asked for, in its own project", async () => {
     const { app, transport } = await open("fresh");
     const first = app.projectId!;

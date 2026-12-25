@@ -22,7 +22,6 @@ export class UiState {
   readonly composerFocus = new FocusSignal();
   /** Asks for the conversation to be seen, beside whatever is open. */
   readonly conversation = new FocusSignal();
-  explorerConnectionId = $state<string | null>(null);
 
   get railView(): RailView {
     return this.#railView ?? this.railStart;

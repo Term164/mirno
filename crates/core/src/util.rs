@@ -165,7 +165,9 @@ pub fn is_unsafe_char(c: char) -> bool {
             | '\u{FE00}'..='\u{FE0F}'   // variation selectors
             | '\u{FEFF}'                // byte order mark
             | '\u{FFA0}'                // half width Hangul filler
-            | '\u{FFF9}'..='\u{FFFB}'   // interlinear annotation
+            | '\u{FFF0}'..='\u{FFFB}'   // reserved invisibles, interlinear annotation
+            | '\u{1BCA0}'..='\u{1BCA3}' // shorthand format controls
+            | '\u{1D173}'..='\u{1D17A}' // musical format controls
             | '\u{E0000}'..='\u{E0FFF}' // tag characters and more variation selectors
         )
 }
