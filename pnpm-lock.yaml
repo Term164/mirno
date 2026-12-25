@@ -258,6 +258,9 @@ importers:
       '@sveltejs/ts-content-mapper':
         specifier: 'catalog:'
         version: 0.2.1(svelte@5.63.0)(typescript@7.1.2)
+      '@sveltejs/vite-plugin-svelte':
+        specifier: 'catalog:'
+        version: 7.3.3(svelte@5.63.0)(vite@8.4.5(jiti@2.7.0))
       svelte:
         specifier: 'catalog:'
         version: 5.63.0

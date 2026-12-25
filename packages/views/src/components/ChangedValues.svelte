@@ -1,9 +1,9 @@
 <script lang="ts">
   import type { ChangeAction, RowChange } from "@mirno/contracts";
   import { ArrowRight } from "@lucide/svelte";
-  import { displayCell } from "../format/cell";
+  import { displayCell, pluralRows } from "../format/cell";
   import { exact, inert } from "../format/inert";
-  import { differsOnlyInSpaces, findNamed, pluralRows, staysAsItIs } from "../format/review";
+  import { differsOnlyInSpaces, findNamed, staysAsItIs } from "../format/review";
 
   /**
    * What a change does, to read at a glance: each row by its key, and each value with the one that

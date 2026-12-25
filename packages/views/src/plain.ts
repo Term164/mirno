@@ -18,6 +18,8 @@ export {
   signedNumber,
   isNumericType,
   alignmentFor,
+  counted,
+  pluralRows,
   type CellDisplay,
 } from "./format/cell";
 export { formatCountdown, formatDuration, formatUtc } from "./format/time";
@@ -42,7 +44,6 @@ export {
   filledInSentence,
   recoverySentence,
   reviewHeading,
-  pluralRows,
   daysInWords,
 } from "./format/review";
 export { receiptCopy } from "./format/receipt";

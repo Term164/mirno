@@ -1,7 +1,7 @@
 import { defaults, type Cell } from "@mirno/contracts";
-import { formatCount, isNumericType, signedNumber } from "../format/cell";
+import { counted, formatCount, isNumericType, signedNumber } from "../format/cell";
 import type { ScatterModel, ScatterPoint } from "./model";
-import { Refusal, cellKey, counted, readings, typeWord, type ChartInput } from "./read";
+import { Refusal, cellKey, readings, typeWord, type ChartInput } from "./read";
 import { wordsOf } from "./words";
 
 const { scatterPointsMax, scatterSeriesMax } = defaults.charts;

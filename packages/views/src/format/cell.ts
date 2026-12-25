@@ -42,6 +42,12 @@ export function formatCount(value: number): string {
   return new Intl.NumberFormat("en-US").format(value);
 }
 
+/** "1 row", "1,200 rows" */
+export const counted = (count: number, one: string, many: string): string =>
+  `${formatCount(count)} ${count === 1 ? one : many}`;
+
+export const pluralRows = (count: number): string => counted(count, "row", "rows");
+
 const UNKNOWN_DISPLAY: CellDisplay = {
   text: "unknown value",
   kind: "unsupported",

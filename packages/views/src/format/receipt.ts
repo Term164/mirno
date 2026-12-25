@@ -5,7 +5,8 @@ import {
   type Receipt,
 } from "@mirno/contracts";
 import type { NoticeTone } from "../components/notice";
-import { actionWords, pluralRows } from "./review";
+import { pluralRows } from "./cell";
+import { actionWords } from "./review";
 import { formatUtc } from "./time";
 
 interface FoundWords {

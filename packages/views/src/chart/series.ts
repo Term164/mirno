@@ -1,11 +1,10 @@
 import { defaults, type Cell, type ChartType } from "@mirno/contracts";
-import { formatCount, isNumericType, signedNumber } from "../format/cell";
+import { counted, formatCount, isNumericType, signedNumber } from "../format/cell";
 import type { ChartWords } from "./model";
 import {
   Refusal,
   cellKey,
   compareX,
-  counted,
   isTemporal,
   readings,
   typeWord,

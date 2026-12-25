@@ -1,19 +1,19 @@
 import { unknownKind, type SavedFile, type TruncationReason } from "@mirno/contracts";
-import { formatCount } from "../format/cell";
+import { counted, formatCount, pluralRows } from "../format/cell";
 import { inert } from "../format/inert";
-import type { CopyResult, SortState } from "./model";
+import type { CopyResult, SortDirection, SortState } from "./model";
 
-const plural = (count: number, one: string, many: string): string =>
-  `${count} ${count === 1 ? one : many}`;
+export const directionWord = (direction: SortDirection): "ascending" | "descending" =>
+  direction === "asc" ? "ascending" : "descending";
 
 export function sortAnnouncement(sort: SortState | null, columnName: string): string {
   if (!sort) return "Sort cleared.";
-  return `Sorted loaded rows by ${columnName}, ${sort.direction === "asc" ? "ascending" : "descending"}. This does not change the query.`;
+  return `Sorted loaded rows by ${columnName}, ${directionWord(sort.direction)}. This does not change the query.`;
 }
 
 export function sortLabel(sort: SortState | null, columnName: string): string {
   if (!sort) return "";
-  return `Sorted by ${columnName}, ${sort.direction === "asc" ? "ascending" : "descending"}`;
+  return `Sorted by ${columnName}, ${directionWord(sort.direction)}`;
 }
 
 export function filterAnnouncement(text: string, matched: number, loaded: number): string {
@@ -42,7 +42,7 @@ export const deleteLabel = (rows: number): string =>
 
 /** "3 edited cells in 2 rows" */
 export function editedText(cells: number, rows: number): string {
-  return `${plural(cells, "edited cell", "edited cells")} in ${plural(rows, "row", "rows")}`;
+  return `${counted(cells, "edited cell", "edited cells")} in ${pluralRows(rows)}`;
 }
 
 export const CANNOT_SORT =
@@ -59,7 +59,7 @@ export function copyAnnouncement(
   options: { headers: boolean; spreadsheet: boolean },
 ): string {
   const parts = [
-    `Copied ${plural(result.rows, "row", "rows")}, ${plural(result.cols, "column", "columns")}`,
+    `Copied ${pluralRows(result.rows)}, ${counted(result.cols, "column", "columns")}`,
     options.headers ? " with headers" : "",
     options.spreadsheet ? " for a spreadsheet" : "",
     ".",
@@ -116,7 +116,7 @@ export function scopeLabel(
 /** What a copy did, short enough to show next to the button. */
 export function copyNotice(result: Pick<CopyResult, "rows" | "cols">): string {
   if (result.rows === 1 && result.cols === 1) return "Copied 1 value";
-  return `Copied ${plural(result.rows, "row", "rows")}, ${plural(result.cols, "column", "columns")}`;
+  return `Copied ${pluralRows(result.rows)}, ${counted(result.cols, "column", "columns")}`;
 }
 
 /** Some copied values are not the ones in the database, which nobody can see in the copy. */
@@ -125,7 +125,7 @@ export const COPY_INCOMPLETE =
 
 /** What was saved as a file, short enough to show next to the button. */
 export function savedNotice(file: Pick<SavedFile, "name" | "rows">): string {
-  return `Saved ${plural(file.rows, "row", "rows")} as ${inert(file.name)}`;
+  return `Saved ${pluralRows(file.rows)} as ${inert(file.name)}`;
 }
 
 /** What a saved file does not hold, or nothing when it holds everything. */
@@ -137,7 +137,7 @@ export function savedCaveat(
   if (missing) said.push(`The file has the rows shown here. The ${missing} has more.`);
   if (file.notWhole > 0)
     said.push(
-      `${plural(file.notWhole, "value is", "values are")} not whole in the file: very long text is cut, and binary values are only described.`,
+      `${counted(file.notWhole, "value is", "values are")} not whole in the file: very long text is cut, and binary values are only described.`,
     );
   return said.join(" ");
 }

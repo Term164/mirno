@@ -1,7 +1,7 @@
 import { defaults } from "@mirno/contracts";
-import { formatCount } from "../format/cell";
+import { counted, formatCount } from "../format/cell";
 import type { HistogramModel } from "./model";
-import { Refusal, counted, readings, type ChartInput } from "./read";
+import { Refusal, readings, type ChartInput } from "./read";
 import { axisNumber, niceStep, tidy } from "./ticks";
 import { wordsOf } from "./words";
 

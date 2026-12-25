@@ -7,6 +7,7 @@ import {
   type RecoveryCoverage,
   type RowChange,
 } from "@mirno/contracts";
+import { pluralRows } from "./cell";
 import { inert } from "./inert";
 
 interface ActionWords {
@@ -53,10 +54,6 @@ const ACTIONS: Record<ChangeAction, ActionWords> = {
 /** The words for what a change does. One that this window does not know is a change of rows. */
 export const actionWords = (action: ChangeAction): ActionWords =>
   (ACTIONS as Partial<typeof ACTIONS>)[action] ?? unknownKind(action as never, UPDATE, "change");
-
-export function pluralRows(count: number): string {
-  return `${count} ${count === 1 ? "row" : "rows"}`;
-}
 
 export function reviewHeading(plan: ChangePlan, place: string): string {
   const { verb, into } = actionWords(plan.action);

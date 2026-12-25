@@ -1,5 +1,5 @@
 import type { Cell, ChartSpec, ColumnType, ResultColumn } from "@mirno/contracts";
-import { displayCell, formatCount } from "../format/cell";
+import { counted, displayCell, formatCount } from "../format/cell";
 import { compareCells } from "../grid/model";
 
 /** What every kind of chart reads its rows with. */
@@ -49,9 +49,6 @@ export function cellKey(cell: Cell | undefined): string {
 export function compareX(a: Cell | undefined, b: Cell | undefined): number {
   return a && b ? compareCells(a, b) : cellKey(a).localeCompare(cellKey(b));
 }
-
-export const counted = (count: number, one: string, many: string): string =>
-  `${formatCount(count)} ${count === 1 ? one : many}`;
 
 function significantDigits(value: string): number {
   return value.replace(/^[-+]/, "").replace(/\./, "").replace(/^0+/, "").replace(/e.*$/i, "")

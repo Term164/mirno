@@ -9,7 +9,7 @@ import {
   TargetBadge,
 } from "@mirno/views";
 import type { ComponentProps } from "svelte";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
 
@@ -206,6 +206,10 @@ describe("ResultGrid size", () => {
 });
 
 describe("ResultGrid export", () => {
+  // The theme says which layer a menu is on. All of it would also give the page the window's height.
+  beforeAll(() => document.documentElement.style.setProperty("--mirno-z-float", "1"));
+  afterAll(() => document.documentElement.style.removeProperty("--mirno-z-float"));
+
   const rows: Cell[][] = [[{ t: "int", v: "1" }], [{ t: "int", v: "2" }]];
   const grid = (save: ComponentProps<typeof ResultGrid>["save"], more = {}) =>
     render(ResultGrid, {
