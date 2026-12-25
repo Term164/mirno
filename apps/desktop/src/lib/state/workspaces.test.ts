@@ -46,6 +46,27 @@ describe("tabs and projects", () => {
     expect(again.versions).toHaveLength(1);
   });
 
+  it("keeps what is being written in its own project, also when it could not be sent", async () => {
+    const { app, transport } = await open("fresh");
+    const { composer } = app.threads;
+    const first = app.projectId!;
+    const threads = gate(transport, "createThread");
+    threads.close();
+    gate(transport, "sendPrompt").fail(lost);
+    composer.text = "For the first";
+    const sending = composer.send();
+    await until(() => threads.seen.length === 1);
+    await app.selectProject(secondProject(app, transport).id);
+    expect(composer.text).toBe("");
+    expect(composer.sending).toBe(false);
+    composer.text = "For the second";
+    await threads.release();
+    await sending;
+    expect(composer.text).toBe("For the second");
+    await app.selectProject(first);
+    expect(composer.text).toBe("For the first");
+  });
+
   it("lists the tables of each project's own connection in the Explorer", async () => {
     const { app, transport } = await open("fresh");
     const first = app.projectId!;

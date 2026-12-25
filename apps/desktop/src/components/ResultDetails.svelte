@@ -23,7 +23,7 @@
 
   async function openSource(thread: string): Promise<void> {
     shown = false;
-    ui.conversation.request();
+    ui.layout.show("agent");
     await app.threads.conversations.open(thread);
   }
 </script>

@@ -49,7 +49,7 @@
       : ask.asked !== null && conversation?.messages.at(-1)?.id === ask.asked.messageId,
   );
   const beside = $derived(
-    ui.conversationShown &&
+    ui.layout.conversationShown &&
       app.threads.conversations.active !== null &&
       app.threads.conversations.active === conversation,
   );

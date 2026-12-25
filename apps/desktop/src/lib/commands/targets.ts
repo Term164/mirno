@@ -1,6 +1,5 @@
 import { defaults } from "@mirno/contracts";
 import type { AppState } from "../state/app.svelte";
-import { openPreview } from "../preview-tab";
 
 /** A place the palette can jump to. Unlike a command it has no shortcut. */
 export interface Target {
@@ -35,12 +34,12 @@ export function paletteTargets(app: AppState): Target[] {
         run: () => app.setDefaultConnection(connection.id),
       });
     }
-    const catalog = app.connections.catalogs.get(connection.id)?.catalog;
+    const catalog = app.connections.catalogOf(connection.id);
     for (const table of catalog?.tables ?? []) {
       list.push({
         id: `table:${connection.id}:${table.schema}.${table.name}`,
         label: `Show rows of ${table.name} on ${connection.name}`,
-        run: () => openPreview(app, connection, table),
+        run: () => app.tables.open(connection, table),
       });
     }
   }

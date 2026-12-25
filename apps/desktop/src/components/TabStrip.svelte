@@ -20,7 +20,7 @@
   /** Tabs with a new result whose mark is scrolled out of the strip. */
   let newOutOfView = $state(0);
 
-  const isNew = (tab: Tab): boolean => tab.kind === "query" && tab.unseen && !tab.busy;
+  const isNew = (tab: Tab): boolean => tab.unseen && !tab.busy;
 
   const label = (tab: Tab): string => tab.label(app.tabLookup);
   const connectionOf = (tab: Tab) => app.connection(tab.connectionOf(app.tabLookup));

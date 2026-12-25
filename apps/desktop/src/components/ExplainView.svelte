@@ -5,7 +5,6 @@
   import { EXPLAIN_IT, MAKE_IT_FASTER, aboutStatement } from "../lib/ask-about";
   import { canBeAsked } from "../lib/rules/provider";
   import type { QueryTab } from "../lib/state/tabs.svelte";
-  import { useQueryHere } from "../lib/use-query";
   import AgentAnswer from "./AgentAnswer.svelte";
   import AgentAsk from "./AgentAsk.svelte";
 
@@ -89,7 +88,7 @@
       ask={tab.asks.plan}
       label="Explanation from the agent"
       doing="is looking at the plan"
-      onUse={(version, from) => void useQueryHere(app, tab, version, from)}
+      onUse={(version, from) => void app.queries.useHere(tab, version, from)}
     />
     <AgentAsk
       ask={tab.asks.plan}

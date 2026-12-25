@@ -93,6 +93,19 @@ export class ConnectionsState {
     }
   }
 
+  /** The table definitions that were read last, also while they are read again. */
+  catalogOf(id: ConnectionId | null | undefined): Catalog | null {
+    return id ? (this.catalogs.get(id)?.catalog ?? null) : null;
+  }
+
+  /**
+   * For a view that shows the table definitions. They are read once. After a failure the person
+   * tries again, so a view that is drawn again does not.
+   */
+  ensureCatalog(id: ConnectionId | null | undefined): void {
+    if (this.get(id) && id && !this.catalogs.has(id)) void this.loadCatalog(id);
+  }
+
   /**
    * Reads the table definitions of a connection. A refresh starts a new read, and the answer to an
    * older one, or to one for a connection that changed or went away, is dropped.

@@ -13,7 +13,8 @@
   }: { app: AppState; message: UiMessage; place: "conversation" | "tab" } = $props();
   // svelte-ignore state_referenced_locally
   provideApp(app);
-  provideUi(new UiState());
+  // svelte-ignore state_referenced_locally
+  provideUi(new UiState(app));
 </script>
 
 <MessageView {message} {place} />

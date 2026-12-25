@@ -17,7 +17,7 @@
 <div class="line">
   <div class="sql">
     <span class="text" title={inert(tab.sql)}><SqlLineText sql={tab.sql} {dialect} /></span>
-    <button type="button" class="m-btn quiet" onclick={() => tab.editSql()}>Edit SQL</button>
+    <button type="button" class="m-btn quiet" onclick={() => tab.sqlView.open()}>Edit SQL</button>
   </div>
   <RunControls {tab} />
 </div>

@@ -1,7 +1,6 @@
 import {
   toServiceError,
   type HelpPlace,
-  type MenuAction,
   type ServiceError,
   type UpdateCheck,
 } from "@mirno/contracts";
@@ -17,8 +16,6 @@ export class HelpState {
   /** The last answer. Null before the first one. */
   update = $state.raw<UpdateCheck | null>(null);
   problem = $state.raw<ServiceError | null>(null);
-  /** What a person picked in the menu bar, until the window has done it. */
-  picked = $state.raw<MenuAction | null>(null);
 
   constructor(host: Pick<StateHost, "client">) {
     this.#host = host;

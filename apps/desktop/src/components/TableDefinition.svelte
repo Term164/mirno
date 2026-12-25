@@ -5,7 +5,6 @@
   import { useApp } from "../context";
   import { RELATION_LABELS, incoming, isView, referencedTable } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
-  import { openPreview } from "../lib/preview-tab";
   import { tableKey } from "../lib/sql";
   import type { Ask } from "../lib/state/ask.svelte";
   import { TABLE_IDEAS } from "../lib/ask-about";
@@ -58,7 +57,7 @@
     <button
       type="button"
       class="m-btn small"
-      onclick={() => void openPreview(app, connection, table)}
+      onclick={() => void app.tables.open(connection, table)}
     >
       Show rows
     </button>

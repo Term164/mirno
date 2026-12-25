@@ -7,8 +7,8 @@ import type { UiState } from "./state/ui.svelte";
 import { NEXT_ACTION_LABELS } from "./next-actions";
 
 export interface ResultActionContext {
-  app: AppState;
-  ui: UiState;
+  app: Pick<AppState, "connections" | "runner" | "queries" | "proposals">;
+  ui: Pick<UiState, "openSettings">;
   tab: QueryTab;
   connection: Connection | null;
 }
@@ -33,7 +33,7 @@ function perform(
           ? void app.runner.runVersionAgain(tab, tab.activeVersion)
           : void app.runner.run(tab);
     case "editSql":
-      return () => tab.editSql();
+      return () => tab.sqlView.open();
     case "proposeChange":
       return () => void app.proposals.propose(tab);
     case "fillBindings":

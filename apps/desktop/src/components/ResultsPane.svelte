@@ -9,11 +9,9 @@
   import { canDescribeChange, fixableProblem } from "../lib/ask-about";
   import { resultNotices, type NoticeSpec } from "../lib/rules/result-state";
   import { changeSince } from "../lib/rules/stale";
-  import { lookAgain, tableOfStatement } from "../lib/preview-tab";
-  import { sameStatement } from "../lib/sql";
-  import { isPart, pagerOf, sortable, type TableLook } from "../lib/table-look";
+  import { sortable, type TableLook } from "../lib/table-look";
   import { useCommands } from "../lib/commands/commands.svelte";
-  import type { QueryTab } from "../lib/state/tabs.svelte";
+  import { runLabel, type QueryTab } from "../lib/state/tabs.svelte";
   import { newRowColumns } from "../lib/state/new-row.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import { suggestChart } from "../lib/suggest";
@@ -68,7 +66,9 @@
       tab.withoutResult &&
       (tab.runError === null && result === null ? version === null : fixableProblem(tab) !== null),
   );
-  const describing = $derived(tab.describingChange && canDescribeChange(tab, connection, agent));
+  const describing = $derived(
+    tab.asks.describingChange && canDescribeChange(tab, connection, agent),
+  );
   const rowColumns = $derived(tab.newRow.open ? newRowColumns(tab, connection) : null);
   /** The agent's question field says what to do in an empty tab. */
   const untouched = $derived(asksQuery && version === null && !tab.runError && !tab.isCopy);
@@ -94,26 +94,21 @@
       : undefined,
   );
   $effect(() => {
+    // Asked again when the link or the connection comes back, in case that was why it failed.
+    void app.link;
+    void connection?.status.kind;
     if (tab.view === "table" && result?.status === "ready") void result.cells.check(app.client);
   });
 
   const truncation = $derived(result?.summary?.truncated ?? null);
 
   /** The rows are some of a table, so sorting, filtering and paging ask the database again. */
-  const part = $derived.by(() => {
-    const summary = result?.summary;
-    if (!version || !summary || tab.removed) return null;
-    if (!tab.replacing && !sameStatement(version.sql, tab.sql)) return null;
-    const shown = tableOfStatement(app, tab, version);
-    const size = { rows: summary.rows, truncated: summary.truncated !== null };
-    if (!shown || !isPart(shown.look, size)) return null;
-    return { shown, pager: pagerOf(shown, size) };
-  });
+  const part = $derived(app.tables.partIn(tab));
   const whole = $derived.by(() => {
     if (!part) return undefined;
     const { table, look } = part.shown;
     const again = (next: Partial<TableLook>): void =>
-      void lookAgain(app, tab, table, { ...look, offset: 0, ...next });
+      void app.tables.look(tab, table, { ...look, offset: 0, ...next });
     return {
       sort: look.order,
       filter: look.filter,
@@ -129,20 +124,11 @@
       ? changeSince(app.proposals.receipts, connection.id, result?.summary?.executedAt ?? null)
       : null,
   );
-  // A table that was opened from the explorer shows its rows as they are after a change. Rows that
-  // SQL of a person gave, or that are being edited, stay as they were read, and a notice says so.
   $effect(() => {
-    if (!changedSince || !version || tab.busy || connection?.status.kind !== "connected") return;
-    if (result?.status !== "ready" || result.cells.edits.count > 0) return;
-    if (tab.readAgainAfter === changedSince.at || !sameStatement(version.sql, tab.sql)) return;
-    const shown = tableOfStatement(app, tab, version);
-    if (!shown) return;
-    // Once for each change, also when the clock of the server is ahead.
-    tab.readAgainAfter = changedSince.at;
-    void lookAgain(app, tab, shown.table, shown.look);
+    if (changedSince) app.tables.readAgainAfter(tab, changedSince);
   });
 
-  const runName = $derived(connection ? `Run on ${connection.name}` : "Run");
+  const runName = $derived(connection ? runLabel(connection) : "Run");
 
   const notices = $derived(
     resultNotices({
@@ -244,7 +230,7 @@
               shown={part.shown}
               pager={part.pager}
               busy={tab.busy}
-              onLook={(look) => void lookAgain(app, tab, part.shown.table, look)}
+              onLook={(look) => void app.tables.look(tab, part.shown.table, look)}
             />
           {/if}
         {/if}

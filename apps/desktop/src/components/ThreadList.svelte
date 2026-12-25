@@ -31,7 +31,7 @@
   }
 
   function open(thread: ThreadSummary): void {
-    ui.conversation.request();
+    ui.layout.show("agent");
     void app.threads.conversations.open(thread.id);
   }
 

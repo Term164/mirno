@@ -1,7 +1,5 @@
 import type { Connection, ErrorCode, ServiceError } from "@mirno/contracts";
 import { changesOff } from "./rules/proposal-state";
-import type { AppState } from "./state/app.svelte";
-import type { UiPart } from "./state/conversation.svelte";
 import type { TabQuestion } from "./state/ask.svelte";
 import type { QueryRunner } from "./state/query-runner.svelte";
 import type { QueryTab } from "./state/tabs.svelte";
@@ -65,12 +63,6 @@ export const CHECK_IT: Idea = {
   question: "What should I check before I decide on this change?",
 };
 
-/** What of an answer the tab in front shows. Beside it, the conversation does not show it again. */
-export function madeInFront(app: AppState): UiPart[] {
-  const ask = app.tabs.active?.askInFront();
-  return ask?.made(app.threads.conversations.answerTo(ask.asked)?.parts ?? []) ?? [];
-}
-
 /**
  * A question about the rows in front. The tab they are in goes along, and the table when they are
  * rows of one: SQL that reads a restricted column is held back, so the tab alone may not say it.
@@ -96,7 +88,7 @@ export async function aboutStatement(
   // A run that failed later on is about the text that ran, which may have been edited since.
   const failed = problem && !tab.runError && active ? active : null;
   const statement = failed ?? (await runner.statementAtCaret(tab));
-  tab.askedSql = statement?.sql ?? null;
+  tab.asks.statement = statement?.sql ?? null;
   return {
     connectionId: tab.connectionId,
     text,

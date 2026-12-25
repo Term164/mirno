@@ -37,6 +37,10 @@ export class Workspace {
   grants = $state.raw<Grant[]>([]);
   proposals = $state.raw<Proposal[]>([]);
   receipts = $state.raw<Receipt[]>([]);
+  /** The message the person is writing. */
+  message = $state("");
+  /** A question of this project is on its way to the service. */
+  sending = $state(false);
   /** Tabs that go along with the next message. */
   attachments = $state.raw<ArtifactId[]>([]);
   /** The connection the Explorer shows. `null` is the default one of the project. */

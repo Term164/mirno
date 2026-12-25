@@ -13,10 +13,9 @@
   const { cardTablesMax, cardHeightPx, zoomMin } = defaults.map;
 
   const connection = $derived(app.connection(part.connectionId));
-  const catalog = $derived(app.connections.catalogs.get(part.connectionId)?.catalog ?? null);
+  const catalog = $derived(app.connections.catalogOf(part.connectionId));
   $effect(() => {
-    if (connection && !app.connections.catalogs.has(part.connectionId))
-      void app.connections.loadCatalog(part.connectionId);
+    app.connections.ensureCatalog(part.connectionId);
   });
 
   const keys = $derived(new Set(part.tables.map(tableKey)));

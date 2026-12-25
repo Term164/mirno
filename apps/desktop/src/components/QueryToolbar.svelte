@@ -127,7 +127,7 @@
       <IconButton
         icon={FoldVertical}
         label="Show the SQL on one line"
-        onclick={() => (tab.folded = true)}
+        onclick={() => (tab.sqlView.folded = true)}
       />
     {/if}
     {#if tab.saveError}<span class="problem" role="alert">{tab.saveError.message}</span>{/if}

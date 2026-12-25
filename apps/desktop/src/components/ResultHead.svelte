@@ -26,9 +26,9 @@
 
   /** One of the two at a time. A row that was begun is kept for when the person comes back. */
   function toggle(part: "row" | "change"): void {
-    const [row, change] = [tab.newRow.open, tab.describingChange];
+    const [row, change] = [tab.newRow.open, tab.asks.describingChange];
     tab.newRow.open = part === "row" && !row;
-    tab.describingChange = part === "change" && !change;
+    tab.asks.describingChange = part === "change" && !change;
   }
 
   const truncation = $derived(result?.summary?.truncated ?? null);
@@ -106,7 +106,7 @@
       <button
         type="button"
         class="m-btn small"
-        aria-expanded={tab.describingChange}
+        aria-expanded={tab.asks.describingChange}
         onclick={() => toggle("change")}
       >
         Describe a change

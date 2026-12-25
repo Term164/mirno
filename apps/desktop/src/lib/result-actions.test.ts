@@ -15,7 +15,7 @@ function context() {
     activeVersion: null as number | null,
     connectionId: "con_1",
     missingBindings: false,
-    editSql: calls.focus,
+    sqlView: { open: calls.focus },
   };
   const ctx = {
     app: {

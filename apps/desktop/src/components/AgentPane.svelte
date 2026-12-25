@@ -33,14 +33,12 @@
   const provider = $derived(app.providers.selected);
   const conversation = $derived(app.threads.conversations.active);
   const messages = $derived(conversation?.messages ?? []);
-  const catalog = $derived(
-    app.connections.catalogs.get(app.promptConnection?.id ?? "")?.catalog ?? null,
-  );
+  const catalog = $derived(app.connections.catalogOf(app.promptConnection?.id));
   const suggestions = $derived(suggestQuestions(provider, catalog));
   const wide = $derived(place === "window");
   const title = $derived(app.threads.list.active?.title ?? "New conversation");
   const openTabs = $derived(app.tabs.tabs.length);
-  const hasNew = $derived(app.tabs.queryTabs().some((tab) => tab.unseen));
+  const hasNew = $derived(app.tabs.tabs.some((tab) => tab.unseen));
   const obstacle = $derived(provider ? providerObstacle(provider.status) : null);
 
   function onScroll(): void {

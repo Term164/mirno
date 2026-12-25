@@ -1,7 +1,7 @@
 import { assertNever, type AgentEvent, type Thread, type ThreadId } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
 import { announcer } from "../announce.svelte";
-import { Conversation, type UiMessage } from "./conversation.svelte";
+import { Conversation, type UiMessage, type UiPart } from "./conversation.svelte";
 import type { StateHost } from "./host";
 import type { AskedQuestion } from "./ask.svelte";
 
@@ -43,6 +43,12 @@ export class ConversationStore {
     const at = messages.findIndex((m) => m.id === asked.messageId);
     const next = at < 0 ? undefined : messages[at + 1];
     return next?.role === "agent" ? next : null;
+  }
+
+  /** What of an answer the tab in front shows. Beside it, the conversation does not show it again. */
+  madeInFront(): UiPart[] {
+    const ask = this.#host.workspace.tabs.active?.askInFront();
+    return ask?.made(this.answerTo(ask.asked)?.parts ?? []) ?? [];
   }
 
   /** Shows a thread, and fetches it and the tabs it made when this window has not seen it. */

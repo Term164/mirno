@@ -44,8 +44,6 @@ export class Composer {
   readonly #begunInTab = new SvelteSet<ThreadId>();
   /** The last question a tab asked in each thread, until its answer has ended. */
   readonly #open = new Map<ThreadId, { ask: Ask; asked: AskedQuestion }>();
-  text = $state("");
-  sending = $state(false);
   error = $state.raw<ServiceError | null>(null);
 
   constructor(host: ComposerHost, list: ThreadList, store: ConversationStore) {
@@ -53,6 +51,20 @@ export class Composer {
     this.#list = list;
     this.#store = store;
     this.summaries = new SummariesState(host);
+  }
+
+  /** What the person is writing. Each project keeps its own. */
+  get text(): string {
+    return this.#host.workspace.message;
+  }
+
+  set text(text: string) {
+    this.#host.workspace.message = text;
+  }
+
+  /** Whether a question of the project in front is on its way. */
+  get sending(): boolean {
+    return this.#host.workspace.sending;
   }
 
   /** Whether the thread in front is one the person talks in, rather than one a tab asked in. */
@@ -91,12 +103,11 @@ export class Composer {
       return;
     }
     const { workspace } = this.#host;
-    const { text: typed } = this;
-    const { attachments } = workspace;
-    this.sending = true;
+    const { message: typed, attachments } = workspace;
+    workspace.sending = true;
     this.error = null;
     // The field is free for the next message at once. A message that was not sent comes back.
-    this.text = "";
+    workspace.message = "";
     workspace.attachments = [];
     try {
       const threadId = await this.#threadFor(workspace);
@@ -112,7 +123,7 @@ export class Composer {
       this.#returnToComposer(workspace, typed, attachments);
       this.error = toServiceError(error);
     } finally {
-      this.sending = false;
+      workspace.sending = false;
     }
   }
 
@@ -129,9 +140,9 @@ export class Composer {
       ask.error = way;
       return;
     }
-    this.sending = true;
+    const { workspace } = this.#host;
+    workspace.sending = true;
     try {
-      const { workspace } = this.#host;
       const begins = workspace.activeThreadId === null;
       const threadId = await this.#threadFor(workspace);
       if (!threadId) return;
@@ -143,7 +154,7 @@ export class Composer {
     } catch (error) {
       ask.error = toServiceError(error);
     } finally {
-      this.sending = false;
+      workspace.sending = false;
     }
   }
 
@@ -200,7 +211,7 @@ export class Composer {
   }
 
   #returnToComposer(workspace: Workspace, text: string, attachments: ArtifactId[]): void {
-    this.text = this.text === "" ? text : `${text}\n${this.text}`;
+    workspace.message = workspace.message === "" ? text : `${text}\n${workspace.message}`;
     workspace.attachments = [...new Set([...attachments, ...workspace.attachments])];
   }
 

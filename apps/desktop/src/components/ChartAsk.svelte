@@ -17,10 +17,9 @@
   let { tab, columns, rows }: Props = $props();
   const app = useApp();
 
-  const catalog = $derived(app.connections.catalogs.get(tab.connectionId)?.catalog ?? null);
+  const catalog = $derived(app.connections.catalogOf(tab.connectionId));
   $effect(() => {
-    if (!app.connections.catalogs.has(tab.connectionId) && app.connection(tab.connectionId))
-      void app.connections.loadCatalog(tab.connectionId);
+    app.connections.ensureCatalog(tab.connectionId);
   });
   const shown = $derived(tab.active?.chart != null || tab.asks.chart.asked !== null);
 </script>

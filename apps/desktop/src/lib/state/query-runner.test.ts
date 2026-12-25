@@ -109,7 +109,7 @@ describe("agent results", () => {
     expect(app.tabs.active).toBe(tab);
     expect(tab.unseen).toBe(false);
     expect(tab.view).toBe("chart");
-    expect(tab.folded).toBe(true);
+    expect(tab.sqlView.folded).toBe(true);
   });
 
   it("leaves the editor open when a result is opened again", async () => {
@@ -118,10 +118,10 @@ describe("agent results", () => {
     await until(() => app.tabs.queryTabs().length > 0);
     const tab = app.tabs.queryTabs()[0]!;
     await app.queries.focusArtifact(tab.artifactId, null);
-    tab.editSql();
+    tab.sqlView.open();
     app.tabs.hide();
     await app.queries.focusArtifact(tab.artifactId, null);
-    expect(tab.folded).toBe(false);
+    expect(tab.sqlView.folded).toBe(false);
   });
 
   it("opens by itself where no agent can be asked and nothing else is open", async () => {
@@ -189,7 +189,7 @@ describe("other rows of a table", () => {
     expect(tab.shown?.version).toBe(version);
     expect(tab.shownResult?.status).toBe("ready");
     await asked;
-    await until(() => !tab.busy && tab.replacing === null);
+    await until(() => !tab.busy && !tab.replacing);
     expect(tab.shown?.version).toBe(version + 1);
     expect(tab.sql).toBe(next);
   });
@@ -197,7 +197,7 @@ describe("other rows of a table", () => {
   it("goes back to them with the reason when the others do not come", async () => {
     const { app, tab, version } = await shown();
     await app.runner.replaceRows(tab, { sql: "SELECT * FROM missing", params: [] });
-    await until(() => !tab.busy && tab.replacing === null);
+    await until(() => !tab.busy && !tab.replacing);
     expect(tab.runError?.message).toBeTruthy();
     expect(tab.sql).toBe(FIRST);
     expect(tab.shown?.version).toBe(version);
@@ -210,7 +210,7 @@ describe("other rows of a table", () => {
     expect(tab.busy).toBe(true);
     expect(tab.shown?.version).toBe(version);
     await app.runner.cancel(tab);
-    await until(() => !tab.busy && tab.replacing === null);
+    await until(() => !tab.busy && !tab.replacing);
     expect(tab.sql).toBe(FIRST);
     expect(tab.shown?.version).toBe(version);
     expect(tab.runError).toBeNull();
@@ -226,7 +226,7 @@ describe("other rows of a table", () => {
     expect(cells.error?.message).toMatch(/discard the edited cells first/);
     cells.discard();
     await app.runner.replaceRows(tab, { sql: `${FIRST} OFFSET 500`, params: [] });
-    await until(() => tab.replacing === null && !tab.busy);
+    await until(() => !tab.replacing && !tab.busy);
     expect(tab.shown?.version).toBe(version + 1);
   });
 

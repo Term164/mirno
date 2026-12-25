@@ -2,7 +2,6 @@
   import { useApp } from "../context";
   import { FIX_IT, aboutStatement, fixableProblem } from "../lib/ask-about";
   import type { QueryTab } from "../lib/state/tabs.svelte";
-  import { useQueryHere } from "../lib/use-query";
   import { suggestQuestions } from "../lib/suggest";
   import AgentAnswer from "./AgentAnswer.svelte";
   import AgentAsk from "./AgentAsk.svelte";
@@ -13,7 +12,7 @@
 
   const problem = $derived(fixableProblem(tab));
   const written = $derived(tab.sql.trim() !== "");
-  const catalog = $derived(app.connections.catalogs.get(tab.connectionId)?.catalog ?? null);
+  const catalog = $derived(app.connections.catalogOf(tab.connectionId));
   const ideas = $derived(
     problem || written
       ? []
@@ -29,7 +28,7 @@
     ask={tab.asks.query}
     label="Query from the agent"
     doing={problem ? "is looking for the cause" : "is writing a query"}
-    onUse={(version, from) => void useQueryHere(app, tab, version, from)}
+    onUse={(version, from) => void app.queries.useHere(tab, version, from)}
   />
   <AgentAsk
     ask={tab.asks.query}

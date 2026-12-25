@@ -89,7 +89,7 @@ export class QueryRunner {
       if (kind !== "started") {
         tab.advanceRun({ kind: "ended", queryId });
         // Before the answer to the run itself, its version is not known yet. That comes back here.
-        if (!tab.busy) this.#settleReplaced(tab);
+        if (!tab.busy) tab.settleReplacing();
       }
     }
     // News about a query nobody can see is not read out.
@@ -125,7 +125,7 @@ export class QueryRunner {
     // Set before the first await, so a second press does not start a second run.
     tab.advanceRun({ kind: "begin" });
     tab.runError = null;
-    tab.forgetAnswers();
+    tab.asks.forgetRun();
     try {
       const request =
         override === undefined
@@ -174,31 +174,14 @@ export class QueryRunner {
    */
   async replaceRows(tab: QueryTab, statement: RunRequest): Promise<void> {
     if (tab.busy) return;
-    const { active, activeResult } = tab;
+    const { activeResult } = tab;
     if (activeResult && activeResult.cells.edits.count > 0) {
       activeResult.cells.error = EDITS_FIRST;
       return;
     }
-    const before = { sql: tab.sql, params: tab.params };
-    tab.setStatement(statement.sql, statement.params);
-    if (active && activeResult?.status === "ready")
-      tab.replacing = { version: active.version, ...before };
+    tab.beginReplacing(statement.sql, statement.params);
     await this.run(tab, statement);
-    this.#settleReplaced(tab);
-  }
-
-  #settleReplaced(tab: QueryTab): void {
-    const { replacing, activeResult: run } = tab;
-    if (!replacing) return;
-    const failed = run?.status === "failed" || run?.status === "cancelled";
-    if (tab.runError || (failed && tab.activeVersion !== replacing.version)) {
-      tab.runError ??= run?.error ?? null;
-      tab.replacing = null;
-      tab.activeVersion = replacing.version;
-      tab.setStatement(replacing.sql, replacing.params);
-    } else if (tab.activeVersion !== replacing.version && run && run.status !== "running") {
-      tab.replacing = null;
-    }
+    tab.settleReplacing();
   }
 
   /**
@@ -207,7 +190,8 @@ export class QueryRunner {
    */
   async #prepare(tab: QueryTab): Promise<RunRequest | null> {
     // Read before anything is awaited, so typing on does not change what was asked for.
-    const { sql: text, params: values, caret } = tab;
+    const { sql: text, params: values } = tab;
+    const { caret } = tab.sqlView;
     const numbered = this.#host.connection(tab.connectionId)?.dialect === "postgres";
     const statementsOf = (sql: string): Promise<readonly LocatedStatement[]> =>
       sql.trim() === "" ? Promise.resolve([]) : tab.editor.statementsOf(sql);
@@ -243,8 +227,10 @@ export class QueryRunner {
 
   /** The statement that Run would send now, also when values are missing. Null without one. */
   async statementAtCaret(tab: QueryTab): Promise<RunRequest | null> {
-    const { sql: text, params, caret } = tab;
-    const chosen = await chooseStatement(text, caret, (sql) => tab.editor.statementsOf(sql));
+    const { sql: text, params } = tab;
+    const chosen = await chooseStatement(text, tab.sqlView.caret, (sql) =>
+      tab.editor.statementsOf(sql),
+    );
     return chosen && { sql: chosen.sql, params: bindingsFor(params, chosen.parameters) };
   }
 
@@ -317,9 +303,7 @@ export class QueryRunner {
   /* ---------- results ---------- */
 
   selectVersion(tab: QueryTab, version: number): void {
-    tab.replacing = null;
-    tab.activeVersion = version;
-    tab.runError = null;
+    tab.showVersion(version);
     this.ensureResult(tab);
   }
 

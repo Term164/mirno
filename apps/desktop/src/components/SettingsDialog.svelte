@@ -4,26 +4,13 @@
   import { Dialog } from "bits-ui";
   import ModalDialog from "./ModalDialog.svelte";
   import { useUi } from "../context";
-  import AboutSection from "./settings/AboutSection.svelte";
-  import AccessSection from "./settings/AccessSection.svelte";
-  import AppearanceSection from "./settings/AppearanceSection.svelte";
-  import HelpSection from "./settings/HelpSection.svelte";
-  import ProgramsSection from "./settings/ProgramsSection.svelte";
-  import ProvidersSection from "./settings/ProvidersSection.svelte";
-  import ShortcutsSection from "./settings/ShortcutsSection.svelte";
+  import { SETTINGS_SECTIONS } from "./settings/sections";
   import type { SettingsSection } from "../lib/state/ui.svelte";
 
   const ui = useUi();
 
-  const sections: { id: SettingsSection; label: string }[] = [
-    { id: "appearance", label: "Appearance" },
-    { id: "access", label: "Access grants" },
-    { id: "providers", label: "Providers" },
-    { id: "programs", label: "Programs" },
-    { id: "shortcuts", label: "Shortcuts" },
-    { id: "help", label: "Help" },
-    { id: "about", label: "About" },
-  ];
+  const sections = Object.keys(SETTINGS_SECTIONS) as SettingsSection[];
+  const View = $derived(SETTINGS_SECTIONS[ui.settingsSection].view);
 </script>
 
 <ModalDialog bind:open={ui.settingsOpen} class="settings-dialog" described={false}>
@@ -42,19 +29,19 @@
         selector: "button",
         onMove: (index) => {
           const target = sections[index];
-          if (target) ui.settingsSection = target.id;
+          if (target) ui.settingsSection = target;
         },
       })}
     >
-      {#each sections as section (section.id)}
+      {#each sections as section (section)}
         <button
-          id="settings-nav-{section.id}"
+          id="settings-nav-{section}"
           type="button"
-          aria-current={ui.settingsSection === section.id ? "page" : undefined}
-          class={ui.settingsSection === section.id ? "active" : undefined}
-          onclick={() => (ui.settingsSection = section.id)}
+          aria-current={ui.settingsSection === section ? "page" : undefined}
+          class={ui.settingsSection === section ? "active" : undefined}
+          onclick={() => (ui.settingsSection = section)}
         >
-          {section.label}
+          {SETTINGS_SECTIONS[section].label}
         </button>
       {/each}
     </nav>
@@ -66,21 +53,7 @@
       tabindex="0"
       aria-labelledby="settings-nav-{ui.settingsSection}"
     >
-      {#if ui.settingsSection === "appearance"}
-        <AppearanceSection />
-      {:else if ui.settingsSection === "access"}
-        <AccessSection />
-      {:else if ui.settingsSection === "providers"}
-        <ProvidersSection />
-      {:else if ui.settingsSection === "programs"}
-        <ProgramsSection />
-      {:else if ui.settingsSection === "shortcuts"}
-        <ShortcutsSection />
-      {:else if ui.settingsSection === "help"}
-        <HelpSection />
-      {:else}
-        <AboutSection />
-      {/if}
+      <View />
     </div>
   </div>
 </ModalDialog>

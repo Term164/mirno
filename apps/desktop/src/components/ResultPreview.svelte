@@ -12,7 +12,6 @@
   } from "@mirno/views";
   import { untrack } from "svelte";
   import { useApp } from "../context";
-  import { madeInFront } from "../lib/ask-about";
   import { firstRows } from "../lib/first-rows";
   import type { UiPart } from "../lib/state/conversation.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -68,10 +67,12 @@
   /** The tab in front asked for it and shows it, larger. */
   const inTab = $derived.by(() => {
     if (place === "tab") return false;
-    return madeInFront(app).some(
-      (p) =>
-        p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
-    );
+    return app.threads.conversations
+      .madeInFront()
+      .some(
+        (p) =>
+          p.kind === "artifact" && p.artifactId === part.artifactId && p.version === part.version,
+      );
   });
 
   /** What stands in for the rows when there are none to show. */

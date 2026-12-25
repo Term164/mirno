@@ -3,6 +3,7 @@ import {
   toServiceError,
   type Artifact,
   type ArtifactId,
+  type ArtifactVersion,
   type Connection,
   type ConnectionId,
   type SavedQuery,
@@ -194,7 +195,7 @@ export class QueryTabs {
         params: [],
       });
       const tab = this.openArtifact(workspace, response.artifact, true);
-      if (options.focus !== false) tab.focus.request();
+      if (options.focus !== false) tab.sqlView.focus.request();
       void this.#host.connections.loadCatalog(connection.id);
       return tab;
     } catch (error) {
@@ -244,7 +245,7 @@ export class QueryTabs {
         connectionId,
       });
       const copy = this.openArtifact(workspace, response.artifact, true);
-      copy.focus.request();
+      copy.sqlView.focus.request();
       void this.#host.connections.loadCatalog(connectionId);
       const name = this.#host.connection(connectionId)?.name ?? "the other connection";
       announcer.say(`Copied to ${name}. The copy has not been run.`);
@@ -254,6 +255,22 @@ export class QueryTabs {
       tab.runError = toServiceError(error);
       return null;
     }
+  }
+
+  /**
+   * Takes a statement of the agent into the editor of a tab and runs it there. The tab that the
+   * agent made for it goes away, unless it was looked at. It can be opened again from its thread.
+   */
+  async useHere(
+    tab: QueryTab,
+    { sql, params }: Pick<ArtifactVersion, "sql" | "params">,
+    from: ArtifactId,
+  ): Promise<void> {
+    if (tab.busy) return;
+    tab.replaceStatement(tab.asks.statement, sql, params);
+    const made = this.all().find((one) => one.artifactId === from && one.unseen);
+    if (made) void this.closeTab(made.id, "app");
+    await this.#runner.run(tab, { sql, params });
   }
 
   /** Focuses the exact version an agent message points to. */

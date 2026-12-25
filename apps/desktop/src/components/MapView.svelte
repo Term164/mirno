@@ -27,8 +27,7 @@
   const whole = $derived(chosen.tables.length === tables.length);
 
   $effect(() => {
-    if (!app.connections.catalogs.has(tab.connectionId))
-      void app.connections.loadCatalog(tab.connectionId);
+    app.connections.ensureCatalog(tab.connectionId);
   });
 
   let view = $state<"map" | "list">("map");

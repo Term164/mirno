@@ -3,7 +3,6 @@
   import { useApp } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { completionSchema } from "../lib/sql";
-  import { tableOfStatement } from "../lib/preview-tab";
   import { prefs } from "../lib/prefs.svelte";
   import { EDITOR_MIN_PX, RESULTS_MIN_PX, SPLIT_RANGE } from "../lib/layout";
   import type { QueryTab } from "../lib/state/tabs.svelte";
@@ -26,17 +25,18 @@
 
   const connection = $derived(app.connection(tab.connectionId));
   const editorDialect = $derived(connection?.dialect ?? tab.removed?.dialect ?? null);
-  const catalog = $derived(app.connections.catalogs.get(tab.connectionId)?.catalog ?? null);
+  const catalog = $derived(app.connections.catalogOf(tab.connectionId));
   // Names are completed from it, and it tells the rows of a table from other results.
   $effect(() => {
-    if (connection?.status.kind === "connected" && !app.connections.catalogs.has(connection.id))
-      void app.connections.loadCatalog(connection.id);
+    if (connection?.status.kind === "connected") app.connections.ensureCatalog(connection.id);
   });
   const completion = $derived(completionSchema(catalog?.tables ?? []));
   const params = $derived(tab.statementParams);
   const split = $derived(prefs.layout.editorSplit);
   /** A table that is still being read for the first time has no version yet. */
-  const folded = $derived(tab.folded && (tab.canFold || tab.versions.length === 0) && !tab.removed);
+  const folded = $derived(
+    tab.sqlView.folded && (tab.canFold || tab.versions.length === 0) && !tab.removed,
+  );
 </script>
 
 {#snippet parameters()}
@@ -54,7 +54,7 @@
     <section aria-label="SQL">
       <SqlLine {tab} />
       <!-- The filter of a table is typed above its rows. -->
-      {#if !tableOfStatement(app, tab, tab)}{@render parameters()}{/if}
+      {#if !app.tables.tableOf(tab, tab)}{@render parameters()}{/if}
     </section>
   {:else}
     <section
@@ -97,14 +97,12 @@
             label="SQL for {tab.title} on {connection?.name ??
               tab.removed?.name ??
               'a removed connection'}"
-            focus={tab.focus}
+            focus={tab.sqlView.focus}
             keys={commands.editorKeys}
             running={tab.busy}
             onChange={(text) => tab.setSql(text)}
             onSelection={(from, to, head) => {
-              tab.selectionFrom = from;
-              tab.selectionTo = to;
-              tab.cursor = head;
+              tab.sqlView.caret = { cursor: head, from, to };
             }}
           />
         {/if}

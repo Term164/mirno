@@ -14,16 +14,17 @@ import type {
   ServiceError,
 } from "@mirno/contracts";
 import { SvelteMap } from "svelte/reactivity";
-import { FocusSignal } from "../focus.svelte";
 import { bindingsFor } from "../params";
 import { sameStatement } from "../sql";
-import { parametersAt, writeAt, type Caret, type LocatedStatement } from "../statements";
+import { parametersAt, writeAt, type LocatedStatement } from "../statements";
 import { Ask } from "./ask.svelte";
 import { NewRow } from "./new-row.svelte";
 import { CloseGuard, editedVersions, type CloseOutcome } from "./close-guard.svelte";
 import type { EditorDocument } from "./editor.svelte";
 import type { ResultSet } from "./results.svelte";
 import { IDLE, isBusy, nextRun, queryOf, type RunEvent, type RunState } from "./run-lifecycle";
+import { SqlView } from "./sql-view.svelte";
+import { TabAsks } from "./tab-asks.svelte";
 
 export type { CloseOutcome };
 export type TabKind = Tab["kind"];
@@ -51,6 +52,8 @@ export interface TabBase {
   readonly renamable: boolean;
   /** Whether something is running in it. */
   readonly busy: boolean;
+  /** Something arrived in it while another was in front, and it has not been looked at. */
+  unseen: boolean;
   /** The artifact the tab shows, if it shows one. */
   readonly artifactId: ArtifactId | null;
   label(lookup: TabLookup): string;
@@ -88,46 +91,19 @@ export class QueryTab implements TabBase {
   /** Where the run is. Changed only through `advanceRun`. */
   runState = $state.raw<RunState>(IDLE);
   runError = $state.raw<ServiceError | null>(null);
-  /**
-   * Other rows of the same table are on their way. Until they are here the ones before stay in
-   * view, and they come back when the new ones do not arrive.
-   */
-  replacing = $state.raw<{ version: number; sql: string; params: QueryParam[] } | null>(null);
+  #replacing = $state.raw<{ version: number; sql: string; params: QueryParam[] } | null>(null);
   explain = $state.raw<ExplainState>({ status: "idle" });
-  /** What was asked of an agent here: for a query, a change of rows, a chart, and about the plan. */
-  readonly asks = {
-    query: new Ask("result"),
-    change: new Ask("result"),
-    chart: new Ask("result"),
-    plan: new Ask("result"),
-  };
-  /** The statement the agent was asked about, as it stood in the editor. */
-  askedSql = $state<string | null>(null);
-  /** The person wants to say what to change in the rows. */
-  describingChange = $state(false);
+  readonly asks = new TabAsks();
+  readonly sqlView = new SqlView();
   /** The row the person writes for the table in front. */
   readonly newRow = new NewRow();
-  /** The last change after which the rows were read again by themselves. */
-  readAgainAfter: string | null = null;
-  /** The person came for the rows, so the SQL takes one line. */
-  folded = $state(false);
-  /** The person opened the editor. */
-  #editing = false;
   /** The text as it was last kept in Saved, or null when this tab was not saved. */
   savedSql = $state<string | null>(null);
-  /** Something arrived in this tab while another was in front, and it has not been looked at. */
   unseen = $state(false);
   /** Set when a run was blocked by missing parameter values. */
   missingBindings = $state(false);
   /** Whether the tab may close, and why not. */
   readonly closing: CloseGuard;
-  /** Caret position in the editor, as a UTF-16 index. */
-  cursor = $state(0);
-  /** Selection in the editor, as UTF-16 indexes. Equal when nothing is selected. */
-  selectionFrom = $state(0);
-  selectionTo = $state(0);
-  /** Asks the editor to take focus. */
-  readonly focus = new FocusSignal();
   /** Set when the person removed the connection this tab used. The SQL stays, nothing can run. */
   removed = $state.raw<{ name: string; dialect: Dialect } | null>(null);
 
@@ -180,11 +156,51 @@ export class QueryTab implements TabBase {
     return this.activeVersion === null ? null : (this.results.get(this.activeVersion) ?? null);
   }
 
+  /**
+   * Other rows of the same table are on their way. Until they are here the ones before stay in
+   * view, and they come back when the new ones do not arrive.
+   */
+  get replacing(): boolean {
+    return this.#replacing !== null;
+  }
+
+  /** Puts a statement for other rows in the place of the one that gave the rows in view. */
+  beginReplacing(sql: string, params: QueryParam[]): void {
+    const { active, activeResult } = this;
+    const before = { sql: this.sql, params: this.params };
+    this.setStatement(sql, params);
+    if (active && activeResult?.status === "ready")
+      this.#replacing = { version: active.version, ...before };
+  }
+
+  /** Shows the new rows once they are here, or goes back when they do not come. */
+  settleReplacing(): void {
+    const before = this.#replacing;
+    const run = this.activeResult;
+    if (!before) return;
+    const failed = run?.status === "failed" || run?.status === "cancelled";
+    if (this.runError || (failed && this.activeVersion !== before.version)) {
+      this.runError ??= run?.error ?? null;
+      this.#replacing = null;
+      this.activeVersion = before.version;
+      this.setStatement(before.sql, before.params);
+    } else if (this.activeVersion !== before.version && run && run.status !== "running") {
+      this.#replacing = null;
+    }
+  }
+
+  /** Puts the rows of one version in view. */
+  showVersion(version: number): void {
+    this.#replacing = null;
+    this.activeVersion = version;
+    this.runError = null;
+  }
+
   /** The version whose rows are in view. */
   get shown(): ArtifactVersion | null {
-    const { replacing } = this;
-    if (!replacing) return this.active;
-    return this.versions.find((v) => v.version === replacing.version) ?? this.active;
+    const before = this.#replacing;
+    if (!before) return this.active;
+    return this.versions.find((v) => v.version === before.version) ?? this.active;
   }
 
   get shownResult(): ResultSet | null {
@@ -209,13 +225,7 @@ export class QueryTab implements TabBase {
     if (this.view === "chart") return this.asks.chart;
     if (this.view === "explain") return this.asks.plan;
     if (this.withoutResult) return this.asks.query;
-    return this.describingChange ? this.asks.change : null;
-  }
-
-  /** Puts away what the agent said about the last run. It stays in its thread. */
-  forgetAnswers(): void {
-    for (const ask of [this.asks.query, this.asks.change, this.asks.plan]) ask.clear();
-    this.askedSql = null;
+    return this.asks.describingChange ? this.asks.change : null;
   }
 
   /**
@@ -269,13 +279,9 @@ export class QueryTab implements TabBase {
     return this.closing.request();
   }
 
-  get caret(): Caret {
-    return { cursor: this.cursor, from: this.selectionFrom, to: this.selectionTo };
-  }
-
   /** The values the statement at the caret needs, with empty ones where the tab has none yet. */
   get statementParams(): QueryParam[] {
-    return bindingsFor(this.params, parametersAt(this.statements, this.caret));
+    return bindingsFor(this.params, parametersAt(this.statements, this.sqlView.caret));
   }
 
   /**
@@ -283,12 +289,12 @@ export class QueryTab implements TabBase {
    * display only, because it lags behind while someone types.
    */
   get writeAtCaret(): string | null {
-    return writeAt(this.statements, this.caret);
+    return writeAt(this.statements, this.sqlView.caret);
   }
 
   /** The same, of exactly the text on screen. */
   async currentWrite(): Promise<string | null> {
-    const { caret } = this;
+    const { caret } = this.sqlView;
     return writeAt(await this.editor.statementsOf(this.editor.text), caret);
   }
 
@@ -341,14 +347,7 @@ export class QueryTab implements TabBase {
    */
   foldUntouched(): void {
     const { active } = this;
-    if (!this.#editing && active && sameStatement(active.sql, this.sql)) this.folded = true;
-  }
-
-  /** Shows the editor in full, with the caret in it. */
-  editSql(): void {
-    this.#editing = true;
-    this.folded = false;
-    this.focus.request();
+    if (active && sameStatement(active.sql, this.sql)) this.sqlView.foldUnlessOpened();
   }
 
   /** Replaces the stored artifact. The text being edited is never overwritten. */
@@ -376,6 +375,7 @@ export class SchemaTab implements TabBase {
   readonly typeLabel = "Schema";
   readonly renamable = false as const;
   readonly busy = false;
+  unseen = false;
   readonly artifactId = null;
   readonly id: string;
   readonly connectionId: ConnectionId;
@@ -431,6 +431,7 @@ export class MapTab implements TabBase {
   readonly typeLabel = "Map";
   readonly renamable = false as const;
   readonly busy = false;
+  unseen = false;
   readonly artifactId = null;
   readonly id: string;
   readonly connectionId: ConnectionId;
@@ -474,6 +475,7 @@ export class ProposalTab implements TabBase {
   readonly typeLabel = "Change proposal";
   readonly renamable = false as const;
   readonly busy = false;
+  unseen = false;
   readonly artifactId = null;
   readonly id: string;
   readonly proposalId: ProposalId;
@@ -531,7 +533,7 @@ export class TabSet {
   set activeId(id: string | null) {
     this.#activeId = id;
     const tab = id === null ? undefined : this.find(id);
-    if (tab?.kind === "query") tab.unseen = false;
+    if (tab) tab.unseen = false;
   }
 
   get active(): Tab | null {
@@ -570,7 +572,7 @@ export class TabSet {
   show(): void {
     if (this.active) return;
     const next =
-      this.queryTabs().findLast((tab) => tab.unseen) ??
+      this.tabs.findLast((tab) => tab.unseen) ??
       (this.#before === null ? undefined : this.find(this.#before)) ??
       this.tabs.at(-1);
     this.activeId = next?.id ?? null;

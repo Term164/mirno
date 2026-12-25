@@ -4,13 +4,10 @@
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import type { RailView } from "../lib/state/ui.svelte";
-  import ChangeList from "./ChangeList.svelte";
-  import Explorer from "./Explorer.svelte";
   import IconButton from "./IconButton.svelte";
+  import { RAIL_VIEWS } from "./rail-views";
   import ProjectPicker from "./ProjectPicker.svelte";
-  import SavedList from "./SavedList.svelte";
   import StorageNotice from "./StorageNotice.svelte";
-  import ThreadList from "./ThreadList.svelte";
 
   interface Props {
     docked: boolean;
@@ -24,12 +21,8 @@
   const commands = useCommands();
   const newThread = $derived(commands.get("newThread"));
 
-  const views: { id: RailView; label: string }[] = [
-    { id: "threads", label: "Threads" },
-    { id: "explorer", label: "Explorer" },
-    { id: "saved", label: "Saved" },
-    { id: "changes", label: "Changes" },
-  ];
+  const views = Object.keys(RAIL_VIEWS) as RailView[];
+  const View = $derived(RAIL_VIEWS[ui.railView].view);
 </script>
 
 <div class="rail">
@@ -65,22 +58,22 @@
       wrap: true,
       onMove: (index) => {
         const target = views[index];
-        if (target) ui.railView = target.id;
+        if (target) ui.railView = target;
       },
     })}
   >
-    {#each views as view (view.id)}
+    {#each views as view (view)}
       <button
-        id="rail-tab-{view.id}"
+        id="rail-tab-{view}"
         type="button"
         role="tab"
         class="tab"
-        aria-selected={ui.railView === view.id}
+        aria-selected={ui.railView === view}
         aria-controls="rail-panel"
-        tabindex={ui.railView === view.id ? 0 : -1}
-        onclick={() => (ui.railView = view.id)}
+        tabindex={ui.railView === view ? 0 : -1}
+        onclick={() => (ui.railView = view)}
       >
-        {view.label}
+        {RAIL_VIEWS[view].label}
       </button>
     {/each}
   </div>
@@ -102,15 +95,7 @@
       storage={app.contentStorage}
       onDismiss={() => (app.contentStorage = { kind: "kept" })}
     />
-    {#if ui.railView === "threads"}
-      <ThreadList />
-    {:else if ui.railView === "explorer"}
-      <Explorer />
-    {:else if ui.railView === "saved"}
-      <SavedList />
-    {:else}
-      <ChangeList />
-    {/if}
+    <View />
   </div>
 
   <footer class="foot">

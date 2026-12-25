@@ -36,8 +36,7 @@
   });
 
   $effect(() => {
-    if (!app.connections.catalogs.has(tab.connectionId))
-      void app.connections.loadCatalog(tab.connectionId);
+    app.connections.ensureCatalog(tab.connectionId);
   });
 </script>
 

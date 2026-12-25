@@ -35,7 +35,6 @@
     type TreeNode,
   } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
-  import { openPreview } from "../lib/preview-tab";
   import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
 
@@ -50,8 +49,7 @@
   let focused = $state<string | null>(null);
 
   $effect(() => {
-    if (connection && !app.connections.catalogs.has(connection.id))
-      void app.connections.loadCatalog(connection.id);
+    app.connections.ensureCatalog(connection?.id);
   });
 
   let filter = $state("");
@@ -119,7 +117,7 @@
   /** A table shows its rows. What has children opens or closes. The rest is told in Structure. */
   function activate(node: TreeNode): void {
     if (node.kind === "table" && node.table && connection) {
-      void openPreview(app, connection, node.table);
+      void app.tables.open(connection, node.table);
     } else if (node.expandable) {
       toggle(node.id);
     } else if (node.opens && connection) {

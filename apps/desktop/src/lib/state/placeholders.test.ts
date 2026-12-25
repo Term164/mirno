@@ -11,9 +11,9 @@ describe("values for placeholders", () => {
     value: { t: "text", v, truncated: false, bytes: v.length },
   });
   const select = (tab: QueryTab, part: string) => {
-    tab.selectionFrom = tab.sql.indexOf(part);
-    tab.selectionTo = tab.selectionFrom + part.length;
-    tab.cursor = tab.selectionTo;
+    const from = tab.sql.indexOf(part);
+    const to = from + part.length;
+    tab.sqlView.caret = { cursor: to, from, to };
   };
 
   it("keeps the values of one statement while another is edited", async () => {

@@ -7,6 +7,7 @@ import {
   type Connection,
   type ConnectionId,
   type ContentStorage,
+  type MenuAction,
   type Project,
   type ProjectId,
   type ServiceError,
@@ -14,7 +15,6 @@ import {
 } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import { prefs } from "../prefs.svelte";
-import { FocusSignal } from "../focus.svelte";
 import { TAB_BLOCKED, openSurfacePage } from "../surface-page";
 import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
@@ -28,12 +28,21 @@ import { ProvidersState } from "./providers.svelte";
 import { ProposalsState } from "./proposals.svelte";
 import { QueryRunner } from "./query-runner.svelte";
 import { QueryTabs } from "./query-tabs.svelte";
+import { TableRows } from "./table-rows";
 import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
 import { WorkspaceRegistry } from "./workspaces.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
 export type Phase = "starting" | "ready" | "failed";
+
+/** What the service can ask of the window itself. */
+export interface WindowActions {
+  /** Something was opened, and the person should see it without a pane over it. */
+  showWork(): void;
+  /** The person picked this in the menu bar of the system. */
+  menu(action: MenuAction): void;
+}
 
 /**
  * What the window shows. It starts up, follows the link to the service, sends each event to the
@@ -50,8 +59,6 @@ export class AppState implements StateHost {
   /** What happens to conversations and SQL when Mirno closes. */
   contentStorage = $state.raw<ContentStorage>({ kind: "kept" });
   projects = $state.raw<Project[]>([]);
-  /** Asks for the work itself to be seen, without a pane over it. */
-  readonly workFocus = new FocusSignal();
   /** Problem from an action in the project pane, such as renaming a thread, shown inline. */
   railError = $state.raw<ServiceError | null>(null);
 
@@ -62,6 +69,7 @@ export class AppState implements StateHost {
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
+  readonly tables: TableRows;
   readonly access: AccessState;
   readonly programs: ProgramsState;
   readonly agentPrograms: AgentProgramsState;
@@ -76,6 +84,9 @@ export class AppState implements StateHost {
   pageOpener: typeof openSurfacePage = openSurfacePage;
   #unsubscribe: (() => void) | null = null;
   #linkLost = false;
+  #window: WindowActions | null = null;
+  /** Picked in the menu bar before the window was there to do it. */
+  #picked: MenuAction | null = null;
 
   constructor(client: MirnoClient) {
     this.client = client;
@@ -89,7 +100,19 @@ export class AppState implements StateHost {
     this.help = new HelpState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
+    this.tables = new TableRows(this);
     this.threads = new ThreadsState(this);
+  }
+
+  /** The window is there now. Returns what to call when it goes. */
+  attachWindow(window: WindowActions): () => void {
+    this.#window = window;
+    const picked = this.#picked;
+    this.#picked = null;
+    if (picked) window.menu(picked);
+    return () => {
+      if (this.#window === window) this.#window = null;
+    };
   }
 
   /* ---------- the project in front ---------- */
@@ -389,7 +412,8 @@ export class AppState implements StateHost {
         this.proposals.receiptChanged(event.receipt);
         break;
       case "menu":
-        this.help.picked = event.action;
+        if (this.#window) this.#window.menu(event.action);
+        else this.#picked = event.action;
         break;
       default:
         assertNever(event, "service event");
@@ -405,7 +429,7 @@ export class AppState implements StateHost {
     if (!projectId) return;
     void this.selectProject(projectId);
     this.queries.openArtifact(this.workspace, artifact, true);
-    this.workFocus.request();
+    this.#window?.showWork();
     announcer.say(`Another program opened ${artifact.title}.`);
   }
 
