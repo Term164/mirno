@@ -6,7 +6,7 @@ use super::{
     words,
 };
 use crate::{
-    ChangePrompt, ReviewedIn, Service,
+    ChangePrompt, Question, ReviewedIn, Service,
     state::Serial,
     util::{broken_off, not_found},
 };
@@ -69,7 +69,7 @@ impl Service {
     ) -> Result<bool, ServiceError> {
         let shown = self.approvable(id, preview).await?;
         let prompt = self.change_prompt(&shown, reviewed_in).await?;
-        if !self.confirm(self.confirmation.confirm_change(prompt)).await {
+        if !self.confirm(Question::Change(prompt)).await {
             return Ok(false);
         }
         // Everything is looked at again, because the dialog may have been open for a while.

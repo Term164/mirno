@@ -8,7 +8,7 @@ mod formats;
 
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     query::rows_gone,
     results::ResultMeta,
     util::{broken_off, invalid, is_unsafe_char},
@@ -95,7 +95,7 @@ impl Service {
             self.limits.export_name_max_chars,
             format,
         );
-        let Some(path) = self.setup.config.host.choose_save_path(&name).await? else {
+        let Some(path) = self.setup.config.files.choose_save_path(&name).await? else {
             return Ok(None);
         };
         // The dialog may have been open for a while.
@@ -131,7 +131,7 @@ impl Service {
             actor: &Actor::Person,
             rt: rt.as_deref(),
             request_id,
-            authorization: "person",
+            allowed_by: AllowedBy::Person,
             elapsed: started.elapsed(),
             rows: Some(rows),
             outcome: Outcome::Finished { truncated },

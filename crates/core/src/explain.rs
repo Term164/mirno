@@ -78,7 +78,7 @@ impl Service {
                     actor: &actor,
                     rt: Some(&prepared.rt),
                     request_id: key.as_str(),
-                    authorization: &prepared.auth.label,
+                    allowed_by: prepared.auth.by.clone(),
                     elapsed: started.elapsed(),
                     rows: None,
                     outcome: match &result {

@@ -2,24 +2,23 @@
 
 use super::{
     Preview,
+    allowed::refusal,
     states::{Step, after, may},
     words,
 };
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     query::denied_columns,
     runtime::ConnRuntime,
-    util::{not_found, plain_name, stamp},
+    util::{not_found, stamp},
 };
 use chrono::Duration as Span;
 use mirno_contracts::{
-    Actor, ChangeAction, ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState,
-    RecoveryCoverage, ServiceError,
+    Actor, ErrorCode, NextAction, PreviewId, Proposal, ProposalId, ProposalState, RecoveryCoverage,
+    ServiceError,
 };
-use mirno_drivers::{
-    ChangeRequest, Compared, ReadScope, Resolved, Session, SessionRole, WriteRights,
-};
+use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, SessionRole};
 use mirno_policy::ChangeStatement;
 use mirno_store::Moved;
 use std::{sync::Arc, time::Instant};
@@ -136,7 +135,7 @@ impl Service {
             actor: &Actor::Person,
             rt: Some(&rt),
             request_id,
-            authorization: &format!("person:{id}"),
+            allowed_by: AllowedBy::PersonFor(id.to_string()),
             elapsed: started.elapsed(),
             rows: rows.and_then(|n| u32::try_from(n).ok()),
             outcome: Outcome::Previewed,
@@ -223,9 +222,7 @@ impl Service {
             // The text cannot change any more, so this is what stays true of the proposal.
             Err(error) => return Ok(ineligible(error.message)),
         };
-        if statement.action() != ChangeAction::Update
-            && let Some(reason) = rows_stay(rt, &statement.table.name)
-        {
+        if let Some(reason) = refusal(rt, statement.action(), &statement.table.name) {
             return Ok(ineligible(reason));
         }
         let columns = statement.columns();
@@ -304,9 +301,7 @@ impl Service {
         };
         way_back.check_database(&session.identity().fingerprint, rt)?;
         let set = way_back.set.inverse();
-        if set.action != ChangeAction::Update
-            && let Some(reason) = rows_stay(rt, &set.table.name)
-        {
+        if let Some(reason) = refusal(rt, set.action, &set.table.name) {
             return Ok(ineligible(reason));
         }
         let limits = &self.changes.limits;
@@ -331,23 +326,6 @@ impl Service {
             },
         })
     }
-}
-
-/// Why no row of a table is added or deleted on this connection, if so.
-pub(super) fn rows_stay(rt: &ConnRuntime, table: &str) -> Option<String> {
-    if rt.write_rights() != WriteRights::EveryRow {
-        return Some(
-            "Mirno adds and deletes rows only on Local connections. Elsewhere it updates them. This change can be copied and run elsewhere."
-                .to_owned(),
-        );
-    }
-    // The way back would have to keep its value, and the review would have to show it.
-    rt.restricted.has_table(table).then(|| {
-        format!(
-            "{} has a restricted column, so Mirno does not add or delete its rows.",
-            plain_name(table)
-        )
-    })
 }
 
 fn warnings(statement: &ChangeStatement, unchanged: u32) -> Vec<String> {

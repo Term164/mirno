@@ -19,8 +19,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use mirno_contracts::{ErrorCode, FilePurpose, ProposalId, ServiceError};
 use mirno_core::{
-    ContentKey, EndpointPolicy, EndpointRefused, MemorySecrets, SecretKey, SecretStore,
-    SetupConfig, SetupHost, SetupTarget,
+    ContentKey, EndpointPolicy, EndpointRefused, FileDialogs, HostWindows, MemorySecrets,
+    SecretKey, SecretStore, SetupConfig, SetupTarget,
 };
 use mirno_drivers::{Endpoint, ServerEndpoint, TlsPolicy};
 use mirno_fixtures::Servers;
@@ -142,15 +142,18 @@ impl BridgeSetupHost {
 }
 
 #[async_trait]
-impl SetupHost for BridgeSetupHost {
-    async fn open_setup_window(&self, _target: SetupTarget) -> Result<(), ServiceError> {
+impl HostWindows for BridgeSetupHost {
+    async fn open_setup(&self, _target: SetupTarget) -> Result<(), ServiceError> {
         Ok(())
     }
 
-    async fn open_review_window(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
+    async fn open_review(&self, _proposal: ProposalId) -> Result<(), ServiceError> {
         Ok(())
     }
+}
 
+#[async_trait]
+impl FileDialogs for BridgeSetupHost {
     async fn choose_file(&self, purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
         match purpose {
             FilePurpose::CaFile => Ok(self.servers.as_ref().map(|s| s.ca_file.clone())),
@@ -241,6 +244,7 @@ pub fn bridge_setup(
     if let Some(program) = program_file {
         dialogs = dialogs.with_program(program);
     }
-    SetupConfig::new(Arc::new(dev_secrets(data_dir)), Arc::new(dialogs))
+    let host = Arc::new(dialogs);
+    SetupConfig::new(Arc::new(dev_secrets(data_dir)), host.clone(), host)
         .with_endpoints(Arc::new(FixtureEndpoints::new(data_dir, servers)))
 }

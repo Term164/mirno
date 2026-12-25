@@ -257,7 +257,7 @@ impl Service {
             actor: &launch.actor,
             rt: Some(&launch.prepared.rt),
             request_id: &launch.request_id,
-            authorization: &launch.prepared.auth.label,
+            allowed_by: launch.prepared.auth.by.clone(),
             elapsed,
             rows,
             outcome,
@@ -365,7 +365,7 @@ impl Service {
                 self.results.begin(ResultMeta {
                     result_id: ctx.result_id.clone(),
                     owner: launch.actor.clone(),
-                    grant_ids: launch.prepared.auth.grant_ids.clone(),
+                    grant_ids: launch.prepared.auth.grant_ids().to_vec(),
                     target: launch.prepared.target.clone(),
                     tables: launch.prepared.tables.clone(),
                     sql: launch.sql.clone(),

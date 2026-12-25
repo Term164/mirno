@@ -21,8 +21,6 @@ use tokio_rustls::{
 
 const HTTPS: &str = "https://";
 const PORT: u16 = 443;
-/// The head of an answer is a few thousand bytes.
-const HEAD_MAX_BYTES: u64 = 64 * 1024;
 
 /// `None` while there is no release.
 pub async fn newest(defaults: &Defaults) -> Result<Option<Version>, ServiceError> {
@@ -30,7 +28,7 @@ pub async fn newest(defaults: &Defaults) -> Result<Option<Version>, ServiceError
     let asked = tokio::time::timeout(limit, async {
         let (host, path) = address(&defaults.product, &defaults.help.newest_release_path)?;
         let stream = connect(host).await?;
-        let head = ask(stream, host, &path, &defaults.product.name).await?;
+        let head = ask(stream, host, &path, defaults).await?;
         version_in(&head, &defaults.product.repository.url)
     });
     match asked.await {
@@ -93,14 +91,15 @@ async fn ask(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     host: &str,
     path: &str,
-    program: &str,
+    defaults: &Defaults,
 ) -> io::Result<String> {
+    let program = &defaults.product.name;
     let question = format!(
         "HEAD {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: {program}\r\nConnection: close\r\n\r\n"
     );
     stream.write_all(question.as_bytes()).await?;
     stream.flush().await?;
-    let mut answer = stream.take(HEAD_MAX_BYTES);
+    let mut answer = stream.take(defaults.help.update_answer_max_bytes);
     let mut head = Vec::new();
     while !head.ends_with(b"\r\n\r\n") {
         match answer.read_u8().await {
@@ -174,7 +173,7 @@ mod tests {
     async fn the_question_names_the_program_and_nothing_else() {
         let (near, mut far) = tokio::io::duplex(1024);
         let answered =
-            tokio::spawn(async move { ask(near, "example.test", "/a/b", "Mirno").await });
+            tokio::spawn(async move { ask(near, "example.test", "/a/b", defaults()).await });
         let mut asked = Vec::new();
         while !asked.ends_with(b"\r\n\r\n") {
             asked.push(far.read_u8().await.unwrap());
@@ -196,7 +195,7 @@ mod tests {
     async fn an_answer_that_never_ends_is_refused() {
         let (near, mut far) = tokio::io::duplex(1024);
         tokio::spawn(async move { while far.write_all(&[b'x'; 512]).await.is_ok() {} });
-        assert!(ask(near, "example.test", "/", "Mirno").await.is_err());
+        assert!(ask(near, "example.test", "/", defaults()).await.is_err());
     }
 
     #[test]

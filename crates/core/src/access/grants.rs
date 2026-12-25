@@ -3,7 +3,7 @@
 use super::{Authorization, Coverage, Wanted};
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     runtime::ConnRuntime,
     util::{not_found, stamp, store_error},
 };
@@ -12,14 +12,6 @@ use mirno_contracts::{
     AccessRequest, Actor, ErrorCode, Grant, GrantAction, GrantId, ServiceError, TableRef,
 };
 use std::{slice, sync::Arc, time::Duration};
-
-fn label(ids: &[GrantId]) -> String {
-    if ids.is_empty() {
-        return "grant".to_owned();
-    }
-    let ids: Vec<&str> = ids.iter().map(GrantId::as_str).collect();
-    format!("grant:{}", ids.join("+"))
-}
 
 /// The two clocks at one instant. The wall clock can be set back, the monotonic one cannot.
 #[derive(Clone, Copy)]
@@ -153,11 +145,9 @@ impl Service {
                 denied_columns.push(column.clone());
             }
         }
-        let grant_ids: Vec<GrantId> = contributing.iter().map(|g| g.id.clone()).collect();
         let leaves_device = self.actor_provider(wanted.actor).0;
         Authorization {
-            label: label(&grant_ids),
-            grant_ids,
+            by: AllowedBy::Grants(contributing.iter().map(|g| g.id.clone()).collect()),
             may_share_rows: !leaves_device
                 || wanted.actions.contains(&GrantAction::ShareWithProvider),
             may_show_in_host: matches!(wanted.actor, Actor::Agent { .. })
@@ -272,16 +262,16 @@ impl Service {
             .map_err(store_error)?
             .ok_or_else(|| not_found("grant"))?;
         let rt = self.runtime(&grant.connection_id).ok();
-        let (actor, request_id, authorization) = match why {
-            Ended::ByPerson { request_id } => (&Actor::Person, request_id, "person"),
-            Ended::WithItsHolder => (&grant.actor, "-", "left"),
+        let (actor, request_id, allowed_by) = match why {
+            Ended::ByPerson { request_id } => (&Actor::Person, request_id, AllowedBy::Person),
+            Ended::WithItsHolder => (&grant.actor, "-", AllowedBy::HolderLeft),
         };
         self.record(Audit {
             kind: AuditKind::Grant,
             actor,
             rt: rt.as_deref(),
             request_id,
-            authorization,
+            allowed_by,
             elapsed: Duration::ZERO,
             rows: None,
             outcome: Outcome::Revoked,
@@ -316,7 +306,7 @@ impl Service {
         request: &AccessRequest,
         rt: &ConnRuntime,
         denied_columns: Vec<String>,
-        authorization: &str,
+        allowed_by: AllowedBy,
     ) -> Result<Grant, ServiceError> {
         let now = self.clock.now();
         let lasts = self.grant_lasts();
@@ -341,7 +331,7 @@ impl Service {
             actor: &request.actor,
             rt: Some(rt),
             request_id: "-",
-            authorization,
+            allowed_by,
             elapsed: Duration::ZERO,
             rows: None,
             outcome: Outcome::Granted,

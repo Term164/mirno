@@ -133,6 +133,12 @@ impl Server for PgWriter {
     }
 }
 
+/// What a statement that fitted the table gets once the table is another one: its schema, the table
+/// or a column is gone, a column has another type or is computed now, or a view took its place.
+const TABLE_CHANGED: &[&str] = &[
+    "3F000", "42P01", "42703", "42704", "42804", "42809", "42846", "42883", "428C9",
+];
+
 /// The server undoes everything when it reports a plain error. Any other end says nothing about
 /// what is in the database: the commit may have happened before the connection went away.
 async fn ask_to_commit(client: &Client) -> CommitOutcome {
@@ -156,8 +162,7 @@ impl PgWriter {
         // nobody can alter the table or give it a trigger, a rule or another foreign key.
         let unconfirmed = client.prepare(&set.sql).await.map_err(|error| {
             match error.code().map(|code| code.code()) {
-                // Not for a missing right, which nobody finds by looking at the table.
-                Some(code) if code.starts_with("42") && code != "42501" => NotApplied::TableChanged,
+                Some(code) if TABLE_CHANGED.contains(&code) => NotApplied::TableChanged,
                 _ => engine(error),
             }
         })?;
@@ -390,6 +395,7 @@ fn write_error(error: &tokio_postgres::Error) -> DriverError {
         return cannot_write(say::CONNECTION_LOST);
     };
     let code = db.code().code();
+    tracing::info!(sqlstate = code, "the server refused a change");
     match code {
         "57014" => took_too_long(),
         "42501" => DriverError::new(ErrorCode::PermissionDenied, say::ACCOUNT_REFUSED),

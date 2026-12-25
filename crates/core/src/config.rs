@@ -198,41 +198,28 @@ pub struct ForgetPrompt {
     pub outcome_unknown: bool,
 }
 
-/// A surface the renderer cannot reach, such as a native dialog. Only `true` allows the change.
-///
-/// The questions added after access have a default of "no", so a host that does not implement
-/// one refuses the change instead of allowing it.
+/// Everything Mirno asks a person before it acts.
+#[derive(Debug, Clone)]
+pub enum Question {
+    Access(AccessPrompt),
+    Removal(RemovalPrompt),
+    Lowering(LoweringPrompt),
+    Pairing(PairingPrompt),
+    Change(ChangePrompt),
+    Settlement(SettlePrompt),
+    Forgetting(ForgetPrompt),
+}
+
+/// A surface the renderer cannot reach, such as a native dialog.
 #[async_trait]
 pub trait TrustedConfirmation: Send + Sync {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool;
+    /// Whether the person said yes to exactly this question. A host that cannot show a question
+    /// answers `false`.
+    async fn confirm(&self, question: Question) -> bool;
 
-    async fn confirm_removal(&self, _prompt: RemovalPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_lowering(&self, _prompt: LoweringPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_pairing(&self, _prompt: PairingPrompt) -> bool {
-        false
-    }
-
-    async fn confirm_change(&self, _prompt: ChangePrompt) -> bool {
-        false
-    }
-
-    /// Whether `confirm_change` shows the change to a person and waits for the answer. Where it does
-    /// not, the review window is the only place to decide, so no environment goes without it.
+    /// Whether [`Question::Change`] shows the change to a person and waits for the answer. Where it
+    /// does not, the review window is the only place to decide, so no environment goes without it.
     fn shows_changes(&self) -> bool {
-        false
-    }
-
-    async fn confirm_settlement(&self, _prompt: SettlePrompt) -> bool {
-        false
-    }
-
-    async fn confirm_forgetting(&self, _prompt: ForgetPrompt) -> bool {
         false
     }
 }

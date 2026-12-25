@@ -2,8 +2,8 @@
 
 use super::session::Door;
 use crate::{
-    PairingPrompt, Service,
-    audit::{Audit, AuditKind, Outcome},
+    PairingPrompt, Question, Service,
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     util::{broken_off, internal, invalid, not_found, stamp, store_error},
 };
 use mirno_contracts::{
@@ -125,10 +125,7 @@ impl Service {
             project_name: project.name.clone(),
             client_name: name.clone(),
         };
-        if !self
-            .confirm(self.confirmation.confirm_pairing(prompt))
-            .await
-        {
+        if !self.confirm(Question::Pairing(prompt)).await {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "Pairing was not confirmed. Nothing was paired.",
@@ -217,7 +214,7 @@ impl Service {
             actor: &Actor::Person,
             rt: None,
             request_id,
-            authorization: &format!("person:{client}"),
+            allowed_by: AllowedBy::PersonFor(client.to_string()),
             elapsed: Duration::ZERO,
             rows: None,
             outcome,

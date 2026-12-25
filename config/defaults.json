@@ -15,6 +15,7 @@
     "newestReleasePath": "/releases/latest",
     "problemPath": "/issues/new",
     "updateTimeoutMs": 10000,
+    "updateAnswerMaxBytes": 65536,
     "logFile": "mirno.log",
     "logMaxBytes": 1048576,
     "reportLogLines": 100
@@ -53,6 +54,8 @@
     "definitionMaxBytes": 262144,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,
+    "namesInTextMaxChars": 64,
+    "keysInTextMaxChars": 60,
     "exportNameMaxChars": 80,
     "chartTextMaxChars": 200,
     "sessions": {
@@ -66,6 +69,7 @@
     "resultPageOverheadBytes": 64,
     "resultRowOverheadBytes": 24
   },
+  "store": { "busyWaitMs": 5000, "memoryRetryMs": 50 },
   "simulator": { "chunkDelayMs": 40 },
   "memoryService": {
     "confirmDelayMs": 400,
@@ -122,7 +126,15 @@
         "account": "Needs a paid Claude plan or an Anthropic Console account."
       },
       "environment": ["CLAUDE_CONFIG_DIR"],
-      "models": ["default", "opus", "sonnet", "haiku"]
+      "models": ["default", "opus", "sonnet", "haiku"],
+      "capabilities": {
+        "resume": true,
+        "partialText": true,
+        "interrupt": true,
+        "isolated": true
+      },
+      "leavesDevice": true,
+      "disclosure": "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
     },
     "codex": {
       "id": "codex",
@@ -135,7 +147,15 @@
         "account": "Needs a paid ChatGPT plan or an OpenAI API key."
       },
       "environment": ["CODEX_HOME"],
-      "models": []
+      "models": [],
+      "capabilities": {
+        "resume": true,
+        "partialText": true,
+        "interrupt": true,
+        "isolated": true
+      },
+      "leavesDevice": true,
+      "disclosure": "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
     }
   },
   "link": {
@@ -342,6 +362,7 @@
     "editorSplitMin": 0.15,
     "editorSplitMax": 0.8,
     "fallbackWidthPx": 1440,
+    "overlayMarginPx": 48,
     "splitStepPx": 16,
     "splitStepLargePx": 64
   },

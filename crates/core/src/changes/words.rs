@@ -2,11 +2,8 @@
 //! go only into a proposal, which is sealed, and never into an error or a log.
 
 use crate::util::shorten;
-use mirno_contracts::{Cell, ChangeAction, ChangePlan, NamedCell, RowChange};
+use mirno_contracts::{Cell, ChangeAction, ChangePlan, NamedCell, RowChange, defaults};
 use mirno_drivers::{ChangeSet, ChangedRow, RowNow, RowState, StoredValue};
-
-/// A key longer than this is cut in a sentence. The rows below it show it in full.
-const KEY_MAX_CHARS: usize = 60;
 
 /// Leaves out what only the database will fill in.
 fn named(
@@ -81,7 +78,7 @@ fn key_text(row: &ChangedRow) -> String {
         })
         .collect();
     let mut text = parts.join(", ");
-    shorten(&mut text, KEY_MAX_CHARS);
+    shorten(&mut text, defaults().limits.keys_in_text_max_chars);
     text
 }
 

@@ -16,8 +16,8 @@ mod secrets;
 mod validate;
 
 pub use host::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
-    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, FileDialogs,
+    HostKeyProbe, HostWindows, NoFileDialogs, NoWindows, ObservedHostKey, SetupConfig, SetupTarget,
 };
 
 pub(crate) use secrets::logins;
@@ -170,7 +170,7 @@ impl Service {
                 self.rename_project(project_id, name).await
             }
             SetupRequest::ChooseFile { purpose } => {
-                let path = self.setup.config.host.choose_file(purpose).await?;
+                let path = self.setup.config.files.choose_file(purpose).await?;
                 let path = match path {
                     Some(path) => Some(
                         path.to_str()
@@ -208,8 +208,8 @@ impl Service {
         }
         self.setup
             .config
-            .host
-            .open_setup_window(SetupTarget {
+            .windows
+            .open_setup(SetupTarget {
                 project_id,
                 connection_id,
             })

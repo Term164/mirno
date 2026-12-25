@@ -31,12 +31,11 @@ use mirno_contracts::{
     defaults::{DialogLimits, defaults},
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt,
-    SettlePrompt, TrustedConfirmation,
+    AccessPrompt, LoweringPrompt, PairingPrompt, Question, RemovalPrompt, TrustedConfirmation,
 };
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
-use std::sync::Arc;
-use tauri::{AppHandle, Manager, Runtime, WindowEvent};
+use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use tauri::{AppHandle, Manager, Runtime};
 use tokio::sync::{Mutex, Notify, oneshot};
 
 use crate::{MAIN_WINDOW, SETUP_WINDOW, sanitize::single_line};
@@ -57,6 +56,7 @@ const CANCEL_LABEL: &str = "Cancel";
 
 /// The setup window comes first, because when it is open the person is looking at it.
 const SETUP_OR_MAIN: &[&str] = &[SETUP_WINDOW, MAIN_WINDOW];
+const ONLY_MAIN: &[&str] = &[MAIN_WINDOW];
 
 /// Whether the dialog lists "Cancel" first (and so focuses it by default).
 const CANCEL_FIRST: bool = cfg!(any(target_os = "macos", target_os = "windows"));
@@ -108,6 +108,30 @@ fn wait_for(
     })
 }
 
+/// The window under the dialog that is on the screen. There is one dialog at a time, so there is one
+/// of these, and [`crate::windows`] says when a window is gone.
+#[derive(Default)]
+pub(crate) struct DialogParent(StdMutex<Option<(String, Arc<Notify>)>>);
+
+impl DialogParent {
+    /// A dialog opens over the window `label`. What it gives is notified when that window goes.
+    fn begin(&self, label: &str) -> Arc<Notify> {
+        let gone = Arc::new(Notify::new());
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((label.to_owned(), Arc::clone(&gone)));
+        gone
+    }
+
+    pub(crate) fn window_gone(&self, label: &str) {
+        let open = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((parent, gone)) = open.as_ref()
+            && parent == label
+        {
+            gone.notify_one();
+        }
+    }
+}
+
 pub struct NativeConfirmation<R: Runtime> {
     app: AppHandle<R>,
     /// Held while a dialog is on the screen, also when nobody waits for its answer any more. A
@@ -125,16 +149,15 @@ impl<R: Runtime> NativeConfirmation<R> {
 }
 
 impl<R: Runtime> NativeConfirmation<R> {
-    /// Shows a native dialog over the first of `windows` that is open. True only when `allow` was
-    /// pressed. Waits until an earlier dialog is closed.
-    async fn ask(
-        &self,
-        windows: &[&str],
-        title: impl Into<String>,
-        message: String,
-        allow: impl Into<String>,
-    ) -> bool {
-        let (title, allow) = (title.into(), allow.into());
+    /// Shows a native dialog. True only when its button that says yes was pressed. Waits until an
+    /// earlier dialog is closed.
+    async fn ask(&self, dialog: Dialog) -> bool {
+        let Dialog {
+            windows,
+            title,
+            message,
+            allow,
+        } = dialog;
         let on_screen = Arc::clone(&self.on_screen).lock_owned().await;
         let Some(window) = windows
             .iter()
@@ -149,13 +172,7 @@ impl<R: Runtime> NativeConfirmation<R> {
         // wait for its result happens on a thread of its own.
         let app = self.app.clone();
         let scheduled = self.app.run_on_main_thread(move || {
-            let gone = Arc::new(Notify::new());
-            let going = Arc::clone(&gone);
-            window.on_window_event(move |event| {
-                if matches!(event, WindowEvent::Destroyed) {
-                    going.notify_one();
-                }
-            });
+            let gone = app.state::<DialogParent>().begin(window.label());
             let dialog = AsyncMessageDialog::new()
                 .set_title(title)
                 .set_description(message)
@@ -190,76 +207,80 @@ impl<R: Runtime> NativeConfirmation<R> {
     }
 }
 
+/// What a question looks like as a dialog.
+struct Dialog {
+    /// It belongs to the first of these windows that is open, and to no other.
+    windows: &'static [&'static str],
+    title: String,
+    message: String,
+    /// The button that says yes.
+    allow: String,
+}
+
+impl Dialog {
+    fn of(question: &Question) -> Self {
+        let (windows, title, message, allow) = match question {
+            Question::Access(prompt) => (
+                SETUP_OR_MAIN,
+                TITLE.to_owned(),
+                render(prompt),
+                ALLOW_LABEL.to_owned(),
+            ),
+            Question::Removal(prompt) => (
+                SETUP_OR_MAIN,
+                REMOVAL_TITLE.to_owned(),
+                render_removal(prompt),
+                REMOVE_LABEL.to_owned(),
+            ),
+            Question::Lowering(prompt) => (
+                SETUP_OR_MAIN,
+                LOWERING_TITLE.to_owned(),
+                render_lowering(prompt),
+                LOWER_LABEL.to_owned(),
+            ),
+            Question::Pairing(prompt) => (
+                SETUP_OR_MAIN,
+                PAIRING_TITLE.to_owned(),
+                render_pairing(prompt),
+                PAIR_LABEL.to_owned(),
+            ),
+            // Only over the window that shows the change: without it the person is not looking at it.
+            Question::Change(prompt) => (
+                changes::window_of(prompt),
+                changes::change_title(prompt),
+                changes::render_change(prompt),
+                changes::approve_label(prompt),
+            ),
+            Question::Settlement(prompt) => (
+                ONLY_MAIN,
+                changes::settle_title(prompt).into(),
+                changes::render_settlement(prompt),
+                changes::settle_label(prompt).into(),
+            ),
+            Question::Forgetting(prompt) => (
+                ONLY_MAIN,
+                changes::FORGET_TITLE.to_owned(),
+                changes::render_forgetting(prompt),
+                changes::FORGET_LABEL.to_owned(),
+            ),
+        };
+        Self {
+            windows,
+            title,
+            message,
+            allow,
+        }
+    }
+}
+
 #[async_trait]
 impl<R: Runtime> TrustedConfirmation for NativeConfirmation<R> {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        self.ask(SETUP_OR_MAIN, TITLE, render(&prompt), ALLOW_LABEL)
-            .await
-    }
-
-    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            REMOVAL_TITLE,
-            render_removal(&prompt),
-            REMOVE_LABEL,
-        )
-        .await
-    }
-
-    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            LOWERING_TITLE,
-            render_lowering(&prompt),
-            LOWER_LABEL,
-        )
-        .await
-    }
-
-    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
-        self.ask(
-            SETUP_OR_MAIN,
-            PAIRING_TITLE,
-            render_pairing(&prompt),
-            PAIR_LABEL,
-        )
-        .await
-    }
-
-    /// Only over the window that shows the change: without it the person is not looking at it.
-    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
-        self.ask(
-            changes::window_of(&prompt),
-            changes::change_title(&prompt),
-            changes::render_change(&prompt),
-            changes::approve_label(&prompt),
-        )
-        .await
+    async fn confirm(&self, question: Question) -> bool {
+        self.ask(Dialog::of(&question)).await
     }
 
     fn shows_changes(&self) -> bool {
         true
-    }
-
-    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
-        self.ask(
-            &[MAIN_WINDOW],
-            changes::settle_title(&prompt),
-            changes::render_settlement(&prompt),
-            changes::settle_label(&prompt),
-        )
-        .await
-    }
-
-    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
-        self.ask(
-            &[MAIN_WINDOW],
-            changes::FORGET_TITLE,
-            changes::render_forgetting(&prompt),
-            changes::FORGET_LABEL,
-        )
-        .await
     }
 }
 
@@ -581,8 +602,10 @@ mod tests {
 
     #[test]
     fn a_dialog_whose_window_is_gone_is_a_refusal() {
-        let gone = Notify::new();
-        gone.notify_one();
+        let parent = DialogParent::default();
+        parent.window_gone(MAIN_WINDOW);
+        let gone = parent.begin(MAIN_WINDOW);
+        parent.window_gone(MAIN_WINDOW);
         let raw = wait_for(std::future::pending(), &gone);
         assert!(!consent(&raw));
     }

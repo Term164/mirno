@@ -2,7 +2,7 @@
 
 use super::denied;
 use crate::{
-    Service,
+    Question, Service,
     audit::Outcome,
     config::RemovalPrompt,
     util::{stamp, store_error},
@@ -31,10 +31,7 @@ impl Service {
             environment: rt.seed.environment,
             endpoint_label: rt.seed.endpoint_label.clone(),
         };
-        if !self
-            .confirm(self.confirmation.confirm_removal(prompt))
-            .await
-        {
+        if !self.confirm(Question::Removal(prompt)).await {
             return Err(denied(
                 "The removal was not confirmed. Nothing was removed.",
             ));

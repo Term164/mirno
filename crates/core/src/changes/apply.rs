@@ -3,7 +3,7 @@
 use super::{Preview, journal::Fate, words};
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     runtime::ConnRuntime,
     util::{Guard, stamp},
 };
@@ -114,7 +114,7 @@ impl Service {
             actor: &Actor::Person,
             rt: Some(&preview.rt),
             request_id,
-            authorization: &format!("person:{}", preview.id),
+            allowed_by: AllowedBy::PersonFor(preview.id.to_string()),
             elapsed: started.elapsed(),
             rows: u32::try_from(preview.set.rows.len()).ok(),
             outcome,

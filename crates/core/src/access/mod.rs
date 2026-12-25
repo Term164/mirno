@@ -7,6 +7,7 @@ pub(crate) use grants::Ended;
 
 use crate::{
     Service,
+    audit::AllowedBy,
     runtime::ConnRuntime,
     state::{Asking, PairedSession, TurnCtx},
 };
@@ -14,10 +15,9 @@ use mirno_contracts::{Actor, ErrorCode, GrantAction, GrantId, NextAction, Servic
 use std::sync::Arc;
 
 /// What authorized a call: every grant that contributed, with the scope the engine must enforce.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub(crate) struct Authorization {
-    pub grant_ids: Vec<GrantId>,
-    pub label: String,
+    pub by: AllowedBy,
     /// Row values may reach a model. False when the provider turns out to leave the device and no
     /// grant says it may have them.
     pub may_share_rows: bool,
@@ -34,10 +34,17 @@ pub(crate) struct Authorization {
 }
 
 impl Authorization {
+    /// Every grant that has to stay in force.
+    pub(crate) fn grant_ids(&self) -> &[GrantId] {
+        match &self.by {
+            AllowedBy::Grants(ids) => ids,
+            _ => &[],
+        }
+    }
+
     pub(crate) fn person() -> Self {
         Self {
-            grant_ids: Vec::new(),
-            label: "person".to_owned(),
+            by: AllowedBy::Person,
             may_share_rows: true,
             may_show_in_host: true,
             tables: None,

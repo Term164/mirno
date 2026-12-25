@@ -9,9 +9,9 @@ use mirno_contracts::{
     ProviderStatus, ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, Clock, ForgetPrompt, HelpHost, HostKeyProbe, LoweringPrompt,
-    ObservedHostKey, PairingPrompt, RemovalPrompt, SettlePrompt, SetupHost, SetupTarget,
-    TrustedConfirmation,
+    AccessPrompt, ChangePrompt, Clock, FileDialogs, ForgetPrompt, HelpHost, HostKeyProbe,
+    HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question, RemovalPrompt,
+    SettlePrompt, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -96,51 +96,34 @@ impl TestConfirmation {
 
 #[async_trait]
 impl TrustedConfirmation for TestConfirmation {
-    async fn confirm_access(&self, prompt: AccessPrompt) -> bool {
-        self.prompts.lock().unwrap().push(prompt);
-        if self.gated.load(Ordering::SeqCst) {
-            self.entered.notify_one();
-            self.release.notified().await;
-        }
-        self.answer.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_removal(&self, prompt: RemovalPrompt) -> bool {
-        self.removals.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_lowering(&self, prompt: LoweringPrompt) -> bool {
-        self.lowerings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_pairing(&self, prompt: PairingPrompt) -> bool {
-        self.pairings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_change(&self, prompt: ChangePrompt) -> bool {
-        self.changes.lock().unwrap().push(prompt);
-        let meanwhile = self.meanwhile.lock().unwrap().take();
-        if let Some(meanwhile) = meanwhile {
-            meanwhile().await;
+    async fn confirm(&self, question: Question) -> bool {
+        match question {
+            Question::Access(prompt) => {
+                self.prompts.lock().unwrap().push(prompt);
+                if self.gated.load(Ordering::SeqCst) {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                return self.answer.load(Ordering::SeqCst);
+            }
+            Question::Removal(prompt) => self.removals.lock().unwrap().push(prompt),
+            Question::Lowering(prompt) => self.lowerings.lock().unwrap().push(prompt),
+            Question::Pairing(prompt) => self.pairings.lock().unwrap().push(prompt),
+            Question::Change(prompt) => {
+                self.changes.lock().unwrap().push(prompt);
+                let meanwhile = self.meanwhile.lock().unwrap().take();
+                if let Some(meanwhile) = meanwhile {
+                    meanwhile().await;
+                }
+            }
+            Question::Settlement(prompt) => self.settlements.lock().unwrap().push(prompt),
+            Question::Forgetting(prompt) => self.forgettings.lock().unwrap().push(prompt),
         }
         self.allow_changes.load(Ordering::SeqCst)
     }
 
     fn shows_changes(&self) -> bool {
         self.shows_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_settlement(&self, prompt: SettlePrompt) -> bool {
-        self.settlements.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
-    }
-
-    async fn confirm_forgetting(&self, prompt: ForgetPrompt) -> bool {
-        self.forgettings.lock().unwrap().push(prompt);
-        self.allow_changes.load(Ordering::SeqCst)
     }
 }
 
@@ -158,11 +141,19 @@ pub struct TestSetupHost {
 }
 
 #[async_trait]
-impl SetupHost for TestSetupHost {
-    async fn open_setup_window(&self, target: SetupTarget) -> Result<(), ServiceError> {
+impl HostWindows for TestSetupHost {
+    async fn open_setup(&self, target: SetupTarget) -> Result<(), ServiceError> {
         self.opened.lock().unwrap().push(target);
         Ok(())
     }
+    async fn open_review(&self, proposal: ProposalId) -> Result<(), ServiceError> {
+        self.reviews.lock().unwrap().push(proposal);
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl FileDialogs for TestSetupHost {
     async fn choose_file(&self, _purpose: FilePurpose) -> Result<Option<PathBuf>, ServiceError> {
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
     }
@@ -180,10 +171,6 @@ impl SetupHost for TestSetupHost {
     async fn choose_save_path(&self, name: &str) -> Result<Option<PathBuf>, ServiceError> {
         self.suggested.lock().unwrap().push(name.to_owned());
         Ok(self.chosen.lock().unwrap().pop_front().flatten())
-    }
-    async fn open_review_window(&self, proposal: ProposalId) -> Result<(), ServiceError> {
-        self.reviews.lock().unwrap().push(proposal);
-        Ok(())
     }
 }
 

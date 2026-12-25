@@ -9,7 +9,7 @@ mod source;
 mod spell;
 mod statement;
 
-use super::preview::rows_stay;
+use super::allowed::rows_stay;
 use crate::{
     Service,
     query::rows_gone,

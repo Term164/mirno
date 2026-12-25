@@ -5,7 +5,7 @@ use super::{
     states::{Step, may},
 };
 use crate::{
-    ForgetPrompt, Service,
+    ForgetPrompt, Question, Service,
     audit::Outcome,
     util::{not_found, stamp, store_error},
 };
@@ -143,10 +143,7 @@ impl Service {
             rows: receipt.rows,
             outcome_unknown: receipt.state == ReceiptState::Unknown,
         };
-        if !self
-            .confirm(self.confirmation.confirm_forgetting(prompt))
-            .await
-        {
+        if !self.confirm(Question::Forgetting(prompt)).await {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "This was not confirmed. Nothing was deleted.",

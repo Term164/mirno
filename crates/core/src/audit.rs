@@ -1,7 +1,7 @@
 //! The redacted audit trail. A record never holds SQL text, bound values or rows.
 
 use crate::{Service, runtime::ConnRuntime, util::stamp};
-use mirno_contracts::{Actor, ErrorCode, ServiceError};
+use mirno_contracts::{Actor, ErrorCode, GrantId, ServiceError};
 use mirno_store::AuditEvent;
 use std::{fmt, time::Duration};
 
@@ -35,6 +35,44 @@ impl AuditKind {
             Self::Grant => "grant",
             Self::Query => "query",
             Self::Refused => "refused",
+        }
+    }
+}
+
+/// What allowed it.
+#[derive(Debug, Clone)]
+pub(crate) enum AllowedBy {
+    /// The person, who asked for it.
+    Person,
+    /// The person, about the thing with this id.
+    PersonFor(String),
+    /// The person, in the trusted dialog.
+    Dialog,
+    /// The rule that a local connection needs no question.
+    LocalRule,
+    Grants(Vec<GrantId>),
+    /// The pairing of a program.
+    Pairing,
+    /// Nobody had to: the one who held it is gone.
+    HolderLeft,
+    Nothing,
+}
+
+impl fmt::Display for AllowedBy {
+    /// As stored. Existing records use these words.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Person => f.write_str("person"),
+            Self::PersonFor(id) => write!(f, "person:{id}"),
+            Self::Dialog => f.write_str("confirmed"),
+            Self::LocalRule => f.write_str("auto-local"),
+            Self::Grants(ids) => {
+                let ids: Vec<&str> = ids.iter().map(GrantId::as_str).collect();
+                write!(f, "grant:{}", ids.join("+"))
+            }
+            Self::Pairing => f.write_str("paired"),
+            Self::HolderLeft => f.write_str("left"),
+            Self::Nothing => f.write_str("none"),
         }
     }
 }
@@ -112,8 +150,7 @@ pub(crate) struct Audit<'a> {
     pub actor: &'a Actor,
     pub rt: Option<&'a ConnRuntime>,
     pub request_id: &'a str,
-    /// What allowed it: the person, a grant, or nothing.
-    pub authorization: &'a str,
+    pub allowed_by: AllowedBy,
     pub elapsed: Duration,
     pub rows: Option<u32>,
     pub outcome: Outcome,
@@ -145,7 +182,7 @@ impl Service {
             connection_id: audit.rt.map(|rt| rt.id().clone()),
             revision: audit.rt.map(ConnRuntime::revision),
             request_id: audit.request_id.to_owned(),
-            authorization: audit.authorization.to_owned(),
+            authorization: audit.allowed_by.to_string(),
             elapsed_ms: millis(audit.elapsed),
             rows: audit.rows,
             outcome: audit.outcome.to_string(),

@@ -9,8 +9,8 @@ use super::{
     },
 };
 use crate::{
-    ConnectionSeed, Service,
-    audit::{Audit, AuditKind, Outcome},
+    ConnectionSeed, Question, Service,
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     config::LoweringPrompt,
     runtime::{ConnRuntime, UserMeta},
     service::{record_for, user_fingerprint},
@@ -114,7 +114,7 @@ impl Service {
             actor: &Actor::Person,
             rt: Some(rt),
             request_id,
-            authorization: "person",
+            allowed_by: AllowedBy::Person,
             elapsed: Duration::ZERO,
             rows: None,
             outcome,
@@ -221,10 +221,7 @@ impl Service {
             from,
             to,
         };
-        if self
-            .confirm(self.confirmation.confirm_lowering(prompt))
-            .await
-        {
+        if self.confirm(Question::Lowering(prompt)).await {
             Ok(())
         } else {
             Err(denied(

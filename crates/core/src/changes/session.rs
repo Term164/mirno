@@ -119,8 +119,7 @@ impl Service {
             .runtime(&proposal.target.connection_id)
             .map_or(true, |rt| rt.rules().reviews_in_window);
         if in_window || !self.confirmation.shows_changes() {
-            let host = &self.setup.config.host;
-            host.open_review_window(proposal.id).await?;
+            self.setup.config.windows.open_review(proposal.id).await?;
             return Ok(true);
         }
         // Taken first, so that a second request cannot end the preview an open dialog is about.

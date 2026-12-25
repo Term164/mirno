@@ -6,8 +6,8 @@ use crate::{
     platform::{SUPPORTED, can_run},
 };
 use mirno_contracts::{
-    AgentProgram, ErrorCode, NextAction, Provider, ProviderCapabilities, ProviderSetup,
-    ProviderStatus, ServiceError, defaults, defaults::LiveAgent,
+    AgentProgram, ErrorCode, NextAction, Provider, ProviderSetup, ProviderStatus, ServiceError,
+    defaults, defaults::LiveAgent,
 };
 use std::{
     ffi::OsString,
@@ -210,20 +210,12 @@ impl Installation {
             id: self.settings.id.clone(),
             name: self.settings.name.clone(),
             status,
-            capabilities: ProviderCapabilities {
-                resume: true,
-                partial_text: true,
-                interrupt: true,
-                isolated: true,
-            },
+            capabilities: self.settings.capabilities.clone(),
             program: self.described_program(),
             setup: self.described_setup(),
-            leaves_device: true,
+            leaves_device: self.settings.leaves_device,
             models: self.models(),
-            disclosure: Some(
-                "It gets Mirno's tools only. Its own tools for files, commands and the web are off."
-                    .to_owned(),
-            ),
+            disclosure: Some(self.settings.disclosure.clone()),
             examples: Vec::new(),
         }
     }

@@ -57,6 +57,7 @@ pub fn run() {
         }))
         .manage(host)
         .manage(CloseDesk::default())
+        .manage(confirm::DialogParent::default())
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             host::request,

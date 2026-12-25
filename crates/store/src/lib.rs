@@ -23,19 +23,13 @@ pub use secrets::{
     EachSecret, MemorySecrets, SecretError, SecretKey, SecretKind, SecretStore, seal, unseal,
 };
 
-use mirno_contracts::ContentStorage;
+use mirno_contracts::{ContentStorage, defaults};
 use rusqlite::Connection;
 use std::{
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
 };
-
-/// How long to wait for another process that holds the file.
-const BUSY_WAIT: Duration = Duration::from_secs(5);
-
-/// Pause between attempts when the engine has no memory left.
-const MEMORY_RETRY: Duration = Duration::from_millis(50);
 
 /// Handle to the metadata file. Cheap to clone.
 #[derive(Clone)]
@@ -78,7 +72,7 @@ impl Store {
         conn.pragma_update(None, "foreign_keys", true)?;
         // Sorting and temporary tables work on opened text, so they never use a file.
         conn.pragma_update(None, "temp_store", "MEMORY")?;
-        conn.busy_timeout(BUSY_WAIT)?;
+        conn.busy_timeout(Duration::from_millis(defaults().store.busy_wait_ms))?;
         migrations::migrate(&mut conn)?;
         let content = content(&conn)?;
         Ok(Self {
@@ -112,14 +106,15 @@ impl Store {
     {
         let f = Arc::new(f);
         let give_up = tokio::time::Instant::now() + patience;
+        let pause = Duration::from_millis(defaults().store.memory_retry_ms);
         loop {
             let attempt = Arc::clone(&f);
             match self.call(move |db| attempt(db)).await {
                 Err(error)
                     if error.is_out_of_memory()
-                        && tokio::time::Instant::now() + MEMORY_RETRY < give_up =>
+                        && tokio::time::Instant::now() + pause < give_up =>
                 {
-                    tokio::time::sleep(MEMORY_RETRY).await;
+                    tokio::time::sleep(pause).await;
                 }
                 outcome => return outcome,
             }

@@ -242,7 +242,7 @@ impl Harness {
             providers: vec![provider.clone(), other_provider],
             confirmation: confirm.clone(),
             help: help.clone(),
-            setup: SetupConfig::new(secrets.clone(), setup_host.clone()),
+            setup: SetupConfig::new(secrets.clone(), setup_host.clone(), setup_host.clone()),
             gateway: Arc::new(gateway),
         };
         let service = Service::start_with(config, options.clone()).await.unwrap();

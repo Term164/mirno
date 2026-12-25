@@ -10,6 +10,7 @@ use tauri::{
 };
 
 use crate::closing::{CloseDesk, Step};
+use crate::confirm::DialogParent;
 use mirno_contracts::defaults::WindowSize;
 
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
@@ -31,6 +32,7 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
             request_close(window.app_handle(), label);
         }
         WindowEvent::Destroyed => {
+            window.state::<DialogParent>().window_gone(label);
             // Nothing is typed in the review window, so it goes with the main window.
             if label == MAIN_WINDOW
                 && let Some(review) = window.app_handle().get_webview_window(REVIEW_WINDOW)

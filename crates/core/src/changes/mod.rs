@@ -14,11 +14,13 @@
 //! - [`outcome`] and [`revert`]: what a person can do with a receipt.
 //! - [`restart`]: what the last run left open.
 //!
-//! [`states`] says what may happen to a change in each of its states.
+//! [`allowed`] says which kinds of change a connection takes, and [`states`] what may happen to a
+//! change in each of its states.
 //!
 //! [`ReviewSession`] is what a window labelled `review` gets. It can look at a change and ask for
 //! the approval. It is not reachable from [`crate::ClientSession`], and no agent tool leads here.
 
+mod allowed;
 mod apply;
 mod approve;
 mod draft;

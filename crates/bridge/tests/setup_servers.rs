@@ -15,8 +15,8 @@ use futures_util::FutureExt;
 use mirno_bridge::server::FixtureConfirmation;
 use mirno_contracts::*;
 use mirno_core::{
-    ClientSession, MemorySecrets, NoSetupHost, ReviewSession, Service, ServiceConfig, SetupConfig,
-    SetupSession, SystemClock,
+    ClientSession, MemorySecrets, NoFileDialogs, NoWindows, ReviewSession, Service, ServiceConfig,
+    SetupConfig, SetupSession, SystemClock,
 };
 use mirno_fixtures::{Login, Servers};
 use tokio::sync::mpsc;
@@ -51,7 +51,11 @@ impl Rig {
             providers: vec![],
             confirmation: Arc::new(FixtureConfirmation::new(true)),
             help: Arc::new(mirno_core::NoHelpHost),
-            setup: SetupConfig::new(Arc::new(MemorySecrets::new()), Arc::new(NoSetupHost)),
+            setup: SetupConfig::new(
+                Arc::new(MemorySecrets::new()),
+                Arc::new(NoWindows),
+                Arc::new(NoFileDialogs),
+            ),
             gateway: Arc::new(mirno_core::Gateway::closed("No link in this test.")),
         };
         let service = Service::start(config).await.unwrap();

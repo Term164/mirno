@@ -1,5 +1,5 @@
 use chrono::{DateTime, SecondsFormat, Utc};
-use mirno_contracts::{Cell, ErrorCode, ServiceError};
+use mirno_contracts::{Cell, ErrorCode, ServiceError, defaults};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub(crate) fn stamp(time: DateTime<Utc>) -> String {
@@ -133,14 +133,11 @@ pub(crate) fn same_ignoring_case(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase()
 }
 
-/// Longest name from a database that is put in a sentence.
-const NAME_MAX_CHARS: usize = 64;
-
 /// A name from the database, made safe to put in a sentence.
 pub(crate) fn plain_name(text: &str) -> String {
     text.chars()
         .filter(|c| !is_unsafe_char(*c))
-        .take(NAME_MAX_CHARS)
+        .take(defaults().limits.names_in_text_max_chars)
         .collect()
 }
 

@@ -31,8 +31,8 @@ pub use changes::ReviewSession;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{
     AccessPrompt, ChangeLogin, ChangePrompt, ConnectionSeed, Connector, DriverConnector,
-    ForgetPrompt, LoweringPrompt, PairingPrompt, RemovalPrompt, ReviewedIn, ServiceConfig,
-    ServiceOptions, SettlePrompt, TrustedConfirmation,
+    ForgetPrompt, LoweringPrompt, PairingPrompt, Question, RemovalPrompt, ReviewedIn,
+    ServiceConfig, ServiceOptions, SettlePrompt, TrustedConfirmation,
 };
 pub use help::{HelpHost, NoHelpHost};
 pub use mirno_link::Gateway;
@@ -42,7 +42,8 @@ pub use mirno_store::{
 };
 pub use service::{ClientSession, POLICY_VERSION, Service};
 pub use setup::{
-    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, HostKeyProbe,
-    NoSetupHost, ObservedHostKey, SetupConfig, SetupHost, SetupSession, SetupTarget,
+    AllowAllEndpoints, DriverHostKeyProbe, EndpointPolicy, EndpointRefused, FileDialogs,
+    HostKeyProbe, HostWindows, NoFileDialogs, NoWindows, ObservedHostKey, SetupConfig,
+    SetupSession, SetupTarget,
 };
 pub use util::is_unsafe_char;

@@ -35,7 +35,7 @@ use mirno_contracts::{
     RequestEnvelope, ResponseEnvelope, ReviewRequestEnvelope, ReviewResponseEnvelope, ServiceEvent,
     SetupRequestEnvelope, SetupResponseEnvelope, defaults,
 };
-use mirno_core::{AccessPrompt, ReviewSession, Service, SetupSession, TrustedConfirmation};
+use mirno_core::{Question, ReviewSession, Service, SetupSession, TrustedConfirmation};
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc, watch};
@@ -97,31 +97,7 @@ impl FixtureConfirmation {
 
 #[async_trait]
 impl TrustedConfirmation for FixtureConfirmation {
-    async fn confirm_access(&self, _prompt: AccessPrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_removal(&self, _prompt: mirno_core::RemovalPrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_lowering(&self, _prompt: mirno_core::LoweringPrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_pairing(&self, _prompt: mirno_core::PairingPrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_change(&self, _prompt: mirno_core::ChangePrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_settlement(&self, _prompt: mirno_core::SettlePrompt) -> bool {
-        self.allow
-    }
-
-    async fn confirm_forgetting(&self, _prompt: mirno_core::ForgetPrompt) -> bool {
+    async fn confirm(&self, _question: Question) -> bool {
         self.allow
     }
 }

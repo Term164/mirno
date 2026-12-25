@@ -1,8 +1,11 @@
 //! The lines Claude Code writes with `--output-format stream-json`, as far as Mirno needs them.
 //! Kinds and fields that are not named here are skipped, so a newer version can add more.
 
-use super::super::trouble::Trouble;
-use mirno_contracts::{ErrorCode, NextAction, ServiceError, defaults};
+use super::{
+    super::{trouble::Trouble, unavailable},
+    name,
+};
+use mirno_contracts::{NextAction, ServiceError, defaults};
 use serde::Deserialize;
 
 /// The name Mirno's tools are registered under.
@@ -99,29 +102,30 @@ pub(super) enum Heard {
     Nothing,
 }
 
-fn unavailable(message: &str) -> ServiceError {
-    ServiceError::new(ErrorCode::ProviderUnavailable, message)
-}
-
 impl System {
     /// Trusted only when the program itself lists Mirno's tools and nothing else.
     fn check(&self) -> Heard {
         let (Some(tools), Some(servers)) = (&self.tools, &self.mcp_servers) else {
-            return Heard::NotIsolated(unavailable(
-                "This version of Claude Code does not say which tools it has, so Mirno stopped it.",
-            ));
+            return Heard::NotIsolated(unavailable(format!(
+                "This version of {} does not say which tools it has, so Mirno stopped it.",
+                name()
+            )));
         };
         if tools.iter().any(|tool| !tool.starts_with(&tool_prefix()))
             || servers.iter().any(|one| one.name != server())
         {
-            return Heard::NotIsolated(unavailable(
-                "Claude Code started with tools that are not Mirno's, so Mirno stopped it.",
-            ));
+            return Heard::NotIsolated(unavailable(format!(
+                "{} started with tools that are not Mirno's, so Mirno stopped it.",
+                name()
+            )));
         }
         if tools.is_empty() || !servers.iter().any(|server| server.status == "connected") {
             return Heard::NotIsolated(
-                unavailable("Claude Code could not reach Mirno's tools. Try again.")
-                    .with_action(NextAction::Retry),
+                unavailable(format!(
+                    "{} could not reach Mirno's tools. Try again.",
+                    name()
+                ))
+                .with_action(NextAction::Retry),
             );
         }
         Heard::Ready

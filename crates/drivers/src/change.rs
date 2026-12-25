@@ -50,11 +50,16 @@ impl StoredValue {
     }
 }
 
+/// How PostgreSQL writes `true`. It is the only engine here with a type for it.
+const POSTGRES_TRUE: &str = "t";
+
 /// The cell a query of the same value gives, made from the text a server writes for it.
 fn typed_cell(kind: ColumnType, text: &str) -> Cell {
     let v = text.to_owned();
     match kind {
-        ColumnType::Bool => Cell::Bool { v: text == "t" },
+        ColumnType::Bool => Cell::Bool {
+            v: text == POSTGRES_TRUE,
+        },
         ColumnType::Int => Cell::Int { v },
         ColumnType::Decimal => Cell::Decimal { v },
         ColumnType::Float => Cell::Float { v },

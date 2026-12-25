@@ -10,6 +10,7 @@ pub struct Defaults {
     pub help: Help,
     pub limits: Limits,
     pub charts: Charts,
+    pub store: Store,
     pub simulator: Simulator,
     pub agents: Agents,
     pub link: Link,
@@ -62,6 +63,16 @@ pub struct Bridge {
     pub token_min_chars: usize,
 }
 
+/// Mirno's own file.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Store {
+    /// How long to wait for another process that holds the file.
+    pub busy_wait_ms: u64,
+    /// Pause between attempts when the engine has no memory left.
+    pub memory_retry_ms: u64,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Product {
@@ -91,6 +102,8 @@ pub struct Help {
     pub newest_release_path: String,
     pub problem_path: String,
     pub update_timeout_ms: u64,
+    /// The head of the answer is a few thousand bytes.
+    pub update_answer_max_bytes: u64,
     pub log_file: String,
     /// A longer file is set aside and a new one begins. One is kept beside the file in use.
     pub log_max_bytes: u64,
@@ -132,6 +145,11 @@ pub struct LiveAgent {
     /// The first one is used until a person chooses another. Empty for a program that lists its
     /// models itself.
     pub models: Vec<String>,
+    pub capabilities: crate::ProviderCapabilities,
+    /// Whether what it reads goes to a provider outside this computer.
+    pub leaves_device: bool,
+    /// What a person reads about its tools before the first question.
+    pub disclosure: String,
 }
 
 /// How a person gets a program and signs in to it. Mirno shows the commands and never runs them.
@@ -281,6 +299,10 @@ pub struct Limits {
     pub result_handles_max: usize,
     /// How much of the first prompt becomes the thread title.
     pub thread_title_max_chars: usize,
+    /// Longest name of a table or column inside a sentence.
+    pub names_in_text_max_chars: usize,
+    /// Longest key of a row inside a sentence. The rows below it show it in full.
+    pub keys_in_text_max_chars: usize,
     /// Longest name Mirno gives a file with the rows of a result, without its ending.
     pub export_name_max_chars: usize,
     /// Longest title or measure of a chart.

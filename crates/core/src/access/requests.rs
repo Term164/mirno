@@ -3,6 +3,7 @@
 use super::{Asker, Coverage, Ended, Wanted};
 use crate::{
     AccessPrompt, Service,
+    audit::AllowedBy,
     runtime::ConnRuntime,
     state::{AccessAnswer, Asked, Question, Refused, TurnCtx},
     util::{broken_off, invalid, not_found},
@@ -231,7 +232,7 @@ impl Service {
         };
         if rt.rules().grants_local_agents && !leaves_device {
             let grant = self
-                .create_grant(&request, rt, Vec::new(), "auto-local")
+                .create_grant(&request, rt, Vec::new(), AllowedBy::LocalRule)
                 .await?;
             if let Some(turn) = turn {
                 self.push_part(
@@ -424,9 +425,7 @@ impl Service {
             denied_columns: denied.clone(),
             whole_conversation: covers_the_conversation(&request).then(|| self.grant_lasts()),
         };
-        let pressed = self
-            .pressed(self.confirmation.confirm_access(question))
-            .await;
+        let pressed = self.pressed(crate::Question::Access(question)).await;
         let confirmed = pressed == Some(true);
 
         let Some(answer) = prompt.end() else {
@@ -458,7 +457,10 @@ impl Service {
                 return Ok(None);
             }
         };
-        match self.create_grant(&request, &rt, denied, "confirmed").await {
+        match self
+            .create_grant(&request, &rt, denied, AllowedBy::Dialog)
+            .await
+        {
             Ok(grant) => {
                 self.clients.answered(&request, None, self.clock.now());
                 let _ = answer.send(AccessAnswer::Allowed);

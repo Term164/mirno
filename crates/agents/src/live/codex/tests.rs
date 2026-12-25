@@ -3,6 +3,7 @@
 
 use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
+use crate::AgentProvider;
 use mirno_contracts::{ToolCall, ToolOutput};
 use mirno_link::Gateway;
 use std::{fs, os::unix::fs::PermissionsExt, time::Instant};

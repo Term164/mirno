@@ -3,7 +3,7 @@
 
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     util::{invalid, not_found},
 };
 use mirno_agents::ProgramChoice;
@@ -30,8 +30,8 @@ impl Service {
         let provider = self.with_program(provider_id)?;
         let _alone = self.no_open_dialog()?;
         let near = provider.program.and_then(|program| program.path);
-        let host = &self.setup.config.host;
-        let picked = host
+        let files = &self.setup.config.files;
+        let picked = files
             .choose_program(&provider.name, near.map(PathBuf::from))
             .await?;
         let Some(program) = picked else {
@@ -105,7 +105,7 @@ impl Service {
             actor: &Actor::Person,
             rt: None,
             request_id,
-            authorization: &format!("person:{provider_id}"),
+            allowed_by: AllowedBy::PersonFor(provider_id.to_owned()),
             elapsed: Duration::ZERO,
             rows: None,
             outcome,

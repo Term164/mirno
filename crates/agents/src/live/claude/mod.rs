@@ -3,16 +3,17 @@
 mod stream;
 
 use super::{
-    Surroundings, briefing,
+    LiveProgram, Surroundings, briefing,
     gate::Gate,
     installation::Installation,
     process::Running,
     session::{Speech, conclude, say, until_stopped},
     trouble::failed,
+    unavailable,
 };
-use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
+use crate::{Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
-use mirno_contracts::{ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults};
+use mirno_contracts::{ProviderStatus, ServiceError, TurnOutcome, defaults};
 use mirno_link::{KEY_VARIABLE, Pass, SOCKET_VARIABLE};
 use serde::Deserialize;
 use serde_json::json;
@@ -40,8 +41,15 @@ struct SignIn {
     logged_in: bool,
 }
 
+fn name() -> &'static str {
+    &defaults().agents.claude_code.name
+}
+
 fn unverified() -> ServiceError {
-    failed("Claude Code answered before it said which tools it has.")
+    failed(format!(
+        "{} answered before it said which tools it has.",
+        name()
+    ))
 }
 
 /// How long one tool call may take: a person may have to allow it, and then it runs. Questions
@@ -72,28 +80,6 @@ impl ClaudeCode {
     pub fn in_folders(mut self, folders: Vec<PathBuf>) -> Self {
         self.installation.folders = folders;
         self
-    }
-
-    async fn status(&self) -> ProviderStatus {
-        let ready = self.surroundings.ready().map(|(_, folder)| folder);
-        let (found, folder) = match self.installation.probe(ready).await {
-            Ok(probed) => probed,
-            Err(status) => return status,
-        };
-        let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
-        let asking = self
-            .installation
-            .launch(&found.program, folder, arguments)
-            .ask();
-        let version = found.version.clone();
-        match asking
-            .await
-            .map(|text| serde_json::from_str::<SignIn>(&text))
-        {
-            Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
-            Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
-            _ => self.installation.unclear("whether you are signed in"),
-        }
     }
 
     /// Everything that makes the session Mirno's: no tools of its own, no settings, servers or
@@ -154,7 +140,7 @@ impl ClaudeCode {
         ];
         let running = launch.start().map_err(|error| {
             tracing::warn!(%error, "Claude Code did not start");
-            failed("Claude Code could not be started.")
+            failed(format!("{} could not be started.", name()))
         })?;
         if let Some(group) = running.group() {
             pass.hand_to(group);
@@ -176,14 +162,14 @@ async fn next_line(
     } else {
         tokio::time::timeout_at(deadline, running.hear())
             .await
-            .map_err(|_| failed("Claude Code did not start in time."))?
+            .map_err(|_| failed(format!("{} did not start in time.", name())))?
     };
     heard.map_err(broken)
 }
 
 fn broken(error: std::io::Error) -> ServiceError {
     tracing::warn!(%error, "the link to Claude Code broke");
-    failed("Claude Code stopped unexpectedly.")
+    failed(format!("{} stopped unexpectedly.", name()))
 }
 
 /// Asks the question and passes the answer on until the program is done or a person stops it.
@@ -209,9 +195,7 @@ async fn converse(
             }
             Heard::NotIsolated(error) => return Err(error),
             Heard::Finished(outcome) => {
-                return Ok(
-                    outcome.map_err(|trouble| trouble.explain(&defaults().agents.claude_code.name))
-                );
+                return Ok(outcome.map_err(|trouble| trouble.explain(name())));
             }
             Heard::ToolAnnounced if gate.is_trusted() => {
                 gate.announce();
@@ -230,35 +214,46 @@ async fn converse(
         }
         say(events, text).await?;
     }
-    Err(failed("Claude Code stopped before it was done."))
+    Err(failed(format!("{} stopped before it was done.", name())))
 }
 
 #[async_trait]
-impl AgentProvider for ClaudeCode {
-    fn at_start(&self) -> Option<Provider> {
-        Some(self.installation.described(ProviderStatus::Checking))
+impl LiveProgram for ClaudeCode {
+    fn installation(&self) -> &Installation {
+        &self.installation
     }
 
-    fn program_choice(&self) -> Option<&ProgramChoice> {
-        self.installation.choice()
+    async fn status(&self) -> ProviderStatus {
+        let ready = self.surroundings.ready().map(|(_, folder)| folder);
+        let (found, folder) = match self.installation.probe(ready).await {
+            Ok(probed) => probed,
+            Err(status) => return status,
+        };
+        let arguments = ["auth", "status", "--json"].map(OsString::from).to_vec();
+        let asking = self
+            .installation
+            .launch(&found.program, folder, arguments)
+            .ask();
+        let version = found.version.clone();
+        match asking
+            .await
+            .map(|text| serde_json::from_str::<SignIn>(&text))
+        {
+            Ok(Ok(SignIn { logged_in: true })) => ProviderStatus::Ready { version },
+            Ok(Ok(SignIn { logged_in: false })) => ProviderStatus::NotAuthenticated { version },
+            _ => self.installation.unclear("whether you are signed in"),
+        }
     }
 
-    async fn discover(&self) -> Provider {
-        self.installation.described(self.status().await)
-    }
-
-    async fn prompt(
+    async fn answer(
         &self,
         prompt: Prompt,
+        model: Option<String>,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let (link, folder) = self
-            .surroundings
-            .ready()
-            .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
-        let model = self.installation.model_for(prompt.model.as_ref())?;
+        let (link, folder) = self.surroundings.ready().map_err(unavailable)?;
         let patience = Duration::from_millis(defaults().agents.announce_wait_ms);
         let gate = Arc::new(Gate::new(tools, patience));
         let pass = link.admit(gate.clone());

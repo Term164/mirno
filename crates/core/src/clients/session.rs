@@ -2,7 +2,7 @@
 
 use crate::{
     Service,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     state::PairedSession,
 };
 use async_trait::async_trait;
@@ -88,7 +88,7 @@ impl Service {
             actor: &session.actor(),
             rt: None,
             request_id: "-",
-            authorization: "paired",
+            allowed_by: AllowedBy::Pairing,
             elapsed: Duration::ZERO,
             rows: None,
             outcome,

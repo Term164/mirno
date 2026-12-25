@@ -132,6 +132,7 @@ pub(crate) fn write_error(error: &Error) -> DriverError {
     let Error::Server(failure) = error else {
         return cannot_write(say::CONNECTION_LOST);
     };
+    tracing::info!(number = failure.code, "the server refused a change");
     match failure.code {
         code if codes::TIMED_OUT.contains(&code) || code == codes::INTERRUPTED => took_too_long(),
         code if codes::ACCESS_DENIED.contains(&code) => {
@@ -199,6 +200,7 @@ fn connect_refusal(code: u16) -> DriverError {
 }
 
 fn server(code: u16, message: &str, phase: Phase) -> DriverError {
+    tracing::info!(number = code, "the server refused a statement");
     if codes::LOGIN_REFUSED.contains(&code) {
         return DriverError::new(
             ErrorCode::ConnectionFailed,

@@ -7,17 +7,18 @@ mod calls;
 mod wire;
 
 use super::{
-    Surroundings, briefing,
+    LiveProgram, Surroundings, briefing,
     installation::Installation,
     process::Running,
     session::{Speech, conclude, say, until_stopped},
     trouble::failed,
+    unavailable,
 };
-use crate::{AgentProvider, ProgramChoice, Prompt, ProviderEvent, ToolHost};
+use crate::{Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use calls::Calls;
 use mirno_contracts::{
-    ErrorCode, Provider, ProviderStatus, ServiceError, TurnOutcome, defaults, tool_definitions,
+    ErrorCode, ProviderStatus, ServiceError, TurnOutcome, defaults, tool_definitions,
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -288,6 +289,19 @@ impl Codex {
             requests: 0,
         })
     }
+}
+
+/// The names, with the one Codex would choose first.
+fn in_order(mut models: Models) -> Vec<String> {
+    models.data.sort_by_key(|model| !model.is_default);
+    models.data.into_iter().map(|model| model.model).collect()
+}
+
+#[async_trait]
+impl LiveProgram for Codex {
+    fn installation(&self) -> &Installation {
+        &self.installation
+    }
 
     async fn status(&self) -> ProviderStatus {
         let folder = self.surroundings.folder();
@@ -328,41 +342,16 @@ impl Codex {
         session.running.finish().await;
         status
     }
-}
 
-/// The names, with the one Codex would choose first.
-fn in_order(mut models: Models) -> Vec<String> {
-    models.data.sort_by_key(|model| !model.is_default);
-    models.data.into_iter().map(|model| model.model).collect()
-}
-
-#[async_trait]
-impl AgentProvider for Codex {
-    fn at_start(&self) -> Option<Provider> {
-        Some(self.installation.described(ProviderStatus::Checking))
-    }
-
-    fn program_choice(&self) -> Option<&ProgramChoice> {
-        self.installation.choice()
-    }
-
-    async fn discover(&self) -> Provider {
-        let status = self.status().await;
-        self.installation.described(status)
-    }
-
-    async fn prompt(
+    async fn answer(
         &self,
         prompt: Prompt,
+        model: Option<String>,
         tools: Arc<dyn ToolHost>,
         events: mpsc::Sender<ProviderEvent>,
         stop: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, ServiceError> {
-        let folder = self
-            .surroundings
-            .folder()
-            .map_err(|reason| ServiceError::new(ErrorCode::ProviderUnavailable, reason))?;
-        let model = self.installation.model_for(prompt.model.as_ref())?;
+        let folder = self.surroundings.folder().map_err(unavailable)?;
         let mut session = self.open(&self.installation.program()?, folder)?;
         let mut calls = Calls::new(tools);
         let limit = Duration::from_millis(defaults().agents.start_timeout_ms);

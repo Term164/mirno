@@ -3,7 +3,7 @@
 use crate::{
     Service,
     access::Authorization,
-    audit::{Audit, AuditKind, Outcome},
+    audit::{AllowedBy, Audit, AuditKind, Outcome},
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     service::WorkGuard,
@@ -132,7 +132,7 @@ impl Service {
                     actor: request.actor,
                     rt: Some(rt),
                     request_id: request.request_id,
-                    authorization: "none",
+                    allowed_by: AllowedBy::Nothing,
                     elapsed: Duration::ZERO,
                     rows: None,
                     outcome: Outcome::Refused(error.code),

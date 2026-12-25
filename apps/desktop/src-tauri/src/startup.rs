@@ -1,7 +1,7 @@
 //! Builds the service this app runs: its data folder, the credential store, the native dialogs
 //! and, in a build that has them, the sample projects.
 
-use crate::{confirm::NativeConfirmation, help::NativeHelpHost, setup::NativeSetupHost};
+use crate::{confirm::NativeConfirmation, help::NativeHelpHost, setup::NativeHost};
 use mirno_contracts::{ErrorCode, ServiceError};
 use mirno_core::{Gateway, Service, ServiceConfig, SetupConfig};
 use mirno_store::KeyringStore;
@@ -15,12 +15,14 @@ pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceEr
             "The app data folder could not be found.",
         )
     })?;
+    let host = Arc::new(NativeHost::new(handle.clone()));
     // Secrets go to the operating system credential store and nowhere else.
     let setup = SetupConfig::new(
         Arc::new(KeyringStore::new(
             mirno_contracts::defaults().product.slug.clone(),
         )),
-        Arc::new(NativeSetupHost::new(handle.clone())),
+        host.clone(),
+        host,
     );
     let mut config = ServiceConfig::new(
         &data_dir,
