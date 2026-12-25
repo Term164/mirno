@@ -513,3 +513,9 @@ How it works is in [Changing data](changes.md).
   Why: A selection is a block of the screen. Kept over other rows, a copy or a deletion would take rows that nobody picked. (2026-12-25)
 - A record that this version cannot read is left out with a line in the log. A message keeps its place and says why it is empty, and an access that cannot be read counts as not given.
   Why: One bad record must not cost a person the rest of their work or the start of the app. The form of everything that is stored is pinned by tests, so a change of it is noticed first. (2026-12-25)
+- What differs between the engines for the service is answered in one place, `crates/core/src/engine.rs`.
+  Why: The answers were spread over several files, so a fourth engine would have been found by its bugs. (2026-12-25)
+- A host answers one kind of question, `Question`, and each has its own system dialog.
+  Why: Every new question meant a new method in every host, also in the ones for tests. A question without a dialog now does not compile. (2026-12-25)
+- What allowed a recorded action is a type, and the words in the store stay the same.
+  Why: It was free text, so a typing mistake would have changed the history without an error. (2026-12-25)
