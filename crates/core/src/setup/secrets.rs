@@ -500,18 +500,39 @@ impl Service {
 
     /// Deletes entries a connection no longer uses. They are left behind when the credential store
     /// fails during [`Self::delete_superseded`]; the connection's own record says what should exist.
+    /// Stops at the first failure and answers false, because the store then fails for all of them.
     pub(crate) async fn sweep_secrets(
         &self,
         id: &mirno_contracts::ConnectionId,
         homes: &EachSecret<SecretHome>,
-    ) {
+    ) -> bool {
         for (kind, home) in homes.iter() {
             if *home != SecretHome::Keychain
                 && self.secret_delete(SecretKey::new(id, kind)).await.is_err()
             {
                 tracing::warn!("an obsolete stored secret could not be removed");
+                return false;
             }
         }
+        true
+    }
+
+    /// Deletes what removed connections left in the credential store, for a store that was locked
+    /// when the secret and then the connection went. Runs beside the start, which it must not hold
+    /// up: the number of removed connections only grows.
+    pub(crate) fn sweep_removed_connections(
+        self: &Arc<Self>,
+        removed: Vec<mirno_contracts::ConnectionId>,
+    ) {
+        let service = Arc::clone(self);
+        tokio::spawn(async move {
+            let nothing = EachSecret::from_fn(|_| SecretHome::None);
+            for id in removed {
+                if !service.sweep_secrets(&id, &nothing).await {
+                    return;
+                }
+            }
+        });
     }
 
     /// Puts earlier values back, or removes what did not exist. Failures are logged without values.

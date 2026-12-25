@@ -43,6 +43,9 @@ impl Service {
             .filter_map(|(kind, home)| (*home == SecretHome::Keychain).then_some(kind))
             .collect();
         let undo = self.take_secrets(&id, &kinds).await?;
+        // One that was let go while the store was locked. It never holds up the removal: what
+        // stays now goes at the next start.
+        self.sweep_secrets(&id, &user.homes).await;
         let at = stamp(self.clock.now());
         let (connection, project_id, was_default) = (
             id.clone(),
