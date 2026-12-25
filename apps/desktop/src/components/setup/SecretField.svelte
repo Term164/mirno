@@ -1,6 +1,6 @@
 <script lang="ts">
   import { CircleAlert, Info } from "@lucide/svelte";
-  import { secretName, type SecretKind } from "../../lib/setup/form";
+  import { secretName, type SecretKind } from "../../lib/setup/secret-input";
   import { useSetup } from "../../lib/setup/context";
   import { secretStateText } from "../../lib/setup/text";
 
@@ -15,7 +15,7 @@
   const setup = useSetup();
   const state = $derived(setup.secrets.state(kind));
   const input = $derived(setup.secrets.input(kind));
-  const problem = $derived(setup.problem(kind));
+  const problem = $derived(setup.fields.of(kind));
   const showInput = $derived(state === "notSet" || input.change === "set");
   const name = $derived(secretName(kind));
 
@@ -90,7 +90,7 @@
         aria-describedby={describedby}
         value={input.text}
         oninput={(event) => setup.typeSecret(kind, event.currentTarget.value)}
-        onblur={() => setup.touch(kind)}
+        onblur={() => setup.fields.leave(kind)}
       />
     </div>
   {/if}

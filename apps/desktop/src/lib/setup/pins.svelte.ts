@@ -1,5 +1,5 @@
 import type { HostKeyFinding } from "@mirno/contracts";
-import type { FormValues } from "./form";
+import { type FormValues } from "./form";
 
 /** The SSH host and port a key belongs to. */
 export function hostPortOf(values: FormValues): string {

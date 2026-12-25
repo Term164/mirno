@@ -1,12 +1,12 @@
 <script lang="ts">
   import { CircleAlert } from "@lucide/svelte";
-  import { isLoopbackHost } from "../../lib/setup/form";
+  import { isLoopbackHost } from "../../lib/setup/validate";
   import { useSetup } from "../../lib/setup/context";
   import FileInput from "./FileInput.svelte";
 
   const setup = useSetup();
   const loopback = $derived(isLoopbackHost(setup.values.host));
-  const problem = $derived(setup.problem("tls"));
+  const problem = $derived(setup.fields.of("tls"));
 </script>
 
 <section aria-labelledby="sec-tls">
@@ -25,7 +25,7 @@
         checked={setup.values.tls === "verify"}
         onchange={() => {
           setup.values.tls = "verify";
-          setup.touch("tls");
+          setup.fields.leave("tls");
         }}
       />
       <span>
@@ -44,7 +44,7 @@
         disabled={!loopback && setup.values.tls !== "loopbackOnly"}
         onchange={() => {
           setup.values.tls = "loopbackOnly";
-          setup.touch("tls");
+          setup.fields.leave("tls");
         }}
       />
       <span>

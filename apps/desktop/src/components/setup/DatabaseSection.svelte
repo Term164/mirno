@@ -26,7 +26,7 @@
         id="setup-host"
         label="Host"
         hint="Or paste a connection URL here to fill in the form."
-        error={setup.problem("host")}
+        error={setup.fields.of("host")}
       >
         {#snippet children({ id, describedby, invalid })}
           <input
@@ -41,16 +41,16 @@
             onpaste={(event) => {
               if (setup.takeUrl(event.clipboardData?.getData("text") ?? "")) event.preventDefault();
             }}
-            oninput={() => setup.clearProblem("host")}
+            oninput={() => setup.fields.clear("host")}
             onchange={() => {
               if (setup.takeUrl(setup.values.host) && setup.values.host.includes("://"))
                 setup.values.host = "";
             }}
-            onblur={() => setup.touch("host")}
+            onblur={() => setup.fields.leave("host")}
           />
         {/snippet}
       </Field>
-      <Field id="setup-port" label="Port" error={setup.problem("port")}>
+      <Field id="setup-port" label="Port" error={setup.fields.of("port")}>
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
@@ -61,14 +61,14 @@
             aria-describedby={describedby}
             aria-invalid={invalid}
             bind:value={setup.values.port}
-            onblur={() => setup.touch("port")}
+            onblur={() => setup.fields.leave("port")}
           />
         {/snippet}
       </Field>
     </div>
 
     <div class="pair even">
-      <Field id="setup-database" label="Database" error={setup.problem("database")}>
+      <Field id="setup-database" label="Database" error={setup.fields.of("database")}>
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
@@ -79,7 +79,7 @@
             aria-describedby={describedby}
             aria-invalid={invalid}
             bind:value={setup.values.database}
-            onblur={() => setup.touch("database")}
+            onblur={() => setup.fields.leave("database")}
           />
         {/snippet}
       </Field>
@@ -89,7 +89,7 @@
           label="Schema"
           optional
           hint="Leave empty to use public."
-          error={setup.problem("schema")}
+          error={setup.fields.of("schema")}
         >
           {#snippet children({ id, describedby, invalid })}
             <input
@@ -101,7 +101,7 @@
               aria-describedby={describedby}
               aria-invalid={invalid}
               bind:value={setup.values.schema}
-              onblur={() => setup.touch("schema")}
+              onblur={() => setup.fields.leave("schema")}
             />
           {/snippet}
         </Field>
@@ -112,7 +112,7 @@
       id="setup-user"
       label="User name"
       hint="Use an account that can only read. Agents need one, and the check tells you if this one is."
-      error={setup.problem("user")}
+      error={setup.fields.of("user")}
     >
       {#snippet children({ id, describedby, invalid })}
         <input
@@ -124,7 +124,7 @@
           aria-describedby={describedby}
           aria-invalid={invalid}
           bind:value={setup.values.user}
-          onblur={() => setup.touch("user")}
+          onblur={() => setup.fields.leave("user")}
         />
       {/snippet}
     </Field>

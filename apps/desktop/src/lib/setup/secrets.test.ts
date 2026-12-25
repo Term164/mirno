@@ -38,17 +38,17 @@ describe("secrets in requests", () => {
     });
     state.values.host = "other.example.test";
     // The window does not guess. Nothing blocks until the service has answered.
-    expect(state.errors["password"]).toBeUndefined();
+    expect(state.fields.all["password"]).toBeUndefined();
     await state.save();
     expect(sent(transport.requests, "saveDraft")).toHaveLength(1);
     expect(state.saved).toBeNull();
     expect(state.saveError).toBeNull();
-    expect(state.problem("password")).toMatch(/Enter the password again/);
+    expect(state.fields.of("password")).toMatch(/Enter the password again/);
     expect(state.secrets.inputs.password.change).toBe("set");
-    expect(focusAsked(state.focusProblem)).toBe(true);
+    expect(focusAsked(state.fields.focusFirst)).toBe(true);
     // Typing the password goes on from there, and the old refusal does not block.
     state.typeSecret("password", SECRET);
-    expect(state.problem("password")).toBeNull();
+    expect(state.fields.of("password")).toBeNull();
     await state.check();
     expect(state.checkSession.report).not.toBeNull();
   });
@@ -60,12 +60,12 @@ describe("secrets in requests", () => {
       refuseKeep: { password: true },
     });
     await state.check();
-    expect(state.problem("password")).not.toBeNull();
+    expect(state.fields.of("password")).not.toBeNull();
     state.chooseSecretOption("password", "keep");
     await state.check();
     // Still refused: the same answer, not a stale one, and no other check ran in between.
     expect(state.checkSession.error).toBeNull();
-    expect(state.problem("password")).not.toBeNull();
+    expect(state.fields.of("password")).not.toBeNull();
   });
 
   it("puts a refused passphrase beside the passphrase", async () => {
@@ -84,7 +84,7 @@ describe("secrets in requests", () => {
       refuseKeep: { sshPassphrase: true },
     });
     await state.check();
-    expect(state.problem("sshPassphrase")).toMatch(/passphrase again/);
+    expect(state.fields.of("sshPassphrase")).toMatch(/passphrase again/);
   });
 
   it("puts a refused password for changes beside its own field, and leaves the other alone", async () => {
@@ -98,8 +98,8 @@ describe("secrets in requests", () => {
     });
     state.values.changeUser = "another-writer";
     await state.save();
-    expect(state.problem("changePassword")).toMatch(/account for changes again/);
-    expect(state.problem("password")).toBeNull();
+    expect(state.fields.of("changePassword")).toMatch(/account for changes again/);
+    expect(state.fields.of("password")).toBeNull();
     state.typeSecret("changePassword", SECRET);
     await state.save();
     expect(state.saved).not.toBeNull();

@@ -2,20 +2,20 @@ import { describe, expect, it } from "vitest";
 import { newDraft } from "../testing/setup-memory";
 import {
   blankValues,
-  eachSecret,
   fromDraft,
-  isLoopbackHost,
   isLowering,
   portAfterEngineChange,
+  toDraft,
+  type FormValues,
+} from "./form";
+import {
+  eachSecret,
   noSecretInput,
   secretChanges,
-  fieldInUse,
-  toDraft,
-  validateValues,
   type EachSecret,
-  type FormValues,
   type SecretInput,
-} from "./form";
+} from "./secret-input";
+import { isLoopbackHost, fieldInUse, validateValues } from "./validate";
 import { defaults } from "@mirno/contracts";
 
 const limits = {

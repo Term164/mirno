@@ -186,8 +186,8 @@ describe("checks and staleness", () => {
     const { state, transport } = await open();
     await state.check();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(0);
-    expect(state.attempted).toBe(true);
-    expect(focusAsked(state.focusProblem)).toBe(true);
+    expect(state.fields.attempted).toBe(true);
+    expect(focusAsked(state.fields.focusFirst)).toBe(true);
   });
 
   it("takes a new default port with the engine and drops the schema", async () => {

@@ -1,4 +1,5 @@
 import type { SecretChange, SecretState, SecretStates } from "@mirno/contracts";
+import { type FormValues } from "./form";
 import {
   SECRET_KINDS,
   eachSecret,
@@ -6,10 +7,9 @@ import {
   secretChanges,
   secretTouched,
   type EachSecret,
-  type FormValues,
   type SecretInput,
   type SecretKind,
-} from "./form";
+} from "./secret-input";
 
 /**
  * The typed secrets and what the service holds for them. The text lives here and in the field that

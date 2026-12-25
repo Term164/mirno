@@ -30,7 +30,7 @@
 
   <ProjectField />
 
-  <Field id="setup-name" label="Name" error={setup.problem("name")}>
+  <Field id="setup-name" label="Name" error={setup.fields.of("name")}>
     {#snippet children({ id, describedby, invalid })}
       <input
         {id}
@@ -41,8 +41,8 @@
         aria-describedby={describedby}
         aria-invalid={invalid}
         bind:value={setup.values.name}
-        oninput={() => setup.clearProblem("name")}
-        onblur={() => setup.touch("name")}
+        oninput={() => setup.fields.clear("name")}
+        onblur={() => setup.fields.leave("name")}
       />
     {/snippet}
   </Field>

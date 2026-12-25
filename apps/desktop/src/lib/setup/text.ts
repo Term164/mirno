@@ -6,7 +6,7 @@ import {
   type SecretState,
   type StepStatus,
 } from "@mirno/contracts";
-import { secretName, type SecretKind } from "./form";
+import { secretName, type SecretKind } from "./secret-input";
 
 const STEP_LABELS: Record<CheckStepKind, string> = {
   file: "SQLite file",

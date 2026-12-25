@@ -1,6 +1,6 @@
 <script lang="ts">
   import { CircleAlert, X } from "@lucide/svelte";
-  import type { RestrictedRow } from "../../lib/setup/form";
+  import { type RestrictedRow } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
 
   interface Props {
@@ -12,8 +12,8 @@
   let { row, index, onRemove }: Props = $props();
 
   const setup = useSetup();
-  const tableProblem = $derived(setup.problem(`restricted.${row.key}.table`));
-  const columnProblem = $derived(setup.problem(`restricted.${row.key}.column`));
+  const tableProblem = $derived(setup.fields.of(`restricted.${row.key}.table`));
+  const columnProblem = $derived(setup.fields.of(`restricted.${row.key}.column`));
 </script>
 
 <li>
@@ -28,7 +28,7 @@
       aria-invalid={tableProblem ? true : undefined}
       aria-describedby={tableProblem ? `restricted-${row.key}-table-error` : undefined}
       bind:value={row.table}
-      onblur={() => setup.touch(`restricted.${row.key}.table`)}
+      onblur={() => setup.fields.leave(`restricted.${row.key}.table`)}
     />
     {#if tableProblem}
       <p id="restricted-{row.key}-table-error" class="error">
@@ -47,7 +47,7 @@
       aria-invalid={columnProblem ? true : undefined}
       aria-describedby={columnProblem ? `restricted-${row.key}-column-error` : undefined}
       bind:value={row.column}
-      onblur={() => setup.touch(`restricted.${row.key}.column`)}
+      onblur={() => setup.fields.leave(`restricted.${row.key}.column`)}
     />
     {#if columnProblem}
       <p id="restricted-{row.key}-column-error" class="error">

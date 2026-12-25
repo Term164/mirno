@@ -32,7 +32,7 @@
 
   {#if on}
     <div class="pair">
-      <Field id="setup-ssh-host" label="SSH host" error={setup.problem("sshHost")}>
+      <Field id="setup-ssh-host" label="SSH host" error={setup.fields.of("sshHost")}>
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
@@ -43,11 +43,11 @@
             aria-describedby={describedby}
             aria-invalid={invalid}
             bind:value={setup.values.sshHost}
-            onblur={() => setup.touch("sshHost")}
+            onblur={() => setup.fields.leave("sshHost")}
           />
         {/snippet}
       </Field>
-      <Field id="setup-ssh-port" label="SSH port" error={setup.problem("sshPort")}>
+      <Field id="setup-ssh-port" label="SSH port" error={setup.fields.of("sshPort")}>
         {#snippet children({ id, describedby, invalid })}
           <input
             {id}
@@ -58,13 +58,13 @@
             aria-describedby={describedby}
             aria-invalid={invalid}
             bind:value={setup.values.sshPort}
-            onblur={() => setup.touch("sshPort")}
+            onblur={() => setup.fields.leave("sshPort")}
           />
         {/snippet}
       </Field>
     </div>
 
-    <Field id="setup-ssh-user" label="SSH user name" error={setup.problem("sshUser")}>
+    <Field id="setup-ssh-user" label="SSH user name" error={setup.fields.of("sshUser")}>
       {#snippet children({ id, describedby, invalid })}
         <input
           {id}
@@ -75,7 +75,7 @@
           aria-describedby={describedby}
           aria-invalid={invalid}
           bind:value={setup.values.sshUser}
-          onblur={() => setup.touch("sshUser")}
+          onblur={() => setup.fields.leave("sshUser")}
         />
       {/snippet}
     </Field>

@@ -5,8 +5,8 @@
 
   const setup = useSetup();
   const editor = $derived(setup.projectEditor.form);
-  const projectError = $derived(setup.problem("project"));
-  const nameError = $derived(setup.problem("projectName"));
+  const projectError = $derived(setup.fields.of("project"));
+  const nameError = $derived(setup.fields.of("projectName"));
 
   let nameInput = $state<HTMLInputElement | undefined>();
 
@@ -54,9 +54,9 @@
           value={setup.values.projectId ?? ""}
           onchange={(event) => {
             setup.values.projectId = event.currentTarget.value || null;
-            setup.touch("project");
+            setup.fields.leave("project");
           }}
-          onblur={() => setup.touch("project")}
+          onblur={() => setup.fields.leave("project")}
         >
           <option value="">Choose a project</option>
           {#each setup.projects as project (project.id)}

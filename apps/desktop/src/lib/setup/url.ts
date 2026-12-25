@@ -1,5 +1,6 @@
 import type { Dialect } from "@mirno/contracts";
-import { defaultPort, isLoopbackHost, type FormValues } from "./form";
+import { defaultPort, type FormValues } from "./form";
+import { isLoopbackHost } from "./validate";
 
 /** What a connection URL says. The password is kept apart, because it goes to its own field. */
 export interface UrlParts {

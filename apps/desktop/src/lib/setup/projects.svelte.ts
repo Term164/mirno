@@ -1,6 +1,7 @@
 import type { Project, ServiceError, SetupLimits } from "@mirno/contracts";
 import { announcer } from "../announce.svelte";
 import type { FocusSignal } from "../focus.svelte";
+import type { FieldProblems } from "./fields.svelte";
 
 /** The name the person is typing for a project they make or rename. */
 export interface ProjectForm {
@@ -23,9 +24,7 @@ export interface ProjectEditorHost {
       | { kind: "createProject"; name: string }
       | { kind: "renameProject"; projectId: string; name: string },
   ): Promise<{ ok: true; response: { project: Project } } | { ok: false; error: ServiceError }>;
-  setProblem(field: string, message: string): void;
-  problemFor(field: string, detail: ServiceError): void;
-  clearProblem(field: string): void;
+  readonly fields: Pick<FieldProblems, "tell" | "fail" | "clear">;
 }
 
 const FIELD = "projectName";
@@ -45,12 +44,12 @@ export class ProjectEditor {
       name: mode === "rename" ? (this.#host.project?.name ?? "") : "",
       busy: false,
     };
-    this.#host.clearProblem(FIELD);
+    this.#host.fields.clear(FIELD);
   }
 
   cancel(): void {
     this.form = null;
-    this.#host.clearProblem(FIELD);
+    this.#host.fields.clear(FIELD);
   }
 
   async submit(): Promise<void> {
@@ -59,15 +58,15 @@ export class ProjectEditor {
     if (!form || form.busy) return;
     const name = form.name.trim();
     if (name === "") {
-      host.setProblem(FIELD, "Enter a name for the project.");
+      host.fields.tell(FIELD, "Enter a name for the project.");
       return;
     }
     const most = host.limits.projectNameMaxChars;
     if ([...name].length > most) {
-      host.setProblem(FIELD, `Use at most ${most} characters for the name.`);
+      host.fields.tell(FIELD, `Use at most ${most} characters for the name.`);
       return;
     }
-    host.clearProblem(FIELD);
+    host.fields.clear(FIELD);
     form.busy = true;
     if (form.mode === "create") {
       const sent = await host.send({ kind: "createProject", name });
@@ -92,7 +91,7 @@ export class ProjectEditor {
   }
 
   #failed(form: ProjectForm, detail: ServiceError): void {
-    this.#host.problemFor(FIELD, detail);
+    this.#host.fields.fail(FIELD, detail);
     form.busy = false;
   }
 }

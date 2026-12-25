@@ -6,7 +6,7 @@
   const setup = useSetup();
   const rows = $derived(setup.values.restricted);
   const full = $derived(rows.length >= setup.limits.restrictedColumnsMax);
-  const listProblem = $derived(setup.problem("restricted"));
+  const listProblem = $derived(setup.fields.of("restricted"));
 
   async function add(): Promise<void> {
     setup.addRestricted();

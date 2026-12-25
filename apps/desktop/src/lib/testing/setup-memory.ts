@@ -14,7 +14,7 @@ import {
   type SetupResponse,
   type SetupTransport,
 } from "@mirno/contracts";
-import { eachSecret, type EachSecret } from "../setup/form";
+import { eachSecret, type EachSecret } from "../setup/secret-input";
 import { sleep } from "./memory/failure";
 
 /**

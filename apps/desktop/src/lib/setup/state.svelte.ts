@@ -23,27 +23,22 @@ import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
 import { CheckSession } from "./check.svelte";
+import { FieldProblems } from "./fields.svelte";
 import { HostKeyPins } from "./pins.svelte";
 import { ProjectEditor } from "./projects.svelte";
 import { SecretFields } from "./secrets.svelte";
 import { checkedNote, checkSummary } from "./text";
 import {
-  SECRET_KINDS,
   blankValues,
-  fieldInUse,
   fromDraft,
   isLowering,
   newRestrictedRow,
   portAfterEngineChange,
   toDraft,
-  usesSecret,
-  validateSecrets,
-  validateValues,
-  type FieldErrors,
   type FormValues,
-  type SecretInput,
-  type SecretKind,
 } from "./form";
+import { SECRET_KINDS, usesSecret, type SecretInput, type SecretKind } from "./secret-input";
+import { validateSecrets, validateValues, type FieldErrors } from "./validate";
 
 export interface SetupTarget {
   projectId: ProjectId | null;
@@ -114,11 +109,12 @@ export class SetupState {
   readonly checkSession = new CheckSession();
   sessionOnly = $state(false);
 
-  touched = $state<Record<string, boolean>>({});
-  attempted = $state(false);
-  /** Errors from a request that concerned one field, such as a file chooser. */
-  fieldProblems = $state<Record<string, string>>({});
-
+  /** What the checks of the window find, for `fields`. */
+  found: FieldErrors = $derived.by(() => ({
+    ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
+    ...validateSecrets(this.values, this.secrets.inputs, this.limits),
+  }));
+  readonly fields = new FieldProblems(this);
   readonly projectEditor = new ProjectEditor(this);
 
   saving = $state(false);
@@ -133,16 +129,12 @@ export class SetupState {
   choosing = $state<FilePurpose | null>(null);
   /** Moves focus to the name after a project was made or renamed. */
   readonly focusName = new FocusSignal();
-  /** Moves focus to the first field with a problem. */
-  readonly focusProblem = new FocusSignal();
   /** Moves focus to the alert that explains a failed save or removal. */
   readonly focusAlert = new FocusSignal();
   /** Moves focus to the start of the check results. */
   readonly focusResults = new FocusSignal();
 
   #stopLink: (() => void) | null = null;
-  /** The fields left since the pointer went down, or null while it is up. */
-  #leftWhilePressed: string[] | null = null;
 
   constructor(client: SetupClient, target: SetupTarget) {
     this.client = client;
@@ -246,45 +238,6 @@ export class SetupState {
       : false;
   }
 
-  /** Only a problem with a field in use can block. A hidden field's old answer waits for its return. */
-  errors: FieldErrors = $derived.by(() => {
-    const inUse = Object.fromEntries(
-      Object.entries(this.fieldProblems).filter(([field]) => fieldInUse(this.values, field)),
-    );
-    return {
-      ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
-      ...validateSecrets(this.values, this.secrets.inputs, this.limits),
-      ...inUse,
-    };
-  });
-
-  /** The problem to show beside a field: after the person leaves it or tries to continue. */
-  problem(field: string): string | null {
-    if (!(this.attempted || this.touched[field])) {
-      return fieldInUse(this.values, field) ? (this.fieldProblems[field] ?? null) : null;
-    }
-    return this.errors[field] ?? null;
-  }
-
-  /**
-   * The person left a field, so its problem may show. A message moves what is below it. While the
-   * pointer is down that would lose the click that is being made, so it waits for `released`.
-   */
-  touch(field: string): void {
-    if (this.#leftWhilePressed) this.#leftWhilePressed.push(field);
-    else if (!this.touched[field]) this.touched[field] = true;
-  }
-
-  pressed(): void {
-    this.#leftWhilePressed ??= [];
-  }
-
-  released(): void {
-    const left = this.#leftWhilePressed ?? [];
-    this.#leftWhilePressed = null;
-    for (const field of left) this.touch(field);
-  }
-
   /**
    * Fills in the form from a connection URL that was pasted or typed as the host. Returns whether
    * the text was one. It can hold a password, so it never stays in the host field.
@@ -293,12 +246,11 @@ export class SetupState {
     const read = readConnectionUrl(text);
     if (!read) return false;
     if (read.kind === "unreadable") {
-      this.fieldProblems = { ...this.fieldProblems, host: read.message };
-      announcer.say(read.message, "assertive");
+      this.fields.fail("host", read);
       return true;
     }
     const { values, password } = read.parts;
-    this.clearProblem("host");
+    this.fields.clear("host");
     Object.assign(this.values, values);
     // What was typed before belongs to the server before. It must not go to this one.
     this.secrets.choose("password", "keep");
@@ -313,13 +265,6 @@ export class SetupState {
         : "Filled in from the URL. It has no password.",
     );
     return true;
-  }
-
-  clearProblem(field: string): void {
-    if (this.fieldProblems[field]) {
-      const { [field]: _gone, ...rest } = this.fieldProblems;
-      this.fieldProblems = rest;
-    }
   }
 
   formKey: string = $derived.by(() => {
@@ -413,28 +358,13 @@ export class SetupState {
   }
 
   typeSecret(kind: SecretKind, text: string): void {
-    this.clearProblem(kind);
+    this.fields.clear(kind);
     this.secrets.type(kind, text);
   }
 
   chooseSecretOption(kind: SecretKind, change: "keep" | "clear" | "set"): void {
-    this.clearProblem(kind);
+    this.fields.clear(kind);
     this.secrets.choose(kind, change);
-  }
-
-  /* ---------- projects ---------- */
-
-  /** Puts a message beside a field without saying it aloud. */
-  setProblem(field: string, message: string): void {
-    this.fieldProblems = { ...this.fieldProblems, [field]: message };
-    this.touched[field] = true;
-  }
-
-  /** Shows a failure beside the field it concerned and says it aloud. */
-  problemFor(field: string, detail: ServiceError): void {
-    this.fieldProblems = { ...this.fieldProblems, [field]: detail.message };
-    this.touched[field] = true;
-    announcer.say(detail.message, "assertive");
   }
 
   /* ---------- files ---------- */
@@ -443,11 +373,11 @@ export class SetupState {
     if (this.choosing) return;
     const field = FILE_FIELD[purpose];
     this.choosing = purpose;
-    this.clearProblem(field);
+    this.fields.clear(field);
     try {
       const sent = await this.send({ kind: "chooseFile", purpose });
       if (!sent.ok) {
-        this.problemFor(field, sent.error);
+        this.fields.fail(field, sent.error);
         return;
       }
       const { path } = sent.response;
@@ -455,7 +385,7 @@ export class SetupState {
         if (purpose === "sqliteFile") this.values.sqlitePath = path;
         else if (purpose === "caFile") this.values.caFile = path;
         else this.values.sshKeyPath = path;
-        this.touched[field] = true;
+        this.fields.leave(field);
       }
     } finally {
       this.choosing = null;
@@ -466,10 +396,12 @@ export class SetupState {
 
   /** True when the early checks pass. Otherwise the problems show and focus moves to the first. */
   #validateOrFocus(): boolean {
-    this.attempted = true;
-    const count = Object.keys(this.errors).length;
-    if (count === 0) return true;
-    this.focusProblem.request();
+    const count = Object.keys(this.fields.all).length;
+    if (count === 0) {
+      this.fields.attempted = true;
+      return true;
+    }
+    this.fields.showAll();
     announcer.say(
       `${count} ${count === 1 ? "field needs" : "fields need"} attention before this can go on.`,
       "assertive",
@@ -484,27 +416,16 @@ export class SetupState {
   #secretRefused(detail: ServiceError): boolean {
     const kind = REFUSED_SECRET[detail.code];
     if (!kind) return false;
-    this.fieldProblems = { ...this.fieldProblems, [kind]: detail.message };
-    this.touched[kind] = true;
+    this.fields.fail(kind, detail);
     this.secrets.demandNew(kind);
-    this.attempted = true;
-    this.focusProblem.request();
-    announcer.say(detail.message, "assertive");
+    this.fields.showAll();
     return true;
-  }
-
-  /** The service decides again at every attempt, so an earlier refusal never lingers. */
-  #forgetSecretProblems(): void {
-    this.fieldProblems = Object.fromEntries(
-      Object.entries(this.fieldProblems).filter(
-        ([field]) => !SECRET_KINDS.some((kind) => kind === field),
-      ),
-    );
   }
 
   async check(): Promise<void> {
     if (this.checkBlocker) return;
-    this.#forgetSecretProblems();
+    // The service decides again at every attempt, so an earlier refusal never lingers.
+    this.fields.clear(...SECRET_KINDS);
     if (!this.#validateOrFocus()) return;
     const session = this.checkSession;
     session.checking = true;
@@ -541,7 +462,7 @@ export class SetupState {
     if (!finding || this.busy) return;
     if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
     this.pins.pin(finding.fingerprint);
-    this.touched["sshHost"] = true;
+    this.fields.leave("sshHost");
     await this.check();
   }
 
@@ -550,11 +471,11 @@ export class SetupState {
   async save(): Promise<void> {
     const blocker = this.saveBlocker;
     if (blocker) {
-      this.attempted = true;
+      this.fields.attempted = true;
       announcer.say(blocker, "assertive");
       return;
     }
-    this.#forgetSecretProblems();
+    this.fields.clear(...SECRET_KINDS);
     if (!this.#validateOrFocus()) return;
     this.saving = true;
     this.saveError = null;
@@ -618,10 +539,8 @@ export class SetupState {
     if (this.#secretRefused(detail)) return;
     this.saveError = detail;
     if (detail.code === "NAME_TAKEN") {
-      this.fieldProblems = { ...this.fieldProblems, name: detail.message };
-      this.touched["name"] = true;
-      this.attempted = true;
-      this.focusProblem.request();
+      this.fields.tell("name", detail.message);
+      this.fields.showAll();
     } else {
       this.focusAlert.request();
     }
@@ -658,9 +577,7 @@ export class SetupState {
     this.checkSession.clear();
     this.saveError = null;
     this.saved = null;
-    this.attempted = false;
-    this.touched = {};
-    this.fieldProblems = {};
+    this.fields.reset();
     await this.load();
   }
 

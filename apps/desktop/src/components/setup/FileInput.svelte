@@ -21,7 +21,7 @@
   const choosing = $derived(setup.choosing === purpose);
 </script>
 
-<Field {id} {label} {hint} {optional} error={setup.problem(field)}>
+<Field {id} {label} {hint} {optional} error={setup.fields.of(field)}>
   {#snippet children(props)}
     <input
       id={props.id}
@@ -32,8 +32,8 @@
       aria-describedby={props.describedby}
       aria-invalid={props.invalid}
       bind:value
-      oninput={() => setup.clearProblem(field)}
-      onblur={() => setup.touch(field)}
+      oninput={() => setup.fields.clear(field)}
+      onblur={() => setup.fields.leave(field)}
     />
   {/snippet}
   {#snippet beside()}

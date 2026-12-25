@@ -5,7 +5,6 @@
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
-  import { takesChangeAccount } from "../../lib/setup/form";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
   import { asksToClose } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
@@ -41,7 +40,7 @@
   });
 
   $effect(() =>
-    setup?.focusProblem.consume(() => {
+    setup?.fields.focusFirst.consume(() => {
       void tick().then(() => {
         const first = body?.querySelector<HTMLElement>("[aria-invalid='true']");
         first?.scrollIntoView({ block: "center" });
@@ -92,7 +91,7 @@
 
   /** The click comes after the release, and is decided by where things are at that moment. */
   function onReleased(): void {
-    setTimeout(() => setup?.released());
+    setTimeout(() => setup?.fields.released());
   }
 
   onMount(() => {
@@ -111,7 +110,7 @@
 <svelte:window
   onkeydown={onKeyDown}
   onpagehide={() => setup?.dispose()}
-  onpointerdown={() => setup?.pressed()}
+  onpointerdown={() => setup?.fields.pressed()}
   onpointerup={onReleased}
   onpointercancel={onReleased}
 />
@@ -222,9 +221,7 @@
           <DatabaseSection />
           {#if setup.values.engine !== "sqlite"}
             <PasswordSection />
-            {#if takesChangeAccount(setup.values)}
-              <ChangeAccountSection />
-            {/if}
+            <ChangeAccountSection />
             <TlsSection />
             <SshSection />
           {/if}

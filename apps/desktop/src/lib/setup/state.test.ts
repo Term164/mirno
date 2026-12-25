@@ -83,11 +83,11 @@ describe("errors", () => {
     state.values.name = "Other";
     await state.save();
     expect(state.saveError?.code).toBe("NAME_TAKEN");
-    expect(state.problem("name")).toMatch(/already has a connection/);
-    expect(focusAsked(state.focusProblem)).toBe(true);
+    expect(state.fields.of("name")).toMatch(/already has a connection/);
+    expect(focusAsked(state.fields.focusFirst)).toBe(true);
     expect(state.reloadOffered).toBe(false);
     // Another name is the fix, and it does not stay blocked.
-    state.clearProblem("name");
+    state.fields.clear("name");
     state.values.name = "Third";
     await state.save();
     expect(state.saved).not.toBeNull();
@@ -113,7 +113,7 @@ describe("errors", () => {
         ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
         : original(request);
     await state.chooseFile("sqliteFile");
-    expect(state.problem("sqlitePath")).toBe("No dialog.");
+    expect(state.fields.of("sqlitePath")).toBe("No dialog.");
   });
 
   it("marks the service gone when a request finds it so", async () => {
@@ -146,9 +146,9 @@ describe("a field problem that is no longer in use", () => {
         ? { kind: "error", error: { code: "CAPABILITY_DISABLED", message: "No dialog." } }
         : transportSend(request);
     await state.chooseFile("sshKeyFile");
-    expect(state.errors["sshKeyPath"]).toBe("No dialog.");
+    expect(state.fields.all["sshKeyPath"]).toBe("No dialog.");
     state.values.sshAuth = "agent";
-    expect(state.errors["sshKeyPath"]).toBeUndefined();
+    expect(state.fields.all["sshKeyPath"]).toBeUndefined();
     state.values.ssh = false;
     await state.check();
     expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
@@ -164,7 +164,7 @@ describe("a field problem that is no longer in use", () => {
         : send(request);
     await state.chooseFile("sqliteFile");
     state.setEngine("sqlite");
-    expect(state.errors["sqlitePath"]).toBe("No dialog.");
+    expect(state.fields.all["sqlitePath"]).toBe("No dialog.");
   });
 });
 
@@ -207,7 +207,7 @@ describe("projects", () => {
     state.projectEditor.begin("create");
     state.projectEditor.form!.name = "Ops";
     await state.projectEditor.submit();
-    expect(state.problem("projectName")).toMatch(/exists/);
+    expect(state.fields.of("projectName")).toMatch(/exists/);
     expect(state.projectEditor.form).not.toBeNull();
   });
 });
@@ -215,13 +215,13 @@ describe("projects", () => {
 describe("leaving a field", () => {
   it("shows its problem at once, or when the pointer that left it is up", async () => {
     const { state } = await open();
-    state.touch("host");
-    expect(state.problem("host")).not.toBeNull();
-    state.pressed();
-    state.touch("name");
-    expect(state.problem("name")).toBeNull();
-    state.released();
-    expect(state.problem("name")).not.toBeNull();
+    state.fields.leave("host");
+    expect(state.fields.of("host")).not.toBeNull();
+    state.fields.pressed();
+    state.fields.leave("name");
+    expect(state.fields.of("name")).toBeNull();
+    state.fields.released();
+    expect(state.fields.of("name")).not.toBeNull();
   });
 });
 
