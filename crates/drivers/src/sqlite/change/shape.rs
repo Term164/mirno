@@ -17,6 +17,7 @@ use crate::{
 use mirno_contracts::{ChangeAction, ColumnType, TableRef};
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 
 fn unfit<T>(reason: impl Into<String>) -> rusqlite::Result<Result<T, Unfit>> {
     Ok(Err(Unfit(reason.into())))
@@ -454,8 +455,10 @@ impl Table for Shape {
                 format!("{} = ?{}", quoted(&self.columns[position].name), at + 1)
             })
             .collect();
+        // Named, because a table can say itself that a row that takes a unique value deletes the row
+        // that has it. SQLite would not count that one.
         format!(
-            "UPDATE {} SET {} WHERE {}",
+            "{GUARDED_UPDATE}{} SET {} WHERE {}",
             self.quoted_table(),
             values.join(", "),
             self.key_condition(chosen.0.len() + 1)
@@ -471,7 +474,7 @@ impl Table for Shape {
             .map(|name| quoted(&name))
             .collect();
         let holes: Vec<String> = (1..=names.len()).map(|at| format!("?{at}")).collect();
-        // Named, because a table can say itself that a new row replaces an old one.
+        // Named for the same reason as in an update.
         let mut sql = format!(
             "INSERT OR ABORT INTO {} ({}) VALUES ({})",
             self.quoted_table(),
@@ -492,6 +495,17 @@ impl Table for Shape {
             self.quoted_table(),
             self.key_condition(1)
         )
+    }
+}
+
+const GUARDED_UPDATE: &str = "UPDATE OR ABORT ";
+
+/// The text of a set as it is built now. Ways back that were kept before updates named their
+/// conflict rule are without it.
+pub(super) fn guarded(sql: &str) -> Cow<'_, str> {
+    match sql.strip_prefix("UPDATE \"") {
+        Some(rest) => Cow::Owned(format!("{GUARDED_UPDATE}\"{rest}")),
+        None => Cow::Borrowed(sql),
     }
 }
 
@@ -557,7 +571,7 @@ mod load_tests {
         let chosen = shape.changeable(&db, &names).unwrap().unwrap();
         assert_eq!(
             shape.update_row(&chosen),
-            r#"UPDATE "main"."us""ers" SET "note" = ?1, "name" = ?2 WHERE "id" = ?3"#
+            r#"UPDATE OR ABORT "main"."us""ers" SET "note" = ?1, "name" = ?2 WHERE "id" = ?3"#
         );
     }
 }

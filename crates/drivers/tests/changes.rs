@@ -61,7 +61,7 @@ async fn a_preview_names_every_row_with_its_old_and_new_values_and_changes_nothi
     assert_eq!(shown, [row(104, 3), row(118, 5), row(203, 8)]);
     assert_eq!(
         set.sql,
-        "UPDATE \"main\".\"accounts\" SET \"status\" = ?1, \"seats\" = ?2 WHERE \"id\" = ?3"
+        "UPDATE OR ABORT \"main\".\"accounts\" SET \"status\" = ?1, \"seats\" = ?2 WHERE \"id\" = ?3"
     );
     assert_eq!(dump(&db.path, "accounts"), before);
 }
@@ -411,6 +411,26 @@ async fn a_change_is_applied_once() {
     };
     assert!(rows.iter().all(|row| row.state == RowState::After));
     assert_eq!(dump(&db.path, "accounts"), after);
+}
+
+/// What another program wrote in the meantime is shown, and kept, only up to a limit.
+#[tokio::test]
+async fn a_long_value_in_the_way_of_a_change_is_cut() {
+    let db = db();
+    let set = ready(&db.path, "UPDATE accounts SET note = 'n' WHERE id = 104").await;
+    sql(
+        &db.path,
+        "UPDATE accounts SET note = printf('%.*c', 100000, 'x') WHERE id = 104",
+    );
+    let Err(NotApplied::Conflict(rows)) = write(&db.path, &set).await else {
+        panic!("a changed row was written")
+    };
+    let values = rows[0].values.as_ref().unwrap();
+    assert!(
+        matches!(&values[0], Cell::Text { v, truncated: true, .. } if v.len() < 5_000),
+        "{} bytes",
+        values[0].weight()
+    );
 }
 
 /// A statement that was changed after the review is not run, whatever it would do.

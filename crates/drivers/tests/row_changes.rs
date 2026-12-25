@@ -350,6 +350,47 @@ async fn a_rule_of_the_table_undoes_every_added_row() {
     }
 }
 
+/// A table can say that a row that takes a unique value deletes the row that has it. `SQLite` does
+/// not count such a row, so nothing after the write would notice.
+#[tokio::test]
+async fn an_update_never_replaces_a_row_that_nobody_reviewed() {
+    let db = db();
+    sql(
+        &db.path,
+        "CREATE TABLE greedy (id INTEGER PRIMARY KEY, u TEXT UNIQUE ON CONFLICT REPLACE); \
+         INSERT INTO greedy VALUES (1, 'x'), (2, 'y');",
+    );
+    let before = dump(&db.path, "greedy");
+    let set = ready(&db.path, "UPDATE greedy SET u = 'x' WHERE id = 2").await;
+    let given = failure(&db.path, &set).await;
+    assert!(given.contains("UNIQUE"), "{given}");
+    assert_eq!(dump(&db.path, "greedy"), before);
+
+    // The same on the way back: another row got the old value in the meantime.
+    let changed = made(&db.path, "UPDATE greedy SET u = 'z' WHERE id = 2").await;
+    sql(&db.path, "UPDATE greedy SET u = 'y' WHERE id = 1");
+    let before = dump(&db.path, "greedy");
+    let given = failure(&db.path, &way_back(&changed)).await;
+    assert!(given.contains("UNIQUE"), "{given}");
+    assert_eq!(dump(&db.path, "greedy"), before);
+}
+
+/// Ways back are kept for days, also over an update of Mirno.
+#[tokio::test]
+async fn a_way_back_from_before_updates_named_their_conflict_rule_still_works() {
+    let db = db();
+    sql(
+        &db.path,
+        "CREATE TABLE plain (id INTEGER PRIMARY KEY, u TEXT); INSERT INTO plain VALUES (1, 'x');",
+    );
+    let before = dump(&db.path, "plain");
+    let changed = made(&db.path, "UPDATE plain SET u = 'y' WHERE id = 1").await;
+    let mut old = way_back(&changed);
+    old.sql = r#"UPDATE "main"."plain" SET "u" = ?1 WHERE "id" = ?2"#.to_owned();
+    write(&db.path, &old).await.unwrap();
+    assert_eq!(dump(&db.path, "plain"), before);
+}
+
 #[tokio::test]
 async fn a_row_that_changed_since_is_neither_deleted_nor_taken_back() {
     let db = filled();

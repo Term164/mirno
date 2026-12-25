@@ -13,7 +13,7 @@ use super::super::{
 use super::{
     resolve::refers,
     rows::{Found, RowReader, bound, owned, stored},
-    shape::Shape,
+    shape::{Shape, guarded},
 };
 use crate::{
     ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, DriverError, NotApplied, ServerIdentity,
@@ -22,6 +22,7 @@ use crate::{
         common::{Confirmed, Unfit, cannot_write, ended_early, not_as_reviewed, took_too_long},
         table::{Referrer, Table, WholeRow, all_after, all_before, as_added},
     },
+    limits::CONFLICT_VALUE_BYTES,
     messages::change as say,
 };
 use async_trait::async_trait;
@@ -334,12 +335,13 @@ impl Worker {
             return Err(NotApplied::TableChanged);
         }
         let built = shape.write_row(set.action, &changed, &set.filled_in);
-        let sql = Confirmed::of(set.sql.as_str(), &set.sql, &built)?;
+        let stored = guarded(&set.sql);
+        let sql = Confirmed::of(stored.as_ref(), &stored, &built)?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
         // Rows that get their keys from the database are not there for certain.
         if !set.gives_keys() {
             let before = reader
-                .compare(set, changed.positions(), usize::MAX)
+                .compare(set, changed.positions(), CONFLICT_VALUE_BYTES)
                 .map_err(engine)?;
             all_before(before)?;
         }
@@ -349,7 +351,7 @@ impl Worker {
         } else {
             self.write_rows(&shape, &sql)?;
             let after = reader
-                .compare(set, changed.positions(), usize::MAX)
+                .compare(set, changed.positions(), CONFLICT_VALUE_BYTES)
                 .map_err(engine)?;
             all_after(&after)?;
             set.clone()
