@@ -88,7 +88,20 @@ const STORED = {
   provider: text("mirno.provider"),
   model: text("mirno.model"),
   effort: text("mirno.effort"),
+  usedModels: stored("mirno.usedModels", parseUsedModels, JSON.stringify),
 };
+
+/** The models a person used of each program, by their ids, the last one first. */
+type UsedModels = Readonly<Record<string, readonly string[]>>;
+
+function parseUsedModels(raw: string | null): UsedModels {
+  const value: unknown = JSON.parse(raw ?? "{}");
+  if (typeof value !== "object" || value === null) return {};
+  const lists = Object.entries(value).filter(
+    ([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === "string"),
+  );
+  return Object.fromEntries(lists) as UsedModels;
+}
 
 export function parseLayout(raw: string | null): SavedLayout {
   const fallback = defaultLayout();
@@ -147,6 +160,7 @@ class Preferences {
   model = $state<string | null>(null);
   /** How hard a model should think, where it can. Null leaves that to the program. */
   effort = $state<string | null>(null);
+  #usedModels = $state.raw<UsedModels>({});
 
   /** Every theme there is to choose from: those that come with Mirno, then a person's own. */
   get themes(): readonly Theme[] {
@@ -171,6 +185,7 @@ class Preferences {
     this.provider = STORED.provider.read();
     this.model = STORED.model.read();
     this.effort = STORED.effort.read();
+    this.#usedModels = STORED.usedModels.read();
     this.checkForUpdates = STORED.checkForUpdates.read();
     this.#storePaint();
     this.apply();
@@ -298,6 +313,18 @@ class Preferences {
     this.model = model;
     STORED.provider.write(provider);
     STORED.model.write(model);
+    if (provider !== null && model !== null) this.#keepUsed(provider, model);
+  }
+
+  usedModels(provider: string): readonly string[] {
+    return this.#usedModels[provider] ?? [];
+  }
+
+  #keepUsed(provider: string, model: string): void {
+    const others = this.usedModels(provider).filter((id) => id !== model);
+    const used = [model, ...others].slice(0, defaults.composer.modelsShownMax);
+    this.#usedModels = { ...this.#usedModels, [provider]: used };
+    STORED.usedModels.write(this.#usedModels);
   }
 
   setEffort(effort: string | null): void {

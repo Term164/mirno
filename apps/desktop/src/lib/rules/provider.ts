@@ -44,6 +44,18 @@ export function answererLabel(
   return effort === null ? model.name : `${model.name} · ${effortName(effort)}`;
 }
 
+/** The few models to show first: those used last, then the first ones of the program, in its order. */
+export function shortList(
+  models: readonly ProviderModel[],
+  used: readonly string[],
+  max: number,
+): ProviderModel[] {
+  const own = models.map(({ id }) => id);
+  const known = used.filter((id) => own.includes(id));
+  const shown = new Set([...new Set([...known, ...own])].slice(0, max));
+  return models.filter(({ id }) => shown.has(id));
+}
+
 /** What is in the way of using a provider and what a person can do. Null when nothing is. */
 export function providerObstacle(status: Provider["status"]): string | null {
   switch (status.kind) {

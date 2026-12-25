@@ -22,6 +22,37 @@ describe("the chosen agent program", () => {
   });
 });
 
+describe("the models a person used", () => {
+  const { modelsShownMax } = defaults.composer;
+  afterEach(() => {
+    localStorage.removeItem("mirno.usedModels");
+    prefs.setProvider(null, null);
+    prefs.load();
+  });
+
+  it("are kept for each program, the last one first, and no more than are shown", () => {
+    for (let n = 0; n <= modelsShownMax; n += 1) prefs.setProvider("claude", `m${n}`);
+    prefs.setProvider("codex", "x");
+    prefs.setProvider("claude", "m2");
+    prefs.setProvider("claude", null);
+    prefs.load();
+    const used = prefs.usedModels("claude");
+    expect(used.slice(0, 2)).toEqual(["m2", `m${modelsShownMax}`]);
+    expect(used).toHaveLength(modelsShownMax);
+    expect(prefs.usedModels("codex")).toEqual(["x"]);
+    expect(prefs.usedModels("other")).toEqual([]);
+  });
+
+  it.each(["{", "7", `["a"]`, `{"claude":"x"}`, `{"claude":[1]}`])(
+    "are empty when what was stored is broken: %s",
+    (broken) => {
+      localStorage.setItem("mirno.usedModels", broken);
+      prefs.load();
+      expect(prefs.usedModels("claude")).toEqual([]);
+    },
+  );
+});
+
 describe("the theme", () => {
   const root = document.documentElement;
   const mocha = BUILT_IN_THEMES.find((theme) => theme.id === "catppuccin-mocha")!;

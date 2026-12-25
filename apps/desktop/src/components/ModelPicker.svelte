@@ -6,7 +6,7 @@
   import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { prefs } from "../lib/prefs.svelte";
-  import { answererLabel, effortName, providerStatusText } from "../lib/rules/provider";
+  import { answererLabel, effortName, providerStatusText, shortList } from "../lib/rules/provider";
 
   const app = useApp();
   const ui = useUi();
@@ -17,8 +17,8 @@
 
   let models = $state<HTMLElement | null>(null);
   let levels = $state<HTMLElement | null>(null);
-  /** The programs whose whole list is shown, until the menu closes. */
-  let unfolded = $state<string[]>([]);
+  /** Whether every model is shown, until the menu closes. */
+  let all = $state(false);
 
   const provider = $derived(app.providers.selected);
   const model = $derived(app.providers.model);
@@ -31,20 +31,30 @@
 
   /** The same model can be offered by two programs. */
   const key = (of: Provider, one: ProviderModel | null) => JSON.stringify([of.id, one?.id ?? null]);
-  /** A program that lists none still answers, with the model it chooses itself. */
-  const offered = (of: Provider) => (of.models.length > 0 ? of.models : [null]);
-  /** Programs list their current models first. Older ones follow, except the one that is chosen. */
-  const folded = (of: Provider) =>
-    unfolded.includes(of.id)
-      ? []
-      : of.models.slice(defaults.composer.modelsShownMax).filter((one) => one !== model);
+  const lists = (one: Provider) => one.status.kind === "ready" && one.models.length > 0;
+  const listing = $derived(app.providers.list.filter(lists));
+  /** Each takes one row: it lists no models, or it is not ready. */
+  const single = $derived(app.providers.list.filter((one) => !lists(one)));
 
-  async function unfold(of: Provider): Promise<void> {
-    const [first] = folded(of);
-    unfolded = [...unfolded, of.id];
+  const short = (of: Provider) => {
+    const used = prefs.usedModels(of.id);
+    const chosen = of === provider && model ? [model.id] : [];
+    return shortList(of.models, [...chosen, ...used], defaults.composer.modelsShownMax);
+  };
+  const hidden = $derived(
+    listing.flatMap((of) => {
+      const shown = short(of);
+      return of.models.filter((one) => !shown.includes(one)).map((one) => key(of, one));
+    }),
+  );
+  const count = $derived(listing.reduce((sum, { models: own }) => sum + own.length, 0));
+
+  async function showAll(): Promise<void> {
+    const [first] = hidden;
+    all = true;
     await tick();
     const items = models?.querySelectorAll<HTMLElement>("[data-model]") ?? [];
-    if (first) [...items].find((item) => item.dataset["model"] === key(of, first))?.focus();
+    [...items].find((item) => item.dataset["model"] === first)?.focus();
   }
 
   function choose(value: string): void {
@@ -82,7 +92,23 @@
   </span>
 {/snippet}
 
-<DropdownMenu.Root bind:open={ui.modelPickerOpen} onOpenChange={() => (unfolded = [])}>
+<!-- A program without a list is one row. It then answers with the model it chooses itself. -->
+{#snippet row(of: Provider, one: ProviderModel | null)}
+  <DropdownMenu.RadioItem
+    class="mirno-menu-item"
+    value={key(of, one)}
+    data-model={key(of, one)}
+    title={one?.description}
+    closeOnSelect={false}
+  >
+    {#snippet children({ checked })}
+      {@render check(checked)}
+      {one?.name ?? of.name}
+    {/snippet}
+  </DropdownMenu.RadioItem>
+{/snippet}
+
+<DropdownMenu.Root bind:open={ui.modelPickerOpen} onOpenChange={() => (all = false)}>
   <DropdownMenu.Trigger
     class="m-btn quiet small model-btn"
     disabled={!provider}
@@ -106,53 +132,43 @@
           value={provider ? key(provider, model) : ""}
           onValueChange={choose}
         >
-          {#each app.providers.list as one, n (one.id)}
-            {#if n > 0}<DropdownMenu.Separator class="mirno-menu-sep" />{/if}
+          {#each listing as one (one.id)}
             <DropdownMenu.Group>
-              <DropdownMenu.GroupHeading class="mirno-menu-heading model-heading">
+              <DropdownMenu.GroupHeading class="mirno-menu-heading">
                 {one.name}
-                {#if one.status.kind !== "ready"}
-                  <span class="mirno-menu-meta">{providerStatusText(one.status)}</span>
-                {/if}
               </DropdownMenu.GroupHeading>
-              {#if one.status.kind === "ready"}
-                {const rest = $derived(folded(one))}
-                {#each offered(one).filter((each) => !each || !rest.includes(each)) as choice (choice?.id)}
-                  <DropdownMenu.RadioItem
-                    class="mirno-menu-item"
-                    value={key(one, choice)}
-                    data-model={key(one, choice)}
-                    closeOnSelect={false}
-                  >
-                    {#snippet children({ checked })}
-                      {@render check(checked)}
-                      <span class="text">
-                        {choice?.name ?? "Default model"}
-                        {#if choice?.description}<small>{choice.description}</small>{/if}
-                      </span>
-                    {/snippet}
-                  </DropdownMenu.RadioItem>
-                {/each}
-                {#if rest.length > 0}
-                  <DropdownMenu.Item
-                    class="mirno-menu-item"
-                    closeOnSelect={false}
-                    onSelect={() => void unfold(one)}
-                  >
-                    <span class="mirno-menu-check"></span>
-                    Show {rest.length} more {rest.length === 1 ? "model" : "models"}
-                  </DropdownMenu.Item>
-                {/if}
-              {:else if one.status.kind !== "checking"}
-                <DropdownMenu.Item
-                  class="mirno-menu-item"
-                  onSelect={() => ui.openSettings("providers")}
-                >
-                  {@render check(false)}
-                  Set up {one.name}
-                </DropdownMenu.Item>
-              {/if}
+              {#each all ? one.models : short(one) as choice (choice.id)}
+                {@render row(one, choice)}
+              {/each}
             </DropdownMenu.Group>
+          {/each}
+          {#if hidden.length > 0 && !all}
+            <DropdownMenu.Item
+              class="mirno-menu-item"
+              closeOnSelect={false}
+              onSelect={() => void showAll()}
+            >
+              {@render check(false)}
+              Show all {count} models
+            </DropdownMenu.Item>
+          {/if}
+          {#if listing.length > 0 && single.length > 0}
+            <DropdownMenu.Separator class="mirno-menu-sep" />
+          {/if}
+          {#each single as one (one.id)}
+            {#if one.status.kind === "ready"}
+              {@render row(one, null)}
+            {:else}
+              <DropdownMenu.Item
+                class="mirno-menu-item"
+                disabled={one.status.kind === "checking"}
+                onSelect={() => ui.openSettings("providers")}
+              >
+                {@render check(false)}
+                {one.status.kind === "checking" ? one.name : `Set up ${one.name}`}
+                <span class="mirno-menu-meta">{providerStatusText(one.status)}</span>
+              </DropdownMenu.Item>
+            {/if}
           {/each}
         </DropdownMenu.RadioGroup>
       </div>
@@ -204,24 +220,11 @@
     overflow: auto;
   }
   .models {
-    width: 280px;
+    width: 248px;
   }
   .levels {
     width: 148px;
     border-left: 1px solid var(--mirno-rule);
-  }
-  :global(.model-heading) {
-    display: flex;
-    gap: 8px;
-  }
-  .text {
-    padding: 4px 0;
-  }
-  small {
-    display: block;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
   }
   p {
     margin: 0;

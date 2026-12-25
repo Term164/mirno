@@ -16,6 +16,7 @@ import {
   nextStep,
   providerObstacle,
   providerStatusText,
+  shortList,
 } from "./provider";
 
 const NOW = Date.parse("2026-12-22T10:00:00Z");
@@ -71,6 +72,27 @@ describe("who answers", () => {
     expect(effortName("xhigh")).toBe("Extra high");
     expect(effortName("ultra")).toBe("Ultra");
     expect(effortName("constructor")).toBe("Constructor");
+  });
+});
+
+describe("the short list of models", () => {
+  const models = ["a", "b", "c", "d", "e"].map((id) => ({
+    id,
+    name: id,
+    description: null,
+    efforts: [],
+  }));
+  const short = (used: string[], max = 3) => shortList(models, used, max).map(({ id }) => id);
+
+  it("starts with what the program puts first", () => {
+    expect(short([])).toEqual(["a", "b", "c"]);
+    expect(short([], 9)).toEqual(["a", "b", "c", "d", "e"]);
+  });
+
+  it("has room for what was used last, and keeps the order of the program", () => {
+    expect(short(["e"])).toEqual(["a", "b", "e"]);
+    expect(short(["e", "gone", "b", "d", "a"])).toEqual(["b", "d", "e"]);
+    expect(short(["a", "a"])).toEqual(["a", "b", "c"]);
   });
 });
 

@@ -9,6 +9,8 @@ import { fixture } from "../lib/testing/fixtures";
 import { createMemoryTransport } from "../lib/testing/memory-transport";
 
 function reset(): void {
+  localStorage.removeItem("mirno.usedModels");
+  prefs.load();
   prefs.setLayout({ ...defaultLayout(), agentOpen: true });
   prefs.setProvider(null, null);
   prefs.setEffort(null);
@@ -39,7 +41,7 @@ it("shows who answers, and lets a person choose a model and how hard it thinks",
   await expect.element(button).toHaveTextContent("Standard");
   await button.click();
   await expect.element(model(/^Standard/)).toBeChecked();
-  await expect.element(screen.getByText("For everyday questions")).toBeVisible();
+  await expect.element(model(/^Standard/)).toHaveAttribute("title", "For everyday questions");
   await expect.element(model(/^Automatic/)).toBeChecked();
   await expect.element(model(/^Max/)).not.toBeInTheDocument();
 
@@ -101,8 +103,7 @@ it("says why a program cannot be chosen, and leads to its setup", async () => {
     ),
   );
   await button.click();
-  await expect.element(screen.getByText("Not signed in")).toBeVisible();
-  await screen.getByRole("menuitem", { name: "Set up Claude Code" }).click();
+  await screen.getByRole("menuitem", { name: "Set up Claude Code Not signed in" }).click();
   await expect.element(screen.getByRole("dialog", { name: "Settings" })).toBeVisible();
 });
 
@@ -113,31 +114,56 @@ it("offers a program that lists no models with its own choice", async () => {
   );
   await expect.element(button).toHaveTextContent("Codex");
   await button.click();
-  await expect.element(model(/^Default model/)).toBeChecked();
+  await expect.element(model(/^Codex$/)).toBeChecked();
   await expect.element(screen.getByText("This model has no levels to choose.")).toBeVisible();
 });
 
-it("shows a long list a few at a time, and always the chosen one", async () => {
-  const { modelsShownMax } = defaults.composer;
-  const [last, hidden] = [modelsShownMax + 3, modelsShownMax + 1];
-  prefs.setProvider("codex", `m${last}`);
-  const models = Array.from({ length: last }, (_, n) => ({
-    id: `m${n + 1}`,
-    name: `Model ${n + 1}`,
-    description: null,
-    efforts: [],
+const { modelsShownMax } = defaults.composer;
+const many = (of: string, count: number): Provider["models"] =>
+  Array.from({ length: count }, (_, n) => ({
+    id: `${of}${n + 1}`,
+    name: `${of} ${n + 1}`,
+    description: "A description that says what this model is good for",
+    efforts: ["low", "medium", "high", "xhigh", "max"],
   }));
-  const { screen, button, model } = await start((list) =>
-    list.map((provider) => (provider.id === "codex" ? { ...provider, models } : provider)),
-  );
+/** As many models as the programs list today, and a program without any before them. */
+const crowded = (list: Provider[]): Provider[] => [
+  { ...list[0]!, id: "plain", name: "Plain agent", models: [] },
+  { ...list[1]!, models: many("Claude", 14) },
+  { ...list[0]!, models: many("Codex", 9) },
+];
+
+it("shows the usual models of every program without scrolling", async () => {
+  await page.viewport(1200, 700);
+  const { button, model } = await start(crowded);
   await button.click();
-  await expect.element(model(new RegExp(`^Model ${modelsShownMax}$`))).toBeVisible();
-  await expect.element(model(new RegExp(`^Model ${last}$`))).toHaveFocus();
-  await expect.element(model(new RegExp(`^Model ${hidden}$`))).not.toBeInTheDocument();
-  await screen.getByRole("menuitem", { name: "Show 2 more models" }).click();
-  await expect.element(model(new RegExp(`^Model ${hidden}$`))).toHaveFocus();
-  await expect.element(screen.getByText(/^Show \d+ more/)).not.toBeInTheDocument();
+  await expect.element(model(new RegExp(`^Codex ${modelsShownMax}$`))).toBeVisible();
+  await expect.element(model(/^Plain agent$/)).toBeVisible();
+  const list = document.querySelector(".model-menu .models")!;
+  expect(list.scrollHeight).toBe(list.clientHeight);
+  const names = [...list.querySelectorAll("[role='menuitemradio']")].map((item) =>
+    item.textContent.trim(),
+  );
+  expect(names[0]).toBe("Claude 1");
+  expect(names.at(-1)).toBe("Plain agent");
+});
+
+it("keeps the models a person uses in the short list", async () => {
+  prefs.setProvider("claude-code", "Claude1");
+  const { screen, button, model } = await start(crowded);
+  await button.click();
+  await expect.element(model(/^Claude 13$/)).not.toBeInTheDocument();
+  await expect.element(model(/^Claude 1$/)).toHaveFocus();
+  await userEvent.keyboard("{ArrowDown}".repeat(2 * modelsShownMax));
+  await expect.element(screen.getByRole("menuitem", { name: "Show all 23 models" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(model(new RegExp(`^Claude ${modelsShownMax + 1}$`))).toHaveFocus();
+  await expect.element(screen.getByText(/^Show all/)).not.toBeInTheDocument();
+  await model(/^Claude 13$/).click();
+  await model(/^Claude 2$/).click();
   await userEvent.keyboard("{Escape}");
   await button.click();
-  await expect.element(screen.getByText("Show 2 more models")).toBeVisible();
+  await expect.element(model(/^Claude 2$/)).toBeChecked();
+  await expect.element(model(/^Claude 13$/)).toBeVisible();
+  await expect.element(model(/^Claude 12$/)).not.toBeInTheDocument();
 });
