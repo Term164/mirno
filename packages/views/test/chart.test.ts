@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import type { Cell, ChartSpec, ResultColumn } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { buildChartModel, type ChartBuild, type ChartModel } from "../src/chart/model";
+import { buildChartModel, CHART_NEEDS, type ChartBuild, type ChartModel } from "../src/chart/model";
 import { buildOption, chartHeight, heatColour, textOn } from "../src/chart/option";
 import { fitsInside, lineEndLabels } from "../src/chart/option-series";
 import { contrast } from "../src/theme/color";
@@ -448,5 +449,12 @@ describe("the words in a drawing", () => {
 
   it("mark four parts in four ways", () => {
     expect(new Set([0, 1, 2, 3].map((at) => seriesFill(at).swatch)).size).toBe(4);
+  });
+});
+
+describe("the columns a kind of chart needs", () => {
+  it("are the ones that the service asks for", () => {
+    const file = new URL("../../../tests/shared/chart-needs.json", import.meta.url);
+    expect(CHART_NEEDS).toEqual(JSON.parse(readFileSync(file, "utf8")));
   });
 });

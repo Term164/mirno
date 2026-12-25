@@ -4,6 +4,8 @@
 //! always ignore case. Matching that grants a right uses the server's rule; matching that refuses
 //! something ignores case whatever the rule says, so doubt ends in a refusal.
 
+use mirno_policy::MYSQL_SYSTEM_SCHEMAS;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Names {
     ignore_case: bool,
@@ -45,7 +47,7 @@ pub(crate) fn maybe_same(a: &str, b: &str) -> bool {
 
 /// Whether `schema` belongs to the server. Used where a match refuses, so case is ignored.
 pub(crate) fn is_system_schema(schema: &str) -> bool {
-    super::engine::SYSTEM_SCHEMAS
+    MYSQL_SYSTEM_SCHEMAS
         .iter()
         .any(|system| maybe_same(system, schema))
 }

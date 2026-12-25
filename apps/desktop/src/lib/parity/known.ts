@@ -18,11 +18,6 @@ export const KNOWN_DIFFERENCES: readonly KnownDifference[] = [
     path: "$.connections[].status.serverVersion",
     reason: "The in-memory sample starts connected, so its statuses carry a server version.",
   },
-  {
-    path: "$.providers[].program",
-    reason:
-      "The real service offers only the simulator here, which has no program. The in-memory sample shows agents that have one.",
-  },
 ];
 
 export function isKnown(path: string): KnownDifference | undefined {

@@ -2,6 +2,7 @@ import {
   ENVIRONMENTS,
   isStrictEnvironment,
   type Outcome,
+  type Provider,
   type Request,
   type Response,
   type ServiceEvent,
@@ -10,7 +11,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { fixture } from "../testing/fixtures";
 import { createMemoryTransport } from "../testing/memory-transport";
 import { BridgeTransport } from "../transport/bridge";
-import { STEPS, type Context } from "./steps";
+import { SIMULATOR_ID, STEPS, type Context } from "./steps";
 import { isKnown, KNOWN_DIFFERENCES } from "./known";
 import { differences, shapeOf, type Difference } from "./shape";
 
@@ -53,8 +54,24 @@ async function startService(): Promise<Side> {
   };
 }
 
+/** The only agent of the service that is compared: it needs no program and no account. */
+const SIMULATOR: Provider = {
+  id: SIMULATOR_ID,
+  name: "Simulated agent",
+  status: { kind: "ready", version: "0.1.0" },
+  capabilities: { resume: false, partialText: true, interrupt: true, isolated: true },
+  program: null,
+  setup: null,
+  leavesDevice: false,
+  models: [],
+  disclosure: null,
+  examples: ["Which country gained the most signups last week?"],
+};
+
 async function startMemory(): Promise<Side> {
-  const transport = createMemoryTransport(fixture("fresh").seed, { agentDelayMs: 0 });
+  // The service starts in a new folder, so nothing was said yet.
+  const seed = { ...fixture("fresh").seed, providers: [SIMULATOR], threads: [] };
+  const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
   const events: ServiceEvent[] = [];
   await transport.subscribe((event) => events.push(event));
   return { name: "memory", send: (request) => transport.send(request), events, close: () => {} };

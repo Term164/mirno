@@ -84,7 +84,7 @@ const show = (shape: Shape | undefined): string => {
   return text.length > LONGEST ? `${text.slice(0, LONGEST)}...` : text;
 };
 
-/** Where two shapes part. Empty when they agree. An empty list agrees with any list. */
+/** Where two shapes part. Empty when they agree. A list that only one of them fills is a part. */
 export function differences(memory: Shape, service: Shape, path = "$"): Difference[] {
   if (typeof memory === "string" && typeof service === "string") {
     const theirs = new Set(alternatives(service));
@@ -103,7 +103,9 @@ export function differences(memory: Shape, service: Shape, path = "$"): Differen
   if (Array.isArray(memory) || Array.isArray(service)) {
     if (!Array.isArray(memory) || !Array.isArray(service))
       return [{ path, memory: show(memory), service: show(service) }];
-    if (memory.length === 0 || service.length === 0) return [];
+    if (memory.length === 0 && service.length === 0) return [];
+    if (memory.length === 0 || service.length === 0)
+      return [{ path: `${path}[]`, memory: show(memory), service: show(service) }];
     return differences(memory[0]!, service[0]!, `${path}[]`);
   }
   const out: Difference[] = [];

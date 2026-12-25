@@ -10,6 +10,12 @@ import {
   type Subject,
 } from "@mirno/contracts";
 
+/** The agent that answers on both sides. */
+export const SIMULATOR_ID = "simulator";
+
+/** A view to look at, and the large table that the service has on another sample connection. */
+const ONLY_IN_MEMORY = new Set(["signup_comparison", "activity_samples"]);
+
 /** What a run remembers from earlier answers, so later requests can name what was made. */
 export interface Context {
   side: "memory" | "service";
@@ -275,7 +281,7 @@ const askAbout = (name: string, about: Subject): Step => ({
     kind: "sendPrompt",
     threadId: id(c, "asked"),
     connectionId: LOCAL,
-    providerId: c.side === "service" ? "simulator" : "codex",
+    providerId: SIMULATOR_ID,
     model: null,
     text: "look",
     summary: null,
@@ -305,6 +311,13 @@ export const STEPS: Step[] = [
   {
     name: "read the catalog",
     request: () => ({ kind: "getCatalog", connectionId: LOCAL, refresh: false }),
+    exact: (r) =>
+      r.kind === "getCatalog"
+        ? r.catalog.tables
+            .filter((table) => !ONLY_IN_MEMORY.has(table.name))
+            .map(({ name, columns }) => [name, columns.map((c) => c.name)] as const)
+            .sort(([a], [b]) => a.localeCompare(b))
+        : r,
   },
   {
     name: "refresh the catalog",
@@ -680,8 +693,7 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: id(c, "asked"),
       connectionId: LOCAL,
-      // The real service ships only the simulator, the in-memory one the sample providers.
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
       model: null,
       text: "How many accounts are there?",
       summary: null,
@@ -699,7 +711,7 @@ export const STEPS: Step[] = [
     request: (c) => ({
       kind: "draftSummary",
       threadId: id(c, "asked"),
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
     }),
   },
   {
@@ -708,7 +720,7 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: id(c, "asked"),
       connectionId: LOCAL,
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
       model: null,
       text: "hi",
       summary: "x".repeat(defaults.limits.agentSummaryMaxChars + 1),
@@ -984,7 +996,7 @@ export const STEPS: Step[] = [
       kind: "sendPrompt",
       threadId: MISSING,
       connectionId: LOCAL,
-      providerId: "simulator",
+      providerId: SIMULATOR_ID,
       model: null,
       text: "hi",
       summary: null,
@@ -996,7 +1008,7 @@ export const STEPS: Step[] = [
     request: (c) => ({
       kind: "draftSummary",
       threadId: MISSING,
-      providerId: c.side === "service" ? "simulator" : "codex",
+      providerId: SIMULATOR_ID,
     }),
   },
   {

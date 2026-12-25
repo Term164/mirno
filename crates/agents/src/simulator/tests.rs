@@ -570,6 +570,19 @@ fn gain_sql_has_one_placeholder_per_parameter_in_every_dialect() {
     }
 }
 
+/// The website shows the statement of the sample question.
+#[test]
+fn the_website_shows_the_statement_that_is_run() {
+    let shown = include_str!("../../../../apps/site/src/sample.ts");
+    let start = chrono::NaiveDateTime::MIN;
+    let shape = AccountsShape {
+        created_at_zoned: false,
+        is_test_boolean: false,
+    };
+    let run = signup_change(Dialect::Sqlite, shape, "accounts", start, start, start);
+    assert!(shown.contains(&run.sql), "{}", run.sql);
+}
+
 #[test]
 fn postgres_sql_uses_numbered_parameters_and_utc_conversion() {
     let day = |d| {

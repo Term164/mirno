@@ -1,7 +1,7 @@
 //! A shell script stands in for `codex app-server`. It answers with lines like the ones recorded
 //! from version 0.180.0, and writes down how it was started and what it was told.
 
-use super::super::testing::{Notes, is_running, prompt};
+use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
 use mirno_contracts::{ToolCall, ToolOutput};
 use mirno_link::Gateway;
@@ -442,9 +442,8 @@ async fn stopping_ends_the_calls_the_program_and_all_it_started() {
     stop.send(true).unwrap();
     assert_eq!(asked.await.unwrap(), Ok(TurnOutcome::Stopped));
     assert_eq!(notes.all(), ["given up"]);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&program), "the program");
-    assert!(!is_running(&child), "what it started");
+    assert!(ends(&program).await, "the program");
+    assert!(ends(&child).await, "what it started");
 }
 
 /// Every call is answered under its own id, also when many come at once.

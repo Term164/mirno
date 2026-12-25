@@ -1,7 +1,7 @@
 //! A shell script stands in for Claude Code. It answers with lines like the ones recorded from
 //! version 2.1.356, and writes down how it was started.
 
-use super::super::testing::{Notes, is_running, prompt};
+use super::super::testing::{Notes, ends, is_running, prompt};
 use super::*;
 use mirno_contracts::ToolCall;
 use mirno_link::{Client, Gateway};
@@ -349,9 +349,8 @@ async fn stopping_ends_the_program_and_all_it_started() {
     assert!(is_running(&program) && is_running(&child));
     stop.send(true).unwrap();
     assert_eq!(asked.await.unwrap(), Ok(TurnOutcome::Stopped));
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&program), "the program");
-    assert!(!is_running(&child), "what it started");
+    assert!(ends(&program).await, "the program");
+    assert!(ends(&child).await, "what it started");
 }
 
 /// The program leaves by itself at once, and what it started does not.
@@ -365,8 +364,7 @@ async fn a_finished_answer_leaves_nothing_running() {
     let fake = fake(&session).await;
     run(&fake, prompt()).await.outcome.unwrap();
     let child = fake.wait_for("child").await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(!is_running(&child));
+    assert!(ends(&child).await);
 }
 
 /// Text that came from a database cannot pose as the person or end the block.
@@ -412,13 +410,7 @@ async fn a_dropped_answer_leaves_nothing_running() {
     asked.abort();
     let _ = asked.await;
     let program = fake.wait_for("pid").await;
-    for _ in 0..100 {
-        if !is_running(&program) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    panic!("still running");
+    assert!(ends(&program).await, "still running");
 }
 
 /// Patience is about order. It never stands in for trust.

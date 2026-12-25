@@ -23,6 +23,7 @@ mod spell;
 mod sqlite_engine;
 mod walk;
 
+pub use dialect::MYSQL_SYSTEM_SCHEMAS;
 pub use environment::EnvironmentRules;
 
 use mirno_contracts::{

@@ -474,7 +474,7 @@ describe("the Explorer", () => {
       .toBeVisible();
     await screen.getByRole("button", { name: "As a list" }).click();
     await screen.getByRole("button", { name: "Show all tables" }).click();
-    await expect.element(screen.getByRole("heading", { name: "All 8 tables" })).toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "All 9 tables" })).toBeVisible();
     // A table on the map leads to its structure.
     await screen.getByRole("button", { name: "ledger_entries", exact: true }).click();
     const definition = screen.getByRole("region", { name: "Definition" });

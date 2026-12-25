@@ -44,8 +44,6 @@ jobs:
       - name: Browser for component tests
         run: pnpm --filter @mirno/desktop exec playwright install --with-deps chromium
       - run: cargo fetch --locked
-      - name: Generated contracts are current
-        run: pnpm contracts:check
       - run: pnpm verify web licenses tools
 
   rust:
@@ -75,8 +73,7 @@ jobs:
       - name: Frontend bundle for the native shell
         run: pnpm --filter @mirno/desktop build
       - run: cargo fetch --locked
-      - run: pnpm lint:rust
-      - run: pnpm test:rust
+      - run: pnpm verify rust
 
   servers:
     # Docker is only available on the Linux runners. The drivers are the same code everywhere.

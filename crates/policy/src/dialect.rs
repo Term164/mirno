@@ -3,6 +3,10 @@
 use mirno_contracts::Dialect;
 use sqlparser::dialect::{Dialect as SqlDialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 
+/// Schemas that belong to a MySQL server. No statement and no connection may use one.
+pub const MYSQL_SYSTEM_SCHEMAS: [&str; 4] =
+    ["mysql", "information_schema", "performance_schema", "sys"];
+
 /// Lexical rules that differ between engines.
 #[derive(Clone, Copy)]
 pub(crate) struct Rules {
@@ -110,10 +114,7 @@ impl DialectRules {
                     // Extensions put pg_stat_statements and similar views in any schema.
                     || name.starts_with("pg_")
             }
-            Dialect::Mysql => matches!(
-                schema.as_str(),
-                "information_schema" | "mysql" | "performance_schema" | "sys"
-            ),
+            Dialect::Mysql => MYSQL_SYSTEM_SCHEMAS.contains(&schema.as_str()),
             Dialect::Sqlite => {
                 name.starts_with("sqlite_")
                     || name.starts_with("pragma_")

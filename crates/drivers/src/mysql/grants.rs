@@ -7,6 +7,7 @@
 use super::engine;
 use super::names::{Names, maybe_same, same_column};
 use crate::WriteRights;
+use mirno_policy::MYSQL_SYSTEM_SCHEMAS;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Tok {
@@ -360,7 +361,7 @@ fn pattern_matches(pattern: &str, name: &str) -> bool {
 /// `performance\_schema` is the same schema as `performance_schema`. The pattern is matched
 /// whether or not it looks like one.
 fn pattern_touches_system_schema(pattern: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
+    MYSQL_SYSTEM_SCHEMAS
         .iter()
         .any(|system| pattern_matches(pattern, system))
 }
@@ -368,7 +369,7 @@ fn pattern_touches_system_schema(pattern: &str) -> bool {
 /// A table-level grant names its schema literally. An escaped name cannot appear there, but if one
 /// did it would be read as the schema it spells, so the pattern check applies as well.
 fn literal_touches_system_schema(schema: &str) -> bool {
-    engine::SYSTEM_SCHEMAS
+    MYSQL_SYSTEM_SCHEMAS
         .iter()
         .any(|system| maybe_same(schema, system) || pattern_matches(schema, system))
 }

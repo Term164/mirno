@@ -29,7 +29,10 @@ export function chartHeight(model: DrawnModel): number {
     }
     case "heatmap":
       return HEIGHT.barFrame + model.rows.length * HEIGHT.field;
-    default:
+    case "line":
+    case "area":
+    case "scatter":
+    case "histogram":
       return HEIGHT.plot;
   }
 }
@@ -257,7 +260,11 @@ export function buildOption(
       return scatterOption(model, palette, animate);
     case "heatmap":
       return heatmapOption(model, palette, animate);
-    default:
+    case "line":
+    case "area":
+    case "bar":
+    case "stacked":
+    case "share":
       return seriesOption(model, palette, animate);
   }
 }

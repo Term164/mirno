@@ -104,7 +104,7 @@ fn changes_tested(version: &str) -> bool {
 /// is a reason as well.
 pub(crate) async fn cannot_change(conn: &mut Conn, version: &str) -> Option<&'static str> {
     if !changes_tested(version) {
-        return Some(engine::CHANGE_VERSION_UNTESTED);
+        return Some(&engine::CHANGE_VERSION_UNTESTED);
     }
     let asked: Result<Option<Row>, _> = conn
         .query_first(

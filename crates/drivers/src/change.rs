@@ -417,6 +417,14 @@ pub trait ChangeWriter: Send {
     async fn last_answer(self: Box<Self>) -> CommitOutcome;
 }
 
+/// Why a server of another version is only read.
+pub(crate) fn only_tested_on<const N: usize>(engine: &str, versions: [String; N]) -> String {
+    format!(
+        "Changing data was only tested on {engine} {}. This server runs another version, so Mirno only reads here.",
+        versions.join(" and ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

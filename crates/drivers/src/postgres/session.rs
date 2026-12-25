@@ -153,7 +153,7 @@ impl SignedIn {
     /// Why no change can be applied on this database, whatever the account.
     pub(super) fn cannot_change(&self) -> Option<&'static str> {
         if !changes_tested(self.version) {
-            Some(limits::CHANGE_VERSION_UNTESTED)
+            Some(&limits::CHANGE_VERSION_UNTESTED)
         } else if !self.is_utf8 {
             Some("This database does not store text as UTF8, so Mirno does not change its data.")
         } else if crate::fingerprint::is_standby(&self.identity.fingerprint) {
