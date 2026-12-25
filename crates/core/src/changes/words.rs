@@ -108,10 +108,11 @@ pub(super) fn differences(
         .collect();
     let (first, first_now) = differing.first()?;
     let table = &set.table.name;
-    let since = match (is_revert, set.action) {
-        (false, _) => "since the review",
-        (true, ChangeAction::Delete) => "after this change added it",
-        (true, _) => "after this update",
+    let since = match (is_revert, set.action, differing.len()) {
+        (false, ..) => "since the review",
+        (true, ChangeAction::Delete, 1) => "after this change added it",
+        (true, ChangeAction::Delete, _) => "after this change added them",
+        (true, ..) => "after this update",
     };
     let what = if set.action == ChangeAction::Insert {
         match differing.len() {
@@ -127,9 +128,8 @@ pub(super) fn differences(
         }
     } else {
         format!(
-            "{} of {table} changed {}.",
-            count_rows(differing.len()),
-            since.replace(" it", " them")
+            "{} of {table} changed {since}.",
+            count_rows(differing.len())
         )
     };
     let result = nothing_done(set.action);

@@ -87,6 +87,7 @@ impl Service {
             lock: Duration::from_millis(limits.lock_timeout_ms),
             write: Duration::from_millis(limits.write_timeout_ms),
             commit: Duration::from_millis(limits.commit_timeout_ms),
+            value_max_bytes: limits.value_max_bytes,
         }
     }
 

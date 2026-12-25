@@ -110,6 +110,8 @@ A receipt keeps the way back for seven days: a change set in the other direction
 
 What is stored has a format number. A change from a version of Mirno that this one cannot read is left out of the list and kept in the file. It cannot be reverted until a version that knows its format is used.
 
+A change of a column that was restricted since cannot be reverted, because the review would show its values. The rows that a conflict showed are deleted after the same seven days.
+
 ## When the outcome is unknown
 
 If Mirno stops, or the database does not answer, between the record and the answer to the commit, the receipt says that the outcome is unknown. Mirno never tries again and never decides by itself. If the database is only slow, its late answer settles the receipt, and until then nobody can. **Check outcome** reads the rows and counts how many hold the new values and how many the old, or how many are there and how many are not. That is evidence, not proof, because someone else could have written the same values. A person decides, in a system dialog.

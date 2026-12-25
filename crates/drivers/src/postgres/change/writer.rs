@@ -185,7 +185,7 @@ impl PgWriter {
             &shape,
             &chosen,
             &set.compared_columns,
-            crate::limits::CONFLICT_VALUE_BYTES,
+            self.limits.value_max_bytes,
             RowLock::Held,
         )
         .await

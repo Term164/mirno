@@ -112,6 +112,12 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Two databases on one server looked the same, so moving a connection from one to the other went unnoticed. (2026-12-22)
 - A person can read with an account that could do more. Only agents and paired programs need one that can only read.
   Why: The session is read-only on the server either way. The window blocked these runs from before servers were supported, while the setup window said that they work. (2026-12-24)
+- Reaching a server, the SSH login and the login to the database each have a time limit of their own, and a connection as a whole has their sum. The limits are in the driver, in `net/limits.rs` and `limits.rs`, and not in `config/defaults.json`.
+  Why: One limit for all of it ended slow SSH logins and named the wrong part. The numbers belong to a protocol and carry their reason beside them. What a person can notice as a rule of the app stays in the config file. (2026-12-25)
+- Every address of a host name is tried. The next one starts beside the first after a short silence.
+  Why: A name such as `localhost` often has an IPv6 and an IPv4 address, and the server listens on one of them. (2026-12-25)
+- Streams to one server share one SSH login, and a cancel uses the login that is open.
+  Why: A second login took as long as the first, so a cancel came late, and some hosts allow only a few at once. (2026-12-25)
 
 ## Changing data
 
@@ -177,6 +183,14 @@ How it works is in [Changing data](changes.md).
   Why: A dialog cannot be taken off the screen by Mirno. Two of them could be mixed up, and a late press would otherwise look like an approval. (2026-12-24)
 - Changes are offered only on the server versions they were tested on, PostgreSQL 18 and MySQL 8.4. Every other accepted version only reads and says why. A version is added to `CHANGE_VERSIONS` of its driver after the server tests passed on it.
   Why: The brief wants no untested way to write to production. The price is that a way back cannot be used after the server was upgraded to a version that was not tested. (2026-12-24)
+- A row that a conflict showed is let go after the same days as the way back of a change.
+  Why: It holds old values of the table. Nobody needs them for longer than the change itself. (2026-12-25)
+- A change is not reverted once one of its columns is restricted.
+  Why: The review of the revert would show the values that nobody may see any more. (2026-12-25)
+- SQLite runs an update as `UPDATE OR ABORT`, whatever the table says about conflicts.
+  Why: A table with `ON CONFLICT REPLACE` deleted another row to make room, and nobody had reviewed that. (2026-12-25)
+- A date that MySQL fills in for a new row follows the time zone of the server.
+  Why: The preview compared it in the zone of the session, so a correct row was taken for a changed one. (2026-12-25)
 
 ## Adding a connection
 
@@ -194,6 +208,14 @@ How it works is in [Changing data](changes.md).
   Why: The account is what really limits an agent, so Mirno helps people create the right one without ever holding an administrator login. (2026-12-22)
 - A name that is taken is `NAME_TAKEN`. `CONFLICT` means only that what the person looked at has changed.
   Why: The window offered to discard input and reload for both, which is wrong for a name. (2026-12-22)
+- The credential store is needed only for a secret that is written to it. One that has to go is removed at once if the store is open, and otherwise at the next start, also when its connection was removed in the meantime.
+  Why: A locked store kept people from clearing a password or replacing it for the session, which are the two ways out of a locked store. (2026-12-25)
+- The engine of a saved connection cannot change. The service refuses it, and so does a connection URL in the window.
+  Why: What Mirno learned about the database, its access and its history belong to that engine. (2026-12-25)
+- A check counts for the environment too, not only for the address and the account.
+  Why: An account for changes may add and delete rows on Local only, so the same account can fit one environment and not another. (2026-12-25)
+- The window and the service read the same cases for what a field accepts, in `tests/shared/input-rules.json` and `tests/shared/hidden-characters.json`.
+  Why: The window had a shorter list of hidden characters and knew fewer spellings of this computer. Two lists written by hand drift apart. (2026-12-25)
 
 ## What Mirno stores
 

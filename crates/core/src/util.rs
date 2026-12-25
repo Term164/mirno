@@ -170,6 +170,7 @@ pub fn is_unsafe_char(c: char) -> bool {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
 mod tests {
     /// The window reads the same file in `apps/desktop/src/lib/setup/validate.test.ts`.
     #[test]

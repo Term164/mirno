@@ -31,9 +31,6 @@ pub(crate) const IDLE_TRANSACTION_GRACE_MS: u64 = 15_000;
 /// counts as unknown then, and a person can settle it.
 pub(crate) const LAST_ANSWER_MS: u64 = 300_000;
 
-/// How much of a value is shown when a row changed between the review and the approval.
-pub(crate) const CONFLICT_VALUE_BYTES: usize = 4_096;
-
 /// Values that a column can be picked from. One with more is typed, like any other.
 pub(crate) const MAX_COLUMN_CHOICES: usize = 500;
 

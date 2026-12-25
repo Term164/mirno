@@ -19,6 +19,7 @@ pub const LIMITS: WriteLimits = WriteLimits {
     lock: Duration::from_millis(200),
     write: Duration::from_secs(5),
     commit: Duration::from_secs(5),
+    value_max_bytes: 4_096,
 };
 pub const VALUE_MAX: usize = 100;
 

@@ -375,6 +375,8 @@ pub struct WriteLimits {
     pub lock: Duration,
     pub write: Duration,
     pub commit: Duration,
+    /// How much of a value is shown when a row changed between the review and the approval.
+    pub value_max_bytes: usize,
 }
 
 /// Why a change was not applied. Nothing of it is in the database.

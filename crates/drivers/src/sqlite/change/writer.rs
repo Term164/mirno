@@ -22,7 +22,6 @@ use crate::{
         common::{Confirmed, Unfit, cannot_write, ended_early, not_as_reviewed, took_too_long},
         table::{Referrer, Table, WholeRow, all_after, all_before, as_added},
     },
-    limits::CONFLICT_VALUE_BYTES,
     messages::change as say,
 };
 use async_trait::async_trait;
@@ -341,7 +340,7 @@ impl Worker {
         // Rows that get their keys from the database are not there for certain.
         if !set.gives_keys() {
             let before = reader
-                .compare(set, changed.positions(), CONFLICT_VALUE_BYTES)
+                .compare(set, changed.positions(), self.limits.value_max_bytes)
                 .map_err(engine)?;
             all_before(before)?;
         }
@@ -351,7 +350,7 @@ impl Worker {
         } else {
             self.write_rows(&shape, &sql)?;
             let after = reader
-                .compare(set, changed.positions(), CONFLICT_VALUE_BYTES)
+                .compare(set, changed.positions(), self.limits.value_max_bytes)
                 .map_err(engine)?;
             all_after(&after)?;
             set.clone()

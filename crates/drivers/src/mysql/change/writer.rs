@@ -202,7 +202,7 @@ impl MysqlWriter {
             shape: &shape,
             chosen: &chosen,
             compared: &set.compared_columns,
-            bytes_max: limits::CONFLICT_VALUE_BYTES,
+            bytes_max: self.limits.value_max_bytes,
             lock: RowLock::Held,
         };
         // Waits for other writers and then reads what they left, so nobody can write between

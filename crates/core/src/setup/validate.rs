@@ -436,6 +436,7 @@ pub(crate) fn endpoint_changed(old: &DraftEndpoint, new: &DraftEndpoint) -> bool
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests fail by panicking")]
 mod tests {
     use super::*;
     use mirno_contracts::defaults;
