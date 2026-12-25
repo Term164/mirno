@@ -5,20 +5,24 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "../../..");
 const PLACES = ["crates", "apps", "packages", "scripts", "tests"];
-const NOT_CODE = /(^|\/)(node_modules|dist|target|generated|schemas|gen|\.vite|\.vitest)(\/|$)/;
+const NOT_CODE = /^(node_modules|dist|target|generated|schemas|gen|\.vite|\.vitest)$/;
 /** These declare every key, so finding one there says nothing. */
 const DECLARES = /contracts\/src\/defaults\.rs$|test\/defaults\.test\.ts$/;
 
-function sources(): string {
-  return PLACES.flatMap((place) =>
-    readdirSync(join(ROOT, place), { recursive: true, encoding: "utf8" })
-      .map((file) => join(place, file).replaceAll("\\", "/"))
-      .filter((file) => /\.(rs|ts|svelte|mjs)$/.test(file))
-      .filter((file) => !NOT_CODE.test(file) && !DECLARES.test(file)),
-  )
+/** The source files below a folder. It stays out of the installed packages, which are many. */
+function sourceFiles(folder: string): string[] {
+  return readdirSync(join(ROOT, folder), { withFileTypes: true }).flatMap((entry) => {
+    if (NOT_CODE.test(entry.name)) return [];
+    const path = `${folder}/${entry.name}`;
+    if (entry.isDirectory()) return sourceFiles(path);
+    return /\.(rs|ts|svelte|mjs)$/.test(path) && !DECLARES.test(path) ? [path] : [];
+  });
+}
+
+const sources = () =>
+  PLACES.flatMap(sourceFiles)
     .map((file) => readFileSync(join(ROOT, file), "utf8"))
     .join("\n");
-}
 
 /** The names of all settings. A list or a table of a person's words counts as one setting. */
 function names(value: unknown): string[] {
