@@ -90,11 +90,10 @@ impl SecretPlan {
         self.0.iter().any(|(_, item)| item.changed)
     }
 
-    /// True when the credential store has to be written or cleaned.
-    pub(crate) fn touches_store(&self) -> bool {
-        self.0
-            .iter()
-            .any(|(_, item)| item.write.is_some() || item.delete_old)
+    /// True when the credential store has to take a secret. One that only has to go does not need
+    /// the store now: [`Service::sweep_secrets`] removes it at the next start.
+    pub(crate) fn writes_to_store(&self) -> bool {
+        self.0.iter().any(|(_, item)| item.write.is_some())
     }
 }
 
@@ -528,7 +527,8 @@ impl Service {
         }
     }
 
-    /// Removes entries a saved change made obsolete.
+    /// Removes entries a saved change made obsolete. One that cannot be removed now goes at the
+    /// next start.
     pub(crate) async fn delete_superseded(
         &self,
         id: &mirno_contracts::ConnectionId,
@@ -543,7 +543,7 @@ impl Service {
 
     /// Refuses before anything is written when the plan needs a credential store that is down.
     pub(crate) async fn require_storage_for(&self, plan: &SecretPlan) -> Result<(), ServiceError> {
-        if !plan.touches_store() {
+        if !plan.writes_to_store() {
             return Ok(());
         }
         match self.blocking_secret(|store| store.status()).await {

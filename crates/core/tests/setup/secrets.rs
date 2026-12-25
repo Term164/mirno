@@ -118,6 +118,40 @@ async fn an_unavailable_credential_store_offers_session_only_and_says_so() {
     assert_no_secret_on_disk(&h.dir);
 }
 
+/// Only a secret that has to be written needs the store. The entry it replaces goes as soon as the
+/// store answers again.
+#[tokio::test]
+async fn a_stored_password_can_be_replaced_for_the_session_or_cleared_while_the_store_is_locked() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let mut saved = Vec::new();
+    for name in ["A", "B"] {
+        let (c, _, _) = save(&h, draft(&p, name), password(SENTINEL)).await.unwrap();
+        saved.push(c);
+    }
+    h.secrets.set_unavailable(true);
+    let error = save(&h, edit(&saved[0], draft(&p, "A")), password("other"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, ErrorCode::SecureStorageUnavailable);
+    let for_now = edit(&saved[0], draft(&p, "A"));
+    let (_, states, _) = save_with(&h, for_now, password("other"), None, true)
+        .await
+        .unwrap();
+    assert_eq!(states.password, SecretState::SessionOnly);
+    let mut none = keep();
+    none.password = SecretChange::Clear;
+    let (_, states, _) = save(&h, edit(&saved[1], draft(&p, "B")), none)
+        .await
+        .unwrap();
+    assert_eq!(states.password, SecretState::NotSet);
+    h.secrets.set_unavailable(false);
+    assert!(!h.secrets.is_empty());
+    let h = h.restart().await;
+    assert!(h.secrets.is_empty(), "the old entries are gone");
+}
+
 #[tokio::test]
 async fn connections_and_stored_secrets_survive_a_restart() {
     let h = Harness::new().await;
