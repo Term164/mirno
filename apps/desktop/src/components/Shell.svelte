@@ -195,7 +195,7 @@
         ></button>
         <aside
           class="overlay left"
-          style:width="{Math.min(prefs.layout.railPx, width - 48)}px"
+          style:width="{Math.min(prefs.layout.railPx, width - defaults.layout.overlayMarginPx)}px"
           aria-label="Project"
         >
           <Rail docked={false} onToggle={() => layout.closeOverlay()} />
@@ -211,7 +211,7 @@
         ></button>
         <aside
           class="overlay right"
-          style:width="{Math.min(prefs.layout.agentPx, width - 48)}px"
+          style:width="{Math.min(prefs.layout.agentPx, width - defaults.layout.overlayMarginPx)}px"
           aria-label="Agent"
         >
           <AgentPane place="overlay" onToggle={() => layout.closeOverlay()} />

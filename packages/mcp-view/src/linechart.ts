@@ -1,8 +1,13 @@
 /** Where everything of a line chart goes. The component only draws what this returns. */
 
 import { defaults } from "@mirno/contracts";
-import { inert, type SeriesModel, type SeriesMarker } from "@mirno/views/plain";
-import { axisFor, type Axis } from "./axis";
+import {
+  inert,
+  valueAxis,
+  type SeriesMarker,
+  type SeriesModel,
+  type ValueAxis,
+} from "@mirno/views/plain";
 
 const G = defaults.lineChart;
 
@@ -20,7 +25,7 @@ export interface LineLayout {
   /** Wide enough to name lines at their ends. Otherwise a legend names them. */
   direct: boolean;
   plotW: number;
-  axis: Axis;
+  axis: ValueAxis;
   ticks: { value: number; y: number }[];
   /** The categories that get a label, with their position. */
   xLabels: { index: number; x: number }[];
@@ -39,7 +44,7 @@ export function layoutLines(model: SeriesModel, width: number): LineLayout {
   const values = model.series.map(({ points }) =>
     points.map((p) => (Number.isFinite(p.value) ? p.value : null)),
   );
-  const axis = axisFor(
+  const axis = valueAxis(
     values.flat().filter((value): value is number => value !== null),
     G.ticks,
   );

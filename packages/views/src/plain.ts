@@ -28,6 +28,7 @@ export { trackPointer, type PointerTrack } from "./drag";
 export { isComposing, nextIndex, type ListKey, type ListNavigation } from "./keys";
 export { roving, type RovingOptions } from "./roving";
 export { seriesStyle, type SeriesColour, type SeriesMarker, type SeriesStyle } from "./chart/style";
+export { valueAxis, type ValueAxis } from "./chart/ticks";
 export { ColumnTypeScanner, ScannedColumns } from "./format/infer";
 export {
   presentTarget,

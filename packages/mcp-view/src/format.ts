@@ -43,7 +43,7 @@ const COMPACT = new Intl.NumberFormat("en-US", {
 });
 
 /** "1.5M", "\u22123". Short enough for an axis. */
-export function axisNumber(value: number): string {
+export function compactNumber(value: number): string {
   return COMPACT.format(value).replace("-", "\u2212");
 }
 

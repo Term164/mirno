@@ -5,6 +5,7 @@
   import { layoutMap } from "../lib/map/layout";
   import { tableKey } from "../lib/sql";
   import type { UiPart } from "../lib/state/conversation.svelte";
+  import AgentCard from "./AgentCard.svelte";
   import MapCanvas from "./map/MapCanvas.svelte";
 
   /** A map the agent showed, small, where it says so. */
@@ -37,9 +38,8 @@
   const count = $derived(`${part.tables.length} ${part.tables.length === 1 ? "table" : "tables"}`);
 </script>
 
-<section class="card" aria-label="Map: {inert(title)}">
-  <header>
-    <p class="title">{inert(title)}</p>
+<AgentCard kind="Map" title={inert(title)}>
+  {#snippet buttons()}
     {#if connection}
       <button
         type="button"
@@ -50,42 +50,14 @@
         Open
       </button>
     {/if}
-  </header>
-  <p class="facts">{count}{connection ? ` on ${connection.name}` : ""}</p>
+  {/snippet}
+  {#snippet facts()}{count}{connection ? ` on ${connection.name}` : ""}{/snippet}
   <div class="picture" bind:clientWidth={width}>
     {#if layout && scale >= zoomMin}<MapCanvas {layout} {scale} {asked} />{/if}
   </div>
-</section>
+</AgentCard>
 
 <style>
-  .card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 8px 12px 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-canvas);
-    font-size: var(--mirno-text-ui);
-    line-height: var(--mirno-leading-ui);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .title {
-    min-width: 0;
-    margin: 0;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .facts {
-    margin: 0;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
   .picture {
     overflow: hidden;
   }

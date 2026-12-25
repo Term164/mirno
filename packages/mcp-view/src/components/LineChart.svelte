@@ -1,7 +1,7 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
   import { inert, seriesStyle, type SeriesModel } from "@mirno/views/plain";
-  import { axisDate, axisNumber } from "../format";
+  import { axisDate, compactNumber } from "../format";
   import { HEIGHT, LEFT, layoutLines, markerPath } from "../linechart";
 
   let { model }: { model: SeriesModel } = $props();
@@ -57,7 +57,7 @@
         stroke-width={tick.value === 0 ? 1.5 : 1}
       />
       <text class="tick" x={LEFT - 6} y={tick.y} text-anchor="end" dominant-baseline="middle">
-        {axisNumber(tick.value)}
+        {compactNumber(tick.value)}
       </text>
     {/each}
     {#each layout.xLabels as label (label.index)}

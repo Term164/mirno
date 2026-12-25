@@ -1,3 +1,4 @@
+import { defaults } from "@mirno/contracts";
 import type { EChartsCoreOption } from "echarts/core";
 import { contrast, mix, HEX } from "../theme/color";
 import type { Hex } from "../theme/model";
@@ -158,7 +159,7 @@ export function heatColour(
 }
 
 /** The contrast text needs, and the two that reach it where neither ink nor ground does. */
-const TEXT_CONTRAST = 4.5;
+const { textContrast } = defaults.themes;
 const EXTREMES = ["#000000", "#ffffff"] as const;
 
 /** The colour of a value printed on a field, so that it can be read on every shade. */
@@ -170,7 +171,7 @@ export function textOn(fill: string, palette: Pick<ChartPalette, "ink" | "surfac
       .map((colour) => ({ colour, ratio: contrast(colour as Hex, fill as Hex) }))
       .reduce((a, b) => (b.ratio > a.ratio ? b : a));
   const best = strongest(own);
-  return best.ratio >= TEXT_CONTRAST ? best.colour : strongest(EXTREMES).colour;
+  return best.ratio >= textContrast ? best.colour : strongest(EXTREMES).colour;
 }
 
 function heatmapOption(model: HeatmapModel, palette: ChartPalette, animate: boolean) {

@@ -306,6 +306,39 @@ p {
   font-weight: 600;
 }
 
+.mirno-menu-check {
+  display: inline-flex;
+  width: 14px;
+  color: var(--mirno-accent);
+}
+
+.mirno-menu-meta {
+  margin-left: auto;
+  color: var(--mirno-muted);
+  font-size: var(--mirno-text-meta);
+}
+
+.mirno-menu-note {
+  margin: 4px 0 0;
+  padding: 4px 8px 6px;
+  border-top: 1px solid var(--mirno-rule);
+  color: var(--mirno-muted);
+  font-size: var(--mirno-text-meta);
+  line-height: var(--mirno-leading-meta);
+}
+
+.mirno-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* What a pane says when there is nothing in it. */
+.mirno-empty {
+  padding: 16px 8px;
+  color: var(--mirno-muted);
+}
+
 .mirno-tooltip {
   z-index: var(--mirno-z-tooltip);
   max-width: 280px;

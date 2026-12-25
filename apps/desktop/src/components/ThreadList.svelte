@@ -117,7 +117,7 @@
   {/snippet}
 
   {#if app.threads.list.items.length === 0}
-    <p class="empty">
+    <p class="mirno-empty">
       {app.threads.list.search.trim()
         ? "No threads match this search."
         : "No threads yet. Ask a question, or just write SQL."}
@@ -126,13 +126,13 @@
 
   {#if pinned.length > 0}
     <h2 class="group">Pinned</h2>
-    <ul>
+    <ul class="mirno-list">
       {#each pinned as thread (thread.id)}{@render row(thread)}{/each}
     </ul>
   {/if}
   {#each groups as group (group.group)}
     <h2 class="group">{group.group}</h2>
-    <ul>
+    <ul class="mirno-list">
       {#each group.items as thread (thread.id)}{@render row(thread)}{/each}
     </ul>
   {/each}
@@ -171,11 +171,6 @@
     font-weight: 500;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-  }
-  ul {
-    margin: 0;
-    padding: 0;
-    list-style: none;
   }
   .item {
     display: flex;
@@ -252,9 +247,5 @@
     flex-wrap: wrap;
     gap: 6px;
     padding: 2px 8px;
-  }
-  .empty {
-    padding: 16px 8px;
-    color: var(--mirno-muted);
   }
 </style>

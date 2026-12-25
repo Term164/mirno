@@ -75,7 +75,7 @@
   onMount(() => cancelButton.focus());
 </script>
 
-<section class="card" aria-labelledby="review-heading" data-tone={tone}>
+<section class="card" aria-labelledby="review-heading">
   <header class="target">
     <p class="crumbs">
       <!-- The target reads here as it does everywhere else: its own icon and its own colour. -->
@@ -154,18 +154,18 @@
       {/if}
     </p>
     <div class="actions">
-      <button bind:this={cancelButton} type="button" class="btn cancel" onclick={onCancel}>
+      <button bind:this={cancelButton} type="button" class="m-btn" onclick={onCancel}>
         Cancel
       </button>
       <span class="spacer"></span>
       {#each tests as test (test.label)}
-        <button type="button" class="btn test" disabled={locked} onclick={test.onclick}>
+        <button type="button" class="m-btn accent" disabled={locked} onclick={test.onclick}>
           {test.label}
         </button>
       {/each}
       <button
         type="button"
-        class="btn final"
+        class={["m-btn", tone === "production" ? "danger solid" : "primary"]}
         disabled={locked || secondsRemaining === 0}
         onclick={onAsk}
       >
@@ -178,7 +178,6 @@
 <style>
   /* The target and the actions stay in sight while the rows scroll. */
   .card {
-    --tone: var(--mirno-accent);
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -188,9 +187,6 @@
     font-family: var(--mirno-font-sans);
     font-size: var(--mirno-text-ui);
     line-height: var(--mirno-leading-ui);
-  }
-  .card[data-tone="production"] {
-    --tone: var(--mirno-production);
   }
   .card > * {
     padding: var(--mirno-space-4) var(--mirno-space-5);
@@ -323,44 +319,11 @@
     gap: var(--mirno-space-3);
     margin-top: var(--mirno-space-4);
   }
+  .actions .m-btn {
+    min-height: 32px;
+    padding-inline: var(--mirno-space-4);
+  }
   .spacer {
     flex: 1;
-  }
-  .btn {
-    min-height: 32px;
-    padding: 0 var(--mirno-space-4);
-    border: 1px solid transparent;
-    border-radius: var(--mirno-radius-control);
-    font: inherit;
-    font-weight: 600;
-    cursor: pointer;
-    transition: filter var(--mirno-duration-hover);
-  }
-  .btn:disabled {
-    cursor: not-allowed;
-    opacity: 0.55;
-  }
-  .btn:focus-visible {
-    outline: var(--mirno-ring) solid var(--mirno-focus);
-    outline-offset: 2px;
-  }
-  .cancel {
-    background: var(--mirno-selected);
-    color: var(--mirno-accent);
-  }
-  .test {
-    border-color: var(--mirno-edge);
-    background: var(--mirno-surface);
-    color: var(--mirno-accent);
-  }
-  .final {
-    background: var(--tone);
-    color: var(--mirno-on-accent);
-  }
-  .card[data-tone="production"] .final {
-    color: var(--mirno-on-production);
-  }
-  .btn:hover:not(:disabled) {
-    filter: brightness(0.96);
   }
 </style>

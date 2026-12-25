@@ -24,14 +24,39 @@ const TARGET_TICKS = 5;
  * Axis ends that land on a rounded tick, so a value axis never stops at an odd number such as 19.
  * Zero is always inside the range. `padBelow` leaves room under negative bars for their labels.
  */
-export function niceBounds(min: number, max: number, padBelow = 0): { min: number; max: number } {
+export function niceBounds(
+  min: number,
+  max: number,
+  padBelow = 0,
+  ticks = TARGET_TICKS,
+): { min: number; max: number } {
   const low = Math.min(0, min);
   const high = Math.max(0, max);
   if (high === low) return { min: low, max: low + 1 };
-  const step = niceStep(high - low, TARGET_TICKS);
+  const step = niceStep(high - low, ticks);
   const rounded = (value: number) => Number(value.toFixed(10));
   const floor = (value: number) => rounded(Math.floor(value / step) * step);
   const ceil = (value: number) => rounded(Math.ceil(value / step) * step);
   const padded = low < 0 ? low - (high - low) * padBelow : low;
   return { min: floor(padded), max: ceil(high) };
+}
+
+export interface ValueAxis {
+  low: number;
+  high: number;
+  ticks: number[];
+}
+
+/** The same axis with its ticks written out, for a chart that is drawn without the library. */
+export function valueAxis(values: readonly number[], count: number): ValueAxis {
+  const low = values.reduce((a, b) => Math.min(a, b), 0);
+  const high = values.reduce((a, b) => Math.max(a, b), 0);
+  const { min, max } = niceBounds(low, high, 0, count);
+  const step = low === high ? 1 : niceStep(high - low, count);
+  const parts = Math.round((max - min) / step);
+  return {
+    low: min,
+    high: max,
+    ticks: Array.from({ length: parts + 1 }, (_, i) => tidy(min + i * step)),
+  };
 }

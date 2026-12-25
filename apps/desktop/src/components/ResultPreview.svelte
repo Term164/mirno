@@ -15,6 +15,7 @@
   import { firstRows } from "../lib/first-rows";
   import type { UiPart } from "../lib/state/conversation.svelte";
   import type { QueryTab } from "../lib/state/tabs.svelte";
+  import AgentCard from "./AgentCard.svelte";
 
   /** A result the agent made, where it says so: what it is, its first rows or its chart. */
   interface Props {
@@ -106,54 +107,52 @@
   });
 </script>
 
-<section class="card" aria-label="Result: {part.title}">
-  <header>
-    <p class="title">{part.title}</p>
-    <div class="buttons">
-      {#if onUse && version}
-        <button
-          type="button"
-          class="m-btn small primary"
-          title="Puts this SQL into the editor of this tab and runs it."
-          onclick={() => onUse(version, part.artifactId)}
-        >
-          Run it here
-        </button>
-      {/if}
+{#snippet standing()}
+  {#if tab}
+    {#if connection}
+      <TargetBadge
+        environment={connection.environment}
+        permission={connection.permission}
+        snapshotAt={connection.snapshotAt ?? null}
+        name={connection.name}
+        showName
+        whereOnly
+      />
+    {:else if tab.removed}
+      <span>{tab.removed.name}</span>
+    {/if}
+    {#if version && version.version > 1}<span>Version {version.version}</span>{/if}
+    {#if summary}
+      <span>{formatCount(summary.rows)} {summary.rows === 1 ? "row" : "rows"}</span>
+      <span>{formatDuration(summary.elapsedMs)}</span>
+    {/if}
+    {#if summary?.truncated}
+      <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
+    {/if}
+  {/if}
+{/snippet}
+
+<AgentCard kind="Result" title={part.title} facts={tab ? standing : undefined}>
+  {#snippet buttons()}
+    {#if onUse && version}
       <button
         type="button"
-        class="m-btn small"
-        aria-label="Open {part.title}"
-        onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
+        class="m-btn small primary"
+        title="Puts this SQL into the editor of this tab and runs it."
+        onclick={() => onUse(version, part.artifactId)}
       >
-        Open
+        Run it here
       </button>
-    </div>
-  </header>
-  {#if tab}
-    <p class="facts">
-      {#if connection}
-        <TargetBadge
-          environment={connection.environment}
-          permission={connection.permission}
-          snapshotAt={connection.snapshotAt ?? null}
-          name={connection.name}
-          showName
-          whereOnly
-        />
-      {:else if tab.removed}
-        <span>{tab.removed.name}</span>
-      {/if}
-      {#if version && version.version > 1}<span>Version {version.version}</span>{/if}
-      {#if summary}
-        <span>{formatCount(summary.rows)} {summary.rows === 1 ? "row" : "rows"}</span>
-        <span>{formatDuration(summary.elapsedMs)}</span>
-      {/if}
-      {#if summary?.truncated}
-        <span class="trunc"><TriangleAlert size={14} aria-hidden="true" /> Truncated</span>
-      {/if}
-    </p>
-  {/if}
+    {/if}
+    <button
+      type="button"
+      class="m-btn small"
+      aria-label="Open {part.title}"
+      onclick={() => void app.queries.focusArtifact(part.artifactId, part.version)}
+    >
+      Open
+    </button>
+  {/snippet}
   {#if onUse && version}
     <SqlView
       sql={version.sql}
@@ -162,11 +161,11 @@
     />
   {/if}
   {#if inFront}
-    <p class="instead">Open beside this conversation.</p>
+    <p class="hint">Open beside this conversation.</p>
   {:else if inTab}
-    <p class="instead">Shown in the tab beside this conversation.</p>
+    <p class="hint">Shown in the tab beside this conversation.</p>
   {:else if instead}
-    <p class="instead">{instead}</p>
+    <p class="hint">{instead}</p>
   {:else if result && chart}
     <ResultChart
       {chart}
@@ -203,48 +202,9 @@
     </table>
     {#if cut}<p class="cut">{cut}</p>{/if}
   {/if}
-</section>
+</AgentCard>
 
 <style>
-  .card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-    padding: 8px 12px 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-canvas);
-    font-size: var(--mirno-text-ui);
-    line-height: var(--mirno-leading-ui);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  .title {
-    min-width: 0;
-    margin: 0;
-    font-size: var(--mirno-text-ui);
-    line-height: var(--mirno-leading-ui);
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .buttons {
-    display: flex;
-    flex: none;
-    gap: 8px;
-  }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 12px;
-    margin: 0;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
   .trunc {
     display: inline-flex;
     align-items: center;
@@ -252,12 +212,9 @@
     color: var(--mirno-review);
     font-weight: 700;
   }
-  .instead,
   .cut {
     margin: 0;
     color: var(--mirno-muted);
-  }
-  .cut {
     font-size: var(--mirno-text-meta);
   }
   table {

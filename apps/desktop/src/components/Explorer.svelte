@@ -1,7 +1,6 @@
 <script lang="ts">
   import { DropdownMenu } from "bits-ui";
   import {
-    Check,
     ChevronDown,
     ChevronRight,
     CornerUpLeft,
@@ -36,6 +35,7 @@
   } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
   import CatalogError from "./CatalogError.svelte";
+  import ConnectionChoices from "./ConnectionChoices.svelte";
   import IconButton from "./IconButton.svelte";
 
   const app = useApp();
@@ -136,7 +136,7 @@
 
 <div class="explorer">
   {#if app.projectConnections.length === 0}
-    <p class="empty">This project has no connections, so there is nothing to explore yet.</p>
+    <p class="mirno-empty">This project has no connections, so there is nothing to explore yet.</p>
     <button
       type="button"
       class="m-btn add-first"
@@ -162,28 +162,10 @@
         </DropdownMenu.Trigger>
         <DropdownMenu.Portal>
           <DropdownMenu.Content class="mirno-menu" align="start" sideOffset={4}>
-            <DropdownMenu.RadioGroup
-              value={connection?.id ?? ""}
-              onValueChange={(id) => (app.workspace.exploredId = id)}
-            >
-              {#each app.projectConnections as c (c.id)}
-                <DropdownMenu.RadioItem class="mirno-menu-item" value={c.id}>
-                  {#snippet children({ checked })}
-                    <span class="pick-check">
-                      {#if checked}<Check size={14} aria-hidden="true" />{/if}
-                    </span>
-                    {c.name}
-                    <span class="pick-badge">
-                      <TargetBadge
-                        environment={c.environment}
-                        permission={c.permission}
-                        snapshotAt={c.snapshotAt ?? null}
-                      />
-                    </span>
-                  {/snippet}
-                </DropdownMenu.RadioItem>
-              {/each}
-            </DropdownMenu.RadioGroup>
+            <ConnectionChoices
+              chosen={connection?.id}
+              onChoose={(id) => (app.workspace.exploredId = id)}
+            />
             <DropdownMenu.Separator class="mirno-menu-sep" />
             <DropdownMenu.Item
               class="mirno-menu-item"
@@ -203,7 +185,9 @@
                 Edit {connection.name}…
               </DropdownMenu.Item>
             {:else if connection}
-              <p class="pick-note">Sample connections come with Mirno and cannot be edited.</p>
+              <p class="mirno-menu-note">
+                Sample connections come with Mirno and cannot be edited.
+              </p>
             {/if}
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
@@ -232,7 +216,7 @@
       />
     </div>
     {#if cat?.status === "loading" && !catalog}
-      <p class="empty" role="status">Reading the schema.</p>
+      <p class="mirno-empty" role="status">Reading the schema.</p>
     {:else if cat?.status === "error"}
       <CatalogError
         message={cat.error?.message}
@@ -259,7 +243,7 @@
         />
       </label>
       {#if filter.trim() !== "" && found === 0}
-        <p class="empty" role="status">Nothing in this database has that in its name.</p>
+        <p class="mirno-empty" role="status">Nothing in this database has that in its name.</p>
       {/if}
       <div role="tree" aria-label="Schema of {connection?.name}" class="tree">
         {#each nodes as node, index (node.id)}
@@ -380,14 +364,6 @@
     flex-wrap: wrap;
     row-gap: 0;
   }
-  .pick-check {
-    display: inline-flex;
-    width: 14px;
-    color: var(--mirno-accent);
-  }
-  .pick-badge {
-    margin-left: auto;
-  }
   .fresh {
     display: flex;
     align-items: center;
@@ -395,10 +371,6 @@
     padding: 0 0 4px 4px;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-  }
-  .empty {
-    padding: 16px 8px;
-    color: var(--mirno-muted);
   }
   .incomplete {
     margin: 8px 0 0;
@@ -511,12 +483,6 @@
   .structure:hover {
     color: var(--mirno-ink);
     background: var(--mirno-active);
-  }
-  .pick-note {
-    padding: 4px 8px 6px;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
   }
   .add-first {
     margin: 0 var(--mirno-space-3);

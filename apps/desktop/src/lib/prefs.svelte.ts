@@ -19,48 +19,75 @@ export type Density = "compact" | "comfortable";
 
 export type ThemeAdded = { added: Theme } | { refused: string };
 
-/** Every key of a theme starts like the first, which is how another window knows what changed. */
-const KEYS = {
-  theme: "mirno.theme",
-  themeOf: (kind: ThemeKind) => `mirno.theme.${kind}`,
-  customThemes: "mirno.themes",
+/** One preference as it is kept: its key, what its text means and how it is written. */
+interface Stored<T> {
+  readonly key: string;
+  read(): T;
+  write(value: T): void;
+}
+
+/** `text` gives null for a value that is not kept, such as the usual one. */
+function stored<T>(
+  key: string,
+  parse: (raw: string | null) => T,
+  text: (value: T) => string | null,
+): Stored<T> {
+  return {
+    key,
+    read: () => {
+      try {
+        return parse(localStorage.getItem(key));
+      } catch {
+        return parse(null);
+      }
+    },
+    write: (value) => {
+      const written = text(value);
+      try {
+        if (written === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, written);
+      } catch {
+        // Storage can be unavailable or full. Preferences then last for this session only.
+      }
+    },
+  };
+}
+
+const text = (key: string): Stored<string | null> =>
+  stored<string | null>(
+    key,
+    (raw) => raw,
+    (value) => value,
+  );
+
+/** One of a few words. Anything else that was stored counts as the first of them. */
+const word = <const T extends string>(key: string, usual: T, ...others: T[]): Stored<T> =>
+  stored(
+    key,
+    (raw) => others.find((other) => other === raw) ?? usual,
+    (value) => value,
+  );
+
+/** Every key of a theme starts like this, which is how another window knows what changed. */
+const THEME_KEY = "mirno.theme";
+
+const STORED = {
+  theme: word<ThemeChoice>(THEME_KEY, "system", "light", "dark"),
+  themeOf: { light: text(`${THEME_KEY}.light`), dark: text(`${THEME_KEY}.dark`) },
+  customThemes: stored("mirno.themes", parseCustomThemes, (themes) =>
+    JSON.stringify(themes.map(themeFile)),
+  ),
   /** The colours to paint with before the window's code has loaded. `theme-boot.js` reads it. */
-  paint: "mirno.theme.paint",
-  density: "mirno.density",
-  checkForUpdates: "mirno.checkForUpdates",
-  layout: (windowKey: string) => `mirno.layout.${windowKey}`,
-  provider: "mirno.provider",
-  model: "mirno.model",
-} as const;
-
-function read(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function write(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    // Storage can be unavailable or full. Preferences then last for this session only.
-  }
-}
-
-/** Writes a value, or forgets the key when there is none. */
-function store(key: string, value: string | null): void {
-  if (value !== null) {
-    write(key, value);
-    return;
-  }
-  try {
-    localStorage.removeItem(key);
-  } catch {
-    // Storage can be unavailable. Preferences then last for this session only.
-  }
-}
+  paint: text(`${THEME_KEY}.paint`),
+  density: word<Density>("mirno.density", "compact", "comfortable"),
+  checkForUpdates: stored(
+    "mirno.checkForUpdates",
+    (raw) => raw === "yes",
+    (on) => (on ? "yes" : null),
+  ),
+  provider: text("mirno.provider"),
+  model: text("mirno.model"),
+};
 
 export function parseLayout(raw: string | null): SavedLayout {
   const fallback = defaultLayout();
@@ -101,7 +128,7 @@ export function parseCustomThemes(raw: string | null): Theme[] {
 }
 
 class Preferences {
-  readonly windowKey = "main";
+  readonly #storedLayout = stored("mirno.layout.main", parseLayout, JSON.stringify);
   theme = $state<ThemeChoice>("system");
   /** The theme chosen for each kind, by its id. */
   themeIds = $state<Record<ThemeKind, string>>({
@@ -137,10 +164,10 @@ class Preferences {
 
   load(): void {
     this.#readLook();
-    this.layout = parseLayout(read(KEYS.layout(this.windowKey)));
-    this.provider = read(KEYS.provider);
-    this.model = read(KEYS.model);
-    this.checkForUpdates = read(KEYS.checkForUpdates) === "yes";
+    this.layout = this.#storedLayout.read();
+    this.provider = STORED.provider.read();
+    this.model = STORED.model.read();
+    this.checkForUpdates = STORED.checkForUpdates.read();
     this.#storePaint();
     this.apply();
     this.#listen();
@@ -148,13 +175,12 @@ class Preferences {
 
   /** Theme and density, which every window of the app shares. */
   #readLook(): void {
-    const theme = read(KEYS.theme);
-    this.theme = theme === "light" || theme === "dark" ? theme : "system";
-    this.customThemes = parseCustomThemes(read(KEYS.customThemes));
-    for (const kind of KINDS) this.themeIds[kind] = read(KEYS.themeOf(kind)) ?? ownTheme(kind).id;
+    this.theme = STORED.theme.read();
+    this.customThemes = STORED.customThemes.read();
+    for (const kind of KINDS)
+      this.themeIds[kind] = STORED.themeOf[kind].read() ?? ownTheme(kind).id;
     for (const kind of KINDS) this.themeIds[kind] = this.themeFor(kind).id;
-    const density = read(KEYS.density);
-    this.density = density === "comfortable" ? density : "compact";
+    this.density = STORED.density.read();
   }
 
   /** Follows the system, and a change that a person makes in another window of the app. */
@@ -163,7 +189,7 @@ class Preferences {
     this.#listening = true;
     matchMedia(DARK).addEventListener("change", () => this.apply());
     addEventListener("storage", ({ key }) => {
-      if (key !== null && !key.startsWith(KEYS.theme) && key !== KEYS.density) return;
+      if (key !== null && !key.startsWith(THEME_KEY) && key !== STORED.density.key) return;
       this.#readLook();
       this.apply();
     });
@@ -196,14 +222,14 @@ class Preferences {
         return [kind, theme === ownTheme(kind) ? null : themeProperties(theme)];
       }),
     );
-    const text = JSON.stringify(paint);
+    const wanted = JSON.stringify(paint);
     // Only when it differs, because every write tells the other windows to read again.
-    if (read(KEYS.paint) !== text) write(KEYS.paint, text);
+    if (STORED.paint.read() !== wanted) STORED.paint.write(wanted);
   }
 
   setTheme(theme: ThemeChoice): void {
     this.theme = theme;
-    write(KEYS.theme, theme);
+    STORED.theme.write(theme);
     this.apply();
   }
 
@@ -211,7 +237,7 @@ class Preferences {
   setThemeFor(kind: ThemeKind, id: string): void {
     this.themeIds[kind] = id;
     this.themeIds[kind] = this.themeFor(kind).id;
-    write(KEYS.themeOf(kind), this.themeIds[kind]);
+    STORED.themeOf[kind].write(this.themeIds[kind]);
     this.#storePaint();
     this.apply();
   }
@@ -244,30 +270,30 @@ class Preferences {
 
   #storeCustom(themes: readonly Theme[]): void {
     this.customThemes = themes;
-    write(KEYS.customThemes, JSON.stringify(themes.map(themeFile)));
+    STORED.customThemes.write([...themes]);
   }
 
   setCheckForUpdates(on: boolean): void {
     this.checkForUpdates = on;
-    store(KEYS.checkForUpdates, on ? "yes" : null);
+    STORED.checkForUpdates.write(on);
   }
 
   setDensity(density: Density): void {
     this.density = density;
-    write(KEYS.density, density);
+    STORED.density.write(density);
     this.apply();
   }
 
   setLayout(layout: SavedLayout): void {
     this.layout = clampSaved(layout);
-    write(KEYS.layout(this.windowKey), JSON.stringify(this.layout));
+    this.#storedLayout.write(this.layout);
   }
 
   setProvider(provider: string | null, model: string | null): void {
     this.provider = provider;
     this.model = model;
-    store(KEYS.provider, provider);
-    store(KEYS.model, model);
+    STORED.provider.write(provider);
+    STORED.model.write(model);
   }
 }
 

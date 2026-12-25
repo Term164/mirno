@@ -5,6 +5,7 @@
   import { changeStatus, changesOff, isReviewable, receiptOf } from "../lib/rules/proposal-state";
   import { stateAt } from "../lib/rules/preview";
   import type { UiPart } from "../lib/state/conversation.svelte";
+  import AgentCard from "./AgentCard.svelte";
 
   /** A change the agent drafted, where it says so. A person can go on to the review from here. */
   interface Props {
@@ -34,9 +35,24 @@
   const off = $derived(connection ? changesOff(connection) : null);
 </script>
 
-<section class="card" aria-label="Change: {part.title}">
-  <header>
-    <p class="title">{part.title}</p>
+{#snippet standing()}
+  {#if proposal && current}
+    {#if connection}
+      <TargetBadge
+        environment={connection.environment}
+        permission={connection.permission}
+        snapshotAt={connection.snapshotAt ?? null}
+        name={connection.name}
+        showName
+        whereOnly
+      />
+    {/if}
+    <span>{changeStatus(current, receiptOf(proposal, app.proposals.receipts))}</span>
+  {/if}
+{/snippet}
+
+<AgentCard kind="Change" title={part.title} facts={proposal ? standing : undefined}>
+  {#snippet buttons()}
     <button
       type="button"
       class="m-btn small"
@@ -45,21 +61,8 @@
     >
       Open
     </button>
-  </header>
+  {/snippet}
   {#if proposal && current}
-    <p class="facts">
-      {#if connection}
-        <TargetBadge
-          environment={connection.environment}
-          permission={connection.permission}
-          snapshotAt={connection.snapshotAt ?? null}
-          name={connection.name}
-          showName
-          whereOnly
-        />
-      {/if}
-      <span>{changeStatus(current, receiptOf(proposal, app.proposals.receipts))}</span>
-    </p>
     {#if inFront}
       <p class="hint">Open beside this conversation.</p>
     {:else if inTab}
@@ -91,46 +94,4 @@
       {/if}
     {/if}
   {/if}
-</section>
-
-<style>
-  .card {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-    padding: 8px 12px 12px;
-    border: 1px solid var(--mirno-rule);
-    border-radius: var(--mirno-radius-card);
-    background: var(--mirno-canvas);
-    font-size: var(--mirno-text-ui);
-    line-height: var(--mirno-leading-ui);
-  }
-  header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-  header .m-btn {
-    flex: none;
-  }
-  .title {
-    min-width: 0;
-    margin: 0;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  .facts {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 0 12px;
-    margin: 0;
-    color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-  }
-  .hint {
-    margin: 0;
-    color: var(--mirno-muted);
-  }
-</style>
+</AgentCard>

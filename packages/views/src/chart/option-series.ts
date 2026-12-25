@@ -73,6 +73,9 @@ const valueAxis = (palette: ChartPalette) => ({
 
 type Extent = { min: number; max: number };
 
+/** The part of the range left free below negative bars. */
+const BESIDE_BAR = 0.14;
+
 function bars(model: SeriesModel, palette: ChartPalette, animate: boolean): EChartsCoreOption {
   const base = baseOption(palette, animate);
   const padded = model.hasNegative;
@@ -83,8 +86,8 @@ function bars(model: SeriesModel, palette: ChartPalette, animate: boolean): ECha
     xAxis: {
       ...valueAxis(palette),
       // Room for the sign and value printed beyond a negative bar, so it never meets the names.
-      min: (v: Extent) => niceBounds(v.min, v.max, 0.14).min,
-      max: (v: Extent) => niceBounds(v.min, v.max, 0.14).max,
+      min: (v: Extent) => niceBounds(v.min, v.max, BESIDE_BAR).min,
+      max: (v: Extent) => niceBounds(v.min, v.max, BESIDE_BAR).max,
       axisLabel: { color: palette.muted, formatter: axisNumber, showMinLabel: !padded },
     },
     yAxis: categories(model, palette),

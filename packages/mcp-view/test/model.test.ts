@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { axisFor } from "../src/axis";
-import { axisDate, axisNumber, describeCell } from "../src/format";
+import { valueAxis } from "@mirno/views/plain";
+import { axisDate, compactNumber, describeCell } from "../src/format";
 import { failureOf, parseAnswer, parsePage } from "../src/model";
 import { answer, columns, envelope, failed, rows, text } from "./fixtures";
 
@@ -76,10 +76,10 @@ it("tells a call that failed from one that did not", () => {
 
 describe("the value axis", () => {
   it("has round numbers and zero", () => {
-    expect(axisFor([3, 67], 4).ticks).toEqual([0, 20, 40, 60, 80]);
-    expect(axisFor([-30, 67], 4)).toMatchObject({ low: -50, high: 75 });
-    expect(axisFor([0], 4)).toMatchObject({ low: 0, high: 1 });
-    expect(axisFor([], 4).high).toBe(1);
+    expect(valueAxis([3, 67], 4).ticks).toEqual([0, 20, 40, 60, 80]);
+    expect(valueAxis([-30, 67], 4)).toMatchObject({ low: -50, high: 75 });
+    expect(valueAxis([0], 4)).toMatchObject({ low: 0, high: 1 });
+    expect(valueAxis([], 4).high).toBe(1);
   });
 });
 
@@ -110,7 +110,7 @@ describe("display text", () => {
   });
 
   it("keeps numbers on an axis short, and dates in UTC", () => {
-    expect([1_500_000, -3, 0, 0.25].map(axisNumber)).toEqual(["1.5M", "\u22123", "0", "0.25"]);
+    expect([1_500_000, -3, 0, 0.25].map(compactNumber)).toEqual(["1.5M", "\u22123", "0", "0.25"]);
     expect(axisDate("2026-10-26")).toBe("26 Oct");
     expect(axisDate("not a date")).toBe("not a date");
   });
