@@ -7,7 +7,11 @@ use super::super::{
 use super::quoted;
 use crate::{
     ChangeSet,
-    change::{common::Unfit, hex},
+    change::{
+        common::Unfit,
+        hex,
+        table::{Looked, Referrer, Table},
+    },
     messages::change as say,
 };
 use mirno_contracts::{ChangeAction, ColumnType, TableRef};
@@ -87,15 +91,6 @@ pub(super) struct Adding {
     pub given: Chosen,
     /// Those the database fills in, by name.
     pub filled_in: Vec<String>,
-}
-
-/// A foreign key to a table, as a question whether a row of another table refers to a row of it.
-pub(super) struct Referrer {
-    pub table: String,
-    /// Whether it is the same table.
-    pub own: bool,
-    /// Takes the key of the row.
-    pub sql: String,
 }
 
 /// Some columns of a table by position.
@@ -380,26 +375,10 @@ impl Shape {
             .collect()
     }
 
-    pub(super) fn key_names(&self) -> Vec<String> {
-        self.names(&self.keys)
-    }
-
-    pub(super) fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
-        self.names(&chosen.0)
-    }
-
     fn names(&self, positions: &[usize]) -> Vec<String> {
         positions
             .iter()
             .map(|&position| self.columns[position].name.clone())
-            .collect()
-    }
-
-    pub(super) fn booleans(&self) -> Vec<String> {
-        self.columns
-            .iter()
-            .filter(|column| column.boolean)
-            .map(|column| column.name.clone())
             .collect()
     }
 
@@ -422,8 +401,51 @@ impl Shape {
         )
     }
 
-    /// Writes the chosen columns of one row, new values first and then the key.
-    pub(super) fn update_row(&self, chosen: &Chosen) -> String {
+    fn key_condition(&self, first: usize) -> String {
+        let parts: Vec<String> = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, &position)| {
+                format!("{} = ?{}", quoted(&self.columns[position].name), first + at)
+            })
+            .collect();
+        parts.join(" AND ")
+    }
+
+    /// What a review of this table looks at. Its digests stand for every column.
+    pub(super) fn looked(&self) -> Looked {
+        Looked {
+            definition: self.definition.clone(),
+            compared: Vec::new(),
+        }
+    }
+}
+
+impl Table for Shape {
+    type Chosen = Chosen;
+
+    fn name(&self) -> &TableRef {
+        &self.table
+    }
+
+    fn key_names(&self) -> Vec<String> {
+        self.names(&self.keys)
+    }
+
+    fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
+        self.names(&chosen.0)
+    }
+
+    fn booleans(&self) -> Vec<String> {
+        self.columns
+            .iter()
+            .filter(|column| column.boolean)
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
+    fn update_row(&self, chosen: &Chosen) -> String {
         let values: Vec<String> = chosen
             .0
             .iter()
@@ -440,10 +462,8 @@ impl Shape {
         )
     }
 
-    /// Adds one row, the key first and then the other columns in the order of the table. Those the
-    /// database fills in are left out. When one of the key is among them, the row answers with its
-    /// key.
-    pub(super) fn insert_row(&self, filled_in: &[String]) -> String {
+    /// When one of the key is filled in, the row answers with its key.
+    fn insert_row(&self, filled_in: &[String]) -> String {
         let names: Vec<String> = [self.key_names(), self.chosen_names(&self.rest())]
             .concat()
             .into_iter()
@@ -466,25 +486,12 @@ impl Shape {
         sql
     }
 
-    /// Deletes one row by its key.
-    pub(super) fn delete_row(&self) -> String {
+    fn delete_row(&self) -> String {
         format!(
             "DELETE FROM {} WHERE {}",
             self.quoted_table(),
             self.key_condition(1)
         )
-    }
-
-    fn key_condition(&self, first: usize) -> String {
-        let parts: Vec<String> = self
-            .keys
-            .iter()
-            .enumerate()
-            .map(|(at, &position)| {
-                format!("{} = ?{}", quoted(&self.columns[position].name), first + at)
-            })
-            .collect();
-        parts.join(" AND ")
     }
 }
 

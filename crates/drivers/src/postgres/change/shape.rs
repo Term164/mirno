@@ -3,7 +3,10 @@
 use super::super::{code_paths, error::label, run::quote_ident};
 use crate::{
     ChangeSet,
-    change::common::{Definition, Unfit},
+    change::{
+        common::{Definition, Unfit},
+        table::{Looked, Referrer, Table},
+    },
     messages::change as say,
 };
 use mirno_contracts::{ChangeAction, ColumnType, TableRef};
@@ -58,16 +61,6 @@ pub(super) struct Adding {
     pub given: Chosen,
     /// Those the server fills in, by name.
     pub filled_in: Vec<String>,
-}
-
-/// A foreign key to a table, as a question whether a row of another table refers to a row of it.
-pub(super) struct Referrer {
-    /// As people read it.
-    pub table: String,
-    /// Whether it is the same table.
-    pub own: bool,
-    /// Takes the key of the row.
-    pub sql: String,
 }
 
 /// Everything about the table itself. The first column names what rules it out, if anything does.
@@ -497,6 +490,14 @@ impl Shape {
             .map(|column| label(&column.name))
     }
 
+    /// What a review of this table looks at.
+    pub(super) fn looked(&self) -> Looked {
+        Looked {
+            definition: self.definition.clone(),
+            compared: self.readable_names(),
+        }
+    }
+
     /// The columns that digests stand for: every one the account may read.
     pub(super) fn readable_names(&self) -> Vec<String> {
         self.columns
@@ -504,14 +505,6 @@ impl Shape {
             .filter(|column| column.readable)
             .map(|column| column.name.clone())
             .collect()
-    }
-
-    pub(super) fn key_names(&self) -> Vec<String> {
-        self.names(&self.keys)
-    }
-
-    pub(super) fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
-        self.names(&chosen.0)
     }
 
     fn names(&self, positions: &[usize]) -> Vec<String> {
@@ -607,8 +600,48 @@ impl Shape {
         )
     }
 
-    /// Writes the chosen columns of one row, new values first and then the key.
-    pub(super) fn update_row(&self, chosen: &Chosen) -> String {
+    /// See [`overriding`].
+    pub(super) fn overriding(&self, chosen: &Chosen) -> &'static str {
+        overriding(chosen.0.iter().map(|&position| &self.columns[position]))
+    }
+
+    fn key_condition(&self, first: usize) -> String {
+        self.key_condition_of("", first)
+    }
+
+    fn key_condition_of(&self, table: &str, first: usize) -> String {
+        let parts: Vec<String> = self
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(at, &position)| {
+                format!(
+                    "{table}{} = ${}",
+                    quote_ident(&self.columns[position].name),
+                    first + at
+                )
+            })
+            .collect();
+        parts.join(" AND ")
+    }
+}
+
+impl Table for Shape {
+    type Chosen = Chosen;
+
+    fn name(&self) -> &TableRef {
+        &self.table
+    }
+
+    fn key_names(&self) -> Vec<String> {
+        self.names(&self.keys)
+    }
+
+    fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
+        self.names(&chosen.0)
+    }
+
+    fn update_row(&self, chosen: &Chosen) -> String {
         let values: Vec<String> = chosen
             .0
             .iter()
@@ -629,10 +662,8 @@ impl Shape {
         )
     }
 
-    /// Adds one row, the key first and then the other columns in the order of the table. Those the
-    /// server fills in are left out. When one of the key is among them, the row answers with its
-    /// key.
-    pub(super) fn insert_row(&self, filled_in: &[String]) -> String {
+    /// When one of the key is filled in, the row answers with its key.
+    fn insert_row(&self, filled_in: &[String]) -> String {
         let rest = (0..self.columns.len()).filter(|position| !self.keys.contains(position));
         let columns: Vec<&Column> = self
             .keys
@@ -660,38 +691,12 @@ impl Shape {
         sql
     }
 
-    /// See [`overriding`].
-    pub(super) fn overriding(&self, chosen: &Chosen) -> &'static str {
-        overriding(chosen.0.iter().map(|&position| &self.columns[position]))
-    }
-
-    /// Deletes one row by its key.
-    pub(super) fn delete_row(&self) -> String {
+    fn delete_row(&self) -> String {
         format!(
             "DELETE FROM {} WHERE {}",
             self.quoted_table(),
             self.key_condition(1)
         )
-    }
-
-    fn key_condition(&self, first: usize) -> String {
-        self.key_condition_of("", first)
-    }
-
-    fn key_condition_of(&self, table: &str, first: usize) -> String {
-        let parts: Vec<String> = self
-            .keys
-            .iter()
-            .enumerate()
-            .map(|(at, &position)| {
-                format!(
-                    "{table}{} = ${}",
-                    quote_ident(&self.columns[position].name),
-                    first + at
-                )
-            })
-            .collect();
-        parts.join(" AND ")
     }
 }
 

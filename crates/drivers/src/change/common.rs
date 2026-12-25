@@ -39,6 +39,8 @@ pub(crate) struct Facts {
     pub definition: String,
     /// Empty when the digests stand for every column.
     pub compared_columns: Vec<String>,
+    /// See [`ChangeSet::booleans`].
+    pub booleans: Vec<String>,
 }
 
 impl Facts {
@@ -60,7 +62,7 @@ impl Facts {
                 sql: self.sql,
                 definition: self.definition,
                 compared_columns: self.compared_columns,
-                booleans: Vec::new(),
+                booleans: self.booleans,
             }),
             unchanged,
             notes,
@@ -172,99 +174,6 @@ pub(crate) struct Standing {
     /// The changed columns, or why they cannot be shown or put back.
     pub before: Result<Vec<StoredValue>, Unfit>,
     pub marks: Marks,
-}
-
-/// A row that a change deletes, as it is now.
-pub(crate) fn deleted_row(
-    key: Vec<StoredValue>,
-    before: Vec<StoredValue>,
-    print: RowPrint,
-) -> ChangedRow {
-    ChangedRow {
-        key,
-        before,
-        after: Vec::new(),
-        digest_before: print.digest,
-        digest_after: RowDigest::gone(),
-        columns_before: print.columns,
-        columns_after: ColumnMarks::default(),
-    }
-}
-
-/// A row that a change adds. What it looks like is known once it was added.
-pub(crate) fn new_row(key: Vec<StoredValue>, after: Vec<StoredValue>) -> ChangedRow {
-    ChangedRow {
-        key,
-        before: Vec::new(),
-        after,
-        digest_before: RowDigest::gone(),
-        digest_after: RowDigest::open(),
-        columns_before: ColumnMarks::default(),
-        columns_after: ColumnMarks::default(),
-    }
-}
-
-/// The values of the columns `wanted` out of `values`, which stand for the columns `names`. A column
-/// without one is NULL.
-pub(crate) fn picked(
-    wanted: &[String],
-    names: &[String],
-    values: &[StoredValue],
-) -> Vec<StoredValue> {
-    wanted
-        .iter()
-        .map(|name| {
-            let at = names.iter().position(|other| other == name);
-            at.and_then(|at| values.get(at))
-                .cloned()
-                .unwrap_or(StoredValue::Null)
-        })
-        .collect()
-}
-
-/// A row as the database holds it after it was added.
-pub(crate) struct Added {
-    pub key: Vec<StoredValue>,
-    /// The columns besides the key.
-    pub values: Vec<StoredValue>,
-    pub print: RowPrint,
-}
-
-/// The set `reviewed` with its rows as they were `added`. `sql` adds such a row with every column.
-///
-/// # Errors
-/// Fails when a value that was reviewed, or a whole row that was, is another one now.
-pub(crate) fn as_added(
-    reviewed: &ChangeSet,
-    added: Vec<Added>,
-    sql: String,
-) -> Result<ChangeSet, DriverError> {
-    let kept = |names: &[String], wanted: &[StoredValue], now: &[StoredValue]| {
-        wanted.len() == now.len()
-            && names
-                .iter()
-                .zip(wanted.iter().zip(now))
-                .all(|(name, (wanted, now))| reviewed.filled_in.contains(name) || wanted == now)
-    };
-    if added.len() != reviewed.rows.len() {
-        return Err(not_as_reviewed());
-    }
-    let mut set = reviewed.clone();
-    for (row, now) in set.rows.iter_mut().zip(added) {
-        let same = kept(&reviewed.key_columns, &row.key, &now.key)
-            && kept(&reviewed.changed_columns, &row.after, &now.values)
-            && (row.digest_after == RowDigest::open() || row.digest_after == now.print.digest);
-        if !same {
-            return Err(not_as_reviewed());
-        }
-        row.key = now.key;
-        row.after = now.values;
-        row.digest_after = now.print.digest;
-        row.columns_after = now.print.columns;
-    }
-    set.filled_in = Vec::new();
-    set.sql = sql;
-    Ok(set)
 }
 
 /// Refuses a change of no row or of too many.
@@ -576,6 +485,7 @@ mod tests {
             sql: "UPDATE".to_owned(),
             definition: "d".to_owned(),
             compared_columns: Vec::new(),
+            booleans: Vec::new(),
         };
         assert_eq!(
             facts().resolve(Vec::new(), 3, Vec::new()),

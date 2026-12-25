@@ -3,7 +3,10 @@
 use super::column::{COLUMNS_SQL, Column};
 use crate::{
     ChangeSet, DriverError, StoredValue,
-    change::common::{Definition, RowLock, Unfit, cannot_write},
+    change::{
+        common::{Definition, RowLock, Unfit, cannot_write},
+        table::{Looked, Referrer, Table},
+    },
     messages::{change as say, label},
     mysql::{
         account::quote,
@@ -71,16 +74,6 @@ pub(in crate::mysql) struct Adding {
     pub stamped: Vec<String>,
     /// Those the server fills in, by name.
     pub filled_in: Vec<String>,
-}
-
-/// A foreign key to a table, as a question whether a row of another table refers to a row of it.
-pub(in crate::mysql) struct Referrer {
-    /// As people read it.
-    pub table: String,
-    /// Whether it is the same table.
-    pub own: bool,
-    /// Takes the key of the row.
-    pub sql: String,
 }
 
 /// What stands before the new values in a row of [`Shape::matched_rows`].
@@ -440,21 +433,20 @@ impl Shape {
         Some(definition.finish())
     }
 
+    /// What a review of this table looks at. `None` when the account cannot see all of it.
+    pub(in crate::mysql) fn looked(&self) -> Option<Looked> {
+        let compared = self.readable_names();
+        Some(Looked {
+            definition: self.definition(&compared)?,
+            compared,
+        })
+    }
+
     /// The columns that digests stand for: every one the account may read.
     pub(in crate::mysql) fn readable_names(&self) -> Vec<String> {
         self.columns
             .iter()
             .filter(|column| column.readable)
-            .map(|column| column.name.clone())
-            .collect()
-    }
-
-    pub(in crate::mysql) fn key_names(&self) -> Vec<String> {
-        self.keys().map(|column| column.name.clone()).collect()
-    }
-
-    pub(in crate::mysql) fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
-        self.chosen(chosen)
             .map(|column| column.name.clone())
             .collect()
     }
@@ -554,8 +546,33 @@ impl Shape {
             .join(" UNION ALL ")
     }
 
-    /// Writes the chosen columns of one row, new values first and then the key.
-    pub(in crate::mysql) fn update_row(&self, chosen: &Chosen) -> String {
+    fn key_condition(&self) -> String {
+        let parts: Vec<String> = self
+            .keys()
+            .map(|column| format!("{} = ?", quote(&column.name)))
+            .collect();
+        parts.join(" AND ")
+    }
+}
+
+impl Table for Shape {
+    type Chosen = Chosen;
+
+    fn name(&self) -> &TableRef {
+        &self.table
+    }
+
+    fn key_names(&self) -> Vec<String> {
+        self.keys().map(|column| column.name.clone()).collect()
+    }
+
+    fn chosen_names(&self, chosen: &Chosen) -> Vec<String> {
+        self.chosen(chosen)
+            .map(|column| column.name.clone())
+            .collect()
+    }
+
+    fn update_row(&self, chosen: &Chosen) -> String {
         let values: Vec<String> = self
             .chosen(chosen)
             .map(|column| format!("{} = ?", quote(&column.name)))
@@ -568,9 +585,7 @@ impl Shape {
         )
     }
 
-    /// Adds one row, the key first and then the other columns in the order of the table. Those the
-    /// server fills in are left out.
-    pub(in crate::mysql) fn insert_row(&self, filled_in: &[String]) -> String {
+    fn insert_row(&self, filled_in: &[String]) -> String {
         let rest = self.columns.iter().enumerate();
         let rest = rest.filter(|(at, _)| !self.keys.contains(at));
         let names: Vec<String> = self
@@ -587,21 +602,12 @@ impl Shape {
         )
     }
 
-    /// Deletes one row by its key.
-    pub(in crate::mysql) fn delete_row(&self) -> String {
+    fn delete_row(&self) -> String {
         format!(
             "DELETE FROM {} WHERE {}",
             quoted(&self.table),
             self.key_condition()
         )
-    }
-
-    fn key_condition(&self) -> String {
-        let parts: Vec<String> = self
-            .keys()
-            .map(|column| format!("{} = ?", quote(&column.name)))
-            .collect();
-        parts.join(" AND ")
     }
 }
 

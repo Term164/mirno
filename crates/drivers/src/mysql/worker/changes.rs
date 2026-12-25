@@ -3,9 +3,9 @@
 use super::{Check, Checks, Ctx, Statistics, Worker};
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, ReadScope, Resolved, StoredValue,
-    change::common::{
-        Facts, Matched, RowLock, Standing, Unfit, columns_not_told_apart, count_fits, deleted_row,
-        new_row, picked, positions,
+    change::{
+        common::{Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions},
+        table::{Table, WholeRow, deleted_rows},
     },
     messages::change as say,
     messages::label,
@@ -235,9 +235,7 @@ impl Worker {
         let compared = shape.readable_names();
         let changed_columns = shape.chosen_names(chosen);
         let at = positions(&changed_columns, &compared).ok_or_else(columns_not_told_apart)?;
-        let definition = shape
-            .definition(&compared)
-            .ok_or_else(columns_not_told_apart)?;
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
         let reader = RowReader {
             shape,
             chosen,
@@ -249,17 +247,7 @@ impl Worker {
         let found = self
             .step(ctx, Phase::Run, reader.standing(conn, &keys))
             .await?;
-        let facts = Facts {
-            action,
-            filled_in: Vec::new(),
-            inverse_sql: None,
-            sql: shape.update_row(chosen),
-            key_columns: shape.key_names(),
-            changed_columns,
-            definition,
-            table: shape.table.clone(),
-            compared_columns: compared,
-        };
+        let facts = shape.facts(action, chosen, Vec::new(), looked);
         Ok(facts.settle(matched, found, &at, asked, subject.notes(action)))
     }
 
@@ -272,7 +260,7 @@ impl Worker {
         rest: &Chosen,
         keys: &[&[StoredValue]],
         bytes_max: usize,
-    ) -> Result<Vec<Option<Standing>>, DriverError> {
+    ) -> Result<Vec<Option<WholeRow>>, DriverError> {
         let reader = RowReader {
             shape,
             chosen: rest,
@@ -280,8 +268,10 @@ impl Worker {
             bytes_max,
             lock: RowLock::Free,
         };
-        self.step(ctx, Phase::Run, reader.standing(conn, keys))
-            .await
+        let found = self
+            .step(ctx, Phase::Run, reader.standing(conn, keys))
+            .await?;
+        Ok(found.into_iter().map(|row| row.map(Into::into)).collect())
     }
 
     /// Rows that go are kept whole, and nothing may go or change along with them.
@@ -301,16 +291,11 @@ impl Worker {
         let found = self
             .whole_rows(conn, ctx, shape, &rest, &keys, bytes_max)
             .await?;
-        let mut rows = Vec::with_capacity(found.len());
-        for (row, found) in matched.into_iter().zip(found) {
-            let Some(found) = found else {
-                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
-            };
-            match found.before {
-                Ok(before) => rows.push(deleted_row(row.key, before, found.marks.print())),
-                Err(_) => return Ok(Resolved::refused(say::not_put_back(bytes_max))),
-            }
-        }
+        let keys = matched.into_iter().map(|row| row.key);
+        let rows = match deleted_rows(keys, found, bytes_max) {
+            Ok(rows) => rows,
+            Err(unfit) => return Ok(unfit.into()),
+        };
         // Rows of the same table can go in the same change, children first. The writer sees that.
         for referrer in shape.referrers().iter().filter(|referrer| !referrer.own) {
             for row in &rows {
@@ -320,20 +305,8 @@ impl Worker {
                 }
             }
         }
-        let compared = shape.readable_names();
-        let facts = Facts {
-            action: ChangeAction::Delete,
-            sql: shape.delete_row(),
-            inverse_sql: Some(shape.insert_row(&[])),
-            key_columns: shape.key_names(),
-            changed_columns: shape.chosen_names(&rest),
-            filled_in: Vec::new(),
-            definition: shape
-                .definition(&compared)
-                .ok_or_else(columns_not_told_apart)?,
-            table: shape.table.clone(),
-            compared_columns: compared,
-        };
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
+        let facts = shape.facts(ChangeAction::Delete, &rest, Vec::new(), looked);
         Ok(facts.resolve(rows, 0, Vec::new()))
     }
 
@@ -351,17 +324,14 @@ impl Worker {
             Err(unfit) => return Ok(unfit.into()),
         };
         let given = shape.chosen_names(&subject.chosen);
-        let (keys, others) = (shape.key_names(), shape.chosen_names(&rest));
+        let looked = shape.looked().ok_or_else(columns_not_told_apart)?;
+        let filled_in = subject.filled_in.clone();
+        let facts = shape.facts(ChangeAction::Insert, &rest, filled_in, looked);
         let rows: Vec<ChangedRow> = matched
             .iter()
-            .map(|row| {
-                new_row(
-                    picked(&keys, &given, &row.after),
-                    picked(&others, &given, &row.after),
-                )
-            })
+            .map(|row| facts.new_row(&given, &row.after))
             .collect();
-        if !keys.iter().any(|key| subject.filled_in.contains(key)) {
+        if !facts.gives_keys() {
             let keys: Vec<&[StoredValue]> = rows.iter().map(|row| row.key.as_slice()).collect();
             let found = self
                 .whole_rows(conn, ctx, shape, &rest, &keys, bytes_max)
@@ -370,20 +340,6 @@ impl Worker {
                 return Ok(Resolved::refused(say::KEY_TAKEN));
             }
         }
-        let compared = shape.readable_names();
-        let facts = Facts {
-            action: ChangeAction::Insert,
-            sql: shape.insert_row(&subject.filled_in),
-            inverse_sql: Some(shape.delete_row()),
-            key_columns: keys,
-            changed_columns: others,
-            filled_in: subject.filled_in.clone(),
-            definition: shape
-                .definition(&compared)
-                .ok_or_else(columns_not_told_apart)?,
-            table: shape.table.clone(),
-            compared_columns: compared,
-        };
         Ok(facts.resolve(rows, 0, subject.notes(ChangeAction::Insert)))
     }
 

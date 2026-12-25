@@ -6,14 +6,14 @@ use super::{
         run::{Env, Reads, checked, quote_ident},
     },
     rows::{RowReader, bound, mark_of, references, stored},
-    shape::{Adding, Chosen, Referrer, Shape},
+    shape::{Adding, Chosen, Shape},
 };
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StatementNames,
     StoredValue,
-    change::common::{
-        Facts, Matched, RowLock, Standing, Unfit, columns_not_told_apart, count_fits, deleted_row,
-        new_row, picked, positions,
+    change::{
+        common::{Matched, RowLock, Unfit, columns_not_told_apart, count_fits, positions},
+        table::{Referrer, Table, WholeRow, deleted_rows},
     },
     messages::change as say,
 };
@@ -260,17 +260,7 @@ async fn settle(
         .into_iter()
         .map(|row| row.map(|row| row.standing(&kinds, bytes_max)))
         .collect();
-    let facts = Facts {
-        action,
-        filled_in,
-        inverse_sql: None,
-        sql: shape.update_row(&chosen),
-        key_columns: shape.key_names(),
-        changed_columns,
-        definition: shape.definition,
-        table: shape.table,
-        compared_columns: compared,
-    };
+    let facts = shape.facts(action, &chosen, filled_in, shape.looked());
     Ok(facts.settle(matched, found, &at, at.len(), Vec::new()))
 }
 
@@ -284,12 +274,12 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
-    async fn standing(
+    async fn whole(
         &self,
         shape: &Shape,
         rest: &Chosen,
         keys: impl Iterator<Item = &[StoredValue]>,
-    ) -> Result<Vec<Option<Standing>>, DriverError> {
+    ) -> Result<Vec<Option<WholeRow>>, DriverError> {
         let compared = shape.readable_names();
         let reader = RowReader::new(
             self.tx,
@@ -307,7 +297,7 @@ impl Rows<'_> {
             .run(reader.read(keys))
             .await?
             .into_iter()
-            .map(|row| row.map(|row| row.standing(&kinds, self.bytes_max)))
+            .map(|row| row.map(|row| row.standing(&kinds, self.bytes_max).into()))
             .collect())
     }
 
@@ -318,19 +308,12 @@ impl Rows<'_> {
             Err(unfit) => return Ok(unfit.into()),
         };
         let keys = self.matched.iter().map(|row| row.key.as_slice());
-        let found = self.standing(&shape, &rest, keys).await?;
-        let mut rows = Vec::with_capacity(found.len());
-        for (row, found) in self.matched.iter().zip(found) {
-            let Some(found) = found else {
-                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
-            };
-            match found.before {
-                Ok(before) => {
-                    rows.push(deleted_row(row.key.clone(), before, found.marks.print()));
-                }
-                Err(_) => return Ok(Resolved::refused(say::not_put_back(self.bytes_max))),
-            }
-        }
+        let found = self.whole(&shape, &rest, keys).await?;
+        let keys = self.matched.into_iter().map(|row| row.key);
+        let rows = match deleted_rows(keys, found, self.bytes_max) {
+            Ok(rows) => rows,
+            Err(unfit) => return Ok(unfit.into()),
+        };
         let referrers = match self.env.sup.run(shape.referrers(self.tx)).await? {
             Ok(referrers) => referrers,
             Err(unfit) => return Ok(unfit.into()),
@@ -343,17 +326,7 @@ impl Rows<'_> {
                 }
             }
         }
-        let facts = Facts {
-            action: ChangeAction::Delete,
-            sql: shape.delete_row(),
-            inverse_sql: Some(shape.insert_row(&[])),
-            key_columns: shape.key_names(),
-            changed_columns: shape.chosen_names(&rest),
-            filled_in: Vec::new(),
-            compared_columns: shape.readable_names(),
-            definition: shape.definition,
-            table: shape.table,
-        };
+        let facts = shape.facts(ChangeAction::Delete, &rest, Vec::new(), shape.looked());
         Ok(facts.resolve(rows, 0, Vec::new()))
     }
 
@@ -368,7 +341,7 @@ impl Rows<'_> {
             Err(unfit) => return Ok(unfit.into()),
         };
         let names = shape.chosen_names(given);
-        let (keys, others) = (shape.key_names(), shape.chosen_names(&rest));
+        let facts = shape.facts(ChangeAction::Insert, &rest, filled_in, shape.looked());
         let mut rows = Vec::with_capacity(self.matched.len());
         for Matched { after, .. } in &self.matched {
             let empty = after
@@ -378,29 +351,15 @@ impl Rows<'_> {
             if empty {
                 return Ok(Resolved::refused(say::BREAKS_NOT_NULL));
             }
-            rows.push(new_row(
-                picked(&keys, &names, after),
-                picked(&others, &names, after),
-            ));
+            rows.push(facts.new_row(&names, after));
         }
-        if !keys.iter().any(|key| filled_in.contains(key)) {
+        if !facts.gives_keys() {
             let keys = rows.iter().map(|row| row.key.as_slice());
-            let found = self.standing(&shape, &rest, keys).await?;
+            let found = self.whole(&shape, &rest, keys).await?;
             if found.iter().any(Option::is_some) {
                 return Ok(Resolved::refused(say::KEY_TAKEN));
             }
         }
-        let facts = Facts {
-            action: ChangeAction::Insert,
-            sql: shape.insert_row(&filled_in),
-            inverse_sql: Some(shape.delete_row()),
-            key_columns: keys,
-            changed_columns: others,
-            filled_in,
-            compared_columns: shape.readable_names(),
-            definition: shape.definition,
-            table: shape.table,
-        };
         Ok(facts.resolve(rows, 0, Vec::new()))
     }
 }

@@ -2,12 +2,15 @@
 
 use super::{
     column::{Column, Misfit, bound},
-    shape::{Chosen, Leading, Referrer, Shape},
+    shape::{Chosen, Leading, Shape},
 };
 use crate::{
     ChangeSet, ChangedRow, RowNow, StoredValue,
     cells::{self, NotUtf8},
-    change::common::{Marks, Matched, RowLock, Standing, Unfit, keys_of, row_now},
+    change::{
+        common::{Marks, Matched, RowLock, Standing, Unfit, keys_of, row_now},
+        table::Referrer,
+    },
     messages::{change as say, label},
     mysql::{
         engine,

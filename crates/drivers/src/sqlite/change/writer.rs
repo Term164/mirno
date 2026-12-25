@@ -13,13 +13,14 @@ use super::super::{
 use super::{
     resolve::refers,
     rows::{Found, RowReader, bound, owned, stored},
-    shape::{Referrer, Shape},
+    shape::Shape,
 };
 use crate::{
-    ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, DriverError, NotApplied, RowState,
-    ServerIdentity, StoredValue, WriteLimits,
-    change::common::{
-        Added, Confirmed, as_added, cannot_write, ended_early, not_as_reviewed, took_too_long,
+    ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, DriverError, NotApplied, ServerIdentity,
+    StoredValue, WriteLimits,
+    change::{
+        common::{Confirmed, Unfit, cannot_write, ended_early, not_as_reviewed, took_too_long},
+        table::{Referrer, Table, WholeRow, all_after, all_before, as_added},
     },
     messages::change as say,
 };
@@ -332,11 +333,7 @@ impl Worker {
         if shape.definition != set.definition {
             return Err(NotApplied::TableChanged);
         }
-        let built = match set.action {
-            ChangeAction::Update => shape.update_row(&changed),
-            ChangeAction::Insert => shape.insert_row(&set.filled_in),
-            ChangeAction::Delete => shape.delete_row(),
-        };
+        let built = shape.write_row(set.action, &changed, &set.filled_in);
         let sql = Confirmed::of(set.sql.as_str(), &set.sql, &built)?;
         let mut reader = RowReader::new(db, &shape).map_err(engine)?;
         // Rows that get their keys from the database are not there for certain.
@@ -344,9 +341,7 @@ impl Worker {
             let before = reader
                 .compare(set, changed.positions(), usize::MAX)
                 .map_err(engine)?;
-            if before.iter().any(|row| row.state != RowState::Before) {
-                return Err(NotApplied::Conflict(before));
-            }
+            all_before(before)?;
         }
         let made = if set.action == ChangeAction::Insert {
             let keys = self.add(&sql)?;
@@ -356,9 +351,7 @@ impl Worker {
             let after = reader
                 .compare(set, changed.positions(), usize::MAX)
                 .map_err(engine)?;
-            if after.iter().any(|row| row.state != RowState::After) {
-                return Err(not_as_reviewed().into());
-            }
+            all_after(&after)?;
             set.clone()
         };
         identity::verify(&self.configured, &self.fingerprint, db)?;
@@ -450,23 +443,22 @@ impl Worker {
         keys: Vec<Vec<StoredValue>>,
     ) -> Result<ChangeSet, NotApplied> {
         let set = &self.set;
-        let mut added = Vec::with_capacity(keys.len());
-        for key in keys {
-            let Found::One(row) = reader.read(&key).map_err(engine)? else {
+        let mut found = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let Found::One(row) = reader.read(key).map_err(engine)? else {
                 return Err(not_as_reviewed().into());
             };
-            let mut values = Vec::with_capacity(rest.len());
-            for (value, name) in row.picked(rest).into_iter().zip(&set.changed_columns) {
-                let value = stored(value, usize::MAX);
-                values.push(value.ok_or_else(|| cannot_write(say::filled_in_unseen(name)))?);
-            }
-            added.push(Added {
-                key,
-                values,
+            let values = row.picked(rest).into_iter().zip(&set.changed_columns);
+            found.push(Some(WholeRow {
+                values: values
+                    .map(|(value, name)| {
+                        stored(value, usize::MAX).ok_or_else(|| Unfit(say::filled_in_unseen(name)))
+                    })
+                    .collect(),
                 print: row.print(),
-            });
+            }));
         }
-        Ok(as_added(set, added, shape.insert_row(&[]))?)
+        Ok(as_added(set, keys, found, shape.insert_row(&[]))?)
     }
 
     fn commit(&mut self) -> CommitOutcome {

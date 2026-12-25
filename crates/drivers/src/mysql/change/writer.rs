@@ -11,10 +11,14 @@ use super::{
 };
 use crate::{
     ChangeSet, ChangeWriter, ChangedRow, CommitOutcome, Credentials, DriverError, NotApplied,
-    RowNow, RowState, ServerEndpoint, ServerIdentity, StoredValue, WriteLimits, WriteRights,
-    change::common::{
-        Added, Commit, Confirmed, RowLock, as_added, cannot_write, ended_early, not_as_reviewed,
-        took_too_long, unfit_account, wrong_database,
+    ServerEndpoint, ServerIdentity, StoredValue, WriteLimits, WriteRights,
+    change::{
+        common::{
+            Confirmed, RowLock, cannot_write, ended_early, not_as_reviewed, unfit_account,
+            wrong_database,
+        },
+        server_writer::{Server, ServerWriter},
+        table::{Table, all_after, all_before, as_added},
     },
     limits,
     messages::change as say,
@@ -41,8 +45,6 @@ struct Link {
 }
 
 struct MysqlWriter {
-    /// Taken away once the change failed or its commit was asked for.
-    link: Option<Link>,
     server: ServerEndpoint,
     credentials: Credentials,
     uuid: String,
@@ -50,9 +52,6 @@ struct MysqlWriter {
     names: Names,
     set: ChangeSet,
     limits: WriteLimits,
-    /// Every row is as the set says, and the transaction is open.
-    applied: bool,
-    commit: Commit,
 }
 
 /// Signs in with the account for changes, on the database `expected` and no other.
@@ -131,8 +130,7 @@ pub(crate) async fn open(
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
     let (link, facts) = admit(server, credentials, expected, rights).await?;
-    Ok(Box::new(MysqlWriter {
-        link: Some(link),
+    let writer = MysqlWriter {
         server: server.clone(),
         credentials: credentials.clone(),
         uuid: facts.uuid,
@@ -140,54 +138,34 @@ pub(crate) async fn open(
         names: facts.names,
         set,
         limits,
-        applied: false,
-        commit: Commit::default(),
-    }))
+    };
+    Ok(Box::new(ServerWriter::new(writer, link, limits)))
 }
 
 #[async_trait]
-impl ChangeWriter for MysqlWriter {
-    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
-        if self.applied {
-            return Err(ended_early().into());
-        }
-        let mut link = self.link.take().ok_or_else(ended_early)?;
-        let grace = Duration::from_millis(limits::SERVER_STOP_GRACE_MS);
-        let written = timeout(self.limits.write + grace, self.write(&mut link.conn)).await;
-        match written {
-            Ok(Ok(made)) => {
-                self.link = Some(link);
-                self.applied = true;
-                Ok(made)
-            }
-            Ok(Err(why)) => {
-                // The locks go at once. If this is not answered, they go with the connection.
-                let _ = timeout(grace, link.conn.query_drop("ROLLBACK")).await;
-                Err(why)
-            }
-            Err(_) => {
-                let id = link.conn.id();
-                drop(link);
-                self.end_connection(id).await;
-                Err(took_too_long().into())
-            }
-        }
+impl Server for MysqlWriter {
+    type Link = Link;
+
+    async fn write(&self, link: &mut Link) -> Result<ChangeSet, NotApplied> {
+        self.write_set(&mut link.conn).await
     }
 
-    async fn commit(&mut self) -> CommitOutcome {
-        let link = match self.link.take() {
-            // Nothing was sent, so the server undid the change when the connection ended.
-            Some(link) if self.applied && !link.conn.is_disconnected() => link,
-            _ => return CommitOutcome::NotCommitted(ended_early()),
-        };
-        let longest = self.limits.commit + Duration::from_millis(limits::LAST_ANSWER_MS);
-        self.commit
-            .ask(ask_to_commit(link), self.limits.commit, longest)
-            .await
+    async fn roll_back(link: &mut Link) {
+        let _ = link.conn.query_drop("ROLLBACK").await;
     }
 
-    async fn last_answer(mut self: Box<Self>) -> CommitOutcome {
-        self.commit.last_answer().await
+    async fn give_up(&self, link: Link) {
+        let id = link.conn.id();
+        drop(link);
+        self.end_connection(id).await;
+    }
+
+    fn is_open(link: &Link) -> bool {
+        !link.conn.is_disconnected()
+    }
+
+    async fn commit(link: Link) -> CommitOutcome {
+        ask_to_commit(link).await
     }
 }
 
@@ -214,7 +192,7 @@ impl MysqlWriter {
         )
     }
 
-    async fn write(&self, conn: &mut Conn) -> Result<ChangeSet, NotApplied> {
+    async fn write_set(&self, conn: &mut Conn) -> Result<ChangeSet, NotApplied> {
         let set = &self.set;
         let engine = |error: Error| self.failed(&error);
         self.begin(conn).await?;
@@ -231,18 +209,13 @@ impl MysqlWriter {
         // this comparison and the change. Rows that get their keys from the server are not there.
         if !set.gives_keys() {
             let before = reader.compare(conn, set).await.map_err(engine)?;
-            if before.iter().any(|row| row.state != RowState::Before) {
-                return Err(NotApplied::Conflict(before));
-            }
+            all_before(before)?;
         }
         let keys = self.write_rows(conn, &shape, &sql).await?;
         if set.action == ChangeAction::Insert {
             return self.read_added(conn, &reader, keys).await;
         }
-        let after: Vec<RowNow> = reader.compare(conn, set).await.map_err(engine)?;
-        if after.iter().any(|row| row.state != RowState::After) {
-            return Err(not_as_reviewed().into());
-        }
+        all_after(&reader.compare(conn, set).await.map_err(engine)?)?;
         Ok(set.clone())
     }
 
@@ -263,16 +236,9 @@ impl MysqlWriter {
             .standing(conn, &wanted)
             .await
             .map_err(|error| self.failed(&error))?;
-        let mut added = Vec::with_capacity(keys.len());
-        for (key, row) in keys.into_iter().zip(found) {
-            let row = row.ok_or_else(not_as_reviewed)?;
-            added.push(Added {
-                key,
-                values: row.before.map_err(|unfit| cannot_write(unfit.0))?,
-                print: row.marks.print(),
-            });
-        }
-        Ok(as_added(&self.set, added, reader.shape.insert_row(&[]))?)
+        let found = found.into_iter().map(|row| row.map(Into::into)).collect();
+        let sql = reader.shape.insert_row(&[]);
+        Ok(as_added(&self.set, keys, found, sql)?)
     }
 
     /// Opens the transaction. Every setting that decides what is written, checked or undone is
@@ -359,11 +325,7 @@ impl MysqlWriter {
             return Err(changed());
         }
         let chosen = shape.columns_of(set).ok_or_else(changed)?;
-        let built = match set.action {
-            ChangeAction::Update => shape.update_row(&chosen),
-            ChangeAction::Insert => shape.insert_row(&set.filled_in),
-            ChangeAction::Delete => shape.delete_row(),
-        };
+        let built = shape.write_row(set.action, &chosen, &set.filled_in);
         let sql = Confirmed::of(set.sql.as_str(), &set.sql, &built)?;
         Ok((chosen, sql))
     }

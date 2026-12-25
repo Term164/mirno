@@ -17,11 +17,15 @@ use super::{
     shape::{Chosen, Shape},
 };
 use crate::{
-    ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, RowState,
-    ServerEndpoint, ServerIdentity, StoredValue, WriteLimits, WriteRights,
-    change::common::{
-        Added, Commit, Confirmed, RowLock, as_added, cannot_write, ended_early, not_as_reviewed,
-        took_too_long, unfit_account, wrong_database,
+    ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, NotApplied, ServerEndpoint,
+    ServerIdentity, StoredValue, WriteLimits, WriteRights,
+    change::{
+        common::{
+            Confirmed, RowLock, cannot_write, not_as_reviewed, took_too_long, unfit_account,
+            wrong_database,
+        },
+        server_writer::{Server, ServerWriter},
+        table::{Table, all_after, all_before, as_added},
     },
     messages::change as say,
 };
@@ -29,7 +33,6 @@ use async_trait::async_trait;
 use futures_util::future::try_join_all;
 use mirno_contracts::{ChangeAction, ErrorCode};
 use std::{sync::Arc, time::Duration};
-use tokio::time::timeout;
 use tokio_postgres::{
     Client, Statement,
     error::{Severity, SqlState},
@@ -44,17 +47,12 @@ const DURABLE: &str = "SELECT CASE WHEN pg_catalog.current_setting('synchronous_
      pg_catalog.current_setting('session_replication_role') = 'origin'";
 
 struct PgWriter {
-    /// Taken away once the change failed or its commit was asked for.
-    link: Option<Link>,
     dial: Arc<Dial>,
     schema: String,
     fingerprint: String,
     pid: i32,
     set: ChangeSet,
     limits: WriteLimits,
-    /// Every row is as the set says, and the transaction is open.
-    applied: bool,
-    commit: Commit,
 }
 
 /// Signs in with the account for changes, on the database `expected` and no other.
@@ -97,61 +95,41 @@ pub(crate) async fn open(
     limits: WriteLimits,
 ) -> Result<Box<dyn ChangeWriter>, DriverError> {
     let signed_in = admit(server, credentials, expected, rights).await?;
-    Ok(Box::new(PgWriter {
-        link: Some(signed_in.link),
+    let writer = PgWriter {
         dial: signed_in.dial,
         schema: signed_in.schema,
         fingerprint: signed_in.identity.fingerprint,
         pid: signed_in.identity.pid,
         set,
         limits,
-        applied: false,
-        commit: Commit::default(),
-    }))
+    };
+    Ok(Box::new(ServerWriter::new(writer, signed_in.link, limits)))
 }
 
 #[async_trait]
-impl ChangeWriter for PgWriter {
-    async fn apply(&mut self) -> Result<ChangeSet, NotApplied> {
-        if self.applied {
-            return Err(ended_early().into());
-        }
-        let link = self.link.take().ok_or_else(ended_early)?;
-        let limit = self.limits.write + Duration::from_millis(crate::limits::SERVER_STOP_GRACE_MS);
-        match timeout(limit, self.write(&link.client)).await {
-            Ok(Ok(made)) => {
-                self.link = Some(link);
-                self.applied = true;
-                Ok(made)
-            }
-            Ok(Err(why)) => {
-                // The locks go at once. If this is not answered, they go with the connection.
-                let cleanup = Duration::from_millis(limits::CLEANUP_TIMEOUT_MS);
-                let _ = timeout(cleanup, link.client.batch_execute("ROLLBACK")).await;
-                Err(why)
-            }
-            Err(_) => {
-                let token = link.client.cancel_token();
-                drop(link);
-                self.dial.cancel(&token).await;
-                Err(took_too_long().into())
-            }
-        }
+impl Server for PgWriter {
+    type Link = Link;
+
+    async fn write(&self, link: &mut Link) -> Result<ChangeSet, NotApplied> {
+        self.write_set(&link.client).await
     }
 
-    async fn commit(&mut self) -> CommitOutcome {
-        let link = match self.link.take() {
-            // Nothing was sent, so the server undid the change when the connection ended.
-            Some(link) if self.applied && !link.client.is_closed() => link,
-            _ => return CommitOutcome::NotCommitted(ended_early()),
-        };
-        let longest = self.limits.commit + Duration::from_millis(crate::limits::LAST_ANSWER_MS);
-        let work = async move { ask_to_commit(&link.client).await };
-        self.commit.ask(work, self.limits.commit, longest).await
+    async fn roll_back(link: &mut Link) {
+        let _ = link.client.batch_execute("ROLLBACK").await;
     }
 
-    async fn last_answer(mut self: Box<Self>) -> CommitOutcome {
-        self.commit.last_answer().await
+    async fn give_up(&self, link: Link) {
+        let token = link.client.cancel_token();
+        drop(link);
+        self.dial.cancel(&token).await;
+    }
+
+    fn is_open(link: &Link) -> bool {
+        !link.client.is_closed()
+    }
+
+    async fn commit(link: Link) -> CommitOutcome {
+        ask_to_commit(&link.client).await
     }
 }
 
@@ -170,7 +148,7 @@ async fn ask_to_commit(client: &Client) -> CommitOutcome {
 }
 
 impl PgWriter {
-    async fn write(&self, client: &Client) -> Result<ChangeSet, NotApplied> {
+    async fn write_set(&self, client: &Client) -> Result<ChangeSet, NotApplied> {
         let set = &self.set;
         let engine = |error: tokio_postgres::Error| self.failed(&error);
         self.begin(client).await?;
@@ -195,11 +173,7 @@ impl PgWriter {
         let Some(chosen) = shape.columns_of(client, set).await.map_err(engine)? else {
             return Err(NotApplied::TableChanged);
         };
-        let built = match set.action {
-            ChangeAction::Update => shape.update_row(&chosen),
-            ChangeAction::Insert => shape.insert_row(&set.filled_in),
-            ChangeAction::Delete => shape.delete_row(),
-        };
+        let built = shape.write_row(set.action, &chosen, &set.filled_in);
         let sql = Confirmed::of(unconfirmed, &set.sql, &built)?;
         let reader = RowReader::new(
             client,
@@ -215,9 +189,7 @@ impl PgWriter {
         // this comparison and the change. Rows that get their keys from the server are not there.
         if !set.gives_keys() {
             let before = reader.compare(set).await.map_err(engine)?;
-            if before.iter().any(|row| row.state != RowState::Before) {
-                return Err(NotApplied::Conflict(before));
-            }
+            all_before(before)?;
         }
         let keys = match set.action {
             ChangeAction::Update => {
@@ -241,9 +213,7 @@ impl PgWriter {
             return added.await;
         }
         let after = reader.compare(set).await.map_err(engine)?;
-        if after.iter().any(|row| row.state != RowState::After) {
-            return Err(not_as_reviewed().into());
-        }
+        all_after(&after)?;
         Ok(set.clone())
     }
 
@@ -407,16 +377,11 @@ async fn read_added(
         .await
         .map_err(engine)?;
     let kinds = shape.chosen_kinds(rest);
-    let mut added = Vec::with_capacity(keys.len());
-    for (key, row) in keys.into_iter().zip(found) {
-        let row = row.ok_or_else(not_as_reviewed)?.standing(&kinds, bytes_max);
-        added.push(Added {
-            key,
-            values: row.before.map_err(|unfit| cannot_write(unfit.0))?,
-            print: row.marks.print(),
-        });
-    }
-    Ok(as_added(set, added, shape.insert_row(&[]))?)
+    let found = found
+        .into_iter()
+        .map(|row| row.map(|row| row.standing(&kinds, bytes_max).into()))
+        .collect();
+    Ok(as_added(set, keys, found, shape.insert_row(&[]))?)
 }
 
 /// Never repeats the server's text, which can quote values.

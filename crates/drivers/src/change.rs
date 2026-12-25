@@ -4,6 +4,8 @@
 //! revert applies. It holds no condition and no expression, so nothing is looked up again.
 
 pub(crate) mod common;
+pub(crate) mod server_writer;
+pub(crate) mod table;
 
 use crate::{DriverError, ReadScope};
 use async_trait::async_trait;
@@ -239,9 +241,7 @@ impl ChangeSet {
 
     /// Whether the database gives a key to the rows, so that nobody knows them by it yet.
     pub(crate) fn gives_keys(&self) -> bool {
-        self.key_columns
-            .iter()
-            .any(|name| self.filled_in.contains(name))
+        table::gives_keys(&self.key_columns, &self.filled_in)
     }
 
     /// A value of a column as a result shows it. Any number but 0 and 1 stays a number.

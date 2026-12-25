@@ -8,11 +8,14 @@ use super::super::{
 use super::{
     quoted,
     rows::{Found, RowReader, Scratch, bound, owned, stored},
-    shape::{Referrer, Shape},
+    shape::Shape,
 };
 use crate::{
     ChangeRequest, ChangeSet, ChangedRow, Compared, DriverError, Resolved, StoredValue,
-    change::common::{Facts, Unfit, count_fits, deleted_row, new_row, picked},
+    change::{
+        common::{Unfit, count_fits},
+        table::{Referrer, Table, WholeRow, deleted_rows},
+    },
     messages::change as say,
 };
 use mirno_contracts::{ChangeAction, ErrorCode};
@@ -36,21 +39,6 @@ struct Look<'a> {
     db: &'a Connection,
     request: &'a ChangeRequest,
     deadline: Instant,
-}
-
-/// What stands for a change once its rows are known.
-fn ready(
-    shape: Shape,
-    facts: impl FnOnce(&Shape) -> Facts,
-    rows: Vec<ChangedRow>,
-    unchanged: u32,
-) -> Resolved {
-    let booleans = shape.booleans();
-    let mut resolved = facts(&shape).resolve(rows, unchanged, Vec::new());
-    if let Resolved::Ready { set, .. } = &mut resolved {
-        set.booleans = booleans;
-    }
-    resolved
 }
 
 impl Look<'_> {
@@ -121,18 +109,8 @@ impl Look<'_> {
             });
         }
         drop(reader);
-        let facts = |shape: &Shape| Facts {
-            action: ChangeAction::Update,
-            sql: shape.update_row(&changed),
-            inverse_sql: None,
-            key_columns: shape.key_names(),
-            changed_columns: shape.chosen_names(&changed),
-            filled_in: Vec::new(),
-            definition: shape.definition.clone(),
-            table: shape.table.clone(),
-            compared_columns: Vec::new(),
-        };
-        Ok(ready(shape, facts, rows, unchanged))
+        let facts = shape.facts(ChangeAction::Update, &changed, Vec::new(), shape.looked());
+        Ok(facts.resolve(rows, unchanged, Vec::new()))
     }
 
     fn not_shown(&self) -> String {
@@ -151,40 +129,36 @@ impl Look<'_> {
         };
         let rest = shape.rest();
         let mut reader = RowReader::new(self.db, &shape).map_err(engine)?;
-        let mut rows = Vec::with_capacity(matched.len());
+        let mut keys = Vec::with_capacity(matched.len());
+        let mut found = Vec::with_capacity(matched.len());
         for Matched { key, .. } in matched {
             let Some(key) = self.key(&key) else {
                 return Ok(Resolved::refused(KEY_UNFIT));
             };
-            let Found::One(row) = reader.read(&key).map_err(engine)? else {
-                return Ok(Resolved::refused(say::KEY_NOT_ONE_ROW));
-            };
-            let Some(before) = self.show(row.picked(rest.positions())) else {
-                return Ok(Resolved::refused(say::not_put_back(
-                    self.request.value_max_bytes,
-                )));
-            };
-            rows.push(deleted_row(key, before, row.print()));
+            found.push(match reader.read(&key).map_err(engine)? {
+                Found::One(row) => Some(WholeRow {
+                    values: self
+                        .show(row.picked(rest.positions()))
+                        .ok_or_else(|| Unfit(self.not_shown())),
+                    print: row.print(),
+                }),
+                _ => None,
+            });
+            keys.push(key);
         }
         drop(reader);
+        let rows = match deleted_rows(keys, found, self.request.value_max_bytes) {
+            Ok(rows) => rows,
+            Err(unfit) => return Ok(unfit.into()),
+        };
         // Rows of the same table can go in the same change, children first. The writer sees that.
         for referrer in shape.referrers(self.db).map_err(engine)? {
             if !referrer.own && refers(self.db, &referrer, &rows).map_err(engine)? {
                 return Ok(Resolved::refused(say::rows_refer(&referrer.table)));
             }
         }
-        let facts = |shape: &Shape| Facts {
-            action: ChangeAction::Delete,
-            sql: shape.delete_row(),
-            inverse_sql: Some(shape.insert_row(&[])),
-            key_columns: shape.key_names(),
-            changed_columns: shape.chosen_names(&rest),
-            filled_in: Vec::new(),
-            definition: shape.definition.clone(),
-            table: shape.table.clone(),
-            compared_columns: Vec::new(),
-        };
-        Ok(ready(shape, facts, rows, 0))
+        let facts = shape.facts(ChangeAction::Delete, &rest, Vec::new(), shape.looked());
+        Ok(facts.resolve(rows, 0, Vec::new()))
     }
 
     fn at_insert(&self, shape: Shape) -> Result<Resolved, DriverError> {
@@ -201,7 +175,9 @@ impl Look<'_> {
         let scratch = Scratch::new(&shape.affinities(&adding.given)).map_err(engine)?;
         let mut reader = RowReader::new(self.db, &shape).map_err(engine)?;
         let given = shape.chosen_names(&adding.given);
-        let (keys, rest) = (shape.key_names(), shape.chosen_names(&shape.rest()));
+        let rest = shape.rest();
+        let filled_in = adding.filled_in;
+        let facts = shape.facts(ChangeAction::Insert, &rest, filled_in, shape.looked());
         let mut rows = Vec::with_capacity(matched.len());
         for Matched { values, .. } in matched {
             let values = scratch.settle(values).map_err(engine)?;
@@ -211,12 +187,14 @@ impl Look<'_> {
             if shape.missing(&adding.given, |at| values[at] == StoredValue::Null) {
                 return Ok(Resolved::refused(say::BREAKS_NOT_NULL));
             }
-            let key = picked(&keys, &given, &values);
+            let row = facts.new_row(&given, &values);
             // The database gives the others, and says which.
             let given_keys = || {
-                keys.iter()
-                    .zip(&key)
-                    .filter(|(name, _)| !adding.filled_in.contains(name))
+                facts
+                    .key_columns
+                    .iter()
+                    .zip(&row.key)
+                    .filter(|(name, _)| !facts.filled_in.contains(name))
                     .map(|(_, value)| value)
             };
             if !given_keys().all(identifies) {
@@ -225,25 +203,14 @@ impl Look<'_> {
             if shape.is_numbered() && given_keys().any(|v| !matches!(v, StoredValue::Integer(_))) {
                 return Ok(Resolved::refused(say::NOT_OF_TYPE));
             }
-            let is_known = given_keys().count() == keys.len();
-            if is_known && !matches!(reader.read(&key).map_err(engine)?, Found::Gone) {
+            let is_known = !facts.gives_keys();
+            if is_known && !matches!(reader.read(&row.key).map_err(engine)?, Found::Gone) {
                 return Ok(Resolved::refused(say::KEY_TAKEN));
             }
-            rows.push(new_row(key, picked(&rest, &given, &values)));
+            rows.push(row);
         }
         drop(reader);
-        let facts = |shape: &Shape| Facts {
-            action: ChangeAction::Insert,
-            sql: shape.insert_row(&adding.filled_in),
-            inverse_sql: Some(shape.delete_row()),
-            key_columns: keys,
-            changed_columns: rest,
-            filled_in: adding.filled_in,
-            definition: shape.definition.clone(),
-            table: shape.table.clone(),
-            compared_columns: Vec::new(),
-        };
-        Ok(ready(shape, facts, rows, 0))
+        Ok(facts.resolve(rows, 0, Vec::new()))
     }
 }
 
