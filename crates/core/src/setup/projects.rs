@@ -27,7 +27,7 @@ impl Service {
     }
 
     async fn project_name(&self, name: &str) -> Result<String, ServiceError> {
-        self.setup.rules().name(
+        self.setup.rules().text(
             "project name",
             name,
             self.setup.limits.project_name_max_chars,
@@ -43,7 +43,7 @@ impl Service {
         let projects = self.db(|db| db.list_projects()).await?;
         if projects.len() >= self.setup.limits.projects_max {
             return Err(invalid(format!(
-                "Mirno holds at most {} projects. Remove one first.",
+                "Mirno holds at most {} projects. Use one of them.",
                 self.setup.limits.projects_max
             )));
         }

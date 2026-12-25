@@ -85,7 +85,7 @@
         {/if}
       {/if}
       {#if programs.failure?.providerId === provider.id}
-        <p class="error" role="alert">{programs.failure.error.message}</p>
+        <p class="m-error" role="alert">{programs.failure.error.message}</p>
       {/if}
     </li>
   {/each}
@@ -145,9 +145,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-  }
-  .error {
-    color: var(--mirno-production);
-    font-weight: 600;
   }
 </style>

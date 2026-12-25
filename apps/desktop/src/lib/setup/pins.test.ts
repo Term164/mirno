@@ -113,9 +113,9 @@ describe("the SSH host key", () => {
 
   it("is dirty after a key was accepted", async () => {
     const { state } = await ssh([needsKey, passedReport()]);
-    expect(state.dirty).toBe(false);
+    expect(state.unsaved).toBe(false);
     await state.check();
     await state.acceptHostKey();
-    expect(state.dirty).toBe(true);
+    expect(state.unsaved).toBe(true);
   });
 });

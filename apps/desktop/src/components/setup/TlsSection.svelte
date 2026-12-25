@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleAlert } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
   import { isLoopbackHost } from "../../lib/setup/validate";
   import { useSetup } from "../../lib/setup/context";
   import FileInput from "./FileInput.svelte";
@@ -17,6 +17,7 @@
     role="radiogroup"
     aria-labelledby="sec-tls"
     aria-describedby={problem ? "tls-error" : undefined}
+    aria-invalid={problem ? true : undefined}
   >
     <label class="s-choice">
       <input
@@ -60,10 +61,7 @@
     </label>
   </div>
   {#if problem}
-    <p id="tls-error" class="error">
-      <CircleAlert size={14} aria-hidden="true" />
-      <span>{problem}</span>
-    </p>
+    <FieldError id="tls-error" message={problem} />
   {/if}
 
   {#if setup.values.tls === "verify"}
@@ -82,16 +80,5 @@
 <style>
   .choices {
     display: grid;
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

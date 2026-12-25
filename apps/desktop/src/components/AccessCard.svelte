@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ShieldQuestion } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
-  import { TargetBadge, inert } from "@mirno/views";
+  import { TargetBadge, counted, inert } from "@mirno/views";
   import { useApp } from "../context";
   import {
     actionLabel,
@@ -39,7 +39,7 @@
   let denied = $state(new Set<string>());
   /** Whether the list of columns is open. */
   let choosing = $state(false);
-  const numberOf = (count: number) => (count === 1 ? "1 column" : `${count} columns`);
+  const numberOf = (count: number) => counted(count, "column", "columns");
   const pending = $derived(card.decision === "pending");
   const minutes = Math.ceil(defaults.grants.defaultTtlSeconds / 60);
 
@@ -165,7 +165,7 @@
     </p>
   {/if}
 
-  {#if card.error}<p class="error" role="alert">{card.error.message}</p>{/if}
+  {#if card.error}<p class="m-error" role="alert">{card.error.message}</p>{/if}
 
   {#if pending}
     {#if card.confirming}
@@ -310,11 +310,6 @@
     margin: 0;
     font-weight: 600;
     color: var(--mirno-info);
-  }
-  .error {
-    margin: 0;
-    color: var(--mirno-production);
-    font-weight: 600;
   }
   .done {
     margin: 0;

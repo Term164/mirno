@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleAlert } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
   import type { Snippet } from "svelte";
 
   interface Props {
@@ -32,10 +32,7 @@
   </div>
   {#if hint}<p id="{id}-hint" class="hint">{hint}</p>{/if}
   {#if error}
-    <p id="{id}-error" class="error">
-      <CircleAlert size={14} aria-hidden="true" />
-      <span>{error}</span>
-    </p>
+    <FieldError id="{id}-error" message={error} />
   {/if}
 </div>
 
@@ -64,17 +61,5 @@
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
-  }
-  .error {
-    display: flex;
-    align-items: flex-start;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

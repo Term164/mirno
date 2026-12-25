@@ -33,15 +33,6 @@ impl Rules<'_> {
         Ok(value.to_owned())
     }
 
-    pub(crate) fn name(
-        &self,
-        field: &str,
-        value: &str,
-        max: usize,
-    ) -> Result<String, ServiceError> {
-        self.text(field, value, max)
-    }
-
     pub(crate) fn identifier(&self, field: &str, value: &str) -> Result<String, ServiceError> {
         self.text(field, value, self.limits.identifier_max_chars)
     }

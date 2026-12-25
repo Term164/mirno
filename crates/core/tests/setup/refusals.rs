@@ -142,6 +142,24 @@ async fn the_service_refuses_what_the_form_should_never_send() {
 }
 
 #[tokio::test]
+async fn a_saved_connection_keeps_its_engine() {
+    let h = Harness::new().await;
+    add_server(&h, "db.test:5432");
+    let p = project(&h, "Mine").await;
+    let (c, _, _) = save(&h, draft(&p, "A"), password(SENTINEL)).await.unwrap();
+    let mut other = edit(&c, draft(&p, "A"));
+    let DraftEndpoint::Postgres { server } = other.endpoint else {
+        panic!("another engine")
+    };
+    other.endpoint = DraftEndpoint::Mysql { server };
+    let error = save(&h, other, password(SENTINEL)).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::InvalidRequest);
+    assert!(error.message.contains("engine"), "{}", error.message);
+    let (kept, _) = load(&h, &c.id).await;
+    assert!(matches!(kept.endpoint, DraftEndpoint::Postgres { .. }));
+}
+
+#[tokio::test]
 async fn the_loopback_rule_is_a_report_step_and_a_save_refusal() {
     let h = Harness::new().await;
     add_server(&h, "db.test:5432");

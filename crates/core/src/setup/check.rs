@@ -11,7 +11,7 @@ use crate::{
         secrets::resolve_secrets,
         validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
     },
-    util::Guard,
+    util::{Guard, invalid},
 };
 use mirno_contracts::{
     AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep, CheckStepKind,
@@ -144,6 +144,11 @@ impl Service {
             return Err(ServiceError::new(
                 ErrorCode::PermissionDenied,
                 "This connection comes with Mirno and cannot be edited.",
+            ));
+        }
+        if rt.seed.dialect != valid.dialect() {
+            return Err(invalid(
+                "The engine of a connection cannot change. Add a new connection to use another engine.",
             ));
         }
         Ok(Some(rt))

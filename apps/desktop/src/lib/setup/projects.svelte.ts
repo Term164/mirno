@@ -19,6 +19,7 @@ export interface ProjectEditorHost {
   readonly editing: boolean;
   readonly values: { projectId: string | null };
   readonly focusName: FocusSignal;
+  chooseProject(id: string): void;
   send(
     request:
       | { kind: "createProject"; name: string }
@@ -73,7 +74,7 @@ export class ProjectEditor {
       if (!sent.ok) return this.#failed(form, sent.error);
       const { project } = sent.response;
       host.projects = [...host.projects, project];
-      if (!host.editing) host.values.projectId = project.id;
+      if (!host.editing) host.chooseProject(project.id);
       announcer.say(`Created the project ${project.name}.`);
     } else if (host.values.projectId) {
       const sent = await host.send({

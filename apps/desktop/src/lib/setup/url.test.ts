@@ -54,6 +54,21 @@ describe("readConnectionUrl", () => {
     expect(parts("postgres://a@localhost/shop").values.tls).toBe("verify");
   });
 
+  it("does not take the database for a host that is left out", () => {
+    for (const text of [
+      "postgres:///shop",
+      "postgres://",
+      "mysql://?user=reader",
+      "postgres://reader:secret@/shop",
+      "postgres://reader:secret@:5432/shop",
+    ]) {
+      const read = readConnectionUrl(text);
+      expect(read, text).toMatchObject({ kind: "unreadable" });
+      expect(JSON.stringify(read)).toMatch(/no host/);
+      expect(JSON.stringify(read)).not.toMatch(/secret/);
+    }
+  });
+
   it("leaves a plain host alone", () => {
     for (const text of ["", "db.example.test", "db.example.test:5432", "10.0.0.1"])
       expect(readConnectionUrl(text)).toBeNull();

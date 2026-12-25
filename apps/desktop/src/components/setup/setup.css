@@ -34,3 +34,22 @@
   font-size: var(--mirno-text-code);
   overflow-wrap: anywhere;
 }
+
+/* A sentence with an icon below a field. */
+.s-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--mirno-muted);
+  font-size: var(--mirno-text-meta);
+  line-height: var(--mirno-leading-meta);
+}
+
+.s-note svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.s-note.error {
+  color: var(--mirno-production);
+}

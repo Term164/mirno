@@ -22,7 +22,19 @@
   const seconds = Math.round(defaults.setup.checkDeadlineMs / 1000);
 
   let results = $state<HTMLElement | undefined>();
-  $effect(() => setup.focusResults.consume(() => results?.focus()));
+  /** What had the focus when the check began. */
+  let startedAt: Element | null = null;
+  $effect(() => {
+    if (setup.checkSession.checking) startedAt = document.activeElement;
+  });
+  // The results take the focus only from the button that asked for them, or from nowhere. Someone
+  // who went on to a field keeps typing there.
+  $effect(() =>
+    setup.focusResults.consume(() => {
+      const at = document.activeElement;
+      if (at === startedAt || at === null || at === document.body) results?.focus();
+    }),
+  );
 
   const TONE: Record<StepStatus, string> = {
     passed: "success",

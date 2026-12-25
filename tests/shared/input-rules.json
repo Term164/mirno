@@ -1,0 +1,366 @@
+{
+  "fields": [
+    {
+      "field": "name",
+      "value": "Billing",
+      "accepted": true
+    },
+    {
+      "field": "name",
+      "value": " Billing ",
+      "accepted": true
+    },
+    {
+      "field": "name",
+      "value": "Gr\u00f6\u00dfe 2",
+      "accepted": true
+    },
+    {
+      "field": "name",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "name",
+      "value": "   ",
+      "accepted": false
+    },
+    {
+      "field": "name",
+      "value": "a\u200bb",
+      "accepted": false
+    },
+    {
+      "field": "name",
+      "value": "a\u00adb",
+      "accepted": false
+    },
+    {
+      "field": "name",
+      "value": "a\ufe0fb",
+      "accepted": false
+    },
+    {
+      "field": "name",
+      "value": "a\nb",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "db.example.test",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "localhost",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "10.0.0.1",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "::1",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "[::1]",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "a_b-c",
+      "accepted": true
+    },
+    {
+      "field": "host",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "a b",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "-db",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "db/x",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "db@x",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "db\u00e9",
+      "accepted": false
+    },
+    {
+      "field": "host",
+      "value": "a\u2060b",
+      "accepted": false
+    },
+    {
+      "field": "database",
+      "value": "shop",
+      "accepted": true,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "My shop",
+      "accepted": true,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "pgdata",
+      "accepted": true,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "mysql",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "SYS",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "template1",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "pg_shop",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "PG_shop",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "database",
+      "value": "pg_shop",
+      "accepted": true,
+      "engine": "mysql"
+    },
+    {
+      "field": "database",
+      "value": "Information_Schema",
+      "accepted": false,
+      "engine": "mysql"
+    },
+    {
+      "field": "schema",
+      "value": "",
+      "accepted": true,
+      "engine": "postgres"
+    },
+    {
+      "field": "schema",
+      "value": "core",
+      "accepted": true,
+      "engine": "postgres"
+    },
+    {
+      "field": "schema",
+      "value": "pg_catalog",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "schema",
+      "value": "pg_temp",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "schema",
+      "value": "information_schema",
+      "accepted": false,
+      "engine": "postgres"
+    },
+    {
+      "field": "user",
+      "value": "reader",
+      "accepted": true
+    },
+    {
+      "field": "user",
+      "value": "domain\\reader",
+      "accepted": true
+    },
+    {
+      "field": "user",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "user",
+      "value": "a\u00a0\u0007b",
+      "accepted": false
+    },
+    {
+      "field": "changeUser",
+      "value": "",
+      "accepted": true
+    },
+    {
+      "field": "changeUser",
+      "value": "  ",
+      "accepted": true
+    },
+    {
+      "field": "changeUser",
+      "value": "writer",
+      "accepted": true
+    },
+    {
+      "field": "changeUser",
+      "value": "reader",
+      "accepted": false
+    },
+    {
+      "field": "changeUser",
+      "value": " reader ",
+      "accepted": false
+    },
+    {
+      "field": "changeUser",
+      "value": "wri\u200bter",
+      "accepted": false
+    },
+    {
+      "field": "sshHost",
+      "value": "jump.example.test",
+      "accepted": true
+    },
+    {
+      "field": "sshHost",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "sshHost",
+      "value": "-jump",
+      "accepted": false
+    },
+    {
+      "field": "sshHost",
+      "value": "jump host",
+      "accepted": false
+    },
+    {
+      "field": "sshUser",
+      "value": "me",
+      "accepted": true
+    },
+    {
+      "field": "sshUser",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "sshUser",
+      "value": "-me",
+      "accepted": false
+    },
+    {
+      "field": "sshUser",
+      "value": "me too",
+      "accepted": false
+    },
+    {
+      "field": "sshKeyPath",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "sshKeyPath",
+      "value": "keys/id",
+      "accepted": false
+    },
+    {
+      "field": "sshKeyPath",
+      "value": "./id",
+      "accepted": false
+    },
+    {
+      "field": "caFile",
+      "value": "",
+      "accepted": true
+    },
+    {
+      "field": "caFile",
+      "value": "certs/ca.pem",
+      "accepted": false
+    },
+    {
+      "field": "sqlitePath",
+      "value": "",
+      "accepted": false
+    },
+    {
+      "field": "sqlitePath",
+      "value": "data/shop.db",
+      "accepted": false
+    },
+    {
+      "field": "sqlitePath",
+      "value": "~/shop.db",
+      "accepted": false
+    }
+  ],
+  "loopback": [
+    "localhost",
+    "LOCALHOST",
+    "127.0.0.1",
+    "127.8.8.8",
+    "::1",
+    "[::1]",
+    "0:0:0:0:0:0:0:1",
+    "::0001",
+    "[127.0.0.1]"
+  ],
+  "elsewhere": [
+    "",
+    "db",
+    "localhost.example.test",
+    "db.localhost",
+    "10.0.0.1",
+    "0.0.0.0",
+    "::",
+    "127.1",
+    "127.0.0.999",
+    "127.0.0.01",
+    "127.0.0.1.example.test",
+    "::ffff:127.0.0.1",
+    "2130706433"
+  ]
+}

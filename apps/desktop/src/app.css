@@ -349,3 +349,10 @@ p {
   font-size: var(--mirno-text-meta);
   line-height: var(--mirno-leading-meta);
 }
+
+/* A sentence that says what went wrong, in a card or a panel. */
+.m-error {
+  margin: 0;
+  color: var(--mirno-production);
+  font-weight: 600;
+}

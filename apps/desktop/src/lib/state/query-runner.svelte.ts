@@ -8,6 +8,7 @@ import {
   type SavedFile,
   type ServiceError,
 } from "@mirno/contracts";
+import { pluralRows } from "@mirno/views/plain";
 import { announcer } from "../announce.svelte";
 import { bindingsFor } from "../params";
 import { runBlock, type RunBlock } from "../rules/run";
@@ -95,9 +96,8 @@ export class QueryRunner {
     // News about a query nobody can see is not read out.
     if (!tab || !this.#host.workspace.tabs.find(tab.id)) return;
     if (kind === "finished" && run.summary) {
-      const rows = run.summary.rows;
       announcer.say(
-        `Query finished. ${rows} ${rows === 1 ? "row" : "rows"} in ${Math.round(run.summary.elapsedMs)} milliseconds.`,
+        `Query finished. ${pluralRows(run.summary.rows)} in ${Math.round(run.summary.elapsedMs)} milliseconds.`,
       );
     } else if (kind === "failed" && run.error) {
       announcer.say(`Query failed. ${run.error.message}`, "assertive");

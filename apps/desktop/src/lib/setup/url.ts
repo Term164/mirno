@@ -52,6 +52,9 @@ export function readConnectionUrl(text: string): ReadUrl | null {
   // would be read as the host or the database, where it can be seen. It takes `\` for a `/`.
   if (rest.includes("\\") || /[/?#]/.test(rest.slice(0, rest.lastIndexOf("@") + 1)))
     return unreadable(NOT_READ);
+  // The parser skips slashes until it finds a host, and would take the database for one.
+  if (/^(?:[/?#:]|$)/.test(rest.slice(rest.lastIndexOf("@") + 1)))
+    return unreadable("This connection URL names no host. Fill in the fields.");
   let url: URL;
   let user: string;
   let password: string;

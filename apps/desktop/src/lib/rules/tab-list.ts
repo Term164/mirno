@@ -1,3 +1,5 @@
+import { counted } from "@mirno/views/plain";
+
 /** One span along the tab strip, in pixels from the same origin. */
 export interface Span {
   readonly start: number;
@@ -16,11 +18,12 @@ export function countOutOfView(marks: readonly Span[], frame: Span): number {
 
 /** What the button for the list of tabs says to someone who cannot see it. */
 export function tabListLabel(open: number, newOutOfView: number): string {
-  const all = open === 1 ? "1 open tab" : `${open} open tabs`;
+  const all = counted(open, "open tab", "open tabs");
   if (newOutOfView === 0) return `${all}. Show the list`;
-  const hidden =
-    newOutOfView === 1
-      ? "1 tab out of view has a new result"
-      : `${newOutOfView} tabs out of view have a new result`;
+  const hidden = counted(
+    newOutOfView,
+    "tab out of view has a new result",
+    "tabs out of view have a new result",
+  );
   return `${all}. ${hidden}. Show the list`;
 }

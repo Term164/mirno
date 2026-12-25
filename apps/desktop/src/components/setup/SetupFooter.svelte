@@ -21,7 +21,11 @@
         : null,
   );
   const reload = $derived(setup.reloadOffered);
-  const taken = $derived(setup.saveError?.code === "NAME_TAKEN");
+  const failedTitle = $derived.by(() => {
+    if (setup.failed?.step === "removal") return "The connection was not removed";
+    if (reload) return "The connection changed";
+    return setup.failed?.error.code === "NAME_TAKEN" ? "The name is taken" : "It was not saved";
+  });
   const note = $derived(setup.checkNote);
   const checkBlocker = $derived(setup.checkBlocker);
 
@@ -34,13 +38,13 @@
 </script>
 
 <footer class="foot">
-  {#if setup.saveError}
+  {#if setup.failed}
     <div class="alert" tabindex="-1" bind:this={alertBox}>
       <StateNotice
         tone="production"
         compact
-        title={reload ? "The connection changed" : taken ? "The name is taken" : "It was not saved"}
-        body={setup.saveError.message}
+        title={failedTitle}
+        body={setup.failed.error.message}
         live="alert"
         actions={reload
           ? [{ label: "Discard my input and reload", onclick: () => void setup.reload() }]

@@ -141,6 +141,45 @@ describe("the setup form", () => {
     expect(JSON.stringify({ ...sessionStorage })).not.toContain(SECRET);
   });
 
+  it("moves to the encryption choice when that is the only problem", async () => {
+    await mountSetup();
+    await fillServer();
+    await page.getByLabelText("Host").fill("localhost");
+    await page.getByRole("radio", { name: /No encryption/ }).click();
+    await page.getByLabelText("Host").fill("db.example.test");
+    await page.getByRole("button", { name: "Add connection" }).click();
+    const chosen = page.getByRole("radio", { name: /No encryption/ }).element();
+    await vi.waitFor(() => expect(document.activeElement).toBe(chosen));
+    expect(chosen.closest("[role=radiogroup]")?.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("does not take the focus from someone who types while a check runs", async () => {
+    await mountSetup({ delayMs: 80 });
+    await fillServer();
+    const start = page.getByRole("button", { name: "Check connection" });
+    await start.click();
+    const name = page.getByLabelText("Name");
+    await name.click();
+    const results = page.getByRole("region", { name: "Connected" });
+    await expect.element(results).toBeVisible();
+    expect(document.activeElement).toBe(name.element());
+    await page.getByRole("button", { name: "Check connection" }).click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(results.element()));
+  });
+
+  it("says what failed, what a save did, and which stored secret goes with it", async () => {
+    await mountSetup({
+      draft: saved(),
+      secrets: { changePassword: "stored", sshPassphrase: "stored" },
+      removeError: { code: "PERMISSION_DENIED", message: "The removal was not confirmed." },
+    });
+    await expect.element(page.getByText(/saved password for changes is removed/)).toBeVisible();
+    await expect.element(page.getByText(/saved key passphrase is removed/)).toBeVisible();
+    await page.getByRole("button", { name: /Remove connection/ }).click();
+    await expect.element(page.getByText("The connection was not removed")).toBeVisible();
+    expect(document.body.textContent).not.toContain("It was not saved");
+  });
+
   it("sends set for a typed password and drops the text after a save", async () => {
     const { transport } = await mountSetup();
     await fillServer();

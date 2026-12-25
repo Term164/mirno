@@ -120,7 +120,7 @@ export function checkTitle(report: CheckReport): string {
 
 /**
  * Whether exactly the settings in the form were checked: the address, account, encryption, SSH
- * route and restricted columns. A name or an environment does not change what a check finds.
+ * route, restricted columns and environment. A name does not change what a check finds.
  * `fresh` is the report for these settings, and `hadReport` says an earlier one exists for others.
  */
 export function checkedNote(fresh: CheckReport | null, hadReport: boolean): string {

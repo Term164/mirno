@@ -7,7 +7,7 @@ import {
   type Receipt,
   type RowsCompared,
 } from "@mirno/contracts";
-import { shortUtcDate } from "@mirno/views/plain";
+import { pluralRows, shortUtcDate } from "@mirno/views/plain";
 import type { NoticeSpec } from "./result-state";
 import { NO_APPROVAL, committedTest, type TestCopy, type TestSaid } from "./test-copy";
 
@@ -17,8 +17,6 @@ const notice = (
   live: NoticeSpec["live"],
   body?: string,
 ): NoticeSpec => ({ tone, title, live, compact: false, buttons: [], ...(body ? { body } : {}) });
-
-const rowsText = (count: number): string => (count === 1 ? "1 row" : `${count} rows`);
 
 type Kind = ProposalState["kind"];
 type Of<K extends Kind> = Extract<ProposalState, { kind: K }>;
@@ -79,7 +77,7 @@ const STATE_RULES: { [K in Kind]: StateRule<Of<K>> } = {
         "review",
         "Waiting for your review. No changes have been made.",
         "status",
-        `The review shows the old and new values of ${rowsText(plan.rows.length)} in ${connectionName}.`,
+        `The review shows the old and new values of ${pluralRows(plan.rows.length)} in ${connectionName}.`,
       ),
     test: () => NOT_CHANGED,
   },

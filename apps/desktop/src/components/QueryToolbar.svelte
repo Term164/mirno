@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Bookmark, BookmarkCheck, Copy, FoldVertical, History } from "@lucide/svelte";
   import { DropdownMenu } from "bits-ui";
-  import { TargetBadge, formatCount, formatDuration, formatUtc } from "@mirno/views";
+  import { TargetBadge, formatDuration, formatUtc, pluralRows } from "@mirno/views";
   import { useApp } from "../context";
   import type { QueryTab } from "../lib/state/tabs.svelte";
   import IconButton from "./IconButton.svelte";
@@ -53,8 +53,7 @@
                   <span class="vmeta">
                     {formatUtc(version.createdAt)}
                     {#if version.result}
-                      · {formatCount(version.result.rows)}
-                      {version.result.rows === 1 ? "row" : "rows"} · {formatDuration(
+                      · {pluralRows(version.result.rows)} · {formatDuration(
                         version.result.elapsedMs,
                       )}{:else}
                       · no result{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import FieldError from "./FieldError.svelte";
   import { CircleAlert, Info } from "@lucide/svelte";
   import { secretName, type SecretKind } from "../../lib/setup/secret-input";
   import { useSetup } from "../../lib/setup/context";
@@ -96,10 +97,7 @@
   {/if}
 
   {#if problem}
-    <p id="{id}-error" class="error">
-      <CircleAlert size={14} aria-hidden="true" />
-      <span>{problem}</span>
-    </p>
+    <FieldError id="{id}-error" message={problem} />
   {/if}
 </div>
 
@@ -136,16 +134,5 @@
   }
   .entry-label {
     font-weight: 600;
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

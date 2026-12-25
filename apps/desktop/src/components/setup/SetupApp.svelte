@@ -44,7 +44,8 @@
       void tick().then(() => {
         const first = body?.querySelector<HTMLElement>("[aria-invalid='true']");
         first?.scrollIntoView({ block: "center" });
-        first?.focus();
+        // A group of choices takes no focus itself. The choice that was made does.
+        (first?.querySelector<HTMLElement>("input:checked") ?? first)?.focus();
       });
     }),
   );
@@ -100,7 +101,7 @@
     // here. With unsaved input the page answers "stay" and asks the person itself.
     return watchWindowClose({
       beforeClose: async () => setup?.requestClose() ?? true,
-      unsaved: () => Boolean(setup?.dirty && !setup.removed),
+      unsaved: () => setup?.unsaved ?? false,
     });
   });
 
@@ -200,8 +201,10 @@
               {:else if setup.saved.revisionChanged}
                 The connection moved to a new revision. Its earlier access grants ended, its
                 sessions closed and its running queries stopped.
-              {:else}
+              {:else if setup.saved.renamed}
                 Only the name changed. Nothing was interrupted.
+              {:else}
+                The settings are the same as before. Nothing was interrupted.
               {/if}
             </p>
             {#if setup.saved.identity === "willBeLearned" && !setup.saved.created}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Minus, Plus } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
-  import { StateNotice, inert, trackPointer } from "@mirno/views";
+  import { StateNotice, counted, inert, trackPointer } from "@mirno/views";
   import { useApp } from "../context";
   import { relations } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
@@ -49,11 +49,11 @@
   );
   const title = $derived.by(() => {
     const count = chosen.tables.length;
-    const all = `${count} ${count === 1 ? "table" : "tables"}`;
+    const all = counted(count, "table", "tables");
     if (whole || named.length === 0) return whole ? `All ${all}` : all;
     const others = count - named.length;
     if (others === 0) return named.join(", ");
-    return `${named.join(", ")} and ${others} connected ${others === 1 ? "table" : "tables"}`;
+    return `${named.join(", ")} and ${counted(others, "connected table", "connected tables")}`;
   });
 
   function grow(key: string): void {

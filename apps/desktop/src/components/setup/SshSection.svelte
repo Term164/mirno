@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { Info } from "@lucide/svelte";
   import { useSetup } from "../../lib/setup/context";
+  import DroppedSecret from "./DroppedSecret.svelte";
   import Field from "./Field.svelte";
   import FileInput from "./FileInput.svelte";
   import SecretField from "./SecretField.svelte";
@@ -8,9 +8,6 @@
   const setup = useSetup();
   const on = $derived(setup.values.ssh);
   const pinned = $derived(setup.pins.key);
-  const removesPassphrase = $derived(
-    setup.values.sshAuth === "agent" && setup.secrets.states.sshPassphrase !== "notSet",
-  );
 </script>
 
 <section aria-labelledby="sec-ssh">
@@ -113,11 +110,6 @@
         bind:value={setup.values.sshKeyPath}
       />
       <SecretField id="setup-ssh-passphrase" kind="sshPassphrase" label="Key passphrase" />
-    {:else if removesPassphrase}
-      <p class="note-line">
-        <Info size={14} aria-hidden="true" />
-        <span>The saved key passphrase is removed when you save.</span>
-      </p>
     {/if}
 
     <div class="hostkey" aria-live="off">
@@ -136,6 +128,7 @@
       {/if}
     </div>
   {/if}
+  <DroppedSecret kind="sshPassphrase" name="key passphrase" />
 </section>
 
 <style>
@@ -169,18 +162,9 @@
   .label {
     font-weight: 600;
   }
-  .muted,
-  .note-line {
+  .muted {
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
-  }
-  .note-line {
-    display: flex;
-    gap: 6px;
-  }
-  .note-line :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

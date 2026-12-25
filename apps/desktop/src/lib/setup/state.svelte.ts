@@ -18,6 +18,7 @@ import {
   type SetupRequestOf,
   type SetupResponseOf,
 } from "@mirno/contracts";
+import { counted } from "@mirno/views/plain";
 import { readConnectionUrl } from "./url";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
@@ -53,8 +54,16 @@ export interface SavedNotice {
   connection: Connection;
   revisionChanged: boolean;
   created: boolean;
+  /** The connection has another name than before. */
+  renamed: boolean;
   /** `willBeLearned` after an edit means Mirno remembers the database it finds at the new address. */
   identity: IdentityFinding;
+}
+
+/** Why the last save or removal did not happen. */
+export interface FailedStep {
+  step: "save" | "removal";
+  error: ServiceError;
 }
 
 function errorOf(error: unknown): ServiceError {
@@ -120,7 +129,7 @@ export class SetupState {
   saving = $state(false);
   removing = $state(false);
   wait = $state<NativeWait>("none");
-  saveError = $state.raw<ServiceError | null>(null);
+  failed = $state.raw<FailedStep | null>(null);
   saved = $state.raw<SavedNotice | null>(null);
   removed = $state.raw<{ name: string } | null>(null);
 
@@ -250,6 +259,13 @@ export class SetupState {
       return true;
     }
     const { values, password } = read.parts;
+    if (this.editing && values.engine !== this.values.engine) {
+      this.fields.fail("host", {
+        message:
+          "This connection URL is for another engine, and the engine cannot change. Add a new connection for it.",
+      });
+      return true;
+    }
     this.fields.clear("host");
     Object.assign(this.values, values);
     // What was typed before belongs to the server before. It must not go to this one.
@@ -267,10 +283,15 @@ export class SetupState {
     return true;
   }
 
+  /**
+   * What a check looks at. The environment is part of it, because the rights the account for
+   * changes needs depend on it. The name is not.
+   */
   formKey: string = $derived.by(() => {
     const draft = this.draft;
     return JSON.stringify([
       draft.endpoint,
+      draft.environment,
       draft.restrictedColumns,
       SECRET_KINDS.map((kind) => (usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0)),
     ]);
@@ -285,8 +306,11 @@ export class SetupState {
     return this.checkSession.fresh(this.formKey);
   }
 
-  dirty: boolean = $derived(
-    JSON.stringify(this.values) !== this.#initial || this.pins.changed || this.secrets.touched,
+  /** The form holds input that nobody saved. A form that is not there yet, or no more, has none. */
+  unsaved: boolean = $derived(
+    this.phase === "ready" &&
+      this.removed === null &&
+      (JSON.stringify(this.values) !== this.#initial || this.pins.changed || this.secrets.touched),
   );
 
   /** Whether exactly the values in the form were checked, in words for the footer. */
@@ -300,7 +324,7 @@ export class SetupState {
 
   /** A changed connection can be loaded again. A taken name cannot be helped that way. */
   get reloadOffered(): boolean {
-    return this.saveError?.code === "CONFLICT" && this.editing;
+    return this.failed?.error.code === "CONFLICT" && this.editing;
   }
 
   get busy(): boolean {
@@ -346,6 +370,19 @@ export class SetupState {
     this.values.port = portAfterEngineChange(this.values.port, engine);
     if (engine !== "postgres") this.values.schema = "";
     this.values.engine = engine;
+  }
+
+  /** A name is taken only in its project, so the news of that goes with the choice. */
+  chooseProject(id: ProjectId | null): void {
+    if (id === this.values.projectId) return;
+    this.values.projectId = id;
+    this.fields.clear("name");
+    if (this.failed?.error.code === "NAME_TAKEN") this.failed = null;
+  }
+
+  /** Whether a secret that is held goes with the next save, because the form has no use for it. */
+  dropsSecret(kind: SecretKind): boolean {
+    return this.secrets.state(kind) !== "notSet" && !usesSecret(this.values, kind);
   }
 
   addRestricted(): void {
@@ -403,7 +440,7 @@ export class SetupState {
     }
     this.fields.showAll();
     announcer.say(
-      `${count} ${count === 1 ? "field needs" : "fields need"} attention before this can go on.`,
+      `${counted(count, "field needs", "fields need")} attention before this can go on.`,
       "assertive",
     );
     return false;
@@ -430,7 +467,7 @@ export class SetupState {
     const session = this.checkSession;
     session.checking = true;
     session.error = null;
-    this.saveError = null;
+    this.failed = null;
     const key = this.formKey;
     try {
       const sent = await this.send({
@@ -478,10 +515,11 @@ export class SetupState {
     this.fields.clear(...SECRET_KINDS);
     if (!this.#validateOrFocus()) return;
     this.saving = true;
-    this.saveError = null;
+    this.failed = null;
     this.saved = null;
     this.wait = this.lowering ? "lowering" : "none";
     const wasNew = !this.editing;
+    const nameBefore = this.original?.name.trim();
     const fresh = this.freshReport;
     // What the report showed, so only that database is accepted.
     const accepted =
@@ -522,6 +560,7 @@ export class SetupState {
         connection,
         revisionChanged: response.revisionChanged,
         created: wasNew,
+        renamed: connection.name !== nameBefore,
         identity: response.identity,
       };
       // The decision was made for this report and is carried out. Another check says what
@@ -537,7 +576,7 @@ export class SetupState {
 
   #saveFailed(detail: ServiceError): void {
     if (this.#secretRefused(detail)) return;
-    this.saveError = detail;
+    this.failed = { step: "save", error: detail };
     if (detail.code === "NAME_TAKEN") {
       this.fields.tell("name", detail.message);
       this.fields.showAll();
@@ -552,11 +591,11 @@ export class SetupState {
     if (!id || this.busy) return;
     this.removing = true;
     this.wait = "removal";
-    this.saveError = null;
+    this.failed = null;
     try {
       const sent = await this.send({ kind: "removeConnection", connectionId: id });
       if (!sent.ok) {
-        this.saveError = sent.error;
+        this.failed = { step: "removal", error: sent.error };
         this.focusAlert.request();
         announcer.say(sent.error.message, "assertive");
         return;
@@ -575,7 +614,7 @@ export class SetupState {
   async reload(): Promise<void> {
     this.secrets.drop();
     this.checkSession.clear();
-    this.saveError = null;
+    this.failed = null;
     this.saved = null;
     this.fields.reset();
     await this.load();
@@ -585,7 +624,7 @@ export class SetupState {
 
   /** Asks before dropping input. Returns true when the window may close now. */
   requestClose(): boolean {
-    if (this.dirty && !this.removed) {
+    if (this.unsaved) {
       this.closeAsk = true;
       return false;
     }

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ChevronRight, CircleAlert, CircleCheck, CircleX, LoaderCircle } from "@lucide/svelte";
   import type { ToolActivity } from "@mirno/contracts";
+  import { counted } from "@mirno/views";
 
   let { activities }: { activities: ToolActivity[] } = $props();
   let open = $state(false);
@@ -19,8 +20,7 @@
     <span class="sum">{summary}</span>
     {#if running > 0}<LoaderCircle size={14} class="spin" aria-label="Working" />{/if}
     {#if problems > 0}<span class="problem">
-        {problems}
-        {problems === 1 ? "problem" : "problems"}
+        {counted(problems, "problem", "problems")}
       </span>{/if}
   </button>
   {#if open}

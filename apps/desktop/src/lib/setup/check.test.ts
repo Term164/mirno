@@ -3,6 +3,22 @@ import { TOKEN, passedReport } from "../testing/setup-memory";
 import { existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
 import { newRestrictedRow } from "./form";
 
+describe("the environment", () => {
+  it("makes an earlier check old, because the rights an account needs depend on it", async () => {
+    const { state } = await open();
+    fill(state);
+    await state.check();
+    expect(state.reportFresh).toBe(true);
+    state.values.environment = "production";
+    expect(state.reportFresh).toBe(false);
+    expect(state.checkNote.text).toMatch(/changed the settings/);
+    state.values.environment = "local";
+    expect(state.reportFresh).toBe(true);
+    state.values.name = "Another name";
+    expect(state.reportFresh).toBe(true);
+  });
+});
+
 describe("what a save covers", () => {
   it("sends the values as they were when Save was pressed and leaves later edits unsaved", async () => {
     const { state, transport } = await open({ delayMs: 20 });
@@ -17,14 +33,14 @@ describe("what a save covers", () => {
     expect(state.saved).not.toBeNull();
     expect(state.values.connectionId).toBe("con_new");
     expect(state.values.restricted).toHaveLength(1);
-    expect(state.dirty).toBe(true);
+    expect(state.unsaved).toBe(true);
   });
 
   it("is clean after a save when nothing changed in between", async () => {
     const { state } = await open();
     fill(state);
     await state.save();
-    expect(state.dirty).toBe(false);
+    expect(state.unsaved).toBe(false);
   });
 
   it("gives a report to the values it was made for and shows it out of date once they change", async () => {

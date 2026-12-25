@@ -1,6 +1,7 @@
 <script lang="ts">
   import { usesChangePassword } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
+  import DroppedSecret from "./DroppedSecret.svelte";
   import Field from "./Field.svelte";
   import SecretField from "./SecretField.svelte";
 
@@ -39,6 +40,7 @@
   {#if usesChangePassword(setup.values)}
     <SecretField id="setup-change-password" kind="changePassword" label="Password for changes" />
   {/if}
+  <DroppedSecret kind="changePassword" name="password for changes" />
 </section>
 
 <style>

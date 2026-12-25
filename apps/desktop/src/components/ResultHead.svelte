@@ -1,7 +1,7 @@
 <script lang="ts">
   import { TriangleAlert } from "@lucide/svelte";
   import type { ResultView } from "@mirno/contracts";
-  import { formatCount, formatDuration, formatUtc, roving } from "@mirno/views";
+  import { formatCount, formatDuration, formatUtc, pluralRows, roving } from "@mirno/views";
   import { useApp } from "../context";
   import { canDescribeChange } from "../lib/ask-about";
   import { dateGroup } from "../lib/dates";
@@ -43,7 +43,7 @@
     const summary = result?.summary;
     if (result?.status === "running") return `${formatCount(result.rows.loadedCount)} rows so far`;
     if (!summary) return null;
-    return `${formatCount(summary.rows)} ${summary.rows === 1 ? "row" : "rows"}`;
+    return pluralRows(summary.rows);
   });
 
   /** Said only when the rows are not from today. */

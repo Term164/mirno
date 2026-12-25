@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { CircleAlert, Plus } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
+  import { Plus } from "@lucide/svelte";
   import { useSetup } from "../../lib/setup/context";
   import RestrictedRow from "./RestrictedRow.svelte";
 
@@ -40,7 +41,7 @@
   {/if}
 
   {#if listProblem}
-    <p class="error"><CircleAlert size={14} aria-hidden="true" /><span>{listProblem}</span></p>
+    <FieldError message={listProblem} />
   {/if}
 
   <div class="add">
@@ -78,16 +79,5 @@
   .count {
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

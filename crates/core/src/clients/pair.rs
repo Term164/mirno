@@ -87,7 +87,7 @@ impl Service {
         let name = self
             .setup
             .rules()
-            .name("program name", name, limits.name_max_chars)?;
+            .text("program name", name, limits.name_max_chars)?;
         let clients = self.clients.list();
         if clients.len() >= limits.clients_max {
             return Err(invalid(format!(

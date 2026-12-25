@@ -42,7 +42,7 @@ describe("secrets in requests", () => {
     await state.save();
     expect(sent(transport.requests, "saveDraft")).toHaveLength(1);
     expect(state.saved).toBeNull();
-    expect(state.saveError).toBeNull();
+    expect(state.failed).toBeNull();
     expect(state.fields.of("password")).toMatch(/Enter the password again/);
     expect(state.secrets.inputs.password.change).toBe("set");
     expect(focusAsked(state.fields.focusFirst)).toBe(true);
@@ -159,7 +159,7 @@ describe("secrets in requests", () => {
     state.typeSecret("password", `${SECRET}-longer`);
     await saving;
     expect(state.secrets.inputs.password.text).toBe(`${SECRET}-longer`);
-    expect(state.dirty).toBe(true);
+    expect(state.unsaved).toBe(true);
   });
 });
 

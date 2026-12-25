@@ -1,6 +1,6 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { inert } from "@mirno/views";
+  import { counted, inert } from "@mirno/views";
   import { useApp } from "../context";
   import { layoutMap } from "../lib/map/layout";
   import { tableKey } from "../lib/sql";
@@ -35,7 +35,7 @@
       ? `How ${part.asked.map((table) => table.name).join(", ")} ${part.asked.length === 1 ? "connects" : "connect"}`
       : "How the tables connect",
   );
-  const count = $derived(`${part.tables.length} ${part.tables.length === 1 ? "table" : "tables"}`);
+  const count = $derived(counted(part.tables.length, "table", "tables"));
 </script>
 
 <AgentCard kind="Map" title={inert(title)}>

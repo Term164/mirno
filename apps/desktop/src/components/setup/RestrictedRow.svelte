@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { CircleAlert, X } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
+  import { X } from "@lucide/svelte";
   import { type RestrictedRow } from "../../lib/setup/form";
   import { useSetup } from "../../lib/setup/context";
 
@@ -31,9 +32,7 @@
       onblur={() => setup.fields.leave(`restricted.${row.key}.table`)}
     />
     {#if tableProblem}
-      <p id="restricted-{row.key}-table-error" class="error">
-        <CircleAlert size={14} aria-hidden="true" /><span>{tableProblem}</span>
-      </p>
+      <FieldError id="restricted-{row.key}-table-error" message={tableProblem} />
     {/if}
   </div>
   <div class="cell">
@@ -50,9 +49,7 @@
       onblur={() => setup.fields.leave(`restricted.${row.key}.column`)}
     />
     {#if columnProblem}
-      <p id="restricted-{row.key}-column-error" class="error">
-        <CircleAlert size={14} aria-hidden="true" /><span>{columnProblem}</span>
-      </p>
+      <FieldError id="restricted-{row.key}-column-error" message={columnProblem} />
     {/if}
   </div>
   <button
@@ -82,16 +79,5 @@
   }
   .drop {
     margin-top: 24px;
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error :global(svg) {
-    flex: none;
-    margin-top: 1px;
   }
 </style>

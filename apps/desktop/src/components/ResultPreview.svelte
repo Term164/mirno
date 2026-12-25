@@ -9,6 +9,7 @@
     displayCell,
     formatCount,
     formatDuration,
+    pluralRows,
   } from "@mirno/views";
   import { untrack } from "svelte";
   import { useApp } from "../context";
@@ -123,7 +124,7 @@
     {/if}
     {#if version && version.version > 1}<span>Version {version.version}</span>{/if}
     {#if summary}
-      <span>{formatCount(summary.rows)} {summary.rows === 1 ? "row" : "rows"}</span>
+      <span>{pluralRows(summary.rows)}</span>
       <span>{formatDuration(summary.elapsedMs)}</span>
     {/if}
     {#if summary?.truncated}

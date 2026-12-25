@@ -18,6 +18,19 @@ export function fieldInUse(values: FormValues, field: string): boolean {
   switch (field) {
     case "sqlitePath":
       return values.engine === "sqlite";
+    case "host":
+    case "port":
+    case "database":
+    case "user":
+    case "changeUser":
+    case "tls":
+      return values.engine !== "sqlite";
+    case "schema":
+      return values.engine === "postgres";
+    case "sshHost":
+    case "sshPort":
+    case "sshUser":
+      return values.engine !== "sqlite" && values.ssh;
     case "caFile":
       return values.engine !== "sqlite" && values.tls === "verify";
     case "sshKeyPath":
@@ -31,17 +44,45 @@ export function fieldInUse(values: FormValues, field: string): boolean {
   }
 }
 
-const HIDDEN =
-  /[\p{Cc}\u061C\u200B-\u200F\u2028-\u202E\u2060-\u2069\uFEFF\uFFF9-\uFFFB\u{E0000}-\u{E007F}]/u;
+/** Control and invisible characters. `tests/shared/hidden-characters.json` ties this to the service. */
+const HIDDEN = new RegExp(
+  "[\\p{Cc}" +
+    [
+      "\\u00AD",
+      "\\u034F",
+      "\\u061C",
+      "\\u115F-\\u1160",
+      "\\u17B4-\\u17B5",
+      "\\u180B-\\u180F",
+      "\\u200B-\\u200F",
+      "\\u2028-\\u202E",
+      "\\u2060-\\u206F",
+      "\\u2800",
+      "\\u3164",
+      "\\uFE00-\\uFE0F",
+      "\\uFEFF",
+      "\\uFFA0",
+      "\\uFFF0-\\uFFFB",
+      "\\u{1BCA0}-\\u{1BCA3}",
+      "\\u{1D173}-\\u{1D17A}",
+      "\\u{E0000}-\\u{E0FFF}",
+    ].join("") +
+    "]",
+  "u",
+);
 const HOST_CHARACTERS = /^[A-Za-z0-9._:[\]-]+$/;
 const ABSOLUTE_PATH = /^(\/|[A-Za-z]:[\\/]|\\\\)/;
 
+const LOOPBACK_V4 = /^127(?:\.(?:0|[1-9]\d?|1\d\d|2[0-4]\d|25[0-5])){3}$/;
+
+/** True for `localhost` and literal loopback addresses, as the service decides it. */
 export function isLoopbackHost(host: string): boolean {
   const trimmed = host.trim();
   if (trimmed.toLowerCase() === "localhost") return true;
   const bare = trimmed.replace(/^\[/, "").replace(/\]$/, "");
-  if (/^127(\.\d{1,3}){3}$/.test(bare)) return bare.split(".").every((part) => Number(part) <= 255);
-  return bare === "::1";
+  if (LOOPBACK_V4.test(bare)) return true;
+  // One address has many spellings in IPv6. The parser writes them all alike.
+  return /^[0-9a-f:]+$/i.test(bare) && URL.parse(`http://[${bare}]`)?.hostname === "[::1]";
 }
 
 export type FieldErrors = Record<string, string>;

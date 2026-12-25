@@ -171,6 +171,21 @@ pub fn is_unsafe_char(c: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// The window reads the same file in `apps/desktop/src/lib/setup/validate.test.ts`.
+    #[test]
+    fn the_hidden_characters_are_the_ones_the_window_refuses() {
+        let listed: Vec<(u32, u32)> =
+            serde_json::from_str(include_str!("../../../tests/shared/hidden-characters.json"))
+                .unwrap();
+        for c in '\0'..=char::MAX {
+            let code = u32::from(c);
+            let expected = listed
+                .iter()
+                .any(|(from, to)| (*from..=*to).contains(&code));
+            assert_eq!(super::is_unsafe_char(c), expected, "U+{code:04X}");
+        }
+    }
+
     #[test]
     fn a_missing_value_and_the_word_null_look_different_to_a_model() {
         use mirno_contracts::Cell;

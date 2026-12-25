@@ -39,7 +39,8 @@ pub(crate) fn bare_host(host: &str) -> &str {
 
 /// True for `localhost` and literal loopback addresses. A name that merely resolves to loopback
 /// does not count, because what it resolves to can change.
-pub(crate) fn is_loopback(host: &str) -> bool {
+#[must_use]
+pub fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
         || bare_host(host)
             .parse::<std::net::IpAddr>()

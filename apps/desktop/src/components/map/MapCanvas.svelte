@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Key, Link2, Plus } from "@lucide/svelte";
-  import { inert } from "@mirno/views";
+  import { counted, inert } from "@mirno/views";
   import { defaults } from "@mirno/contracts";
   import type { MapLayout } from "../../lib/map/layout";
 
@@ -124,7 +124,7 @@
         {/each}
         {#if box.more > 0}
           <p class="more" style:height="{rowPx}px">
-            {box.more} more {box.more === 1 ? "column" : "columns"}
+            {counted(box.more, "more column", "more columns")}
           </p>
         {/if}
       </div>

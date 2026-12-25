@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CircleAlert } from "@lucide/svelte";
+  import FieldError from "./FieldError.svelte";
   import { useSetup } from "../../lib/setup/context";
   import Field from "./Field.svelte";
 
@@ -53,7 +53,7 @@
           aria-invalid={invalid}
           value={setup.values.projectId ?? ""}
           onchange={(event) => {
-            setup.values.projectId = event.currentTarget.value || null;
+            setup.chooseProject(event.currentTarget.value || null);
             setup.fields.leave("project");
           }}
           onblur={() => setup.fields.leave("project")}
@@ -133,10 +133,7 @@
             : "The new name is saved at once and shows in the main window."}
         </p>
         {#if nameError}
-          <p id="setup-project-name-error" class="error">
-            <CircleAlert size={14} aria-hidden="true" />
-            <span>{nameError}</span>
-          </p>
+          <FieldError id="setup-project-name-error" message={nameError} />
         {/if}
       </div>
     </div>
@@ -184,13 +181,6 @@
   }
   .hint {
     color: var(--mirno-muted);
-    font-size: var(--mirno-text-meta);
-    line-height: var(--mirno-leading-meta);
-  }
-  .error {
-    display: flex;
-    gap: 6px;
-    color: var(--mirno-production);
     font-size: var(--mirno-text-meta);
     line-height: var(--mirno-leading-meta);
   }
