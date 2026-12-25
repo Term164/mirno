@@ -2,7 +2,7 @@
 //! operating system's credential store.
 //!
 //! A secret exists in three places only: the setup request while it is handled, the credential
-//! store, and the in-memory [`Credentials`] of a runtime that needs it to connect. It is never
+//! store, and the in-memory `Credentials` of a runtime that needs it to connect. It is never
 //! put into a record, a log line, an audit event or an error.
 
 mod keep;
