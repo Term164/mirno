@@ -5,6 +5,7 @@ use russh::{ChannelStream, Disconnect};
 use std::{
     io,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -33,7 +34,12 @@ impl SessionGuard {
         }
     }
 
-    pub(super) fn handle(&mut self) -> Option<&mut Handle<HostKeyHandler>> {
+    pub(super) fn handle(&self) -> Option<&Handle<HostKeyHandler>> {
+        self.handle.as_ref()
+    }
+
+    /// For the login, which nothing else can use the session during.
+    pub(super) fn handle_mut(&mut self) -> Option<&mut Handle<HostKeyHandler>> {
         self.handle.as_mut()
     }
 }
@@ -52,15 +58,15 @@ impl Drop for SessionGuard {
     }
 }
 
-/// A channel to the database inside an SSH session, which lives as long as the stream does.
+/// A channel to the database inside an SSH session, which lives as long as its last stream does.
 pub(super) struct TunnelStream {
     channel: ChannelStream<Msg>,
     // Declared after the channel, so the channel closes first.
-    _session: SessionGuard,
+    _session: Arc<SessionGuard>,
 }
 
 impl TunnelStream {
-    pub(super) fn new(channel: ChannelStream<Msg>, session: SessionGuard) -> Self {
+    pub(super) fn new(channel: ChannelStream<Msg>, session: Arc<SessionGuard>) -> Self {
         Self {
             channel,
             _session: session,

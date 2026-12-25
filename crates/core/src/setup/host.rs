@@ -161,7 +161,13 @@ pub struct ObservedHostKey {
 /// Reads a host's SSH key without authenticating.
 #[async_trait]
 pub trait HostKeyProbe: Send + Sync {
-    async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError>;
+    /// A host can have several keys. The answer is the `pinned` one when it is among them.
+    async fn probe(
+        &self,
+        host: &str,
+        port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError>;
 }
 
 /// Reads a host's key with the driver crate's `probe_host_key`. This is the only place setup
@@ -170,8 +176,13 @@ pub struct DriverHostKeyProbe;
 
 #[async_trait]
 impl HostKeyProbe for DriverHostKeyProbe {
-    async fn probe(&self, host: &str, port: u16) -> Result<ObservedHostKey, DriverError> {
-        let key = mirno_drivers::probe_host_key(host, port).await?;
+    async fn probe(
+        &self,
+        host: &str,
+        port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError> {
+        let key = mirno_drivers::probe_host_key(host, port, pinned).await?;
         Ok(ObservedHostKey {
             algorithm: key.algorithm,
             fingerprint: key.fingerprint,

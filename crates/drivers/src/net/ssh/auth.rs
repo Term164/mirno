@@ -32,7 +32,7 @@ pub(super) async fn authenticate(
 ) -> Result<(), DriverError> {
     let login = async {
         let handle = session
-            .handle()
+            .handle_mut()
             .ok_or_else(|| failure::dropped(failure::Hop::SshHost))?;
         match &tunnel.auth {
             SshAuth::Agent => with_agent(handle, &tunnel.user, agent).await,
@@ -133,6 +133,10 @@ fn decode_key(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, Driver
 }
 
 fn decrypt(text: &str, passphrase: Option<&str>) -> Result<PrivateKey, DriverError> {
+    // Said before a passphrase is asked for, because no passphrase would open it.
+    if is_unreadable_encryption(text) {
+        return Err(failure::key_encryption_unsupported());
+    }
     match passphrase {
         None => Err(failure::passphrase_needed()),
         Some(passphrase) => {
@@ -146,6 +150,15 @@ fn is_marked_encrypted(text: &str) -> bool {
         line.starts_with("-----BEGIN ENCRYPTED PRIVATE KEY")
             || (line.starts_with("Proc-Type:") && line.contains("ENCRYPTED"))
     })
+}
+
+/// The PEM format before PKCS#8 names its encryption in a header. One of them can be read.
+fn is_unreadable_encryption(text: &str) -> bool {
+    let has = |start: &str| {
+        text.lines()
+            .any(|line| line.trim_start().starts_with(start))
+    };
+    has("DEK-Info:") && !(has("DEK-Info: AES-128-CBC,") && has("-----BEGIN RSA PRIVATE KEY-----"))
 }
 
 // ---- agent ----------------------------------------------------------------------------------
@@ -202,7 +215,7 @@ async fn with_agent(
         .request_identities()
         .await
         .map_err(|_| failure::agent_failed())?;
-    let keys: Vec<PublicKey> = identities
+    let mut keys: Vec<PublicKey> = identities
         .into_iter()
         .filter_map(|identity| match identity {
             AgentIdentity::PublicKey { key, .. } => Some(key),
@@ -214,8 +227,9 @@ async fn with_agent(
                 Algorithm::Ed25519 | Algorithm::Ecdsa { .. } | Algorithm::Rsa { .. }
             )
         })
-        .take(AGENT_KEYS_MAX)
         .collect();
+    let held = keys.len();
+    keys.truncate(AGENT_KEYS_MAX);
     if keys.is_empty() {
         return Err(failure::agent_has_no_keys());
     }
@@ -241,7 +255,9 @@ async fn with_agent(
             }
         }
     }
-    if tried {
+    if held > AGENT_KEYS_MAX {
+        Err(failure::ssh_login_refused_after(AGENT_KEYS_MAX, held))
+    } else if tried {
         Err(failure::ssh_login_refused())
     } else {
         Err(failure::weak_signatures_only())

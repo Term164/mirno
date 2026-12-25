@@ -228,6 +228,12 @@ pub trait TrustedConfirmation: Send + Sync {
 /// `mirno_drivers`; tests substitute their own.
 #[async_trait]
 pub trait Connector: Send + Sync {
+    /// See [`mirno_drivers::connect_limit`]. Each part of connecting gives up by itself and says
+    /// what was slow, so this is only for one that does not.
+    fn connect_limit(&self, endpoint: &Endpoint) -> Duration {
+        mirno_drivers::connect_limit(endpoint)
+    }
+
     async fn connect(
         &self,
         endpoint: &Endpoint,

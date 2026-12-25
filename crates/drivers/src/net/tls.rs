@@ -1,6 +1,6 @@
 //! Client TLS settings. The certificate and the host name are always verified.
 
-use super::{failure, limits::CA_FILE_MAX_BYTES};
+use super::{bare_host, failure, limits::CA_FILE_MAX_BYTES};
 use crate::{DriverError, ServerEndpoint, TlsPolicy};
 use rustls::{
     ClientConfig, RootCertStore,
@@ -40,7 +40,7 @@ pub(crate) fn tls_config(
 /// The name the certificate must be valid for: always the configured host, never the address
 /// the traffic happens to be sent to.
 pub(crate) fn server_name(server: &ServerEndpoint) -> Result<ServerName<'static>, DriverError> {
-    let host = server.host.trim_start_matches('[').trim_end_matches(']');
+    let host = bare_host(&server.host);
     ServerName::try_from(host.to_owned()).map_err(|_| failure::server_name_invalid())
 }
 

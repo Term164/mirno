@@ -4,7 +4,8 @@
 //! to it: `postgres/limits.rs`, `mysql/engine.rs` and `sqlite/guard.rs`. The network layer keeps
 //! its own in `net/limits.rs`.
 
-/// Whole connection setup to a server: transport, TLS, login and the first questions.
+/// Signing in to a server that was reached: TLS and login. Reaching it has limits of its own, in
+/// `net/limits.rs`.
 pub(crate) const CONNECT_TIMEOUT_MS: u64 = 10_000;
 
 /// One question the driver asks a server about itself or about the account: identity, locks,

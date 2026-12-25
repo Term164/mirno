@@ -177,6 +177,8 @@ impl FileDialogs for TestSetupHost {
 pub struct TestProbe {
     pub answer: Mutex<Result<ObservedHostKey, DriverError>>,
     pub calls: AtomicUsize,
+    /// The key each call asked for.
+    pub pins: Mutex<Vec<Option<String>>>,
 }
 
 impl TestProbe {
@@ -188,13 +190,20 @@ impl TestProbe {
                 fingerprint: Self::FINGERPRINT.into(),
             })),
             calls: AtomicUsize::new(0),
+            pins: Mutex::default(),
         })
     }
 }
 
 #[async_trait]
 impl HostKeyProbe for TestProbe {
-    async fn probe(&self, _host: &str, _port: u16) -> Result<ObservedHostKey, DriverError> {
+    async fn probe(
+        &self,
+        _host: &str,
+        _port: u16,
+        pinned: Option<&str>,
+    ) -> Result<ObservedHostKey, DriverError> {
+        self.pins.lock().unwrap().push(pinned.map(str::to_owned));
         self.calls.fetch_add(1, Ordering::SeqCst);
         self.answer.lock().unwrap().clone()
     }

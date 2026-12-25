@@ -18,9 +18,10 @@
 //! route, which then fails the driver's connect. It cannot use the tunnel.
 
 use super::{
-    check, failure,
+    bare_host, check, failure,
     limits::{
-        ROUTE_ACCEPT_RETRY, ROUTE_ACCEPT_TIMEOUT, ROUTE_REJECTED_PEERS_MAX, TCP_CONNECT_TIMEOUT,
+        ROUTE_ACCEPT_RETRY, ROUTE_ACCEPT_TIMEOUT, ROUTE_ADDRESSES_MAX, ROUTE_REJECTED_PEERS_MAX,
+        TCP_CONNECT_TIMEOUT,
     },
     peer, ssh,
     stream::TunnelStream,
@@ -39,9 +40,10 @@ use tokio::{
 /// Where a driver connects. Keep the value alive as long as the connection is.
 #[derive(Debug)]
 pub(crate) struct LocalRoute {
-    pub host: String,
-    pub port: u16,
-    /// The name the server's certificate must be valid for, whatever `host` is.
+    /// To be tried in this order. Never empty. They were checked here: the client library must not
+    /// resolve a name again to whatever the resolver answers by then.
+    pub addresses: Vec<SocketAddr>,
+    /// The name the server's certificate must be valid for, whatever the addresses are.
     pub server_name: String,
     _task: Option<AbortOnDrop>,
 }
@@ -62,25 +64,21 @@ pub(crate) async fn local_address(
 ) -> Result<LocalRoute, DriverError> {
     check(server)?;
     let Some(tunnel) = &server.ssh else {
-        // Without encryption the client library gets an address that was checked here, not a
-        // name it would resolve again to whatever the resolver answers by then.
-        let host = match tcp::reach(server) {
-            tcp::Reach::Anywhere => server.host.clone(),
-            reach @ tcp::Reach::LoopbackOnly => {
-                let wait = TCP_CONNECT_TIMEOUT;
-                let found = tokio::time::timeout(
-                    wait,
-                    tcp::resolve(&server.host, server.port, failure::Hop::Server, reach),
-                )
-                .await
-                .map_err(|_| failure::timed_out(failure::Hop::Server))??;
-                found[0].ip().to_string()
-            }
-        };
+        let mut addresses = tokio::time::timeout(
+            TCP_CONNECT_TIMEOUT,
+            tcp::resolve(
+                &server.host,
+                server.port,
+                failure::Hop::Server,
+                tcp::reach(server),
+            ),
+        )
+        .await
+        .map_err(|_| failure::timed_out(failure::Hop::Server))??;
+        addresses.truncate(ROUTE_ADDRESSES_MAX);
         return Ok(LocalRoute {
-            host,
-            port: server.port,
-            server_name: server.host.clone(),
+            addresses,
+            server_name: bare_host(&server.host).to_owned(),
             _task: None,
         });
     };
@@ -106,9 +104,8 @@ pub(super) async fn route_through(
         .map_err(|_| failure::route_unavailable())?;
     let task = tokio::spawn(serve_once(listener, address, stream, wait));
     Ok(LocalRoute {
-        host: address.ip().to_string(),
-        port: address.port(),
-        server_name: server_name.to_owned(),
+        addresses: vec![address],
+        server_name: bare_host(server_name).to_owned(),
         _task: Some(AbortOnDrop(task)),
     })
 }

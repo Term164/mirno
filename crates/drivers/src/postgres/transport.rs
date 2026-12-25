@@ -7,7 +7,7 @@
 use super::limits;
 use crate::{
     Credentials, DriverError, ServerEndpoint,
-    net::{BoxedStream, open_stream, server_name, tls_config},
+    net::{BoxedStream, Road, server_name, tls_config},
 };
 use mirno_contracts::ErrorCode;
 use rustls::{ClientConfig, pki_types::ServerName};
@@ -234,6 +234,7 @@ pub(super) type Live = Connection<Wire<Conn>, Secured>;
 pub(super) struct Dial {
     server: ServerEndpoint,
     credentials: Credentials,
+    road: Road,
     tls: Option<Arc<ClientConfig>>,
     name: Option<ServerName<'static>>,
 }
@@ -243,7 +244,7 @@ impl Dial {
         server: &ServerEndpoint,
         credentials: &Credentials,
     ) -> Result<Self, DriverError> {
-        crate::net::check(server)?;
+        let road = Road::new(server, credentials)?;
         let tls = tls_config(server)?;
         let name = if tls.is_some() {
             Some(server_name(server)?)
@@ -253,6 +254,7 @@ impl Dial {
         Ok(Self {
             server: server.clone(),
             credentials: credentials.clone(),
+            road,
             tls,
             name,
         })
@@ -266,7 +268,7 @@ impl Dial {
     }
 
     async fn stream(&self) -> Result<Wire<Conn>, DriverError> {
-        let stream = Conn(open_stream(&self.server, &self.credentials).await?);
+        let stream = Conn(self.road.open().await?);
         Ok(if self.tls.is_some() {
             Wire::plain(stream)
         } else {
@@ -290,8 +292,9 @@ impl Dial {
         if let Some(password) = &self.credentials.password {
             config.password(password.expose());
         }
+        // The road has time limits of its own. A slow SSH host must not look like a slow database.
+        let stream = self.stream().await?;
         let attempt = async {
-            let stream = self.stream().await?;
             config
                 .connect_raw(stream, self.make_tls())
                 .await

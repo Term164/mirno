@@ -139,3 +139,22 @@ async fn the_agent_is_asked_to_sign_and_never_forwarded() {
     );
     assert_eq!(fixture.server.stats.passwords.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn an_agent_with_more_keys_than_are_tried_says_how_many_were() {
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let agent = Agent::start().await;
+    for index in 0..6 {
+        let name = format!("other{index}");
+        let other = keys::generate(fixture.dir.path(), &name, Kind::Ed25519, "", None);
+        agent.add(&other).await;
+    }
+    agent.add(&fixture.user_key).await;
+    let error = login(&fixture, &agent.socket).await.expect_err("refused");
+    assert!(
+        error.message.contains("first 5 of the 7 keys"),
+        "{}",
+        error.message
+    );
+    assert!(error.message.contains("key file"), "{}", error.message);
+}

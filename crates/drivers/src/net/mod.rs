@@ -1,12 +1,13 @@
 //! The road to a server: which transports are allowed, TLS and SSH tunnels.
 //!
-//! A driver calls [`check`] first, then [`open_stream`] (or [`local_address`] when its client
+//! A driver opens its streams with a [`Road`] (or asks for the [`local_address`] when its client
 //! library can only connect to an address), then wraps the stream in TLS with [`tls_config`] and
 //! [`server_name`]. A failed handshake goes through [`tls_failure`] to be told in words.
 
 mod failure;
 mod limits;
 mod peer;
+mod road;
 mod route;
 mod ssh;
 mod stream;
@@ -20,51 +21,27 @@ mod scenarios;
 #[allow(clippy::expect_used, reason = "tests fail by panicking")]
 mod testkit;
 
-use crate::{Credentials, DriverError, ServerEndpoint, TlsPolicy};
+use crate::{DriverError, ServerEndpoint, TlsPolicy};
 use mirno_contracts::ErrorCode;
 
 pub use ssh::{HostKey, probe_host_key};
 
 pub(crate) use failure::{tls_error, tls_failure};
+pub(crate) use road::{Road, longest};
 pub(crate) use route::{LocalRoute, local_address};
 pub(crate) use stream::BoxedStream;
 pub(crate) use tls::{server_name, tls_config};
 
-/// Raw TCP, or an SSH channel to `server.host:server.port` as the SSH host sees it.
-///
-/// The stream keeps the SSH session alive for as long as it lives. Dropping it closes everything.
-///
-/// # Errors
-/// Returns the reason the server or the SSH host cannot be reached or does not accept the login.
-pub(crate) async fn open_stream(
-    server: &ServerEndpoint,
-    credentials: &Credentials,
-) -> Result<BoxedStream, DriverError> {
-    check(server)?;
-    match &server.ssh {
-        Some(tunnel) => Ok(Box::new(
-            ssh::open_tunnel(server, tunnel, credentials).await?,
-        )),
-        None => Ok(Box::new(
-            tcp::connect(
-                &server.host,
-                server.port,
-                failure::Hop::Server,
-                limits::TCP_CONNECT_TIMEOUT,
-                tcp::reach(server),
-            )
-            .await?,
-        )),
-    }
+/// The host without the brackets that an IPv6 address may have been typed with.
+pub(crate) fn bare_host(host: &str) -> &str {
+    host.trim_start_matches('[').trim_end_matches(']')
 }
 
 /// True for `localhost` and literal loopback addresses. A name that merely resolves to loopback
 /// does not count, because what it resolves to can change.
 pub(crate) fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
-        || host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
+        || bare_host(host)
             .parse::<std::net::IpAddr>()
             .is_ok_and(|ip| ip.is_loopback())
 }

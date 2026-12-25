@@ -33,7 +33,7 @@ mod worker;
 pub(crate) use change::{check_writer, open_writer};
 
 use crate::limits;
-use crate::net::{LocalRoute, local_address};
+use crate::net::{LocalRoute, local_address, server_name, tls_config};
 use crate::stop::closed;
 use crate::{
     CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
@@ -74,37 +74,64 @@ async fn open(
     server: &ServerEndpoint,
     credentials: &Credentials,
 ) -> Result<(Conn, LocalRoute), DriverError> {
+    // The library reads the certificate file itself, and says only that connecting failed when the
+    // file is no use.
+    if tls_config(server)?.is_some() {
+        server_name(server)?;
+    }
     let route = local_address(server, credentials).await?;
-    let opts = build_opts(server, credentials, &route);
-    let attempt = tokio::time::timeout(
+    let mut conn = reach(server, credentials, &route).await?;
+    // The same fixed settings on every connection, so no list is cut by a default that an
+    // administrator chose for the server.
+    let settled = tokio::time::timeout(
         Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
-        Conn::new(opts),
+        conn.query_drop(engine::fixed_session_settings()),
     )
     .await;
-    match attempt {
-        Ok(Ok(mut conn)) => {
-            // The same fixed settings on every connection, so no list is cut by a default that
-            // an administrator chose for the server.
-            let settled = tokio::time::timeout(
-                Duration::from_millis(limits::CONNECT_TIMEOUT_MS),
-                conn.query_drop(engine::fixed_session_settings()),
-            )
-            .await;
-            match settled {
-                Ok(Ok(())) => Ok((conn, route)),
-                Ok(Err(error)) => Err(map(&error, Phase::Connect)),
-                Err(_) => Err(DriverError::new(
-                    ErrorCode::ConnectionFailed,
-                    crate::messages::SERVER_SILENT,
-                )),
-            }
-        }
+    match settled {
+        Ok(Ok(())) => Ok((conn, route)),
         Ok(Err(error)) => Err(map(&error, Phase::Connect)),
-        Err(_) => Err(DriverError::new(
-            ErrorCode::ConnectionFailed,
-            crate::messages::SERVER_SILENT,
-        )),
+        Err(_) => Err(silent()),
     }
+}
+
+fn silent() -> DriverError {
+    DriverError::new(ErrorCode::ConnectionFailed, crate::messages::SERVER_SILENT)
+}
+
+/// Signs in at the first address that answers. They share the time, so one that is silent leaves
+/// some for the next. An answer of a server is final, also when it is a refusal.
+async fn reach(
+    server: &ServerEndpoint,
+    credentials: &Credentials,
+    route: &LocalRoute,
+) -> Result<Conn, DriverError> {
+    let shares = u32::try_from(route.addresses.len())
+        .unwrap_or(u32::MAX)
+        .max(1);
+    let share = Duration::from_millis(limits::CONNECT_TIMEOUT_MS) / shares;
+    let mut last = silent();
+    for address in &route.addresses {
+        let opts = build_opts(server, credentials, route, *address);
+        match tokio::time::timeout(share, Conn::new(opts)).await {
+            Ok(Ok(conn)) => return Ok(conn),
+            Ok(Err(error)) => {
+                let told = map(&error, Phase::Connect);
+                if !is_unreachable(&error) {
+                    return Err(told);
+                }
+                last = told;
+            }
+            Err(_) => last = silent(),
+        }
+    }
+    Err(last)
+}
+
+/// True when nothing that speaks for the server was heard.
+fn is_unreachable(error: &mysql_async::Error) -> bool {
+    use mysql_async::{Error, IoError};
+    matches!(error, Error::Io(IoError::Io(io)) if crate::net::tls_failure(io).is_none())
 }
 
 /// Opens a read-only session on a MySQL server. An agent session also needs a verified reader.

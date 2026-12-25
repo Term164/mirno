@@ -1,6 +1,7 @@
 //! Where a connection goes and how it is protected. Nothing here holds a secret; see [`Credentials`].
 
-use std::{fmt, path::PathBuf};
+use crate::{limits::CONNECT_TIMEOUT_MS, net::longest};
+use std::{fmt, path::PathBuf, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Endpoint {
@@ -20,6 +21,20 @@ pub struct ServerEndpoint {
     pub user: String,
     pub tls: TlsPolicy,
     pub ssh: Option<SshTunnel>,
+}
+
+/// The longest that opening a session or a writer can take when every part of it uses the time it
+/// has. A caller that stops earlier hides which part was slow.
+#[must_use]
+pub fn connect_limit(endpoint: &Endpoint) -> Duration {
+    // Signing in, and what is asked about the server and the account after that.
+    let login = Duration::from_millis(CONNECT_TIMEOUT_MS) * 2;
+    match endpoint {
+        Endpoint::Sqlite { .. } => login,
+        Endpoint::Postgres(server) => longest(server) + login,
+        // The second connection cancels what the first one runs.
+        Endpoint::Mysql(server) => (longest(server) + login) * 2,
+    }
 }
 
 impl Endpoint {
@@ -105,5 +120,31 @@ mod tests {
             ssh_passphrase: Some(Secret::new("SENTINEL-PASSPHRASE")),
         };
         assert!(!format!("{credentials:?}").contains("SENTINEL"));
+    }
+
+    #[test]
+    fn a_tunnel_gets_the_time_of_its_login_on_top_of_that_of_the_database() {
+        let direct = ServerEndpoint {
+            host: "db.example".to_owned(),
+            port: 5432,
+            database: "app".to_owned(),
+            schema: None,
+            user: "reader".to_owned(),
+            tls: TlsPolicy::Verify { ca_file: None },
+            ssh: None,
+        };
+        let mut tunnelled = direct.clone();
+        tunnelled.ssh = Some(SshTunnel {
+            host: "jump.example".to_owned(),
+            port: 22,
+            user: "tester".to_owned(),
+            host_key: String::new(),
+            auth: SshAuth::Agent,
+        });
+        for through in [Endpoint::Postgres, Endpoint::Mysql] {
+            let more = connect_limit(&through(tunnelled.clone()))
+                - connect_limit(&through(direct.clone()));
+            assert!(more >= Duration::from_secs(20), "{more:?}");
+        }
     }
 }

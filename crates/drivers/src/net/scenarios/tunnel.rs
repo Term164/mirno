@@ -1,8 +1,8 @@
-use super::{Fixture, Settings, endpoint, quick, tunnel};
+use super::{Fixture, Settings, endpoint, open_stream, quick, tunnel};
 use crate::{
     Credentials, SshAuth,
     net::{
-        open_stream,
+        Road,
         ssh::{open_tunnel_with, probe_with},
         testkit::{
             keys::Kind,
@@ -75,6 +75,28 @@ async fn a_server_on_another_machine_without_encryption_is_refused_before_any_tr
         .await
         .expect_err("unencrypted");
     assert!(error.message.contains("encrypted"), "{}", error.message);
+}
+
+#[tokio::test]
+async fn streams_on_one_road_share_the_login_and_a_lost_one_is_made_again() {
+    let fixture = Fixture::start(&[Kind::Ed25519]).await;
+    let server = fixture.endpoint(&fixture.pin(0));
+    let connections = || fixture.server.stats.connections.load(Ordering::SeqCst);
+    let closed = || fixture.server.stats.closed.load(Ordering::SeqCst);
+    let road = Road::new(&server, &Credentials::default()).expect("a road");
+    let first = road.open().await.expect("a stream");
+    let mut second = road.open().await.expect("another");
+    assert_eq!(connections(), 1);
+    // The login lives as long as the last stream on it.
+    drop(first);
+    second.write_all(b"still").await.expect("writable");
+    let mut back = [0u8; 5];
+    second.read_exact(&mut back).await.expect("echoed");
+    assert_eq!(closed(), 0);
+    drop(second);
+    wait_until(|| closed() == 1).await;
+    let _third = road.open().await.expect("a new login");
+    assert_eq!(connections(), 2);
 }
 
 #[tokio::test]
@@ -163,10 +185,12 @@ async fn an_ssh_host_that_never_speaks_times_out() {
         assert_eq!(error.code, ErrorCode::TimedOut, "banner {banner}");
         assert!(error.message.contains("SSH host"), "{}", error.message);
         assert!(started.elapsed() < Duration::from_secs(3));
-        let probe = probe_with("127.0.0.1", silent.port, &settings)
+        let probe = probe_with("127.0.0.1", silent.port, None, &settings)
             .await
             .expect_err("silent");
         assert_eq!(probe.code, ErrorCode::TimedOut);
+        // Nothing is left open towards a host that was given up.
+        wait_until(|| silent.closed.load(Ordering::SeqCst) == 2).await;
     }
 }
 

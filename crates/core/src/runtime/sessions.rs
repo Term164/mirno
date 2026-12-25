@@ -134,7 +134,7 @@ impl Service {
         if let Some(missing) = rt.missing_secret() {
             return Err(missing);
         }
-        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let timeout = self.connector.connect_limit(&rt.seed.endpoint);
         let session = match tokio::time::timeout(
             timeout,
             self.connector

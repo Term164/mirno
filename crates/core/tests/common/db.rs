@@ -420,6 +420,8 @@ pub struct FakeConnector {
     pub attempts: Mutex<Vec<(String, SessionRole, Option<String>)>>,
     /// Connecting waits for this many milliseconds first.
     pub delay_ms: AtomicUsize,
+    /// How long the service waits for it.
+    pub limit_ms: AtomicUsize,
     /// Which accounts for changes were looked at: the user and the password.
     pub change_checks: Mutex<Vec<(String, Option<String>)>>,
     /// How far the account for changes was allowed to go at the last check.
@@ -435,6 +437,7 @@ impl FakeConnector {
             failures: Mutex::new(HashMap::new()),
             attempts: Mutex::new(Vec::new()),
             delay_ms: AtomicUsize::new(0),
+            limit_ms: AtomicUsize::new(300),
             change_checks: Mutex::default(),
             change_rights: Mutex::default(),
             change_refusal: Mutex::default(),
@@ -447,6 +450,10 @@ impl FakeConnector {
 
 #[async_trait]
 impl Connector for FakeConnector {
+    fn connect_limit(&self, _endpoint: &Endpoint) -> Duration {
+        Duration::from_millis(self.limit_ms.load(Ordering::SeqCst) as u64)
+    }
+
     async fn connect(
         &self,
         endpoint: &Endpoint,

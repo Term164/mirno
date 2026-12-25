@@ -252,7 +252,10 @@ impl Service {
             DraftEndpoint::Postgres { server } | DraftEndpoint::Mysql { server } => {
                 Self::check_transport(valid, server, found)
                     && match &server.ssh {
-                        Some(ssh) => self.check_host_key(ssh, existing, found).await,
+                        Some(ssh) => {
+                            let limit = self.connector.connect_limit(&endpoint);
+                            self.check_host_key(ssh, existing, limit, found).await
+                        }
                         None => true,
                     }
             }
@@ -261,7 +264,7 @@ impl Service {
             return;
         }
         found.begin(CheckStepKind::Connect);
-        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let timeout = self.connector.connect_limit(&endpoint);
         let connected = tokio::time::timeout(
             timeout,
             self.connector
@@ -308,7 +311,7 @@ impl Service {
         found: &Findings,
     ) {
         found.begin(CheckStepKind::ChangeAccount);
-        let timeout = Duration::from_millis(self.limits.metadata.timeout_ms);
+        let timeout = self.connector.connect_limit(endpoint);
         let checked = tokio::time::timeout(
             timeout,
             self.connector
@@ -376,12 +379,20 @@ impl Service {
         &self,
         ssh: &DraftSsh,
         existing: Option<&ConnRuntime>,
+        limit: Duration,
         found: &Findings,
     ) -> bool {
         found.begin(CheckStepKind::SshHostKey);
+        // A draft without a key is not a first meeting when the saved connection has one.
+        let on_file = ssh
+            .host_key
+            .clone()
+            .or_else(|| saved_host_key(existing, &ssh.host, ssh.port));
         let probe = tokio::time::timeout(
-            Duration::from_millis(self.limits.metadata.timeout_ms),
-            self.setup.host_keys.probe(&ssh.host, ssh.port),
+            limit,
+            self.setup
+                .host_keys
+                .probe(&ssh.host, ssh.port, on_file.as_deref()),
         )
         .await;
         let seen = match probe {
@@ -406,11 +417,7 @@ impl Service {
                 );
                 true
             }
-            pinned => {
-                // A draft without a key is not a first meeting when the saved connection has one.
-                let on_file = pinned
-                    .clone()
-                    .or_else(|| saved_host_key(existing, &ssh.host, ssh.port));
+            _ => {
                 let same = on_file.as_ref() == Some(&seen.fingerprint);
                 let known = on_file.filter(|_| !same);
                 let message = if same {
