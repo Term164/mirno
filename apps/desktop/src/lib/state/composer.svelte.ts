@@ -7,6 +7,7 @@ import {
   type Subject,
   type ThreadId,
 } from "@mirno/contracts";
+import { closedToAgents } from "../rules/agent-reads";
 import { SvelteSet } from "svelte/reactivity";
 import type { UiPart } from "./conversation.svelte";
 import type { ConversationStore } from "./conversation-store.svelte";
@@ -191,6 +192,7 @@ export class Composer {
         code: "INVALID_REQUEST",
         message: "This project has no connection to ask about.",
       };
+    if (connection.agentReads === "never") return closedToAgents(connection);
     return { provider, connection };
   }
 

@@ -112,6 +112,15 @@
     <p class="once">
       Mirno asks once for this conversation, because this connection is marked Local. The access
       ends after {minutes} minutes.
+      {#if connection?.userDefined}
+        <button
+          type="button"
+          class="link"
+          onclick={() => void app.openConnectionSettings(connection)}
+        >
+          Stop asking on this connection
+        </button>
+      {/if}
     </p>
   {/if}
   {#if pending && alwaysHidden.length > 0}
@@ -260,6 +269,16 @@
   code {
     font-family: var(--mirno-font-mono);
     font-size: var(--mirno-text-code);
+  }
+  .link {
+    min-height: var(--mirno-hit);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--mirno-accent);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
   }
   summary {
     min-height: var(--mirno-hit);

@@ -1,0 +1,177 @@
+import type { CheckReport, CheckStepKind, SetupLimits } from "@mirno/contracts";
+import { FocusSignal } from "../focus.svelte";
+import type { CheckSession } from "./check.svelte";
+import type { HiddenColumns } from "./columns.svelte";
+import type { FieldProblems } from "./fields.svelte";
+import { suggestedName, usesChangePassword, type FormValues } from "./form";
+import type { ProjectEditor } from "./projects.svelte";
+
+/** The questions a new connection is made with, in order. */
+export const SETUP_STEPS = ["connect", "purpose", "agents"] as const;
+export type SetupStep = (typeof SETUP_STEPS)[number];
+
+/** Where a field is asked for. Everything that is not here belongs to connecting. */
+const STEP_OF: Record<string, SetupStep> = {
+  environment: "purpose",
+  name: "purpose",
+  project: "purpose",
+  projectName: "purpose",
+  restricted: "agents",
+};
+
+function indexOf(field: string): number {
+  return SETUP_STEPS.indexOf(STEP_OF[field] ?? "connect");
+}
+
+/** What the steps need of the window around them. */
+export interface WizardHost {
+  readonly values: FormValues;
+  readonly limits: SetupLimits;
+  readonly fields: FieldProblems;
+  readonly checkSession: CheckSession;
+  readonly columns: HiddenColumns;
+  readonly projectEditor: ProjectEditor;
+  readonly pins: { readonly key: string };
+  readonly formKey: string;
+  /** The report about the connection as it is now, or null. */
+  readonly connectionReport: CheckReport | null;
+  readonly busy: boolean;
+  /** Shows the problems of the steps so far. Returns whether there are none. */
+  validate(): boolean;
+  check(): Promise<void>;
+  save(): Promise<void>;
+}
+
+/** Whether a finished check has something to say about connecting that is worth stopping for. */
+function warns(report: CheckReport): boolean {
+  // What an account may do is asked for later, once it is known what the database is.
+  const later: CheckStepKind[] = ["changeAccount", "agentAccess"];
+  return report.steps.some(
+    ({ step, status }) => !later.includes(step) && status !== "passed" && status !== "skipped",
+  );
+}
+
+/** Leads through a new connection: reach it, say what it is, decide what agents may do there. */
+export class SetupWizard {
+  readonly #host: WizardHost;
+  step = $state<SetupStep>("connect");
+  /** The step stays to show what a check found. */
+  holding = $state(false);
+  /** What the check was about that the step stayed for. */
+  #heldFor: string | null = null;
+  /** The name the window filled in. It follows the database until the person types one. */
+  #suggested = "";
+  /** Moves focus to the question of a step that just appeared. */
+  readonly focusStep = new FocusSignal();
+
+  constructor(host: WizardHost) {
+    this.#host = host;
+  }
+
+  get number(): number {
+    return SETUP_STEPS.indexOf(this.step) + 1;
+  }
+
+  /** Whether the person has come to this field, so it can be asked for. */
+  hasReached(field: string): boolean {
+    return indexOf(field) < this.number;
+  }
+
+  /** Shows the step of the first of these fields. */
+  reveal(fields: readonly string[]): void {
+    const first = Math.min(...fields.map(indexOf));
+    const step = SETUP_STEPS[first];
+    if (step && step !== this.step) this.#show(step);
+  }
+
+  /** A check that failed does not have to hold up a connection, for example to a server that is off. */
+  get skipOffered(): boolean {
+    const { checkSession, connectionReport, values, pins } = this.#host;
+    if (this.step !== "connect" || !this.holding) return false;
+    if (values.engine !== "sqlite" && values.ssh && pins.key === "") return false;
+    return checkSession.error !== null || connectionReport?.outcome === "failed";
+  }
+
+  async next(): Promise<void> {
+    if (this.#host.busy) return;
+    switch (this.step) {
+      case "connect":
+        return this.#connect();
+      case "purpose":
+        return this.#decidePurpose();
+      case "agents":
+        return this.#host.save();
+    }
+  }
+
+  /** Goes on without a working connection. */
+  skip(): void {
+    if (!this.skipOffered) return;
+    this.#suggestName();
+    if (this.#host.validate()) this.#goTo("purpose");
+  }
+
+  back(): void {
+    const before = SETUP_STEPS[this.number - 2];
+    if (before && !this.#host.busy) this.#goTo(before);
+  }
+
+  async #connect(): Promise<void> {
+    const host = this.#host;
+    this.#suggestName();
+    if (!host.validate()) return;
+    if (host.connectionReport?.outcome !== "connected") {
+      await host.check();
+      const report = host.connectionReport;
+      if (report?.outcome !== "connected" || warns(report)) return this.#hold();
+    }
+    this.#goTo("purpose");
+  }
+
+  async #decidePurpose(): Promise<void> {
+    const host = this.#host;
+    const { projectEditor } = host;
+    if (projectEditor.form) {
+      await projectEditor.submit();
+      if (projectEditor.form) return;
+    }
+    if (!host.validate()) return;
+    // What the account for changes has to be allowed depends on the answer just given.
+    if (
+      usesChangePassword(host.values) &&
+      host.connectionReport?.outcome === "connected" &&
+      this.#heldFor !== host.formKey
+    ) {
+      await host.check();
+      const step = host.connectionReport?.steps.find((s) => s.step === "changeAccount");
+      if (step?.status !== "passed") return this.#hold();
+    }
+    this.#goTo("agents");
+  }
+
+  #hold(): void {
+    this.holding = true;
+    this.#heldFor = this.#host.formKey;
+  }
+
+  #suggestName(): void {
+    const { values, limits } = this.#host;
+    if (values.name.trim() !== "" && values.name !== this.#suggested) return;
+    this.#suggested = suggestedName(values, limits);
+    values.name = this.#suggested;
+  }
+
+  #show(step: SetupStep): void {
+    this.step = step;
+    this.holding = false;
+    this.#heldFor = null;
+    this.#host.fields.attempted = false;
+    this.#host.columns.close();
+  }
+
+  #goTo(step: SetupStep): void {
+    this.#show(step);
+    if (step === "agents") this.#host.columns.suggest();
+    this.focusStep.request();
+  }
+}

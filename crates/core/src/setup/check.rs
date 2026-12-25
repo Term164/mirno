@@ -7,6 +7,7 @@ use crate::{
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     setup::{
+        found::found_tables,
         script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
         validate::{ValidDraft, endpoint_changed, to_endpoint, transport_problem, validate_draft},
@@ -239,6 +240,10 @@ impl Service {
             identity: progress.identity,
             identity_token: progress.identity_token,
             agent_access: progress.agent_access,
+            tables: progress
+                .catalog
+                .as_deref()
+                .map(|catalog| found_tables(catalog, &self.setup.limits.sensitive_column_names)),
             access_script,
             change_script,
         }

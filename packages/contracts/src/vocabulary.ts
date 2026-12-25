@@ -30,6 +30,19 @@ export function isStrictEnvironment(environment: Environment): boolean {
   return STRICT[environment];
 }
 
+/** Where a person may let agents read without a question. The service refuses it everywhere else. */
+const READS_WITHOUT_ASKING: Record<Environment, boolean> = {
+  local: true,
+  sandbox: false,
+  productionDump: false,
+  production: false,
+  unclassified: false,
+};
+
+export function mayReadWithoutAsking(environment: Environment): boolean {
+  return READS_WITHOUT_ASKING[environment];
+}
+
 /** Every engine, in the order the person is offered them. A new dialect fails the type check until it is placed. */
 const DIALECT_ORDER: Record<Dialect, number> = { sqlite: 0, postgres: 1, mysql: 2 };
 

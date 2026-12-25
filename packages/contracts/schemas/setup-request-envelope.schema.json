@@ -74,7 +74,7 @@
           ]
         },
         {
-          "description": "Validates, then saves. Changing the endpoint, user, TLS, SSH, secrets, environment or\nrestricted columns moves the connection to a new revision: its grants end, its\nsessions close and its running queries stop. A new name alone does none of that.",
+          "description": "Validates, then saves. Letting agents read without asking needs a native confirmation.\nChanging the endpoint, user, TLS, SSH, secrets, environment, what agents may do or\nrestricted columns moves the connection to a new revision: its grants end, its\nsessions close and its running queries stop. A new name alone does none of that.",
           "type": "object",
           "properties": {
             "kind": {
@@ -219,6 +219,11 @@
         },
         "endpoint": {
           "$ref": "#/$defs/DraftEndpoint"
+        },
+        "agentReads": {
+          "description": "Refused as `withoutAsking` unless the environment is `local`.",
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
         },
         "restrictedColumns": {
           "description": "Values of these columns never reach agents or MCP clients.",
@@ -461,6 +466,26 @@
             "kind",
             "path"
           ]
+        }
+      ]
+    },
+    "AgentReads": {
+      "description": "What agents may do on a connection. The person decides it for each one.",
+      "oneOf": [
+        {
+          "description": "Agents in Mirno read every table without a question. Only for a local database, and\nonly after a yes outside the window. Paired programs still ask.",
+          "type": "string",
+          "const": "withoutAsking"
+        },
+        {
+          "description": "The person is asked before an agent or program reads anything.",
+          "type": "string",
+          "const": "ask"
+        },
+        {
+          "description": "No agent or program can use the connection.",
+          "type": "string",
+          "const": "never"
         }
       ]
     },

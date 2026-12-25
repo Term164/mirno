@@ -364,6 +364,11 @@ pub struct Setup {
     /// Longest password or passphrase.
     pub entry_max_chars: usize,
     pub restricted_columns_max: usize,
+    /// Words that make the setup window suggest hiding a column. Words of one entry follow each
+    /// other in the name, however the name writes them.
+    pub sensitive_column_names: Vec<String>,
+    /// How many columns the window lists at once when a person looks for one to hide.
+    pub columns_listed_max: usize,
     pub projects_max: usize,
     pub connections_max: usize,
     /// The whole of one check: reading the SSH host key, connecting and reading the catalog.

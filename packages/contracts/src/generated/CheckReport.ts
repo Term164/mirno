@@ -3,6 +3,7 @@ import type { AccessScript } from "./AccessScript";
 import type { AgentAccess } from "./AgentAccess";
 import type { CheckOutcome } from "./CheckOutcome";
 import type { CheckStep } from "./CheckStep";
+import type { FoundTable } from "./FoundTable";
 import type { HostKeyFinding } from "./HostKeyFinding";
 import type { IdentityFinding } from "./IdentityFinding";
 import type { ServerFacts } from "./ServerFacts";
@@ -22,6 +23,10 @@ export type CheckReport = {
    */
   identityToken: string | null;
   agentAccess: AgentAccess;
+  /**
+   * What a person can hide from agents. `None` when the definitions were not read.
+   */
+  tables: Array<FoundTable> | null;
   /**
    * Creates an account that can only read.
    */

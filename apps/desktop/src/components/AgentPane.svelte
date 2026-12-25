@@ -33,8 +33,9 @@
   const provider = $derived(app.providers.selected);
   const conversation = $derived(app.threads.conversations.active);
   const messages = $derived(conversation?.messages ?? []);
+  const reads = $derived(app.promptConnection?.agentReads);
   const catalog = $derived(app.connections.catalogOf(app.promptConnection?.id));
-  const suggestions = $derived(suggestQuestions(provider, catalog));
+  const suggestions = $derived(reads === "never" ? [] : suggestQuestions(provider, catalog));
   const wide = $derived(place === "window");
   const title = $derived(app.threads.list.active?.title ?? "New conversation");
   const openTabs = $derived(app.tabs.tabs.length);
@@ -145,10 +146,15 @@
     {#if messages.length === 0}
       <div class="starter">
         <h2>Ask about your data</h2>
-        {#if asking || wide}
+        {#if (asking || wide) && reads !== "never"}
           <p>
-            The agent can read what you allow, run read-only queries and draw charts. It asks before
-            it reads, and it cannot change data.
+            The agent can read what you allow, run read-only queries and draw charts.
+            {#if reads === "withoutAsking"}
+              It reads without asking here, as you decided for this connection. It cannot change
+              data.
+            {:else}
+              It asks before it reads, and it cannot change data.
+            {/if}
           </p>
         {/if}
         {#if asking && !wide}{@render questions()}{/if}

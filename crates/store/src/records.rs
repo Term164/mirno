@@ -1,6 +1,6 @@
 use crate::EachSecret;
 use mirno_contracts::{
-    Actor, ClientId, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId,
+    Actor, AgentReads, ClientId, ConnectionId, Dialect, DraftEndpoint, Environment, ProjectId,
 };
 
 /// Everything known about a connection except its credentials.
@@ -14,13 +14,14 @@ pub struct ConnectionRecord {
     pub revision: u32,
     pub policy_version: u32,
     pub identity_fingerprint: Option<String>,
-    /// Describes endpoint, environment, database, schema and restricted columns. A change bumps the revision.
+    /// Describes endpoint, environment, database, schema, restricted columns and what agents may do. A change bumps the revision.
     pub config_fingerprint: String,
     pub endpoint_label: String,
     pub database: String,
     pub schema: Option<String>,
     pub snapshot_at: Option<String>,
     pub restricted_columns: Vec<(String, String)>,
+    pub agent_reads: AgentReads,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

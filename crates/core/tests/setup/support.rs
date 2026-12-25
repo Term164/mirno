@@ -44,6 +44,7 @@ pub fn draft(project: &ProjectId, name: &str) -> ConnectionDraft {
         endpoint: DraftEndpoint::Postgres {
             server: server(HOST, 5432, "reader"),
         },
+        agent_reads: AgentReads::Ask,
         restricted_columns: vec![],
     }
 }

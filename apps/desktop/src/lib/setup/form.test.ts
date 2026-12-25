@@ -4,7 +4,9 @@ import {
   blankValues,
   fromDraft,
   isLowering,
+  opensReading,
   portAfterEngineChange,
+  suggestedName,
   toDraft,
   type FormValues,
 } from "./form";
@@ -68,20 +70,23 @@ describe("drafts", () => {
     expect(sent({ engine: "mysql" })).toBe("writer");
   });
 
-  it("sends the schema only for PostgreSQL and drops blank restricted rows", () => {
-    const values = server({ engine: "mysql", schema: "x" });
-    values.restricted = [
-      { key: 1, table: "", column: "" },
-      { key: 2, table: " accounts ", column: "email" },
-    ];
-    const draft = toDraft(values);
+  it("sends the schema only for PostgreSQL", () => {
+    const draft = toDraft(server({ engine: "mysql", schema: "x" }));
     expect(draft.endpoint.kind === "mysql" && draft.endpoint.server.schema).toBeNull();
-    expect(draft.restrictedColumns).toEqual([{ table: "accounts", column: "email" }]);
+  });
+
+  it("names a connection after its file or its database, as long as a name may be", () => {
+    const named = (over: Partial<FormValues>) => suggestedName(server(over), limits);
+    expect(named({ engine: "sqlite", sqlitePath: "/data/shop.v2.sqlite" })).toBe("shop.v2");
+    expect(named({ engine: "sqlite", sqlitePath: "C:\\data\\shop.db" })).toBe("shop");
+    expect(named({ database: " billing " })).toBe("billing");
+    expect(named({ database: "x".repeat(30) })).toBe("x".repeat(20));
+    expect(named({ database: "" })).toBe("");
   });
 });
 
 describe("validation", () => {
-  const rules = { projectRequired: true };
+  const rules = { projectRequired: true, environmentRequired: false };
 
   it("uses the service's limits and names the field", () => {
     const errors = validateValues(server({ name: "x".repeat(21), port: "70000" }), limits, rules);
@@ -113,20 +118,26 @@ describe("validation", () => {
 
   it("needs a project for a new connection only", () => {
     const values = server({ projectId: null });
-    expect(validateValues(values, limits, { projectRequired: true })["project"]).toBeDefined();
-    expect(validateValues(values, limits, { projectRequired: false })["project"]).toBeUndefined();
+    expect(validateValues(values, limits, rules)["project"]).toBeDefined();
+    expect(
+      validateValues(values, limits, { ...rules, projectRequired: false })["project"],
+    ).toBeUndefined();
   });
 
-  it("needs a pair for each restricted column and a limit on how many", () => {
+  it("has a limit on how many columns are hidden", () => {
     const values = server();
-    values.restricted = [
-      { key: 1, table: "accounts", column: "" },
-      { key: 2, table: "a", column: "b" },
-      { key: 3, table: "c", column: "d" },
-    ];
-    const errors = validateValues(values, limits, rules);
-    expect(errors["restricted.1.column"]).toBeDefined();
-    expect(errors["restricted"]).toMatch(/at most 2/);
+    values.restricted = ["a", "b", "c"].map((column) => ({ table: "accounts", column }));
+    expect(validateValues(values, limits, rules)["restricted"]).toMatch(/at most 2/);
+  });
+
+  it("needs an answer to what a new database is, and lets an older connection stay open", () => {
+    const problem = (environment: FormValues["environment"], environmentRequired: boolean) =>
+      validateValues(server({ environment }), limits, { ...rules, environmentRequired })[
+        "environment"
+      ];
+    expect(problem("unclassified", true)).toMatch(/Choose/);
+    expect(problem("production", true)).toBeUndefined();
+    expect(problem("unclassified", false)).toBeUndefined();
   });
 
   it("knows loopback hosts the way the service does", () => {
@@ -204,5 +215,30 @@ describe("lowering", () => {
     expect(isLowering("unclassified", "sandbox")).toBe(true);
     expect(isLowering("local", "production")).toBe(false);
     expect(isLowering("production", "unclassified")).toBe(false);
+  });
+});
+
+describe("a save that lets agents read without asking", () => {
+  const before = server({
+    environment: "local",
+    agentReads: "withoutAsking",
+    restricted: [{ table: "accounts", column: "Email" }],
+  });
+
+  it("needs a yes when it is new, for another database, or for a column that was hidden", () => {
+    expect(opensReading(null, before)).toBe(true);
+    expect(opensReading({ ...before, agentReads: "ask" }, before)).toBe(true);
+    expect(opensReading(before, { ...before, database: "other" })).toBe(true);
+    expect(opensReading(before, { ...before, restricted: [] })).toBe(true);
+  });
+
+  it("needs none when agents can read no more than before", () => {
+    const same = { ...before, name: "Another name" };
+    same.restricted = [
+      { table: "Accounts", column: "email" },
+      { table: "accounts", column: "id" },
+    ];
+    expect(opensReading(before, same)).toBe(false);
+    expect(opensReading(before, { ...before, agentReads: "never" })).toBe(false);
   });
 });

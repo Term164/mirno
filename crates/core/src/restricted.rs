@@ -43,8 +43,8 @@ impl RestrictedColumns {
         self.folded.iter().any(|(t, _)| *t == table)
     }
 
-    /// Whether two table names are the same table for a restriction.
-    pub(crate) fn same_table(a: &str, b: &str) -> bool {
+    /// Whether two names of tables, or of columns, are the same one for a restriction.
+    pub(crate) fn same_name(a: &str, b: &str) -> bool {
         fold(a) == fold(b)
     }
 

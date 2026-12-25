@@ -6,6 +6,7 @@
 //! connection attempt. Nothing in this module logs, stores or returns one.
 
 mod check;
+mod found;
 mod host;
 mod load;
 mod projects;

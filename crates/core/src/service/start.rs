@@ -218,6 +218,7 @@ impl Service {
             schema: record.schema,
             snapshot_at: None,
             restricted_columns: record.restricted_columns,
+            agent_reads: record.agent_reads,
         };
         let fresh = record_for(&seed, &user_fingerprint(&seed, user.epoch));
         // The address comes from the store, so it is the one the identity was learned at.

@@ -90,7 +90,7 @@ pub(crate) fn denied_columns(
         );
         for found in known
             .iter()
-            .filter(|t| RestrictedColumns::same_table(&t.name, table))
+            .filter(|t| RestrictedColumns::same_name(&t.name, table))
         {
             deny(
                 Some(TableRef {

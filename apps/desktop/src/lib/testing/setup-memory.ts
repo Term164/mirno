@@ -5,6 +5,7 @@ import {
   type Connection,
   type ConnectionDraft,
   type DraftSecrets,
+  type FoundTable,
   type Project,
   type SecretStates,
   type SecureStorage,
@@ -40,7 +41,7 @@ export interface MemorySetupOptions {
   refuseKeep?: Partial<EachSecret<boolean>>;
   /** Time every request takes, so a waiting state can be seen. */
   delayMs?: number;
-  /** Time a removal or a save that lowers protection waits for the native dialog. */
+  /** Time a removal or a save that needs a yes outside the window waits for the native dialog. */
   confirmMs?: number;
 }
 
@@ -71,9 +72,26 @@ export function newDraft(projectId: string | null = null): ConnectionDraft {
         ssh: null,
       },
     },
+    agentReads: "ask",
     restrictedColumns: [],
   };
 }
+
+const column = (name: string, looksSensitive = false) => ({ name, looksSensitive });
+
+/** What a check of the sample database finds. */
+export const FOUND_TABLES: FoundTable[] = [
+  {
+    name: "accounts",
+    columns: [
+      column("id"),
+      column("email"),
+      column("password_hash", true),
+      column("recovery_code", true),
+    ],
+  },
+  { name: "invoices", columns: [column("id"), column("account_id"), column("total")] },
+];
 
 export const SAMPLE_PROJECTS: Project[] = [
   { id: "prj_mine", name: "Billing", defaultConnectionId: null, sampleData: false },
@@ -103,6 +121,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     agentAccess: { kind: "allowed" },
     accessScript: { kind: "notNeeded" },
     changeScript: { kind: "notNeeded" },
+    tables: FOUND_TABLES,
     ...overrides,
   };
 }
@@ -126,6 +145,7 @@ function connectionFor(draft: ConnectionDraft, id: string): Connection {
         : "",
     database: server?.database ?? "file",
     permission: "readOnly",
+    agentReads: draft.agentReads,
     userDefined: true,
     status: { kind: "disconnected" },
     capabilities: {
@@ -183,7 +203,7 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
           kind: "loadDraft",
           draft,
           secrets: held(),
-          projects,
+          projects: [...projects],
           limits: limitsFromDefaults(),
           secureStorage: options.secureStorage ?? { available: true, reason: null },
         });

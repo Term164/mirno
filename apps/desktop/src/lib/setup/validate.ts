@@ -154,7 +154,7 @@ function namespaceProblem(
 export function validateValues(
   values: FormValues,
   limits: SetupLimits,
-  options: { projectRequired: boolean },
+  options: { projectRequired: boolean; environmentRequired: boolean },
 ): FieldErrors {
   const errors: FieldErrors = {};
   const put = (field: string, message: string | null) => {
@@ -162,6 +162,9 @@ export function validateValues(
   };
   if (options.projectRequired && values.projectId === null) {
     errors["project"] = "Choose a project, or create one.";
+  }
+  if (options.environmentRequired && values.environment === "unclassified") {
+    errors["environment"] = "Choose what this database is.";
   }
   put("name", textProblem("a name", values.name, limits.nameMaxChars, { required: true }));
 
@@ -211,19 +214,7 @@ export function validateValues(
   }
 
   if (values.restricted.length > limits.restrictedColumnsMax) {
-    errors["restricted"] = `Restrict at most ${limits.restrictedColumnsMax} columns.`;
-  }
-  for (const row of values.restricted) {
-    const used = row.table.trim() !== "" || row.column.trim() !== "";
-    if (!used) continue;
-    put(
-      `restricted.${row.key}.table`,
-      textProblem("the table", row.table, limits.identifierMaxChars, { required: true }),
-    );
-    put(
-      `restricted.${row.key}.column`,
-      textProblem("the column", row.column, limits.identifierMaxChars, { required: true }),
-    );
+    errors["restricted"] = `Hide at most ${limits.restrictedColumnsMax} columns.`;
   }
   return errors;
 }

@@ -15,6 +15,8 @@ To refresh them after a change, run `MIRNO_WRITE_DOCS=1 cargo test -p mirno-core
 - `saveDraft` answers `identity`: `same` when the database Mirno already knows stays the expected one, `willBeLearned` when the endpoint changed or the person accepted a different database.
 - A check stops with `needsHostKey` before login when the SSH host key is not pinned. Show `hostKey.fingerprint`, and if the person accepts it, send the draft again with it in `ssh.hostKey`.
 - Failures name the step that failed: `file`, `transport`, `sshHostKey`, `ssh`, `connect`, `tls`, `login`, `database`, `catalog`, `identity`, `agentAccess` or `changeAccount`.
+- `agentReads` says what agents may do: `withoutAsking`, `ask` or `never`. `withoutAsking` is refused unless the environment is `local`. A save that lets agents read more without asking needs a native confirmation: a new choice, another database, or a column that is no longer hidden.
+- `tables` in a report lists what a person can hide. Tables with one name in several schemas are one entry, because a column is hidden by the name of its table. `looksSensitive` is a suggestion made from the name.
 - Removing a connection and approving a change to a protected one need a native confirmation. The window cannot give it.
 
 ## Examples
@@ -137,6 +139,7 @@ Outcome:
           "ssh": null
         }
       },
+      "agentReads": "ask",
       "restrictedColumns": []
     },
     "secrets": {
@@ -273,6 +276,7 @@ Request:
         "ssh": null
       }
     },
+    "agentReads": "ask",
     "restrictedColumns": [
       {
         "table": "accounts",
@@ -348,6 +352,55 @@ Outcome:
       "agentAccess": {
         "kind": "allowed"
       },
+      "tables": [
+        {
+          "name": "accounts",
+          "columns": [
+            {
+              "name": "id",
+              "looksSensitive": false
+            },
+            {
+              "name": "email",
+              "looksSensitive": false
+            },
+            {
+              "name": "country",
+              "looksSensitive": false
+            },
+            {
+              "name": "recovery_code",
+              "looksSensitive": true
+            }
+          ]
+        },
+        {
+          "name": "events",
+          "columns": [
+            {
+              "name": "id",
+              "looksSensitive": false
+            },
+            {
+              "name": "account_id",
+              "looksSensitive": false
+            }
+          ]
+        },
+        {
+          "name": "v_accounts",
+          "columns": [
+            {
+              "name": "id",
+              "looksSensitive": false
+            },
+            {
+              "name": "code",
+              "looksSensitive": false
+            }
+          ]
+        }
+      ],
       "accessScript": {
         "kind": "script",
         "sql": "CREATE ROLE \"mirno_reader\" LOGIN PASSWORD <REPLACE_WITH_A_STRONG_PASSWORD> NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;\nGRANT CONNECT ON DATABASE \"app\" TO \"mirno_reader\";\nGRANT USAGE ON SCHEMA \"public\" TO \"mirno_reader\";\nGRANT SELECT (\"id\", \"email\", \"country\") ON TABLE \"public\".\"accounts\" TO \"mirno_reader\";\nGRANT SELECT ON TABLE \"public\".\"events\" TO \"mirno_reader\";\n",
@@ -410,6 +463,7 @@ Request:
         "ssh": null
       }
     },
+    "agentReads": "ask",
     "restrictedColumns": [
       {
         "table": "accounts",
@@ -462,6 +516,7 @@ Outcome:
       "agentAccess": {
         "kind": "notChecked"
       },
+      "tables": null,
       "accessScript": {
         "kind": "unavailable",
         "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
@@ -516,6 +571,7 @@ Request:
         }
       }
     },
+    "agentReads": "ask",
     "restrictedColumns": []
   },
   "secrets": {
@@ -566,6 +622,7 @@ Outcome:
       "agentAccess": {
         "kind": "notChecked"
       },
+      "tables": null,
       "accessScript": {
         "kind": "unavailable",
         "reason": "The table list could not be read, so Mirno cannot write the grants. Fix the connection and check again."
@@ -612,6 +669,7 @@ Request:
         "ssh": null
       }
     },
+    "agentReads": "ask",
     "restrictedColumns": [
       {
         "table": "accounts",
@@ -655,6 +713,7 @@ Outcome:
       "endpoint": "db.test:5432",
       "database": "app",
       "permission": "readOnly",
+      "agentReads": "ask",
       "userDefined": true,
       "status": {
         "kind": "disconnected"
@@ -744,6 +803,7 @@ Outcome:
           "ssh": null
         }
       },
+      "agentReads": "ask",
       "restrictedColumns": [
         {
           "table": "accounts",
@@ -827,6 +887,7 @@ Request:
         "ssh": null
       }
     },
+    "agentReads": "ask",
     "restrictedColumns": [
       {
         "table": "accounts",

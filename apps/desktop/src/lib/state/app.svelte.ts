@@ -463,6 +463,11 @@ export class AppState implements StateHost {
     );
   }
 
+  /** Opens the settings of a connection the person added. The samples have none. */
+  openConnectionSettings({ id, projectId }: Connection): Promise<void> {
+    return this.openSetup({ projectId, connectionId: id });
+  }
+
   /** Asks the service to open the setup window. On the desktop the host opens it. */
   async openSetup(
     target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},

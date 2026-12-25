@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { TOKEN, passedReport } from "../testing/setup-memory";
 import { existing, fill, focusAsked, open, sent } from "../testing/setup-harness";
-import { newRestrictedRow } from "./form";
 
 describe("the environment", () => {
   it("makes an earlier check old, because the rights an account needs depend on it", async () => {
@@ -24,7 +23,7 @@ describe("what a save covers", () => {
     const { state, transport } = await open({ delayMs: 20 });
     fill(state);
     const saving = state.save();
-    state.values.restricted.push(newRestrictedRow("accounts", "email"));
+    state.values.restricted.push({ table: "accounts", column: "email" });
     state.values.name = "Billing 2";
     await saving;
     const request = sent(transport.requests, "saveDraft")[0];

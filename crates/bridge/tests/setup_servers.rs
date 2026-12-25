@@ -143,6 +143,7 @@ impl Rig {
                 Dialect::Mysql => DraftEndpoint::Mysql { server },
                 _ => DraftEndpoint::Postgres { server },
             },
+            agent_reads: AgentReads::Ask,
             restricted_columns: vec![],
         }
     }

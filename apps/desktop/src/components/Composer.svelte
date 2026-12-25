@@ -29,6 +29,7 @@
   const canSend = $derived(
     ready &&
       target !== null &&
+      target.agentReads !== "never" &&
       app.threads.composer.text.trim() !== "" &&
       !app.threads.composer.sending &&
       !busy,
@@ -39,6 +40,8 @@
     if (!target) return "This project has no connection.";
     return null;
   });
+
+  const closed = $derived(target?.agentReads === "never" ? target : null);
 
   $effect(() => ui.composerFocus.consume(() => area?.focus()));
 
@@ -77,6 +80,22 @@
   {/if}
   {#if conversation?.loaded && !busy && !app.threads.composer.sending && provider && ready}
     <SummaryOffer threadId={conversation.threadId} {provider} />
+  {/if}
+  {#if closed}
+    <StateNotice
+      tone="neutral"
+      compact
+      title="Agents cannot use {closed.name}."
+      body="You decided that for this connection."
+      actions={closed.userDefined
+        ? [
+            {
+              label: "Connection settings",
+              onclick: () => void app.openConnectionSettings(closed),
+            },
+          ]
+        : []}
+    />
   {/if}
   {#if attached.length > 0}
     <ul class="chips" aria-label="Attached context">

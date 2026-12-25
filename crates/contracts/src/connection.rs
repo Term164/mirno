@@ -28,6 +28,22 @@ impl Environment {
 }
 
 contract! {
+    /// What agents may do on a connection. The person decides it for each one.
+    #[derive(Eq, Copy, Hash, Default)]
+    #[serde(rename_all = "camelCase")]
+    pub enum AgentReads {
+        /// Agents in Mirno read every table without a question. Only for a local database, and
+        /// only after a yes outside the window. Paired programs still ask.
+        WithoutAsking,
+        /// The person is asked before an agent or program reads anything.
+        #[default]
+        Ask,
+        /// No agent or program can use the connection.
+        Never,
+    }
+}
+
+contract! {
     /// Immutable reference carried by every tab, job, result, tool call and proposal.
     #[derive(Eq, Hash)]
     pub struct Target {
@@ -123,6 +139,8 @@ contract! {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub snapshot_at: Option<String>,
         pub permission: Permission,
+        #[serde(default)]
+        pub agent_reads: AgentReads,
         /// True for a connection the person added. Only those can be edited or removed.
         #[serde(default)]
         pub user_defined: bool,

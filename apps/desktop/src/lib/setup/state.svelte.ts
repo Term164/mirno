@@ -1,11 +1,14 @@
 import {
   limitsFromDefaults,
+  mayReadWithoutAsking,
   toServiceError,
   type CheckReport,
   type Connection,
   type ConnectionId,
   type Dialect,
+  type Environment,
   type FilePurpose,
+  type FoundTable,
   type HostKeyFinding,
   type IdentityFinding,
   type Project,
@@ -23,7 +26,8 @@ import { readConnectionUrl } from "./url";
 import { announcer } from "../announce.svelte";
 import { FocusSignal } from "../focus.svelte";
 import type { SetupClient } from "./client";
-import { CheckSession } from "./check.svelte";
+import { CheckSession, type CheckKeys } from "./check.svelte";
+import { HiddenColumns } from "./columns.svelte";
 import { FieldProblems } from "./fields.svelte";
 import { HostKeyPins } from "./pins.svelte";
 import { ProjectEditor } from "./projects.svelte";
@@ -33,13 +37,14 @@ import {
   blankValues,
   fromDraft,
   isLowering,
-  newRestrictedRow,
+  opensReading,
   portAfterEngineChange,
   toDraft,
   type FormValues,
 } from "./form";
 import { SECRET_KINDS, usesSecret, type SecretInput, type SecretKind } from "./secret-input";
 import { validateSecrets, validateValues, type FieldErrors } from "./validate";
+import { SetupWizard } from "./wizard.svelte";
 
 export interface SetupTarget {
   projectId: ProjectId | null;
@@ -48,7 +53,7 @@ export interface SetupTarget {
 
 export type SetupPhase = "loading" | "ready" | "failed";
 /** What the page is waiting for the host to ask the person, in a dialog of its own. */
-export type NativeWait = "none" | "lowering" | "removal";
+export type NativeWait = "none" | "lowering" | "reading" | "removal";
 
 export interface SavedNotice {
   connection: Connection;
@@ -56,7 +61,7 @@ export interface SavedNotice {
   created: boolean;
   /** The connection has another name than before. */
   renamed: boolean;
-  /** `willBeLearned` after an edit means Mirno remembers the database it finds at the new address. */
+  /** `willBeLearned` after an edit means Mirno remembers the database it finds at this address. */
   identity: IdentityFinding;
 }
 
@@ -120,11 +125,16 @@ export class SetupState {
 
   /** What the checks of the window find, for `fields`. */
   found: FieldErrors = $derived.by(() => ({
-    ...validateValues(this.values, this.limits, { projectRequired: !this.editing }),
+    ...validateValues(this.values, this.limits, {
+      projectRequired: !this.editing,
+      environmentRequired: this.guided,
+    }),
     ...validateSecrets(this.values, this.secrets.inputs, this.limits),
   }));
   readonly fields = new FieldProblems(this);
   readonly projectEditor = new ProjectEditor(this);
+  readonly columns = new HiddenColumns(this);
+  readonly wizard = new SetupWizard(this);
 
   saving = $state(false);
   removing = $state(false);
@@ -193,6 +203,7 @@ export class SetupState {
   #adopt(values: FormValues): void {
     this.values = values;
     this.pins.adopt(values);
+    this.columns.adopt();
     this.#markSaved(values, null);
   }
 
@@ -231,6 +242,16 @@ export class SetupState {
     return this.values.connectionId !== null;
   }
 
+  /** A new connection is made step by step. A stored one is edited on one page. */
+  get guided(): boolean {
+    return !this.editing;
+  }
+
+  /** The new connection is saved and nothing was typed since. */
+  get finished(): boolean {
+    return this.saved?.created === true && !this.unsaved;
+  }
+
   get userProjects(): Project[] {
     return this.projects.filter((project) => !project.sampleData);
   }
@@ -245,6 +266,11 @@ export class SetupState {
     return this.original !== null && this.editing
       ? isLowering(this.original.environment, this.values.environment)
       : false;
+  }
+
+  /** Whether a save lets agents read something new without a question, which the host confirms. */
+  get opensReading(): boolean {
+    return opensReading(this.editing ? this.original : null, this.values);
   }
 
   /**
@@ -287,15 +313,35 @@ export class SetupState {
    * What a check looks at. The environment is part of it, because the rights the account for
    * changes needs depend on it. The name is not.
    */
-  formKey: string = $derived.by(() => {
-    const draft = this.draft;
-    return JSON.stringify([
-      draft.endpoint,
-      draft.environment,
-      draft.restrictedColumns,
-      SECRET_KINDS.map((kind) => (usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0)),
-    ]);
+  #keys: CheckKeys = $derived.by(() => {
+    const { endpoint, environment, restrictedColumns } = this.draft;
+    const secrets = SECRET_KINDS.map((kind) =>
+      usesSecret(this.values, kind) ? this.secrets.edits(kind) : 0,
+    );
+    return {
+      form: JSON.stringify([endpoint, environment, restrictedColumns, secrets]),
+      connection: JSON.stringify([endpoint, secrets]),
+      endpoint: JSON.stringify(endpoint),
+    };
   });
+
+  get formKey(): string {
+    return this.#keys.form;
+  }
+
+  get endpointKey(): string {
+    return this.#keys.endpoint;
+  }
+
+  /** The last report, when it is about the address and accounts in the form now. */
+  get connectionReport(): CheckReport | null {
+    return this.checkSession.forConnection(this.#keys.connection);
+  }
+
+  /** What agents could read in this database, or null when no check has read it. */
+  get tables(): FoundTable[] | null {
+    return this.checkSession.tablesOf(this.endpointKey);
+  }
 
   /** The report matches what is in the form now. */
   get reportFresh(): boolean {
@@ -385,13 +431,11 @@ export class SetupState {
     return this.secrets.state(kind) !== "notSet" && !usesSecret(this.values, kind);
   }
 
-  addRestricted(): void {
-    if (this.values.restricted.length >= this.limits.restrictedColumnsMax) return;
-    this.values.restricted.push(newRestrictedRow());
-  }
-
-  removeRestricted(key: number): void {
-    this.values.restricted = this.values.restricted.filter((row) => row.key !== key);
+  /** Reading without a question belongs to a local database, so another answer ends it. */
+  chooseEnvironment(environment: Environment): void {
+    this.values.environment = environment;
+    if (this.values.agentReads === "withoutAsking" && !mayReadWithoutAsking(environment))
+      this.values.agentReads = "ask";
   }
 
   typeSecret(kind: SecretKind, text: string): void {
@@ -431,19 +475,31 @@ export class SetupState {
 
   /* ---------- check ---------- */
 
+  /** Whether the fields the person has come to are filled in well. Shows what is not. */
+  validate(): boolean {
+    return this.#validateOrFocus((field) => !this.guided || this.wizard.hasReached(field));
+  }
+
   /** True when the early checks pass. Otherwise the problems show and focus moves to the first. */
-  #validateOrFocus(): boolean {
-    const count = Object.keys(this.fields.all).length;
+  #validateOrFocus(concerns: (field: string) => boolean): boolean {
+    const problems = Object.keys(this.fields.all).filter(concerns);
+    const count = problems.length;
     if (count === 0) {
       this.fields.attempted = true;
       return true;
     }
-    this.fields.showAll();
+    this.#showProblems(problems);
     announcer.say(
       `${counted(count, "field needs", "fields need")} attention before this can go on.`,
       "assertive",
     );
     return false;
+  }
+
+  /** Shows the problems, on the step that has the first of them. */
+  #showProblems(fields: readonly string[]): void {
+    if (this.guided) this.wizard.reveal(fields);
+    this.fields.showAll();
   }
 
   /**
@@ -455,20 +511,21 @@ export class SetupState {
     if (!kind) return false;
     this.fields.fail(kind, detail);
     this.secrets.demandNew(kind);
-    this.fields.showAll();
+    this.#showProblems([kind]);
     return true;
   }
 
-  async check(): Promise<void> {
+  /** Connects and says what was found. `quietly` leaves the focus where it is. */
+  async check({ quietly = false } = {}): Promise<void> {
     if (this.checkBlocker) return;
     // The service decides again at every attempt, so an earlier refusal never lingers.
     this.fields.clear(...SECRET_KINDS);
-    if (!this.#validateOrFocus()) return;
+    if (!this.validate()) return;
     const session = this.checkSession;
     session.checking = true;
     session.error = null;
     this.failed = null;
-    const key = this.formKey;
+    const keys = this.#keys;
     try {
       const sent = await this.send({
         kind: "checkDraft",
@@ -482,12 +539,12 @@ export class SetupState {
         }
         return;
       }
-      session.record(sent.response.report, key);
+      session.record(sent.response.report, keys);
       announcer.say(
         checkSummary(sent.response.report),
         sent.response.report.outcome === "failed" ? "assertive" : "polite",
       );
-      this.focusResults.request();
+      if (!quietly) this.focusResults.request();
     } finally {
       session.checking = false;
     }
@@ -500,7 +557,7 @@ export class SetupState {
     if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
     this.pins.pin(finding.fingerprint);
     this.fields.leave("sshHost");
-    await this.check();
+    await (this.guided && this.wizard.step === "connect" ? this.wizard.next() : this.check());
   }
 
   /* ---------- save and remove ---------- */
@@ -513,11 +570,11 @@ export class SetupState {
       return;
     }
     this.fields.clear(...SECRET_KINDS);
-    if (!this.#validateOrFocus()) return;
+    if (!this.#validateOrFocus(() => true)) return;
     this.saving = true;
     this.failed = null;
     this.saved = null;
-    this.wait = this.lowering ? "lowering" : "none";
+    this.wait = this.#saveWait();
     const wasNew = !this.editing;
     const nameBefore = this.original?.name.trim();
     const fresh = this.freshReport;
@@ -553,9 +610,10 @@ export class SetupState {
       this.secrets.states = response.secrets;
       this.secrets.dropSent(sentSecrets);
       this.#markSaved(sentValues, sentPins);
+      this.columns.keep();
       // The typed secrets are gone from the form, so its key changed without an edit. The report
       // still holds only when it is about exactly what was saved.
-      this.checkSession.rekey(checkedAsSent ? this.formKey : null);
+      this.checkSession.rekey(checkedAsSent ? this.#keys : null);
       this.saved = {
         connection,
         revisionChanged: response.revisionChanged,
@@ -574,12 +632,18 @@ export class SetupState {
     }
   }
 
+  /** What the host asks the person about when this form is saved. */
+  #saveWait(): NativeWait {
+    if (this.lowering) return "lowering";
+    return this.opensReading ? "reading" : "none";
+  }
+
   #saveFailed(detail: ServiceError): void {
     if (this.#secretRefused(detail)) return;
     this.failed = { step: "save", error: detail };
     if (detail.code === "NAME_TAKEN") {
       this.fields.tell("name", detail.message);
-      this.fields.showAll();
+      this.#showProblems(["name"]);
     } else {
       this.focusAlert.request();
     }

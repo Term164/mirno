@@ -14,8 +14,9 @@ use crate::{
     util::{Guard, internal},
 };
 use mirno_contracts::{
-    ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId, ConnectionStatus,
-    DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef, Target,
+    AgentReads, ArtifactId, Capabilities, Capability, Catalog, Connection, ConnectionId,
+    ConnectionStatus, DraftEndpoint, ErrorCode, NextAction, SecretState, ServiceError, TableRef,
+    Target,
 };
 use mirno_drivers::{Credentials, Endpoint, Session, SessionRole};
 use mirno_policy::EnvironmentRules;
@@ -235,6 +236,31 @@ impl ConnRuntime {
         EnvironmentRules::of(self.seed.environment)
     }
 
+    /// Whether the person let agents in Mirno read this connection without a question. The
+    /// environment is asked again here, so no stored setting can open another kind of database.
+    pub(crate) fn reads_without_asking(&self) -> bool {
+        self.seed.agent_reads == AgentReads::WithoutAsking && self.rules().may_read_without_asking
+    }
+
+    pub(crate) fn is_closed_to_agents(&self) -> bool {
+        self.seed.agent_reads == AgentReads::Never
+    }
+
+    /// Refuses agents and programs on a connection the person closed to them.
+    pub(crate) fn ensure_open_to_agents(&self) -> Result<(), ServiceError> {
+        if !self.is_closed_to_agents() {
+            return Ok(());
+        }
+        Err(ServiceError::new(
+            ErrorCode::PermissionDenied,
+            format!(
+                "Agents cannot use {}. A person can change that in the connection settings.",
+                self.name()
+            ),
+        )
+        .with_action(NextAction::OpenConnectionSettings))
+    }
+
     /// Whether bound values may stay on disk.
     pub(crate) fn persists_values(&self) -> bool {
         self.rules().keeps_values
@@ -257,6 +283,7 @@ impl ConnRuntime {
             },
             snapshot_at: self.seed.snapshot_at.clone(),
             permission: self.rules().permission,
+            agent_reads: self.seed.agent_reads,
             user_defined: self.user.is_some(),
             status: state.status.clone(),
             capabilities: state.capabilities.clone(),

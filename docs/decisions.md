@@ -216,6 +216,14 @@ How it works is in [Changing data](changes.md).
   Why: An account for changes may add and delete rows on Local only, so the same account can fit one environment and not another. (2026-12-25)
 - The window and the service read the same cases for what a field accepts, in `tests/shared/input-rules.json` and `tests/shared/hidden-characters.json`.
   Why: The window had a shorter list of hidden characters and knew fewer spellings of this computer. Two lists written by hand drift apart. (2026-12-25)
+- A new connection is made in three steps: connect, say what the database is, decide what agents may do. A stored one is edited on one page.
+  Why: The owner found the questions about access on a local database needless and wanted that decided when the connection is added. One long form asked for everything at once. (2026-12-25)
+- The first step connects before it goes on. After a failed check the person can go on without.
+  Why: A wrong password is easiest to fix where it was typed, and the third step needs the names of the columns. A server that is off must not stop anyone from saving its address. (2026-12-25)
+- What a database is has no answer chosen in advance. A test copy counts as a production dump until the person says it holds no production data.
+  Why: The answer decides the rules. A wrong guess to the safe side costs a question, and one to the other side costs data. (2026-12-25)
+- Columns to hide are ticked in a list of what the check found, and names like `password_hash` are ticked already for a new connection. The words are in `config/defaults.json`.
+  Why: A name typed by hand can be misspelled, and then hides nothing without a word. (2026-12-25)
 
 ## What Mirno stores
 
@@ -383,6 +391,12 @@ How it works is in [Changing data](changes.md).
   Why: With 27 columns, Deny and Allow were out of sight below the list. (2026-12-24)
 - On a connection marked Local, an agent asks once in a conversation. The yes covers the definitions and read-only queries on every table, and ends with the grant, after `grants.defaultTtlSeconds`. The card and the system dialog both say so. Restricted columns stay closed, changes need their review, paired programs are asked as before, and so is every other environment.
   Why: The real Claude Code asked three times in one short conversation about a local database. The owner chose one question. A paired program has no conversation, and Mirno cannot see where it sends what it reads. (2026-12-24)
+- The person can let agents in Mirno read a connection without asking. It is offered only on a connection marked Local, is confirmed once in a system dialog, and holds until it is changed. The dialog comes again when the address changes, another database is accepted or a hidden column is shown. Connections that exist keep asking.
+  Why: The owner did not want the question on local databases. Rows leave the computer without another question, so the window alone cannot turn it on, and a yes for one database is no yes for another. (2026-12-25)
+- That choice answers the question with a grant and does not go around it. Paired programs ask as before.
+  Why: Everything that reads already checks grants, so there is no second path. Mirno cannot see where a program sends what it reads. (2026-12-25)
+- A connection can be closed to agents and programs. They do not see it in the list, and a call that names it is refused.
+  Why: Until now the person could only say no each time. (2026-12-25)
 - The rows of a table are drawn in a layer that cannot make its pane scroll.
   Why: In a pane that is a part of a pixel smaller than measured, the scrollbars came and went without end, and the page stopped following. (2026-12-24)
 - The buttons are made from the columns and from the rows that are loaded. They never name a restricted column, or one whose name could be read as a sentence.

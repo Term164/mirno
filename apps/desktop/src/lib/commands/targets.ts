@@ -23,7 +23,7 @@ export function paletteTargets(app: AppState): Target[] {
       list.push({
         id: `edit:${connection.id}`,
         label: `Edit connection ${connection.name}`,
-        run: () => app.openSetup({ projectId: connection.projectId, connectionId: connection.id }),
+        run: () => app.openConnectionSettings(connection),
       });
     }
     if (connection.id !== active?.connectionId) {

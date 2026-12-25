@@ -230,6 +230,11 @@ impl Service {
             provider_name: leaves_device.then_some(provider_name).flatten(),
             leaves_device,
         };
+        if matches!(actor, Actor::Agent { .. }) && rt.reads_without_asking() {
+            self.create_grant(&request, rt, Vec::new(), AllowedBy::ConnectionSetting)
+                .await?;
+            return Ok(Answer::Yes);
+        }
         if rt.rules().grants_local_agents && !leaves_device {
             let grant = self
                 .create_grant(&request, rt, Vec::new(), AllowedBy::LocalRule)

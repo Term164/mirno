@@ -3,8 +3,9 @@
 use super::{denied, secrets::states_view};
 use crate::Service;
 use mirno_contracts::{
-    ConnectionDraft, ConnectionId, DraftEndpoint, DraftServer, DraftTls, Environment, ProjectId,
-    RestrictedColumn, SecretState, ServiceError, SetupLimits, SetupResponse, defaults::Setup,
+    AgentReads, ConnectionDraft, ConnectionId, DraftEndpoint, DraftServer, DraftTls, Environment,
+    ProjectId, RestrictedColumn, SecretState, ServiceError, SetupLimits, SetupResponse,
+    defaults::Setup,
 };
 use mirno_store::{EachSecret, SecretHome};
 use std::sync::Arc;
@@ -54,6 +55,7 @@ impl Service {
                     name: rt.name(),
                     environment: rt.seed.environment,
                     endpoint: user.endpoint.clone(),
+                    agent_reads: rt.seed.agent_reads,
                     restricted_columns: rt
                         .seed
                         .restricted_columns
@@ -93,6 +95,7 @@ impl Service {
                             ssh: None,
                         },
                     },
+                    agent_reads: AgentReads::Ask,
                     restricted_columns: Vec::new(),
                 };
                 let secrets = states_view(&EachSecret::from_fn(|_| SecretState::NotSet));

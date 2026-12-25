@@ -2,6 +2,7 @@ import {
   DIALECTS,
   isStrictEnvironment,
   defaults,
+  type AgentReads,
   type ConnectionDraft,
   type ConnectionId,
   type Dialect,
@@ -9,17 +10,12 @@ import {
   type DraftServer,
   type Environment,
   type ProjectId,
+  type RestrictedColumn,
+  type SetupLimits,
 } from "@mirno/contracts";
 
 export type TlsChoice = "verify" | "loopbackOnly";
 export type SshAuthChoice = "agent" | "keyFile";
-
-export interface RestrictedRow {
-  /** Identity of the row in the form, so a row keeps its focus when another is removed. */
-  key: number;
-  table: string;
-  column: string;
-}
 
 /** What the person is editing. Everything is text, so a half-typed port is not an error yet. */
 export interface FormValues {
@@ -47,7 +43,9 @@ export interface FormValues {
   sshHostKey: string;
   sshAuth: SshAuthChoice;
   sshKeyPath: string;
-  restricted: RestrictedRow[];
+  agentReads: AgentReads;
+  /** The columns agents never read. */
+  restricted: RestrictedColumn[];
 }
 
 export function engineLabel(engine: Dialect): string {
@@ -59,6 +57,15 @@ export function engineLabel(engine: Dialect): string {
     case "mysql":
       return "MySQL";
   }
+}
+
+/** A name to start from: the file without its extension, or the database. */
+export function suggestedName(values: FormValues, limits: SetupLimits): string {
+  const name =
+    values.engine === "sqlite"
+      ? (values.sqlitePath.trim().split(/[\\/]/).at(-1) ?? "").replace(/(?<=.)\.[^.]*$/, "")
+      : values.database.trim();
+  return [...name].slice(0, limits.nameMaxChars).join("").trim();
 }
 
 /** The port the engine listens on by default, from `config/defaults.json`. Empty for SQLite. */
@@ -78,12 +85,6 @@ function isDefaultPortOrEmpty(port: string): boolean {
 /** A new engine takes its own default port unless the person typed a port of their own. */
 export function portAfterEngineChange(current: string, next: Dialect): string {
   return isDefaultPortOrEmpty(current) ? defaultPort(next) : current;
-}
-
-let rowKey = 0;
-export function newRestrictedRow(table = "", column = ""): RestrictedRow {
-  rowKey += 1;
-  return { key: rowKey, table, column };
 }
 
 /** A form with nothing in it, for the moment before the service has answered. */
@@ -107,6 +108,7 @@ export function blankValues(): FormValues {
         ssh: null,
       },
     },
+    agentReads: "ask",
     restrictedColumns: [],
   });
 }
@@ -135,7 +137,8 @@ export function fromDraft(draft: ConnectionDraft): FormValues {
     sshHostKey: "",
     sshAuth: "agent",
     sshKeyPath: "",
-    restricted: draft.restrictedColumns.map((c) => newRestrictedRow(c.table, c.column)),
+    agentReads: draft.agentReads,
+    restricted: draft.restrictedColumns.map((column) => ({ ...column })),
   };
   const endpoint = draft.endpoint;
   if (endpoint.kind === "sqlite") {
@@ -222,9 +225,8 @@ export function toDraft(values: FormValues): ConnectionDraft {
     name: values.name.trim(),
     environment: values.environment,
     endpoint: endpointOf(values),
-    restrictedColumns: values.restricted
-      .filter((row) => row.table.trim() !== "" || row.column.trim() !== "")
-      .map((row) => ({ table: row.table.trim(), column: row.column.trim() })),
+    agentReads: values.agentReads,
+    restrictedColumns: values.restricted.map(({ table, column }) => ({ table, column })),
   };
 }
 
@@ -245,4 +247,30 @@ export function usesPassphrase(values: FormValues): boolean {
 
 export function isLowering(from: Environment, to: Environment): boolean {
   return isStrictEnvironment(from) && !isStrictEnvironment(to);
+}
+
+/** Whether two names mean one column. The service compares them the same way. */
+export function isSameColumn(a: RestrictedColumn, b: RestrictedColumn): boolean {
+  return (
+    a.table.toLowerCase() === b.table.toLowerCase() &&
+    a.column.toLowerCase() === b.column.toLowerCase()
+  );
+}
+
+/** Whether a list of hidden columns has this one. */
+export function hides(hidden: readonly RestrictedColumn[], column: RestrictedColumn): boolean {
+  return hidden.some((other) => isSameColumn(other, column));
+}
+
+/**
+ * Whether a save lets agents read something without a question that they could not read so before.
+ * The service decides it and asks the person outside the window.
+ */
+export function opensReading(before: FormValues | null, after: FormValues): boolean {
+  if (after.agentReads !== "withoutAsking") return false;
+  return (
+    before?.agentReads !== "withoutAsking" ||
+    JSON.stringify(endpointOf(before)) !== JSON.stringify(endpointOf(after)) ||
+    before.restricted.some((column) => !hides(after.restricted, column))
+  );
 }

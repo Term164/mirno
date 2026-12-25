@@ -8,7 +8,7 @@ use mirno_agents::{
     AgentProvider,
     simulator::{Simulator, SimulatorConfig},
 };
-use mirno_contracts::{Dialect, Project};
+use mirno_contracts::{AgentReads, Dialect, Project};
 #[cfg(feature = "servers")]
 use mirno_core::ChangeLogin;
 use mirno_core::{ConnectionSeed, FixedClock, ServiceConfig};
@@ -125,6 +125,7 @@ fn in_file(folder: &Path, fixture: FixtureConnection) -> ConnectionSeed {
         database: fixture.database,
         snapshot_at: fixture.snapshot_at,
         restricted_columns: fixture.restricted_columns,
+        agent_reads: AgentReads::Ask,
     }
 }
 
@@ -178,5 +179,6 @@ fn on_server(
         database: fixture.database,
         snapshot_at: fixture.snapshot_at,
         restricted_columns: fixture.restricted_columns,
+        agent_reads: AgentReads::Ask,
     })
 }

@@ -50,6 +50,8 @@ pub(crate) enum AllowedBy {
     Dialog,
     /// The rule that a local connection needs no question.
     LocalRule,
+    /// The person, who set the connection to be read without a question.
+    ConnectionSetting,
     Grants(Vec<GrantId>),
     /// The pairing of a program.
     Pairing,
@@ -66,6 +68,7 @@ impl fmt::Display for AllowedBy {
             Self::PersonFor(id) => write!(f, "person:{id}"),
             Self::Dialog => f.write_str("confirmed"),
             Self::LocalRule => f.write_str("auto-local"),
+            Self::ConnectionSetting => f.write_str("connection-setting"),
             Self::Grants(ids) => {
                 let ids: Vec<&str> = ids.iter().map(GrantId::as_str).collect();
                 write!(f, "grant:{}", ids.join("+"))

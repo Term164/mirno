@@ -17,7 +17,7 @@ The entry starts `mirno-mcp --pairing <key file>`. It names a file and holds no 
 | See the names, environments and database types of the connections of one project. | Read definitions, run a read, fetch the rows of a result it made. | Approve or commit a change, or widen its access. |
 | Draft a change for the person to review.                                          |                                                                   | See that another project exists.                 |
 
-A program asks even for a local database, because what it reads leaves Mirno. The question is shown over the work in Mirno's window, and the answer is confirmed in the system dialog.
+A program asks even for a local database, because what it reads leaves Mirno. That holds too where agents in Mirno read without asking. A connection that a person closed to agents is not in the list of a program, and a call that names it is refused. The question is shown over the work in Mirno's window, and the answer is confirmed in the system dialog.
 
 Each connection is a caller of its own. It starts without access, also when the same program connects again. Its access, queries and open questions end when it leaves, when the pairing is removed and when Mirno closes. Revoking a grant in Settings stops the next fetch.
 

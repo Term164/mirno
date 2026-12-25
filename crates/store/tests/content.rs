@@ -370,6 +370,7 @@ fn text_from_before_sealing_is_sealed_when_the_file_is_opened() {
          DELETE FROM threads WHERE id = 'gone';
          DROP TABLE content_key; DROP TABLE clients; DROP TABLE agent_programs; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE messages DROP COLUMN provider_id;
          ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format;
+         ALTER TABLE connections DROP COLUMN agent_reads;
          PRAGMA user_version = 3;"
     ))
     .unwrap();

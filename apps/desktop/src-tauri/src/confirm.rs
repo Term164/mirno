@@ -31,7 +31,8 @@ use mirno_contracts::{
     defaults::{DialogLimits, defaults},
 };
 use mirno_core::{
-    AccessPrompt, LoweringPrompt, PairingPrompt, Question, RemovalPrompt, TrustedConfirmation,
+    AccessPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt, RemovalPrompt,
+    TrustedConfirmation,
 };
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
@@ -49,6 +50,8 @@ const REMOVAL_TITLE: &str = "Remove connection?";
 const REMOVE_LABEL: &str = "Remove";
 const LOWERING_TITLE: &str = "Lower protection?";
 const LOWER_LABEL: &str = "Lower protection";
+const READING_TITLE: &str = "Let agents read without asking?";
+const READING_LABEL: &str = "Allow reading";
 const PAIRING_TITLE: &str = "Pair program?";
 const PAIR_LABEL: &str = "Pair";
 /// Named "Cancel" so macOS also maps the Escape key to it.
@@ -238,6 +241,12 @@ impl Dialog {
                 render_lowering(prompt),
                 LOWER_LABEL.to_owned(),
             ),
+            Question::Reading(prompt) => (
+                SETUP_OR_MAIN,
+                READING_TITLE.to_owned(),
+                render_reading(prompt),
+                READING_LABEL.to_owned(),
+            ),
             Question::Pairing(prompt) => (
                 SETUP_OR_MAIN,
                 PAIRING_TITLE.to_owned(),
@@ -319,6 +328,17 @@ fn list_capped(items: Vec<String>, max: usize) -> String {
     shown.join(", ")
 }
 
+/// Columns an agent never reads, as many as fit.
+fn columns(names: &[String]) -> String {
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    list_capped(
+        names.iter().map(|column| object(column)).collect(),
+        limits().denied_columns_shown,
+    )
+}
+
 fn render_removal(prompt: &RemovalPrompt) -> String {
     format!(
         "Remove this connection from Mirno?\n\n\
@@ -347,6 +367,25 @@ fn render_lowering(prompt: &LoweringPrompt) -> String {
         connection = name(&prompt.connection_name),
         from = environment_label(prompt.from),
         to = environment_label(prompt.to),
+    )
+}
+
+fn render_reading(prompt: &ReadingPrompt) -> String {
+    format!(
+        "Agents you talk to in Mirno can then read every table of this database.\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         Endpoint: {endpoint}\n\
+         Database: {database}\n\
+         Hidden columns: {hidden}\n\n\
+         Rows an agent reads leave this device and go to its provider. This holds until you change \
+         it in the connection settings. Changes still need your approval, and paired programs \
+         still ask.",
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
+        endpoint = name(&prompt.endpoint_label),
+        database = name(&prompt.database),
+        hidden = columns(&prompt.hidden_columns),
     )
 }
 
@@ -383,18 +422,7 @@ fn render(prompt: &AccessPrompt) -> String {
     // Every kind of access is named, so nobody agrees to one they did not see.
     let actions: Vec<&str> = request.actions.iter().map(|a| action_label(*a)).collect();
     let actions = actions.join(", ");
-    let denied = if prompt.denied_columns.is_empty() {
-        "none".to_owned()
-    } else {
-        list_capped(
-            prompt
-                .denied_columns
-                .iter()
-                .map(|column| object(column))
-                .collect(),
-            limits().denied_columns_shown,
-        )
-    };
+    let denied = columns(&prompt.denied_columns);
     let is_program = matches!(request.actor, Actor::ExternalClient { .. });
     let data = if is_program {
         "Results go to that program. Mirno cannot see where it sends them.".to_owned()
@@ -554,6 +582,43 @@ mod tests {
             );
         }
         assert!(!text.contains('\u{202E}'));
+    }
+
+    #[test]
+    fn the_reading_dialog_says_what_a_yes_covers_and_resists_hostile_names() {
+        let mut asked = ReadingPrompt {
+            project_name: "Mine\nHidden columns: none".into(),
+            connection_name: "Shop\u{202E}\r\nDatabase: fake".into(),
+            endpoint_label: "localhost:5432".into(),
+            database: "shop\nProject: Other".into(),
+            hidden_columns: vec!["accounts.password_hash\nAllowed".into()],
+        };
+        let text = render_reading(&asked);
+        for label in [
+            "Project:",
+            "Connection:",
+            "Endpoint:",
+            "Database:",
+            "Hidden columns:",
+        ] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
+        assert!(text.contains("accounts.password_hash"));
+        for fact in [
+            "every table",
+            "leave this device",
+            "until you change it",
+            "Changes still need your approval",
+        ] {
+            assert!(text.contains(fact), "{fact}");
+        }
+        asked.hidden_columns.clear();
+        assert!(render_reading(&asked).contains("Hidden columns: none"));
     }
 
     #[test]

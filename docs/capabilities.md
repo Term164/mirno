@@ -36,15 +36,17 @@ What Mirno can do on each database, which versions were tested, and the limits t
 
 A person sets the environment of a connection. A new one is Unknown until then.
 
-| Environment     | An agent that stays on this computer | An agent with a remote model, or a paired program              | Values in saved queries |
-| --------------- | ------------------------------------ | -------------------------------------------------------------- | ----------------------- |
-| Local           | Reads without asking                 | An agent asks once in a conversation, a program for each table | Kept, encrypted         |
-| Sandbox         | Asks                                 | Asks                                                           | Kept, encrypted         |
-| Production dump | Asks                                 | Asks                                                           | Not kept                |
-| Production      | Asks                                 | Asks                                                           | Not kept                |
-| Unknown         | Asks, like production                | Asks, like production                                          | Not kept                |
+| Environment     | An agent that stays on this computer | An agent with a remote model, or a paired program                                                   | Values in saved queries |
+| --------------- | ------------------------------------ | --------------------------------------------------------------------------------------------------- | ----------------------- |
+| Local           | Reads without asking                 | An agent asks once in a conversation or never, as the person decided. A program asks for each table | Kept, encrypted         |
+| Sandbox         | Asks                                 | Asks                                                                                                | Kept, encrypted         |
+| Production dump | Asks                                 | Asks                                                                                                | Not kept                |
+| Production      | Asks                                 | Asks                                                                                                | Not kept                |
+| Unknown         | Asks, like production                | Asks, like production                                                                               | Not kept                |
 
-On a Local connection an agent with a remote model asks once in a conversation, for every table. Its access ends after an hour. In every other environment, and for a paired program, the question names the tables.
+On a Local connection an agent with a remote model asks once in a conversation, for every table. Its access ends after an hour. The person can let agents read without asking there, which a system dialog confirms once. In every other environment, and for a paired program, the question names the tables.
+
+Any connection can be closed to agents and programs. They then do not see it.
 
 Claude Code and Codex use a remote model. The only agent that stays on this computer is the simulated one in the sample data. Moving a connection from Production or Unknown to another environment needs a system dialog. Every change needs a review and a system dialog, in every environment.
 

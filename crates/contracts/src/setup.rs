@@ -10,7 +10,8 @@
 //! ([`crate::Request::OpenSetup`]).
 
 use crate::{
-    Connection, ConnectionId, Dialect, Environment, Project, ProjectId, ServiceError, contract,
+    AgentReads, Connection, ConnectionId, Dialect, Environment, Project, ProjectId, ServiceError,
+    contract,
 };
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -167,6 +168,9 @@ contract! {
         /// person's own choice changes it.
         pub environment: Environment,
         pub endpoint: DraftEndpoint,
+        /// Refused as `withoutAsking` unless the environment is `local`.
+        #[serde(default)]
+        pub agent_reads: AgentReads,
         /// Values of these columns never reach agents or MCP clients.
         pub restricted_columns: Vec<RestrictedColumn>,
     }
@@ -346,6 +350,21 @@ contract! {
 
 contract! {
     #[derive(Eq)]
+    pub struct FoundColumn {
+        pub name: String,
+        /// The name reads like a password, a key or a code.
+        pub looks_sensitive: bool,
+    }
+}
+
+contract! {
+    /// A name that tables and views of the database have, with the columns of all of them.
+    #[derive(Eq)]
+    pub struct FoundTable { pub name: String, pub columns: Vec<FoundColumn> }
+}
+
+contract! {
+    #[derive(Eq)]
     pub struct CheckReport {
         pub outcome: CheckOutcome,
         /// In the order they ran, ending at the step that stopped the check.
@@ -357,6 +376,8 @@ contract! {
         /// `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
         pub identity_token: Option<String>,
         pub agent_access: AgentAccess,
+        /// What a person can hide from agents. `None` when the definitions were not read.
+        pub tables: Option<Vec<FoundTable>>,
         /// Creates an account that can only read.
         pub access_script: AccessScript,
         /// Creates an account for changes.
@@ -372,7 +393,8 @@ contract! {
         LoadDraft { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
         /// Connects for real as the metadata role, within a deadline. Saves nothing.
         CheckDraft { draft: ConnectionDraft, secrets: DraftSecrets },
-        /// Validates, then saves. Changing the endpoint, user, TLS, SSH, secrets, environment or
+        /// Validates, then saves. Letting agents read without asking needs a native confirmation.
+        /// Changing the endpoint, user, TLS, SSH, secrets, environment, what agents may do or
         /// restricted columns moves the connection to a new revision: its grants end, its
         /// sessions close and its running queries stop. A new name alone does none of that.
         SaveDraft {

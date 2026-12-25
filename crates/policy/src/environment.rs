@@ -14,6 +14,9 @@ pub struct EnvironmentRules {
     /// An agent asks once in a conversation, for reads of every table. Restricted columns and the
     /// end of the grant hold as always.
     pub asks_once_per_conversation: bool,
+    /// The person may let agents in Mirno read without a question, also one whose provider gets the
+    /// rows. It is chosen for each connection and needs a trusted confirmation.
+    pub may_read_without_asking: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
     /// Mirno adds and deletes rows there. Everywhere else it only updates them, until tests of its
@@ -32,6 +35,7 @@ impl EnvironmentRules {
             keeps_values: true,
             grants_local_agents: false,
             asks_once_per_conversation: false,
+            may_read_without_asking: false,
             adds_and_deletes_rows: false,
             production_like: false,
             reviews_in_window: false,
@@ -40,6 +44,7 @@ impl EnvironmentRules {
             Environment::Local => Self {
                 grants_local_agents: true,
                 asks_once_per_conversation: true,
+                may_read_without_asking: true,
                 adds_and_deletes_rows: true,
                 ..open
             },
@@ -54,6 +59,7 @@ impl EnvironmentRules {
                 keeps_values: false,
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
+                may_read_without_asking: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,
@@ -63,6 +69,7 @@ impl EnvironmentRules {
                 keeps_values: false,
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
+                may_read_without_asking: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,

@@ -7,10 +7,11 @@ use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use mirno_contracts::{
-    ArtifactId, Capabilities, Capability, CatalogColumn, CatalogForeignKey, CatalogTable, Cell,
-    ColumnType, Connection, ConnectionId, ConnectionStatus, Dialect, Environment, ErrorCode,
-    Permission, ProjectId, RelationKind, ResultColumn, ResultId, ResultPage, ResultSummary,
-    ServiceError, Target, ThreadId, ToolCall, ToolOutput, ToolTarget, ToolView,
+    AgentReads, ArtifactId, Capabilities, Capability, CatalogColumn, CatalogForeignKey,
+    CatalogTable, Cell, ColumnType, Connection, ConnectionId, ConnectionStatus, Dialect,
+    Environment, ErrorCode, Permission, ProjectId, RelationKind, ResultColumn, ResultId,
+    ResultPage, ResultSummary, ServiceError, Target, ThreadId, ToolCall, ToolOutput, ToolTarget,
+    ToolView,
 };
 use std::sync::Mutex;
 use tokio::sync::{mpsc, watch};
@@ -75,6 +76,7 @@ fn connection(dialect: Dialect) -> Connection {
         schema: None,
         snapshot_at: None,
         permission: Permission::ReadOnly,
+        agent_reads: AgentReads::Ask,
         user_defined: false,
         status: ConnectionStatus::Connected {
             server_version: "test".to_owned(),

@@ -6,10 +6,11 @@ use crate::{
     util::invalid,
 };
 use mirno_contracts::{
-    ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh, DraftSshAuth,
-    DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
+    AgentReads, ConnectionDraft, ConnectionId, Dialect, DraftEndpoint, DraftServer, DraftSsh,
+    DraftSshAuth, DraftTls, Environment, ProjectId, ServiceError, defaults::Setup,
 };
 use mirno_drivers::{Endpoint, ServerEndpoint, SshAuth, SshTunnel, TlsPolicy, is_loopback};
+use mirno_policy::EnvironmentRules;
 use std::path::{Path, PathBuf};
 
 /// A draft that passed every rule. Strings are trimmed.
@@ -23,6 +24,7 @@ pub(crate) struct ValidDraft {
     pub endpoint: DraftEndpoint,
     /// Without duplicates, in the order given.
     pub restricted: Vec<(String, String)>,
+    pub agent_reads: AgentReads,
 }
 
 impl ValidDraft {
@@ -259,6 +261,13 @@ pub(crate) fn validate_draft(
         },
     };
     let restricted = validate_restricted(&rules, draft)?;
+    if draft.agent_reads == AgentReads::WithoutAsking
+        && !EnvironmentRules::of(draft.environment).may_read_without_asking
+    {
+        return Err(invalid(
+            "Only a connection marked Local can let agents read without asking. Choose another answer for this one.",
+        ));
+    }
     Ok(ValidDraft {
         connection_id: draft.connection_id.clone(),
         project_id: draft.project_id.clone(),
@@ -267,6 +276,7 @@ pub(crate) fn validate_draft(
         environment: draft.environment,
         endpoint,
         restricted,
+        agent_reads: draft.agent_reads,
     })
 }
 
@@ -482,6 +492,7 @@ mod tests {
                 path: full_path("shop.db"),
             },
             restricted_columns: Vec::new(),
+            agent_reads: AgentReads::Ask,
         };
         let value = case.value.clone();
         if case.field == "name" {

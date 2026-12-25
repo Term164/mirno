@@ -146,6 +146,7 @@ export class SimulatedAgent {
             providerId,
             step,
           );
+          if (!this.#access.asksPerson(connection)) return null;
           change(() => parts.push({ kind: "access", request, decision: "pending" }));
           state.emit({ kind: "agent", event: { kind: "accessRequested", ...base, request } });
           const allowed = await Promise.race([

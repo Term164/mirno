@@ -11,14 +11,15 @@ use super::{
 use crate::{
     ConnectionSeed, Question, Service,
     audit::{AllowedBy, Audit, AuditKind, Outcome},
-    config::LoweringPrompt,
+    config::{LoweringPrompt, ReadingPrompt},
+    restricted::RestrictedColumns,
     runtime::{ConnRuntime, UserMeta},
     service::{record_for, user_fingerprint},
     util::{Guard, invalid, store_error},
 };
 use mirno_contracts::{
-    Actor, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, Environment, ErrorCode,
-    IdentityFinding, Project, ProjectId, ServiceError, SetupResponse,
+    Actor, AgentReads, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, Environment,
+    ErrorCode, IdentityFinding, Project, ProjectId, ServiceError, SetupResponse,
 };
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionUpsert, UserConnectionRecord};
@@ -69,6 +70,27 @@ impl IdentityChange {
     }
 }
 
+/// Whether a save lets agents read something without a question that they could not read so before.
+fn opens_reading(
+    existing: Option<&ConnRuntime>,
+    valid: &ValidDraft,
+    identity: &IdentityChange,
+) -> bool {
+    if valid.agent_reads != AgentReads::WithoutAsking {
+        return false;
+    }
+    let Some(rt) = existing else {
+        return true;
+    };
+    let hidden = RestrictedColumns::new(&valid.restricted);
+    let shows_more = rt
+        .restricted
+        .entries()
+        .iter()
+        .any(|(table, column)| !hidden.contains(table, column));
+    !rt.reads_without_asking() || !identity.is_kept || identity.is_replaced || shows_more
+}
+
 fn seed_from(
     valid: &ValidDraft,
     id: &ConnectionId,
@@ -90,6 +112,7 @@ fn seed_from(
         schema: valid.schema(),
         snapshot_at: None,
         restricted_columns: valid.restricted.clone(),
+        agent_reads: valid.agent_reads,
     }
 }
 
@@ -230,6 +253,33 @@ impl Service {
         }
     }
 
+    /// Rows leave the computer without another question after this, so the window alone cannot
+    /// decide it.
+    async fn confirm_reading(
+        &self,
+        project: &Project,
+        valid: &ValidDraft,
+    ) -> Result<(), ServiceError> {
+        let prompt = ReadingPrompt {
+            project_name: project.name.clone(),
+            connection_name: valid.name.clone(),
+            endpoint_label: valid.label(),
+            database: valid.database(),
+            hidden_columns: valid
+                .restricted
+                .iter()
+                .map(|(table, column)| format!("{table}.{column}"))
+                .collect(),
+        };
+        if self.confirm(Question::Reading(prompt)).await {
+            Ok(())
+        } else {
+            Err(denied(
+                "Reading without asking was not confirmed. Nothing was saved.",
+            ))
+        }
+    }
+
     pub(super) async fn save_draft(
         self: &Arc<Self>,
         request_id: &str,
@@ -275,6 +325,9 @@ impl Service {
             &valid.endpoint,
             save.accept_database.as_deref(),
         );
+        if opens_reading(existing.as_deref(), &valid, &identity) {
+            self.confirm_reading(&project, &valid).await?;
+        }
         let reloaded = self.reload_unloaded(&id, &mut plan).await;
         let old_epoch = existing
             .as_ref()

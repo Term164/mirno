@@ -24,9 +24,9 @@ pub use people::*;
 
 use mirno_agents::{ProgramChoice, Prompt, ProviderEvent, ToolHost};
 use mirno_contracts::{
-    Actor, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project, Request,
-    RequestEnvelope, Response, ReviewOutcome, ReviewRequest, ReviewRequestEnvelope, ReviewResponse,
-    ServiceError, ServiceEvent, ThreadId, TurnOutcome,
+    Actor, AgentReads, ConnectionId, Dialect, Environment, Outcome, PROTOCOL_VERSION, Project,
+    Request, RequestEnvelope, Response, ReviewOutcome, ReviewRequest, ReviewRequestEnvelope,
+    ReviewResponse, ServiceError, ServiceEvent, ThreadId, TurnOutcome,
 };
 use mirno_core::{
     ClientSession, ConnectionSeed, Connector, Gateway, MemorySecrets, Service, ServiceConfig,
@@ -95,6 +95,7 @@ pub fn seed(id: &str, env: Environment, restricted: bool) -> ConnectionSeed {
         } else {
             vec![]
         },
+        agent_reads: AgentReads::Ask,
     }
 }
 

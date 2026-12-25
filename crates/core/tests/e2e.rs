@@ -39,6 +39,7 @@ async fn start_with(
             schema: c.schema.clone(),
             snapshot_at: c.snapshot_at.clone(),
             restricted_columns: c.restricted_columns.clone(),
+            agent_reads: AgentReads::Ask,
         })
         .collect();
     let confirm = TestConfirmation::new(true);

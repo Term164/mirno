@@ -240,6 +240,10 @@
         "permission": {
           "$ref": "#/$defs/Permission"
         },
+        "agentReads": {
+          "$ref": "#/$defs/AgentReads",
+          "default": "ask"
+        },
         "userDefined": {
           "description": "True for a connection the person added. Only those can be edited or removed.",
           "type": "boolean",
@@ -293,6 +297,26 @@
         "readOnly",
         "reviewChanges",
         "restricted"
+      ]
+    },
+    "AgentReads": {
+      "description": "What agents may do on a connection. The person decides it for each one.",
+      "oneOf": [
+        {
+          "description": "Agents in Mirno read every table without a question. Only for a local database, and\nonly after a yes outside the window. Paired programs still ask.",
+          "type": "string",
+          "const": "withoutAsking"
+        },
+        {
+          "description": "The person is asked before an agent or program reads anything.",
+          "type": "string",
+          "const": "ask"
+        },
+        {
+          "description": "No agent or program can use the connection.",
+          "type": "string",
+          "const": "never"
+        }
       ]
     },
     "ConnectionStatus": {

@@ -60,6 +60,7 @@ impl Db<'_> {
                 ":schema_name": record.schema,
                 ":snapshot_at": record.snapshot_at,
                 ":restricted_json": json(&record.restricted_columns)?,
+                ":agent_reads": label(&record.agent_reads)?,
             },
         )?;
         Ok(ConnectionUpsert {
@@ -202,7 +203,7 @@ impl Db<'_> {
 
 /// Every column of `connections` that a record holds. The statements below are made from this
 /// list, and a record reads each column by its name.
-const COLUMNS: [&str; 14] = [
+const COLUMNS: [&str; 15] = [
     "id",
     "project_id",
     "name",
@@ -217,6 +218,7 @@ const COLUMNS: [&str; 14] = [
     "schema_name",
     "snapshot_at",
     "restricted_json",
+    "agent_reads",
 ];
 
 static SELECT: LazyLock<String> =
@@ -252,6 +254,7 @@ fn connection(r: &Row<'_>) -> Result<ConnectionRecord, StoreError> {
         schema: r.get("schema_name")?,
         snapshot_at: r.get("snapshot_at")?,
         restricted_columns: unjson(&r.get::<_, String>("restricted_json")?)?,
+        agent_reads: unlabel(&r.get::<_, String>("agent_reads")?)?,
     })
 }
 

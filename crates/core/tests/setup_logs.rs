@@ -85,6 +85,7 @@ async fn no_log_line_holds_a_secret() {
                 ssh: None,
             },
         },
+        agent_reads: AgentReads::Ask,
         restricted_columns: vec![],
     };
     let secrets = DraftSecrets {

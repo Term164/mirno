@@ -26,7 +26,10 @@ function filled(engine: Dialect): FormValues {
 }
 
 const problems = (values: FormValues) =>
-  validateValues(values, limitsFromDefaults(), { projectRequired: true });
+  validateValues(values, limitsFromDefaults(), {
+    projectRequired: true,
+    environmentRequired: false,
+  });
 
 // `crates/core/src/setup/validate.rs` reads the same files, so the window and the service agree.
 describe("the rules shared with the service", () => {

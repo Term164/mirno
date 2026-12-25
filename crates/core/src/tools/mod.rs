@@ -241,6 +241,7 @@ impl Service {
             // The same answer as for a connection that does not exist.
             return Err(not_found("connection"));
         }
+        rt.ensure_open_to_agents()?;
         Ok(rt)
     }
 
@@ -251,6 +252,7 @@ impl Service {
             .all()
             .into_iter()
             .filter(|rt| project.as_ref().is_none_or(|p| &rt.seed.project_id == p))
+            .filter(|rt| !rt.is_closed_to_agents())
             .map(|rt| ToolTarget {
                 connection_id: rt.id().clone(),
                 name: rt.name(),

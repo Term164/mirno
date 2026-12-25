@@ -10,8 +10,8 @@ use mirno_contracts::{
 };
 use mirno_core::{
     AccessPrompt, ChangePrompt, Clock, FileDialogs, ForgetPrompt, HelpHost, HostKeyProbe,
-    HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question, RemovalPrompt,
-    SettlePrompt, SetupTarget, TrustedConfirmation,
+    HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question, ReadingPrompt,
+    RemovalPrompt, SettlePrompt, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -58,6 +58,7 @@ pub struct TestConfirmation {
     pub allow_changes: AtomicBool,
     pub removals: Mutex<Vec<RemovalPrompt>>,
     pub lowerings: Mutex<Vec<LoweringPrompt>>,
+    pub readings: Mutex<Vec<ReadingPrompt>>,
     pub pairings: Mutex<Vec<PairingPrompt>>,
     pub changes: Mutex<Vec<ChangePrompt>>,
     pub settlements: Mutex<Vec<SettlePrompt>>,
@@ -81,6 +82,7 @@ impl TestConfirmation {
             allow_changes: AtomicBool::new(true),
             removals: Mutex::new(Vec::new()),
             lowerings: Mutex::new(Vec::new()),
+            readings: Mutex::new(Vec::new()),
             pairings: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             settlements: Mutex::new(Vec::new()),
@@ -108,6 +110,7 @@ impl TrustedConfirmation for TestConfirmation {
             }
             Question::Removal(prompt) => self.removals.lock().unwrap().push(prompt),
             Question::Lowering(prompt) => self.lowerings.lock().unwrap().push(prompt),
+            Question::Reading(prompt) => self.readings.lock().unwrap().push(prompt),
             Question::Pairing(prompt) => self.pairings.lock().unwrap().push(prompt),
             Question::Change(prompt) => {
                 self.changes.lock().unwrap().push(prompt);

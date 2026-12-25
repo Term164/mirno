@@ -533,6 +533,22 @@ const openSetup = (options: MemorySetupOptions) => async () => {
   await shows("form, main");
 };
 
+/** A new connection with its first step filled in. */
+const reachable = () => existing({ connectionId: null, baseRevision: null, name: "" });
+
+async function toPurpose(): Promise<void> {
+  await openSetup({ draft: reachable() })();
+  await press("button", "Continue");
+  await until(() => document.body.innerText.includes("What is this database?"));
+}
+
+async function toAgents(): Promise<void> {
+  await toPurpose();
+  await press("radio", "Local");
+  await press("button", "Continue");
+  await until(() => document.body.innerText.includes("What may agents do here?"));
+}
+
 export const SETUP_SCENES: Scenes = {
   "a new connection": openSetup({}),
   "a stored connection": openSetup({
@@ -546,8 +562,35 @@ export const SETUP_SCENES: Scenes = {
   },
   "a form with missing input": async () => {
     await openSetup({})();
-    await press("button", "Add connection");
+    await press("button", "Continue");
     await shows("[aria-invalid='true']");
+  },
+  "a check that failed": async () => {
+    await openSetup({
+      draft: reachable(),
+      reports: [
+        passedReport({
+          outcome: "failed",
+          steps: [{ step: "login", status: "failed", message: "The server refused the login." }],
+          server: null,
+          tables: null,
+        }),
+      ],
+    })();
+    await press("button", "Continue");
+    await until(() => document.body.innerText.includes("refused the login"));
+  },
+  "what a new database is": toPurpose,
+  "what agents may do on a new connection": toAgents,
+  "the columns to hide from agents": async () => {
+    await toAgents();
+    await press("button", "Choose others");
+    await shows("input[type='search']");
+  },
+  "a connection that was added": async () => {
+    await toAgents();
+    await press("button", "Add connection");
+    await until(() => document.body.innerText.includes("Added "));
   },
 };
 

@@ -6,8 +6,8 @@ use crate::{
 use async_trait::async_trait;
 use mirno_agents::AgentProvider;
 use mirno_contracts::{
-    AccessRequest, ChangeAction, ConnectionId, Dialect, Environment, OutcomeEvidence, Project,
-    ProjectId, RowChange, TableRef,
+    AccessRequest, AgentReads, ChangeAction, ConnectionId, Dialect, Environment, OutcomeEvidence,
+    Project, ProjectId, RowChange, TableRef,
     defaults::{Changes, Grants, Help, Limits, Pairing, Repository, Setup, defaults},
 };
 use mirno_drivers::{
@@ -47,6 +47,7 @@ pub struct ConnectionSeed {
     pub snapshot_at: Option<String>,
     /// `(table, column)` pairs whose values agents and MCP clients can never read.
     pub restricted_columns: Vec<(String, String)>,
+    pub agent_reads: AgentReads,
 }
 
 pub struct ServiceConfig {
@@ -132,6 +133,18 @@ pub struct LoweringPrompt {
     pub to: Environment,
 }
 
+/// What the person is asked before agents may read a connection without a question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReadingPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    /// File name or host and port. Never a user name.
+    pub endpoint_label: String,
+    pub database: String,
+    /// `table.column` of each column that stays hidden.
+    pub hidden_columns: Vec<String>,
+}
+
 /// What the person is asked before a program is paired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairingPrompt {
@@ -204,6 +217,7 @@ pub enum Question {
     Access(AccessPrompt),
     Removal(RemovalPrompt),
     Lowering(LoweringPrompt),
+    Reading(ReadingPrompt),
     Pairing(PairingPrompt),
     Change(ChangePrompt),
     Settlement(SettlePrompt),

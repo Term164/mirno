@@ -274,6 +274,7 @@ fn debug_output_never_shows_a_secret() {
             name: "n".into(),
             environment: Environment::Unclassified,
             endpoint: DraftEndpoint::Sqlite { path: "/x".into() },
+            agent_reads: AgentReads::Ask,
             restricted_columns: vec![],
         },
         secrets: DraftSecrets {

@@ -8,6 +8,9 @@
   const projectError = $derived(setup.fields.of("project"));
   const nameError = $derived(setup.fields.of("projectName"));
 
+  /** Nothing to choose from yet, so the name is all there is to ask. Continue saves it. */
+  const first = $derived(setup.guided && setup.userProjects.length === 0 && editor !== null);
+
   let nameInput = $state<HTMLInputElement | undefined>();
 
   $effect(() => {
@@ -43,6 +46,26 @@
       </div>
       <p class="hint">A connection stays in its project. Add a new connection to use another.</p>
     </div>
+  {:else if first && editor}
+    <Field
+      id="setup-project"
+      label="Project"
+      hint="A project keeps connections and conversations together, for example one for each app."
+      error={nameError ?? projectError}
+    >
+      {#snippet children({ id, describedby, invalid })}
+        <input
+          {id}
+          class="m-input"
+          type="text"
+          autocomplete="off"
+          bind:value={editor.name}
+          disabled={editor.busy}
+          aria-describedby={describedby}
+          aria-invalid={invalid}
+        />
+      {/snippet}
+    </Field>
   {:else}
     <Field id="setup-project" label="Project" error={projectError}>
       {#snippet children({ id, describedby, invalid })}
@@ -87,7 +110,7 @@
     </Field>
   {/if}
 
-  {#if editor}
+  {#if editor && !first}
     <div
       class="editor"
       role="group"

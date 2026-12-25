@@ -93,6 +93,7 @@ impl Service {
         if rt.seed.project_id != thread.project_id {
             return Err(invalid("That connection belongs to a different project."));
         }
+        rt.ensure_open_to_agents()?;
         let (provider, info) = self
             .providers
             .get(provider_id)

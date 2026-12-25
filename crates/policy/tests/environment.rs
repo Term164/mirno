@@ -21,6 +21,17 @@ fn only_a_local_database_is_granted_without_asking() {
 }
 
 #[test]
+fn only_a_local_database_may_be_read_without_asking() {
+    for environment in ALL {
+        assert_eq!(
+            EnvironmentRules::of(environment).may_read_without_asking,
+            environment == Environment::Local,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
 fn only_a_local_database_is_asked_for_once_in_a_conversation() {
     for environment in ALL {
         assert_eq!(
