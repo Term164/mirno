@@ -188,7 +188,7 @@
         />
       {/if}
 
-      {#if current?.kind === "conflict"}
+      {#if current?.kind === "conflict" && current.rows.length > 0}
         <RowChanges rows={current.rows} words={conflictWords(proposal)} label="Rows that differ" />
       {/if}
 

@@ -69,11 +69,15 @@ pub(super) fn nothing_done(action: ChangeAction) -> &'static str {
 }
 
 fn key_text(row: &ChangedRow) -> String {
-    let parts: Vec<String> = row
-        .key
-        .iter()
-        .map(|value| match value.cell() {
-            Cell::Int { v } | Cell::Float { v } | Cell::Text { v, .. } => v,
+    name_of(cells(&row.key))
+}
+
+fn name_of(key: impl Iterator<Item = Cell>) -> String {
+    let parts: Vec<String> = key
+        .map(|cell| match (&cell, cell.as_text()) {
+            (_, Some(text)) => text.to_owned(),
+            (Cell::Bool { v }, _) => v.to_string(),
+            // No other kind can be a key.
             _ => "NULL".to_owned(),
         })
         .collect();
@@ -155,4 +159,26 @@ pub(super) fn differences(
         summary: format!("{what} {result}"),
         rows,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_named_by_its_key_whatever_kind_that_is() {
+        let v = |text: &str| text.to_owned();
+        for (cell, name) in [
+            (Cell::int(7), "7"),
+            (Cell::text("Ana"), "Ana"),
+            (Cell::Uuid { v: v("0d6f") }, "0d6f"),
+            (Cell::Date { v: v("2026-12-25") }, "2026-12-25"),
+            (Cell::Decimal { v: v("1.50") }, "1.50"),
+            (Cell::Bool { v: true }, "true"),
+            (Cell::Null, "NULL"),
+        ] {
+            assert_eq!(name_of([cell].into_iter()), name);
+        }
+        assert_eq!(name_of([Cell::int(1), Cell::text("a")].into_iter()), "1, a");
+    }
 }

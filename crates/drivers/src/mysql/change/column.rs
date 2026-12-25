@@ -74,6 +74,64 @@ pub(super) enum Misfit {
     NotTaken,
 }
 
+/// How the default of a column reads the clock of the session that adds a row. MySQL keeps such a
+/// default in its own words, whichever name the table was made with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Clock {
+    Now,
+    Day,
+    Hour,
+    /// Somewhere inside a longer expression.
+    Within,
+}
+
+impl Clock {
+    const NOW: [&str; 3] = ["current_timestamp", "now", "sysdate"];
+
+    fn of(default: &str) -> Option<Self> {
+        let default = default.to_ascii_lowercase();
+        // `now(3)` and `current_timestamp` alike.
+        let name = default
+            .trim_end_matches(')')
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .trim_end_matches('(');
+        if Self::NOW.contains(&name) {
+            return Some(Self::Now);
+        }
+        match name {
+            "curdate" => Some(Self::Day),
+            "curtime" => Some(Self::Hour),
+            _ => [
+                "current_timestamp",
+                "now(",
+                "sysdate(",
+                "curdate(",
+                "curtime(",
+            ]
+            .iter()
+            .any(|word| default.contains(word))
+            .then_some(Self::Within),
+        }
+    }
+}
+
+/// What gives a new row the value that its statement leaves out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum FilledInBy {
+    /// The default of the column, when the server adds the row.
+    Server,
+    /// This SQL, because the session of this driver has another time zone than other programs. The
+    /// preview then says the value.
+    Stamp(String),
+    /// Nothing that would be right. A person has to say it.
+    Person,
+}
+
+/// The time of day where the server is, as other programs see it by default.
+fn server_time(digits: u64) -> String {
+    format!("CONVERT_TZ(UTC_TIMESTAMP({digits}), '+00:00', @@global.time_zone)")
+}
+
 /// One column as the information schema describes it.
 pub(super) struct Column {
     pub name: String,
@@ -89,8 +147,8 @@ pub(super) struct Column {
     pub has_default: bool,
     /// `AUTO_INCREMENT`: the server gives the next number and says which.
     pub numbered: bool,
-    /// Whether a new row that leaves it out gets the time of day.
-    from_clock: bool,
+    /// Set when its default reads the clock.
+    clock: Option<Clock>,
     data_type: String,
     /// `None` for a type that changes do not cover.
     kind: Option<Kind>,
@@ -116,7 +174,7 @@ impl Column {
             stamped: false,
             has_default: false,
             numbered: false,
-            from_clock: false,
+            clock: None,
             data_type: "varchar".to_owned(),
             kind: None,
         }
@@ -134,12 +192,10 @@ impl Column {
             readable: text(row, 8).split(',').any(|right| right == "select"),
             generated: !text(row, 7).is_empty(),
             stamped: extra.contains("on update"),
-            from_clock: extra.contains("default_generated")
-                && default.as_deref().is_some_and(|default| {
-                    default
-                        .to_ascii_uppercase()
-                        .starts_with("CURRENT_TIMESTAMP")
-                }),
+            clock: default
+                .as_deref()
+                .filter(|_| extra.contains("default_generated"))
+                .and_then(Clock::of),
             has_default: default.is_some() || numbered,
             numbered,
             kind: Kind::of(&data_type, row),
@@ -167,20 +223,36 @@ impl Column {
         ) && self.data_type != "bit"
     }
 
-    /// Whether the preview has to say what the default of this column is. A `DATETIME` has no time
-    /// zone, so its default depends on the session that adds the row, and that of this driver is
-    /// not that of other programs. See [`Self::stamp`].
-    pub(super) fn default_is_stamped(&self) -> bool {
-        self.from_clock && matches!(self.kind, Some(Kind::DateTime(_)))
+    /// `None` when the column has no default. A `DATETIME`, a `DATE` and a `TIME` have no time zone,
+    /// so a default that reads the clock depends on the session that adds the row.
+    pub(super) fn filled_in_by(&self) -> Option<FilledInBy> {
+        if !self.has_default {
+            return None;
+        }
+        let Some(clock) = self.clock else {
+            return Some(FilledInBy::Server);
+        };
+        let digits = match (clock, &self.kind) {
+            (Clock::Now, Some(Kind::Timestamp(_))) => return Some(FilledInBy::Server),
+            (Clock::Now, Some(Kind::DateTime(digits) | Kind::Time(digits)))
+            | (Clock::Hour, Some(Kind::Time(digits))) => *digits,
+            (Clock::Now | Clock::Day, Some(Kind::Date)) | (Clock::Day, Some(Kind::DateTime(_))) => {
+                0
+            }
+            _ => return Some(FilledInBy::Person),
+        };
+        let time = server_time(digits);
+        Some(FilledInBy::Stamp(match clock {
+            Clock::Day => format!("DATE({time})"),
+            Clock::Hour => format!("TIME({time})"),
+            Clock::Now | Clock::Within => time,
+        }))
     }
 
-    /// What the server would set the column to, had it been left to it. A `DATETIME` has no time
-    /// zone, so it gets the clock of the server and not the one of this session.
+    /// What `ON UPDATE CURRENT_TIMESTAMP` would set the column to.
     pub(super) fn stamp(&self) -> String {
         match self.kind {
-            Some(Kind::DateTime(digits)) => {
-                format!("CONVERT_TZ(UTC_TIMESTAMP({digits}), '+00:00', @@global.time_zone)")
-            }
+            Some(Kind::DateTime(digits)) => server_time(digits),
             Some(Kind::Timestamp(digits)) => format!("CURRENT_TIMESTAMP({digits})"),
             _ => "NULL".to_owned(),
         }
@@ -518,6 +590,62 @@ mod tests {
             unsigned: true,
         };
         assert_eq!(shown(&unsigned, "-1.0"), None);
+    }
+
+    /// The server writes a default in its own words, whatever the table was made with.
+    #[test]
+    fn a_default_that_reads_the_clock_is_known_by_its_words() {
+        for (default, clock) in [
+            ("CURRENT_TIMESTAMP", Clock::Now),
+            ("CURRENT_TIMESTAMP(3)", Clock::Now),
+            ("now()", Clock::Now),
+            ("now(6)", Clock::Now),
+            ("sysdate()", Clock::Now),
+            ("curdate()", Clock::Day),
+            ("curtime()", Clock::Hour),
+            ("curtime(2)", Clock::Hour),
+            ("(now() + interval 1 day)", Clock::Within),
+            ("date_format(curdate(),_utf8mb4\\'%Y\\')", Clock::Within),
+        ] {
+            assert_eq!(Clock::of(default), Some(clock), "{default}");
+        }
+        for default in ["uuid()", "(1 + 2)", "utc_timestamp()", "unix_timestamp()"] {
+            assert_eq!(Clock::of(default), None, "{default}");
+        }
+    }
+
+    #[test]
+    fn a_default_from_the_clock_is_that_of_the_server_and_not_of_this_session() {
+        let column = |kind, clock| Column {
+            has_default: true,
+            clock: Some(clock),
+            kind: Some(kind),
+            ..Column::described_as("c", &[])
+        };
+        let local = "CONVERT_TZ(UTC_TIMESTAMP(0), '+00:00', @@global.time_zone)";
+        for (kind, clock, sql) in [
+            (Kind::DateTime(0), Clock::Now, local.to_owned()),
+            (Kind::DateTime(3), Clock::Now, local.replace("(0)", "(3)")),
+            (Kind::Date, Clock::Day, format!("DATE({local})")),
+            (Kind::Date, Clock::Now, local.to_owned()),
+            (Kind::DateTime(0), Clock::Day, format!("DATE({local})")),
+            (Kind::Time(0), Clock::Hour, format!("TIME({local})")),
+        ] {
+            let filled = column(kind, clock).filled_in_by();
+            assert_eq!(filled, Some(FilledInBy::Stamp(sql)));
+        }
+        // It has a time zone, so the session does not matter.
+        assert_eq!(
+            column(Kind::Timestamp(0), Clock::Now).filled_in_by(),
+            Some(FilledInBy::Server)
+        );
+        for (kind, clock) in [
+            (Kind::DateTime(0), Clock::Within),
+            (Kind::Timestamp(0), Clock::Day),
+            (Kind::Year, Clock::Now),
+        ] {
+            assert_eq!(column(kind, clock).filled_in_by(), Some(FilledInBy::Person));
+        }
     }
 
     #[test]

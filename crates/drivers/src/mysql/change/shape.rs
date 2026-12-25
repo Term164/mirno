@@ -1,6 +1,6 @@
 //! Whether a table can take part in a change, and what it looks like.
 
-use super::column::{COLUMNS_SQL, Column};
+use super::column::{COLUMNS_SQL, Column, FilledInBy};
 use crate::{
     ChangeSet, DriverError, StoredValue,
     change::{
@@ -275,19 +275,26 @@ impl Shape {
             if given.contains(&at) {
                 continue;
             }
-            if column.default_is_stamped() {
-                given.push(at);
-                stamped.push(column.name.clone());
-            } else if column.has_default {
-                if self.keys.contains(&at) && !column.numbered {
+            match column.filled_in_by() {
+                Some(FilledInBy::Stamp(_)) => {
+                    given.push(at);
+                    stamped.push(column.name.clone());
+                }
+                Some(FilledInBy::Person) => {
+                    return Err(Unfit(format!(
+                        "Give {} a value. Its default uses the time of day, and Mirno cannot say what it would be in the time zone of the server.",
+                        label(&column.name)
+                    )));
+                }
+                Some(FilledInBy::Server) if self.keys.contains(&at) && !column.numbered => {
                     return Err(Unfit(format!(
                         "Give {} a value. It is part of the primary key, and the server would not say what it filled in.",
                         label(&column.name)
                     )));
                 }
-                filled_in.push(column.name.clone());
-            } else if !column.nullable {
-                return Err(Unfit(say::needs_value(&label(&column.name))));
+                Some(FilledInBy::Server) => filled_in.push(column.name.clone()),
+                None if column.nullable => {}
+                None => return Err(Unfit(say::needs_value(&label(&column.name)))),
             }
         }
         Ok(Adding {
@@ -489,9 +496,14 @@ impl Shape {
             Leading::Place => Vec::new(),
         };
         for (at, column) in self.chosen(chosen).enumerate() {
-            let value = news
-                .get(at)
-                .map_or_else(|| column.stamp(), |name| format!("q.{name}"));
+            let value = match (news.get(at), leading) {
+                (Some(name), _) => format!("q.{name}"),
+                (None, Leading::Key) => column.stamp(),
+                (None, Leading::Place) => match column.filled_in_by() {
+                    Some(FilledInBy::Stamp(sql)) => sql,
+                    _ => "NULL".to_owned(),
+                },
+            };
             let settled = column.settled(&value);
             wanted.push(bounded(&column.text_of(&settled), bytes_max));
             wanted.push(column.mark_of(&settled));

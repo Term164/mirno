@@ -557,6 +557,10 @@ async fn every_covered_type_goes_there_and_back_unchanged() {
         let sql = match column.as_str() {
             "bt" | "bits" => format!("SELECT {column} + 0 FROM kinds"),
             "f4" | "f8" => format!("SELECT {column} FROM kinds"),
+            "ts" => {
+                "SELECT CONVERT(CONVERT_TZ(ts, @@time_zone, '+00:00') USING utf8mb4) FROM kinds"
+                    .to_owned()
+            }
             _ => format!("SELECT CONVERT({column} USING utf8mb4) FROM kinds"),
         };
         assert_eq!(
@@ -763,6 +767,44 @@ async fn triggers_on_added_and_deleted_rows_are_found_and_undone() {
         assert_eq!(db.dump(table).await, before, "{text}");
         assert_eq!(db.dump("audit").await.len(), 0, "{text}");
     }
+}
+
+/// The test server is not in UTC, and the sessions of the driver are.
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn a_default_from_the_clock_is_what_another_program_would_have_got() {
+    let db = Db::new().await;
+    db.sql(
+        "CREATE TABLE clocked (id int AUTO_INCREMENT PRIMARY KEY, v int,
+           d date DEFAULT (curdate()), dn date DEFAULT (now()), dt datetime DEFAULT (now()),
+           dc datetime(3) DEFAULT CURRENT_TIMESTAMP(3), dd datetime DEFAULT (curdate()),
+           t time DEFAULT (curtime()), ts timestamp DEFAULT CURRENT_TIMESTAMP)",
+    )
+    .await;
+    db.give(&db.base.login, "SELECT ON `{db}`.clocked").await;
+    db.sql("INSERT INTO clocked (v) VALUES (1)").await;
+    let set = db.ready("INSERT INTO clocked (v) VALUES (2)").await;
+    assert_eq!(db.write(&set).await, CommitOutcome::Committed);
+    // Less than a minute lies between the two rows, also over midnight.
+    db.sql(
+        "CREATE TABLE apart AS SELECT b.id FROM clocked a JOIN clocked b ON a.v = 1 AND b.v = 2
+         WHERE abs(timestampdiff(SECOND, a.dt, b.dt)) < 60
+           AND abs(timestampdiff(SECOND, a.dc, b.dc)) < 60
+           AND abs(timestampdiff(SECOND, a.ts, b.ts)) < 60
+           AND date(b.dt) = b.d AND b.dn = b.d AND b.dd = b.d
+           AND abs(time_to_sec(timediff(time(b.dt), b.t))) < 60",
+    )
+    .await;
+    assert_eq!(
+        db.value("SELECT COUNT(*) FROM apart").await.as_deref(),
+        Some("1"),
+        "{:?}",
+        db.dump("clocked").await
+    );
+    db.sql("ALTER TABLE clocked ADD due datetime DEFAULT (now() + interval 1 day)")
+        .await;
+    let why = db.reason("INSERT INTO clocked (v) VALUES (3)").await;
+    assert!(why.contains("Give due a value"), "{why}");
 }
 
 #[tokio::test]

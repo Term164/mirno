@@ -82,6 +82,17 @@ impl Db<'_> {
         )
     }
 
+    /// The proposals of every project from `at` and before, as far as they can be read.
+    pub fn proposals_until(&self, at: &str) -> Result<Vec<Proposal>, StoreError> {
+        self.query_readable(
+            "proposal",
+            "SELECT format, mirno_open('proposals.json', id, json) AS json FROM proposals
+             WHERE created_at <= ?1",
+            [at],
+            format::read,
+        )
+    }
+
     /// The proposals of every project, as far as they can be read.
     pub fn all_proposals(&self) -> Result<Vec<Proposal>, StoreError> {
         self.query_readable(

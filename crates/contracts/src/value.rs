@@ -44,11 +44,11 @@ impl Cell {
             v: value.to_string(),
         }
     }
-    /// Approximate memory held by the value, used for byte budgets.
+    /// The text of a value that has one, as far as it is held.
     #[must_use]
-    pub fn weight(&self) -> usize {
-        16 + match self {
-            Self::Null | Self::Bool { .. } | Self::Bytes { .. } => 0,
+    pub fn as_text(&self) -> Option<&str> {
+        match self {
+            Self::Null | Self::Bool { .. } | Self::Bytes { .. } | Self::Unsupported { .. } => None,
             Self::Int { v }
             | Self::Decimal { v }
             | Self::Float { v }
@@ -57,8 +57,15 @@ impl Cell {
             | Self::Date { v }
             | Self::Time { v }
             | Self::Timestamp { v, .. }
-            | Self::Uuid { v }
-            | Self::Unsupported { type_name: v } => v.len(),
+            | Self::Uuid { v } => Some(v),
+        }
+    }
+    /// Approximate memory held by the value, used for byte budgets.
+    #[must_use]
+    pub fn weight(&self) -> usize {
+        16 + match self {
+            Self::Unsupported { type_name } => type_name.len(),
+            other => other.as_text().map_or(0, str::len),
         }
     }
 }

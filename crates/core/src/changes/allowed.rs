@@ -29,3 +29,19 @@ pub(super) fn rows_stay(rt: &ConnRuntime, table: &str) -> Option<String> {
         )
     })
 }
+
+/// Why a change does not touch these columns of a table, if so.
+pub(super) fn columns_stay<'a>(
+    rt: &ConnRuntime,
+    table: &str,
+    mut columns: impl Iterator<Item = &'a String>,
+) -> Option<String> {
+    columns
+        .find(|column| rt.restricted.contains(table, column))
+        .map(|column| {
+            format!(
+                "{} is a restricted column. Mirno does not change it.",
+                plain_name(column)
+            )
+        })
+}

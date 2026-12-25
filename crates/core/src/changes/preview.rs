@@ -2,7 +2,7 @@
 
 use super::{
     Preview,
-    allowed::refusal,
+    allowed::{columns_stay, refusal},
     states::{Step, after, may},
     words,
 };
@@ -22,6 +22,10 @@ use mirno_drivers::{ChangeRequest, Compared, ReadScope, Resolved, Session, Sessi
 use mirno_policy::ChangeStatement;
 use mirno_store::Moved;
 use std::{sync::Arc, time::Instant};
+
+/// Why a change cannot be reverted once its way back is gone.
+pub(super) const NO_OLD_VALUES: &str =
+    "The old values are not kept any more, so Mirno cannot revert this change.";
 
 pub(super) fn acted_on() -> ServiceError {
     ServiceError::new(
@@ -225,14 +229,8 @@ impl Service {
         if let Some(reason) = refusal(rt, statement.action(), &statement.table.name) {
             return Ok(ineligible(reason));
         }
-        let columns = statement.columns();
-        let restricted = columns
-            .iter()
-            .find(|column| rt.restricted.contains(&statement.table.name, column));
-        if let Some(column) = restricted {
-            return Ok(ineligible(format!(
-                "{column} is a restricted column. Mirno does not change it."
-            )));
+        if let Some(reason) = columns_stay(rt, &statement.table.name, statement.columns().iter()) {
+            return Ok(ineligible(reason));
         }
         let limits = &self.changes.limits;
         let request = ChangeRequest {
@@ -295,13 +293,14 @@ impl Service {
         session: &mut dyn Session,
     ) -> Result<Found, ServiceError> {
         let Some(way_back) = self.way_back(receipt).await? else {
-            return Ok(ineligible(
-                "The old values are not kept any more, so Mirno cannot revert this change.",
-            ));
+            return Ok(ineligible(NO_OLD_VALUES));
         };
         way_back.check_database(&session.identity().fingerprint, rt)?;
         let set = way_back.set.inverse();
-        if let Some(reason) = refusal(rt, set.action, &set.table.name) {
+        let table = &set.table.name;
+        if let Some(reason) = refusal(rt, set.action, table)
+            .or_else(|| columns_stay(rt, table, set.changed_columns.iter()))
+        {
             return Ok(ineligible(reason));
         }
         let limits = &self.changes.limits;

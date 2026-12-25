@@ -165,11 +165,6 @@ impl ChangesState {
         self.looks.guard().remove(proposal);
     }
 
-    /// Ends the previews that would take back this change, because they hold what it wrote.
-    fn end_reverts_of(&self, receipt: &ReceiptId) -> Vec<ProposalId> {
-        self.end_where(|preview| preview.reverts.as_ref() == Some(receipt))
-    }
-
     fn end_where(&self, over: impl Fn(&Preview) -> bool) -> Vec<ProposalId> {
         let mut looks = self.looks.guard();
         let ended: Vec<ProposalId> = looks

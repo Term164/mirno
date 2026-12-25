@@ -18,6 +18,8 @@ pub(crate) enum Step {
     EndUnapplied,
     /// What became of the commit is written down. A lost answer can still be settled later.
     Close,
+    /// The values of rows that it shows are not kept any longer.
+    LetGo,
     /// A person puts it away.
     Discard,
     /// A person goes on with it instead of drafting the same one again.
@@ -25,7 +27,7 @@ pub(crate) enum Step {
 }
 
 fn allowed(state: &ProposalState) -> &'static [Step] {
-    use Step::{Close, Discard, EndUnapplied, Execute, Expire, GoOn, LookUp};
+    use Step::{Close, Discard, EndUnapplied, Execute, Expire, GoOn, LetGo, LookUp};
     match state {
         ProposalState::Draft | ProposalState::Expired | ProposalState::Ineligible { .. } => {
             &[LookUp, Discard, GoOn]
@@ -33,7 +35,8 @@ fn allowed(state: &ProposalState) -> &'static [Step] {
         ProposalState::Previewed { .. } => &[LookUp, Expire, Execute, Discard, GoOn],
         ProposalState::Executing => &[EndUnapplied, Close, GoOn],
         // They ended without a change, so they can be tried again. They stay as the record of it.
-        ProposalState::Conflict { .. } | ProposalState::Failed { .. } => &[LookUp, GoOn],
+        ProposalState::Conflict { .. } => &[LookUp, LetGo, GoOn],
+        ProposalState::Failed { .. } => &[LookUp, GoOn],
         ProposalState::OutcomeUnknown { .. } => &[Close],
         ProposalState::Committed { .. } => &[],
         ProposalState::Discarded => &[Discard],

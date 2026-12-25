@@ -15,6 +15,7 @@ use my_support::Scratch;
 
 const SETUP: &str = r#"
 SET SESSION sql_mode = '';;
+SET SESSION time_zone = '+00:00';;
 CREATE TABLE v (
   id INT PRIMARY KEY, ti TINYINT, tu TINYINT UNSIGNED, flag TINYINT(1), wide TINYINT(4),
   bu BIGINT UNSIGNED, bi BIGINT, mi MEDIUMINT, bit1 BIT(1), bit12 BIT(12), bit64 BIT(64),

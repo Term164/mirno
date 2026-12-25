@@ -460,7 +460,8 @@ async fn generated_expressions_are_printed_escaped_and_their_mentions_are_still_
 #[ignore = "needs a server"]
 async fn a_zoned_timestamp_is_bound_as_the_same_instant_in_utc() {
     let scratch = Scratch::with(
-        "CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP(3) NULL, plain DATETIME(3));;\
+        "SET SESSION time_zone = '+00:00';;\
+         CREATE TABLE ev (id INT PRIMARY KEY, at TIMESTAMP(3) NULL, plain DATETIME(3));;\
          INSERT INTO ev VALUES (1, '2026-12-22 09:00:00.250', '2026-12-22 09:00:00.250'), \
          (2, '2026-12-22 11:00:00', '2026-12-22 11:00:00')",
     )

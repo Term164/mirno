@@ -576,17 +576,91 @@ async fn the_way_back_is_deleted_after_seven_days_or_when_a_person_says_so() {
     assert_eq!(left, 0);
 }
 
+/// A paused revert shows the values that stand in its way, and keeps them with its state.
+#[tokio::test]
+async fn a_paused_revert_does_not_outlive_the_old_values() {
+    let b = Bench::new().await;
+    let first = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);
+    b.sql(LOCAL, "UPDATE accounts SET note = 'mine' WHERE id = 118");
+    let back = b.revert(&first.id).await.unwrap();
+    b.preview(&back).await.unwrap();
+    assert!(matches!(
+        b.proposal(&back.id).await.state,
+        ProposalState::Conflict { .. }
+    ));
+    let forget = Request::ForgetRecovery {
+        receipt_id: first.id.clone(),
+    };
+    b.h.req(forget).await.unwrap();
+    let state = b.proposal(&back.id).await.state;
+    assert!(
+        matches!(state, ProposalState::Ineligible { .. }),
+        "{state:?}"
+    );
+}
+
+/// The rows of a conflict are values of a database too, so they are not kept for longer.
+#[tokio::test]
+async fn a_conflict_keeps_its_rows_no_longer_than_old_values_are_kept() {
+    let b = Bench::new().await;
+    let draft = b.draft(LOCAL, DISABLE).await;
+    let preview = preview_id(&b.preview(&draft).await.unwrap().proposal);
+    b.sql(LOCAL, "UPDATE accounts SET note = 'mine' WHERE id = 118");
+    b.approve(&draft.id, &preview).await.unwrap();
+    let ProposalState::Conflict { summary, rows } = b.proposal(&draft.id).await.state else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    let b = b.restart_later(6).await;
+    let ProposalState::Conflict { rows, .. } = b.proposal(&draft.id).await.state else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    let b = b.restart_later(2).await;
+    assert_eq!(
+        b.proposal(&draft.id).await.state,
+        ProposalState::Conflict {
+            summary,
+            rows: Vec::new()
+        }
+    );
+    // It can still be looked up again and made.
+    assert_eq!(receipt(&b.apply(&draft).await).rows, 3);
+}
+
+#[tokio::test]
+async fn a_revert_does_not_write_a_column_that_was_restricted_since() {
+    let b = Bench::new().await;
+    let first = receipt(&b.apply(&b.draft(LOCAL, DISABLE).await).await);
+    let changed = b.rows(LOCAL);
+    let restricted = ConnectionSeed {
+        restricted_columns: vec![("accounts".into(), "status".into())],
+        ..seed(LOCAL, Environment::Local, false)
+    };
+    b.h.service.update_connection(restricted).await.unwrap();
+    let back = b.revert(&first.id).await.unwrap();
+    let ProposalState::Ineligible { reason } = b.preview(&back).await.unwrap().proposal.state
+    else {
+        panic!()
+    };
+    assert_eq!(
+        reason,
+        "status is a restricted column. Mirno does not change it."
+    );
+    assert_eq!(b.rows(LOCAL), changed);
+}
+
 impl Bench {
     /// The clock of a test starts anew with the service, so the stored times are moved back.
     async fn restart_later(self, days: i64) -> Self {
-        Sqlite::open(self.h.dir.join("mirno.sqlite3"))
-            .unwrap()
-            .execute(
-                "UPDATE recoveries SET expires_at =
-                   strftime('%Y-%m-%dT%H:%M:%fZ', expires_at, ?1)",
-                [format!("-{days} days")],
-            )
-            .unwrap();
+        let raw = Sqlite::open(self.h.dir.join("mirno.sqlite3")).unwrap();
+        for (table, column) in [("recoveries", "expires_at"), ("proposals", "created_at")] {
+            let sql = format!(
+                "UPDATE {table} SET {column} = strftime('%Y-%m-%dT%H:%M:%fZ', {column}, ?1)"
+            );
+            raw.execute(&sql, [format!("-{days} days")]).unwrap();
+        }
+        drop(raw);
         self.restart().await
     }
 }
