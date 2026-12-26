@@ -96,6 +96,7 @@ export type Response =
   | { kind: "settleOutcome"; receipt: Receipt }
   | { kind: "forgetRecovery"; receipt: Receipt }
   | { kind: "openSetup" }
+  | { kind: "addSample"; connection: Connection }
   | { kind: "checkForUpdate"; update: UpdateCheck }
   | { kind: "getProblemReport"; report: string }
   | { kind: "openHelp" };

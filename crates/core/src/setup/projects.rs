@@ -2,6 +2,7 @@
 
 use crate::{
     Service,
+    state::Serial,
     util::{invalid, not_found},
 };
 use mirno_contracts::{ErrorCode, Project, ProjectId, ServiceError, SetupResponse};
@@ -38,8 +39,17 @@ impl Service {
         self: &Arc<Self>,
         name: String,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.serial().await;
-        let name = self.project_name(&name).await?;
+        let serial = self.setup.serial().await;
+        let project = self.create_project_in(&serial, &name).await?;
+        Ok(SetupResponse::CreateProject { project })
+    }
+
+    pub(super) async fn create_project_in(
+        &self,
+        _alone: &Serial<'_>,
+        name: &str,
+    ) -> Result<Project, ServiceError> {
+        let name = self.project_name(name).await?;
         let projects = self.db(|db| db.list_projects()).await?;
         if projects.len() >= self.setup.limits.projects_max {
             return Err(invalid(format!(
@@ -57,7 +67,7 @@ impl Service {
         let stored = project.clone();
         self.db(move |db| db.upsert_project(&stored)).await?;
         self.publish_project(&project).await;
-        Ok(SetupResponse::CreateProject { project })
+        Ok(project)
     }
 
     pub(crate) async fn rename_project(
@@ -83,16 +93,23 @@ impl Service {
     }
 }
 
+pub(super) fn is_project_name_taken(
+    projects: &[Project],
+    name: &str,
+    own: Option<&ProjectId>,
+) -> bool {
+    let wanted = name.to_lowercase();
+    projects
+        .iter()
+        .any(|p| Some(&p.id) != own && p.name.trim().to_lowercase() == wanted)
+}
+
 fn ensure_project_name_free(
     projects: &[Project],
     name: &str,
     own: Option<&ProjectId>,
 ) -> Result<(), ServiceError> {
-    let wanted = name.to_lowercase();
-    let taken = projects
-        .iter()
-        .any(|p| Some(&p.id) != own && p.name.trim().to_lowercase() == wanted);
-    if taken {
+    if is_project_name_taken(projects, name, own) {
         return Err(ServiceError::new(
             ErrorCode::NameTaken,
             format!("A project called {name} already exists. Choose another name."),

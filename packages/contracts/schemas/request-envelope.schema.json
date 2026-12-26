@@ -1315,6 +1315,20 @@
           ]
         },
         {
+          "description": "Adds the made-up database as a local connection, or finds the one that is there. It never\ngoes into a project that has connections.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "addSample"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
           "description": "Asks the public repository of Mirno for its newest version. Nothing else is sent, and only this request asks.",
           "type": "object",
           "properties": {

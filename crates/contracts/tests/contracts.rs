@@ -395,7 +395,7 @@ const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCat
     runArtifact cancelQuery acknowledgeBatch getPage getCellValue saveResult explainArtifact listSavedQueries \
     saveQuery deleteSavedQuery listProviders chooseProgram forgetProgram sendPrompt draftSummary stopTurn resolveAccess \
     listGrants revokeGrant listClients pairClient removeClient listProposals getProposal discardProposal copyProposal testOnDump \
-    openReview listReceipts draftChange getEditing draftEdits draftNewRow draftDeletion revertReceipt checkOutcome settleOutcome forgetRecovery openSetup \
+    openReview listReceipts draftChange getEditing draftEdits draftNewRow draftDeletion revertReceipt checkOutcome settleOutcome forgetRecovery openSetup addSample \
     checkForUpdate getProblemReport openHelp";
 
 #[test]

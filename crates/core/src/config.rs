@@ -122,6 +122,8 @@ pub struct RemovalPrompt {
     pub environment: Environment,
     /// File name or host and port. Never a user name.
     pub endpoint_label: String,
+    /// Whether the database goes too. Only the sample's, which Mirno wrote itself.
+    pub deletes_file: bool,
 }
 
 /// What the person is asked before a connection gets less protection.

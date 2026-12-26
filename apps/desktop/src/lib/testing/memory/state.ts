@@ -20,6 +20,7 @@ import {
   type Target,
   type ThreadSummary,
 } from "@mirno/contracts";
+import { lumenConnections, noCapabilitiesYet } from "../lumen";
 import { Failure, notFound } from "./failure";
 
 /** The version this service says it has. */
@@ -145,6 +146,44 @@ export class MemoryState {
     if (!found)
       throw new Failure({ code: "NOT_FOUND", message: "That connection does not exist." });
     return found;
+  }
+
+  /** The sample shop, made the first time. Its tables are those of every connection here. */
+  sampleConnection(): Connection {
+    const { name, fileName, projectName } = defaults.sample;
+    const there = this.connections.find((c) => c.endpoint === fileName);
+    if (there) return there;
+    const own = this.projects.filter((p) => !p.sampleData);
+    let project = own.find((p) => !this.connections.some((c) => c.projectId === p.id));
+    if (!project) {
+      project = {
+        id: this.id("prj"),
+        name: own.length > 0 ? name : projectName,
+        defaultConnectionId: null,
+        sampleData: false,
+      };
+      this.projects = [...this.projects, project];
+      this.emit({ kind: "project", project });
+    }
+    const connection: Connection = {
+      ...lumenConnections()[0]!,
+      id: this.id("con"),
+      projectId: project.id,
+      name,
+      revision: 1,
+      environment: "local",
+      agentReads: "ask",
+      endpoint: fileName,
+      userDefined: true,
+      status: { kind: "disconnected" },
+      capabilities: noCapabilitiesYet,
+    };
+    this.connections = [...this.connections, connection];
+    this.emit({ kind: "connection", connection });
+    const home = { ...project, defaultConnectionId: connection.id };
+    this.projects = this.projects.map((p) => (p.id === home.id ? home : p));
+    this.emit({ kind: "project", project: home });
+    return connection;
   }
 
   targetOf(connection: Connection): Target {

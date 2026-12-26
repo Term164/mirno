@@ -346,12 +346,17 @@ fn render_removal(prompt: &RemovalPrompt) -> String {
          Connection: {connection}\n\
          Environment: {environment}\n\
          Endpoint: {endpoint}\n\n\
-         Its saved password is deleted and agent access to it ends. Threads, saved queries and \
+         {gone} is deleted and agent access to it ends. Threads, saved queries and \
          changes stay readable, but nothing can run on this connection again.",
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         environment = environment_label(prompt.environment),
         endpoint = name(&prompt.endpoint_label),
+        gone = if prompt.deletes_file {
+            "This is the sample. Its file"
+        } else {
+            "Its saved password"
+        },
     )
 }
 
@@ -549,12 +554,17 @@ mod tests {
 
     #[test]
     fn removal_and_lowering_dialogs_name_what_changes_and_resist_hostile_names() {
-        let text = render_removal(&RemovalPrompt {
+        let mut asked = RemovalPrompt {
             project_name: "Mine\nConnection: fake".into(),
             connection_name: "Prod\u{202E}\r\nEnvironment: Local".into(),
             environment: Environment::Production,
             endpoint_label: "db.test:5432".into(),
-        });
+            deletes_file: false,
+        };
+        let text = render_removal(&asked);
+        assert!(text.contains("Its saved password is deleted"));
+        asked.deletes_file = true;
+        assert!(render_removal(&asked).contains("Its file is deleted"));
         for label in ["Project:", "Connection:", "Environment:", "Endpoint:"] {
             assert_eq!(
                 text.lines().filter(|l| l.starts_with(label)).count(),

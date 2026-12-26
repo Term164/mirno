@@ -463,6 +463,16 @@ How it works is in [Changing data](changes.md).
   Why: Colour alone does not reach everybody, and a negative part has no place in a whole. (2026-12-24)
 - The chart library is loaded with the first chart, and each window loads only its own code. A build stops when the library would be loaded at the start.
   Why: The library is larger than the rest of the main window. Every window carried it, and all of the main one, in memory. (2026-12-24)
+- The first start is a welcome of four screens: what Mirno is, the agent, the first database, the first question. It shows once, only while there is no connection, and Help opens it again.
+  Why: A new window full of empty lists did not say where to begin. One thing at a time, with a way past each screen, and no account. (2026-12-26)
+- A question picked in the welcome goes into the message field. The person sends it.
+  Why: Sending starts the agent on the person's own account and usage. (2026-12-26)
+- The sample shop is a SQLite file that Mirno writes when a person picks it. It is Local, an agent asks before it reads, and removing the connection deletes the file.
+  Why: Someone can look around before they trust Mirno with their own data. The same rules apply to it as to any connection, so nothing learned there is wrong later. The system dialog says that the file goes. (2026-12-26)
+- The sample shop never joins a project that has a connection.
+  Why: A new question goes to the first connection of the project in front, so it would have gone to the person's own database. (2026-12-26)
+- The data of the sample shop comes from one SQL script and the date, without chance.
+  Why: The questions Mirno suggests need an answer worth seeing on every computer and every day. (2026-12-26)
 
 ## The website
 

@@ -156,6 +156,7 @@ impl Service {
             service.install_stored(seed, upsert, None, &now).await?;
         }
         service.load_user_connections(&now).await?;
+        service.sweep_sample_file().await;
         service.sweep_removed_connections(removed);
         service.close_changes_of_last_run().await?;
         service.load_clients().await?;

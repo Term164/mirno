@@ -3,11 +3,12 @@ use crate::{
     WriteLimits, WriteRights,
 };
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use mirno_contracts::{
     Capabilities, Capability, CatalogTable, Cell, DatabaseObjects, DefinedObject, ExplainNode,
     QueryParam, ResultColumn, TableRef, TruncationReason,
 };
-use std::{sync::Arc, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 
 /// Stable fingerprint of the server or file actually reached. Compared at every execution.
@@ -312,4 +313,13 @@ pub async fn finish_interrupted_write(endpoint: &Endpoint) -> Result<(), DriverE
         // A server does this on its own.
         Endpoint::Postgres(_) | Endpoint::Mysql(_) => Ok(()),
     }
+}
+
+/// Writes the sample shop, a small SQLite database with made-up data. Its orders end the day before
+/// `today`. A file that is at `path` goes.
+///
+/// # Errors
+/// Fails when the file cannot be written. Nothing is left of it then.
+pub async fn write_sample(path: &Path, today: NaiveDate) -> Result<(), DriverError> {
+    crate::sqlite::write_sample(path, today).await
 }

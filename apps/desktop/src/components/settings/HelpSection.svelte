@@ -1,15 +1,21 @@
 <script lang="ts">
   import { Check, Copy } from "@lucide/svelte";
   import { onMount } from "svelte";
-  import { useApp } from "../../context";
+  import { useApp, useUi } from "../../context";
   import { CopyFeedback } from "../../lib/clipboard.svelte";
   import { prefs } from "../../lib/prefs.svelte";
   import { updateText } from "../../lib/state/help.svelte";
 
   const app = useApp();
+  const ui = useUi();
   const help = app.help;
   const feedback = new CopyFeedback();
   let report = $state<string | null>(null);
+
+  function showWelcome(): void {
+    ui.settingsOpen = false;
+    app.welcome.show();
+  }
 
   onMount(async () => {
     report = await help.report();
@@ -95,6 +101,14 @@
       ? "Say what you did and what happened, then paste the report. Everyone can read it there."
       : "There is no public place for reports yet. Send it to the person who gave you Mirno."}
   </p>
+</section>
+
+<section aria-labelledby="help-welcome">
+  <h3 id="help-welcome">Welcome</h3>
+  <p>The screens of the first start, with the sample shop to look around in.</p>
+  <div class="bar">
+    <button type="button" class="m-btn" onclick={showWelcome}>Show the welcome again</button>
+  </div>
 </section>
 
 {#if help.publicPages}

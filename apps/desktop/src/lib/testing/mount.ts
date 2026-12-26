@@ -4,6 +4,7 @@ import App from "../../App.svelte";
 import ReviewApp from "../../components/review/ReviewApp.svelte";
 import Components from "./Components.svelte";
 import Gallery from "./Gallery.svelte";
+import { prefs } from "../prefs.svelte";
 import { FIXTURE_NAMES, fixture, type FixtureName } from "./fixtures";
 import { sleep } from "./memory/failure";
 import { createMemoryTransport } from "./memory-transport";
@@ -45,6 +46,7 @@ export async function mountFixture(target: HTMLElement, name: string): Promise<v
   }
   const params = new URLSearchParams(location.search);
   const { seed, open } = fixture(name);
+  prefs.setWelcomed(name !== "first-start");
   const transport = createMemoryTransport(seed, {
     streamDelayMs: Number(params.get("stream") ?? defaults.memoryService.gallery.streamDelayMs),
     confirmDelayMs: Number(params.get("confirm") ?? defaults.memoryService.gallery.confirmDelayMs),

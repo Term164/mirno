@@ -5,6 +5,7 @@ import { render } from "vitest-browser-svelte";
 import App from "../../App.svelte";
 import ReviewApp from "../../components/review/ReviewApp.svelte";
 import SetupApp from "../../components/setup/SetupApp.svelte";
+import { prefs } from "../prefs.svelte";
 import { SetupClient } from "../setup/client";
 import Charts from "./Charts.svelte";
 import Components from "./Components.svelte";
@@ -73,6 +74,7 @@ async function openWindow(
   change: (from: Fixture) => Fixture = (from) => from,
 ): Promise<void> {
   const { seed, open } = change(fixture(name));
+  prefs.setWelcomed(name !== "first-start");
   const transport = createMemoryTransport(seed, { agentDelayMs: 0 });
   await draw(App, {
     client: new MirnoClient(transport),
@@ -207,8 +209,36 @@ const inRail = (view: string) => async () => {
   await press("tab", view);
 };
 
+/** The welcome, as far as this screen. The one before it is left with this button. */
+async function openWelcome(
+  leave: (string | RegExp)[],
+  title: string,
+  change?: (from: Fixture) => Fixture,
+): Promise<void> {
+  await openWindow("first-start", change);
+  for (const button of leave) await press("button", button);
+  await until(() => document.querySelector("#welcome-title")?.textContent === title);
+}
+const TO_DATABASE = ["Get started", "Continue"];
+
 export const WINDOW_SCENES: Scenes = {
   ...Object.fromEntries(FIXTURE_NAMES.map((name) => [name, () => openWindow(name)])),
+  "welcome: agent": () => openWelcome(["Get started"], "Your agent"),
+  "welcome: no agent": () => openWelcome(["Get started"], "Your agent", withoutAgent),
+  "welcome: database": () => openWelcome(TO_DATABASE, "Your first database"),
+  "welcome: setting up": async () => {
+    await openWelcome(TO_DATABASE, "Your first database");
+    await press("button", /^Connect a database/);
+    await shows("[role='dialog'] [role='status'] p, [role='dialog'] [role='alert']");
+  },
+  "welcome: question": () =>
+    openWelcome([...TO_DATABASE, /^Explore the sample shop/], "Ask your first question"),
+  "welcome: question without an agent": () =>
+    openWelcome(
+      ["Get started", "Continue without an agent", /^Explore the sample shop/],
+      "Look around first",
+      withoutAgent,
+    ),
   "long names: a result": () => openWindow("investigation", withLongNames),
   "long names: a preview": () => openWindow("preview", withLongNames),
   "long names: a request": () => openWindow("program-request", withLongNames),

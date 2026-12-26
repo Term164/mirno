@@ -17,11 +17,24 @@ pub struct Defaults {
     pub pairing: Pairing,
     pub grants: Grants,
     pub setup: Setup,
+    pub sample: Sample,
     pub changes: Changes,
     pub windows: Windows,
     pub layout: Layout,
     pub dev_server: DevServer,
     pub bridge: Bridge,
+}
+
+/// The made-up database for a person who wants to look around first. It is written when they ask.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sample {
+    pub name: String,
+    /// Names the project that is made for it where a person has none yet. Their own databases can
+    /// go there later. Beside other projects it is named like the sample.
+    pub project_name: String,
+    /// In Mirno's data folder.
+    pub file_name: String,
 }
 
 /// How much one chart shows. The windows hold to it, and agents are told.

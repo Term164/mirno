@@ -1,4 +1,10 @@
-import type { Catalog, Cell, ResultColumn } from "@mirno/contracts";
+import {
+  defaults,
+  type Catalog,
+  type Cell,
+  type Connection,
+  type ResultColumn,
+} from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
 import { providers } from "./testing/lumen";
 import { chartIdeas, suggestChart, suggestQuestions } from "./suggest";
@@ -124,6 +130,11 @@ describe("suggestQuestions", () => {
   it("offers what a provider with fixed answers can answer, and not more than fits", () => {
     const examples = ["One?", "Two?", "Three?", "Four?"];
     expect(suggestQuestions({ ...provider, examples }, null)).toEqual(["One?", "Two?", "Three?"]);
+  });
+
+  it("asks about the sample what only the sample can answer", () => {
+    const sample = { userDefined: true, endpoint: defaults.sample.fileName } as Connection;
+    expect(suggestQuestions(provider, null, sample)).toEqual(defaults.sample.questions);
   });
 
   it("offers nothing for any other provider until the tables are known", () => {

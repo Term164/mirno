@@ -24,14 +24,20 @@ import {
  */
 
 const available = { kind: "available" } as const;
-const allCapabilities: Capabilities = {
-  introspection: available,
-  cancellation: available,
-  safeReads: available,
-  explain: available,
-  transactionalWrites: available,
-  recovery: available,
-};
+const everything = (capability: Capabilities["introspection"]): Capabilities => ({
+  introspection: capability,
+  cancellation: capability,
+  safeReads: capability,
+  explain: capability,
+  transactionalWrites: capability,
+  recovery: capability,
+});
+export const allCapabilities = everything(available);
+/** What a connection can do that was never connected. */
+export const noCapabilitiesYet = everything({
+  kind: "disabled",
+  reason: "Connect to the database first.",
+});
 
 function connection(
   id: string,

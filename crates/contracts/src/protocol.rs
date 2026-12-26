@@ -127,6 +127,9 @@ contract! {
         /// Asks the host to open the trusted setup window, for a new connection or for an
         /// existing one. It does nothing else: the window carries its own requests.
         OpenSetup { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
+        /// Adds the made-up database as a local connection, or finds the one that is there. It never
+        /// goes into a project that has connections.
+        AddSample,
 
         /// Asks the public repository of Mirno for its newest version. Nothing else is sent, and only this request asks.
         CheckForUpdate,
@@ -227,6 +230,7 @@ contract! {
         SettleOutcome { receipt: Receipt },
         ForgetRecovery { receipt: Receipt },
         OpenSetup,
+        AddSample { connection: Connection },
 
         CheckForUpdate { update: UpdateCheck },
         GetProblemReport { report: String },

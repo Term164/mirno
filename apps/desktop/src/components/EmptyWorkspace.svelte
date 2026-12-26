@@ -1,11 +1,12 @@
 <script lang="ts">
   import { StateNotice } from "@mirno/views";
-  import { useApp } from "../context";
+  import { useApp, useUi } from "../context";
   import { useCommands } from "../lib/commands/commands.svelte";
   import { canBeAsked } from "../lib/rules/provider";
   import AgentSetup from "./AgentSetup.svelte";
 
   const app = useApp();
+  const ui = useUi();
   const commands = useCommands();
   const agent = $derived(canBeAsked(app.providers.selected));
   const noConnections = $derived(app.projectConnections.length === 0);
@@ -30,7 +31,7 @@
         You ask in your own words, and the agent finds the answer in your data. Mirno uses an agent
         on this computer with your own account. One is enough.
       </p>
-      <AgentSetup />
+      <AgentSetup level={3} onReady={() => ui.composerFocus.request()} />
       <h2 class="or">Or start without one</h2>
       <p>
         Pick a table in the Explorer, or write SQL. New tabs start on {app.defaultConnection

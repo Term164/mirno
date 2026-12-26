@@ -32,9 +32,16 @@ import { TableRows } from "./table-rows";
 import type { Tab, TabLookup, TabSet } from "./tabs.svelte";
 import { ThreadsState } from "./threads.svelte";
 import { WorkspaceRegistry } from "./workspaces.svelte";
+import { WelcomeState } from "./welcome.svelte";
 import { Workspace, upsertById } from "./workspace.svelte";
 
 export type Phase = "starting" | "ready" | "failed";
+
+/** What the setup window opens with: a project to add to, or a connection to edit. */
+interface SetupAddress {
+  projectId: ProjectId | null;
+  connectionId: ConnectionId | null;
+}
 
 /** What the service can ask of the window itself. */
 export interface WindowActions {
@@ -75,6 +82,7 @@ export class AppState implements StateHost {
   readonly agentPrograms: AgentProgramsState;
   readonly proposals: ProposalsState;
   readonly help: HelpState;
+  readonly welcome: WelcomeState;
   /** What a tab asks of the window to describe itself. */
   readonly tabLookup: TabLookup = {
     connection: (id) => this.connection(id),
@@ -98,6 +106,7 @@ export class AppState implements StateHost {
     this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));
     this.proposals = new ProposalsState(this);
     this.help = new HelpState(this);
+    this.welcome = new WelcomeState(this);
     this.runner = new QueryRunner(this);
     this.queries = new QueryTabs(this, this.runner);
     this.tables = new TableRows(this);
@@ -272,6 +281,7 @@ export class AppState implements StateHost {
       const projectId = known ? this.projectId : (this.projects[0]?.id ?? null);
       if (projectId) this.workspace = this.workspaceFor(projectId);
       this.access.programsAsk(boot.accessRequests);
+      this.welcome.started();
       this.phase = "ready";
       this.clock.start();
       if (boot.publicPages && prefs.checkForUpdates) void this.help.check({ quietly: true });
@@ -376,10 +386,12 @@ export class AppState implements StateHost {
         this.threads.handleAgent(event.event);
         break;
       case "connection":
-        this.#connectionChanged(event.connection);
+        this.connectionChanged(event.connection);
         break;
       case "project":
         this.projects = upsertById(this.projects, event.project);
+        // A window that had none to show takes the first one.
+        if (!this.projectId) void this.selectProject(event.project.id);
         break;
       case "providers":
         this.providers.list = event.providers;
@@ -434,8 +446,10 @@ export class AppState implements StateHost {
   }
 
   /** A connection was added, edited or reconnected. A new local one connects like the others do. */
-  #connectionChanged(connection: Connection): void {
+  connectionChanged(connection: Connection): void {
+    const known = this.connection(connection.id) !== null;
     const { fresh } = this.connections.changed(connection);
+    if (!known) this.welcome.connected(connection);
     if (
       fresh &&
       connection.projectId === this.projectId &&
@@ -468,10 +482,17 @@ export class AppState implements StateHost {
     return this.openSetup({ projectId, connectionId: id });
   }
 
-  /** Asks the service to open the setup window. On the desktop the host opens it. */
-  async openSetup(
-    target: { projectId?: ProjectId | null; connectionId?: ConnectionId | null } = {},
-  ): Promise<void> {
+  /** Opens the setup window, and says in the project pane when that does not work. */
+  async openSetup(target: Partial<SetupAddress> = {}): Promise<void> {
+    const problem = await this.trySetup(target);
+    if (problem) this.report(problem);
+  }
+
+  /**
+   * Asks the service to open the setup window. On the desktop the host opens it. Returns what was
+   * in the way.
+   */
+  async trySetup(target: Partial<SetupAddress> = {}): Promise<ServiceError | null> {
     const address = {
       projectId: target.projectId ?? null,
       connectionId: target.connectionId ?? null,
@@ -479,9 +500,8 @@ export class AppState implements StateHost {
     try {
       await this.client.request({ kind: "openSetup", ...address });
     } catch (error) {
-      this.report(error);
-      return;
+      return toServiceError(error);
     }
-    if (!this.pageOpener("setup", address)) this.report(TAB_BLOCKED);
+    return this.pageOpener("setup", address) ? null : TAB_BLOCKED;
   }
 }

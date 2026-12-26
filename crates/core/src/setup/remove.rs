@@ -30,7 +30,9 @@ impl Service {
             connection_name: rt.name(),
             environment: rt.seed.environment,
             endpoint_label: rt.seed.endpoint_label.clone(),
+            deletes_file: self.is_last_on_sample(&rt),
         };
+        let deletes_file = prompt.deletes_file;
         if !self.confirm(Question::Removal(prompt)).await {
             return Err(denied(
                 "The removal was not confirmed. Nothing was removed.",
@@ -84,6 +86,9 @@ impl Service {
         }
         self.setup.mark_removed(&id);
         self.remove_runtime(&id).await;
+        if deletes_file {
+            self.delete_sample_file().await;
+        }
         self.record_connection(request_id, &rt, Outcome::ConnectionRemoved)
             .await;
         self.hub

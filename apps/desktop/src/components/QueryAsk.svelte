@@ -16,10 +16,12 @@
   const ideas = $derived(
     problem || written
       ? []
-      : suggestQuestions(app.providers.selected, catalog).map((question) => ({
-          label: question,
-          question,
-        })),
+      : suggestQuestions(app.providers.selected, catalog, app.connection(tab.connectionId)).map(
+          (question) => ({
+            label: question,
+            question,
+          }),
+        ),
   );
 </script>
 

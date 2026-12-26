@@ -14,6 +14,7 @@ mod contract_document;
 mod identity;
 mod refusals;
 mod removal;
+mod sample;
 mod secrets;
 mod support;
 mod windows;

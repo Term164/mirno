@@ -2,7 +2,7 @@
 //!
 //! Every session is read-only: `SQLITE_OPEN_READ_ONLY`, `mode=ro`, `query_only`, an authorizer
 //! and tightened engine limits. Only `change` opens a file for writing, for one change that a
-//! person approved.
+//! person approved. `sample` writes a new file of its own and never touches another.
 
 mod bind;
 mod catalog;
@@ -14,6 +14,7 @@ mod functions;
 mod guard;
 mod identity;
 mod plan;
+mod sample;
 mod scope;
 mod stream;
 mod uri;
@@ -27,6 +28,7 @@ use crate::{
     session_capabilities,
 };
 use async_trait::async_trait;
+use chrono::NaiveDate;
 use control::{Control, StuckGauge};
 use mirno_contracts::{
     Capabilities, Capability, CatalogTable, DatabaseObjects, DefinedObject, ErrorCode,
@@ -61,6 +63,14 @@ pub(crate) async fn open_writer(
 pub(crate) async fn finish_interrupted_write(path: &Path) -> Result<(), DriverError> {
     let path = path.to_path_buf();
     tokio::task::spawn_blocking(move || change::finish_interrupted_write(&path))
+        .await
+        .map_err(|_| closed())?
+}
+
+/// See [`crate::write_sample`].
+pub(crate) async fn write_sample(path: &Path, today: NaiveDate) -> Result<(), DriverError> {
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || sample::write(&path, today))
         .await
         .map_err(|_| closed())?
 }

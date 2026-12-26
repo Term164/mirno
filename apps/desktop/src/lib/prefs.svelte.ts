@@ -85,6 +85,11 @@ const STORED = {
     (raw) => raw === "yes",
     (on) => (on ? "yes" : null),
   ),
+  welcomed: stored(
+    "mirno.welcomed",
+    (raw) => raw === "yes",
+    (seen) => (seen ? "yes" : null),
+  ),
   provider: text("mirno.provider"),
   model: text("mirno.model"),
   effort: text("mirno.effort"),
@@ -155,6 +160,8 @@ class Preferences {
   density = $state<Density>("compact");
   /** Whether Mirno looks for a newer version when it starts. Only a person turns it on. */
   checkForUpdates = $state(false);
+  /** Whether the welcome of the first start was seen or skipped. */
+  welcomed = $state(false);
   layout = $state<SavedLayout>(defaultLayout());
   provider = $state<string | null>(null);
   model = $state<string | null>(null);
@@ -187,6 +194,7 @@ class Preferences {
     this.effort = STORED.effort.read();
     this.#usedModels = STORED.usedModels.read();
     this.checkForUpdates = STORED.checkForUpdates.read();
+    this.welcomed = STORED.welcomed.read();
     this.#storePaint();
     this.apply();
     this.#listen();
@@ -295,6 +303,11 @@ class Preferences {
   setCheckForUpdates(on: boolean): void {
     this.checkForUpdates = on;
     STORED.checkForUpdates.write(on);
+  }
+
+  setWelcomed(seen: boolean): void {
+    this.welcomed = seen;
+    STORED.welcomed.write(seen);
   }
 
   setDensity(density: Density): void {

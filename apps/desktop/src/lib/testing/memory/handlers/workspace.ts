@@ -1,6 +1,6 @@
 import type { Connection } from "@mirno/contracts";
 import { providerStatusText } from "../../../rules/provider";
-import { definitionOf, lumenCatalog } from "../../lumen";
+import { allCapabilities, definitionOf, lumenCatalog, noCapabilitiesYet } from "../../lumen";
 import { Failure } from "../failure";
 import { FIXTURE_VERSION, type MemoryState } from "../state";
 import type { Handlers } from "./types";
@@ -33,6 +33,8 @@ export const workspaceHandlers = {
     const next: Connection = {
       ...current,
       status: { kind: "connected", serverVersion: SERVER_VERSION },
+      capabilities:
+        current.capabilities === noCapabilitiesYet ? allCapabilities : current.capabilities,
     };
     service.connections = service.connections.map((c) => (c.id === current.id ? next : c));
     service.emit({ kind: "connection", connection: next });
@@ -73,6 +75,7 @@ export const workspaceHandlers = {
   },
   listProviders: (service) => ({ kind: "listProviders", providers: service.providers }),
   openSetup: () => ({ kind: "openSetup" }),
+  addSample: (service) => ({ kind: "addSample", connection: service.sampleConnection() }),
   checkForUpdate: (service) => {
     needPublicPages(service);
     const version = service.newestRelease;

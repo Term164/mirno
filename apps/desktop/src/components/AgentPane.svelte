@@ -33,9 +33,12 @@
   const provider = $derived(app.providers.selected);
   const conversation = $derived(app.threads.conversations.active);
   const messages = $derived(conversation?.messages ?? []);
-  const reads = $derived(app.promptConnection?.agentReads);
-  const catalog = $derived(app.connections.catalogOf(app.promptConnection?.id));
-  const suggestions = $derived(reads === "never" ? [] : suggestQuestions(provider, catalog));
+  const connection = $derived(app.promptConnection);
+  const reads = $derived(connection?.agentReads);
+  const catalog = $derived(app.connections.catalogOf(connection?.id));
+  const suggestions = $derived(
+    reads === "never" ? [] : suggestQuestions(provider, catalog, connection),
+  );
   const wide = $derived(place === "window");
   const title = $derived(app.threads.list.active?.title ?? "New conversation");
   const openTabs = $derived(app.tabs.tabs.length);

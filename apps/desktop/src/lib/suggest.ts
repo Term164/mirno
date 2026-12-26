@@ -3,6 +3,7 @@ import {
   type Catalog,
   type Cell,
   type ChartSpec,
+  type Connection,
   type Provider,
   type ResultColumn,
 } from "@mirno/contracts";
@@ -124,15 +125,20 @@ export function chartIdeas(
   return ideas.slice(0, limit);
 }
 
+const isSample = (connection: Connection): boolean =>
+  connection.userDefined && connection.endpoint === defaults.sample.fileName;
+
 /**
- * Questions an empty thread can offer: those the provider is made for, or else some built only from
- * tables the person may see.
+ * Questions an empty thread can offer: those written for the sample or that the provider is made
+ * for, or else some built only from tables the person may see.
  */
 export function suggestQuestions(
   provider: Provider | null,
   catalog: Catalog | null,
+  connection: Connection | null = null,
   limit = defaults.agentPane.suggestedQuestions,
 ): string[] {
+  if (connection && isSample(connection)) return defaults.sample.questions.slice(0, limit);
   if (provider && provider.examples.length > 0) return provider.examples.slice(0, limit);
   if (!catalog) return [];
   const tables = catalog.tables.filter((t) => t.kind === "table");

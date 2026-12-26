@@ -64,6 +64,8 @@
   --mirno-duration-hover: 100ms;
   --mirno-duration-pane: 160ms;
   --mirno-duration-chart: 200ms;
+  /* The sun of the welcome, once. */
+  --mirno-duration-rise: 900ms;
   --mirno-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -79,6 +81,7 @@
     --mirno-duration-hover: 0ms;
     --mirno-duration-pane: 0ms;
     --mirno-duration-chart: 0ms;
+    --mirno-duration-rise: 0ms;
   }
 
   *,

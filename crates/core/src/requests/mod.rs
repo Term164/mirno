@@ -62,6 +62,9 @@ impl Service {
                 self.open_setup(project_id, connection_id).await?;
                 Response::OpenSetup
             }
+            Request::AddSample => Response::AddSample {
+                connection: self.add_sample(request_id).await?,
+            },
 
             // Help
             Request::CheckForUpdate => Response::CheckForUpdate {

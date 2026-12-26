@@ -30,6 +30,7 @@ export const FIXTURE_NAMES = [
   "disconnected",
   "empty-project",
   "fresh",
+  "first-start",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -44,6 +45,7 @@ export const FIXTURE_TITLES: Record<FixtureName, string> = {
   disconnected: "Production is disconnected and results are stale",
   "empty-project": "A project with no connections",
   fresh: "A fresh window on the Lumen sample",
+  "first-start": "Mirno opens for the first time",
 };
 
 export interface FixtureOpen {
@@ -432,6 +434,13 @@ export function fixture(name: FixtureName): Fixture {
         c.id === "con_lumen_production" ? { ...c, status: { kind: "disconnected" as const } } : c,
       );
       return { seed, open: { threadId: "thr_signups", artifactId: "art_signups" } };
+    }
+    case "first-start": {
+      seed.projects = [];
+      seed.connections = [];
+      seed.threads = [];
+      seed.saved = [];
+      return { seed, open: {} };
     }
     case "empty-project": {
       seed.projects = [

@@ -239,6 +239,16 @@
       "certificateAuthority": ["pem", "crt", "cer"]
     }
   },
+  "sample": {
+    "name": "Sample shop",
+    "projectName": "My databases",
+    "fileName": "sample-shop.sqlite",
+    "questions": [
+      "How did sales develop week by week?",
+      "Which products sell best?",
+      "Which customers have not ordered for 60 days?"
+    ]
+  },
   "changes": {
     "previewSeconds": 300,
     "rowsMax": 100,

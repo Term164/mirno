@@ -97,6 +97,7 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   checkOutcome: "step",
   settleOutcome: "step",
   forgetRecovery: "step",
+  addSample: "step",
   checkForUpdate: "step",
   getProblemReport: "step",
   openHelp: {
@@ -847,6 +848,12 @@ export const STEPS: Step[] = [
   {
     name: "forget the program of an unknown agent",
     request: () => ({ kind: "forgetProgram", providerId: MISSING }),
+  },
+  { name: "add the sample", request: () => ({ kind: "addSample" }) },
+  {
+    name: "add the sample again",
+    request: () => ({ kind: "addSample" }),
+    exact: (response) => response.kind === "addSample" && response.connection.name,
   },
   { name: "look for a newer version", request: () => ({ kind: "checkForUpdate" }) },
   { name: "read a problem report", request: () => ({ kind: "getProblemReport" }) },

@@ -114,6 +114,7 @@ export type Request =
   | { kind: "settleOutcome"; receiptId: ReceiptId; saved: boolean }
   | { kind: "forgetRecovery"; receiptId: ReceiptId }
   | { kind: "openSetup"; projectId: ProjectId | null; connectionId: ConnectionId | null }
+  | { kind: "addSample" }
   | { kind: "checkForUpdate" }
   | { kind: "getProblemReport" }
   | { kind: "openHelp"; place: HelpPlace };

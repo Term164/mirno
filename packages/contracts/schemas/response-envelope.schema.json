@@ -1143,6 +1143,23 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "addSample"
+            },
+            "connection": {
+              "$ref": "#/$defs/Connection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connection"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "checkForUpdate"
             },
             "update": {

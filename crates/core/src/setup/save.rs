@@ -15,11 +15,12 @@ use crate::{
     restricted::RestrictedColumns,
     runtime::{ConnRuntime, UserMeta},
     service::{record_for, user_fingerprint},
+    state::Serial,
     util::{Guard, invalid, store_error},
 };
 use mirno_contracts::{
     Actor, AgentReads, ConnectionDraft, ConnectionId, DraftEndpoint, DraftSecrets, Environment,
-    ErrorCode, IdentityFinding, Project, ProjectId, ServiceError, SetupResponse,
+    ErrorCode, IdentityFinding, Project, ProjectId, SecretStates, ServiceError, SetupResponse,
 };
 use mirno_policy::EnvironmentRules;
 use mirno_store::{ConnectionUpsert, UserConnectionRecord};
@@ -123,6 +124,13 @@ pub(super) struct SaveDraft {
     /// The database a check reported and the person accepted.
     pub accept_database: Option<String>,
     pub keep_secrets_for_session_only: bool,
+}
+
+pub(super) struct Saved {
+    pub rt: Arc<ConnRuntime>,
+    secrets: SecretStates,
+    revision_changed: bool,
+    identity: IdentityFinding,
 }
 
 impl Service {
@@ -285,7 +293,22 @@ impl Service {
         request_id: &str,
         save: SaveDraft,
     ) -> Result<SetupResponse, ServiceError> {
-        let _serial = self.setup.serial().await;
+        let serial = self.setup.serial().await;
+        let saved = self.save_draft_in(&serial, request_id, save).await?;
+        Ok(SetupResponse::SaveDraft {
+            connection: saved.rt.view(),
+            secrets: saved.secrets,
+            revision_changed: saved.revision_changed,
+            identity: saved.identity,
+        })
+    }
+
+    pub(super) async fn save_draft_in(
+        self: &Arc<Self>,
+        _alone: &Serial<'_>,
+        request_id: &str,
+        save: SaveDraft,
+    ) -> Result<Saved, ServiceError> {
         let limits = &self.setup.limits;
         let valid = validate_draft(&save.draft, limits, &self.setup.data_dir)?;
         self.permit_endpoint(&valid)?;
@@ -372,8 +395,8 @@ impl Service {
         if set_default {
             self.republish_project(&project.id).await;
         }
-        Ok(SetupResponse::SaveDraft {
-            connection: rt.view(),
+        Ok(Saved {
+            rt,
             secrets: states_view(&plan.states()),
             revision_changed,
             identity: identity.finding(),

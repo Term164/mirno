@@ -19,6 +19,8 @@ On macOS the folder is `~/Library/Application Support/local.mirno.desktop`, and 
 
 SQLite databases that you opened stay where they are. They are not in Mirno's folder.
 
+The sample shop is the exception. Its file `sample-shop.sqlite` is in Mirno's folder while you have that connection. It holds made-up data only, and removing the connection deletes it.
+
 ## Make a backup
 
 1. Quit Mirno. While it runs, the newest entries are in a second file, and a copy of the first one alone can miss them.

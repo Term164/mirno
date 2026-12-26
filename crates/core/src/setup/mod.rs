@@ -11,6 +11,7 @@ mod host;
 mod load;
 mod projects;
 mod remove;
+mod sample;
 mod save;
 mod script;
 mod secrets;

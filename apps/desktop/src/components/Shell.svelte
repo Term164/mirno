@@ -17,6 +17,7 @@
   import SettingsDialog from "./SettingsDialog.svelte";
   import Splitter from "./Splitter.svelte";
   import StatusBar from "./StatusBar.svelte";
+  import Welcome from "./welcome/Welcome.svelte";
 
   const app = useApp();
   const ui = new UiState(app);
@@ -130,7 +131,10 @@
 </script>
 
 <svelte:window
-  onkeydown={(event) => commands.handleKey(event)}
+  onkeydown={(event) => {
+    // The welcome covers all that a shortcut would act on.
+    if (!app.welcome.step) commands.handleKey(event);
+  }}
   onresize={() => (layout.width = window.innerWidth)}
 />
 
@@ -138,7 +142,12 @@
   delayDuration={defaults.tooltip.delayMs}
   skipDelayDuration={defaults.tooltip.skipDelayMs}
 >
-  <div class="shell" style:--top-h="{topBarPx}px" style:--status-h="{statusBarPx}px">
+  <div
+    class="shell"
+    inert={app.welcome.step !== null}
+    style:--top-h="{topBarPx}px"
+    style:--status-h="{statusBarPx}px"
+  >
     <div class="panes">
       {#if panes.railDocked}
         <aside class="rail" style:width="{panes.railPx}px" aria-label="Project">
@@ -229,6 +238,7 @@
     <div class="status"><StatusBar /></div>
   </div>
 
+  {#if app.welcome.step}<Welcome step={app.welcome.step} />{/if}
   <CommandPalette />
   <SettingsDialog />
 
