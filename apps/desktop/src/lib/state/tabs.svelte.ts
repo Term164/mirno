@@ -422,6 +422,13 @@ export class SchemaTab implements TabBase {
   }
 }
 
+/** What a map holds and how large it is drawn. */
+interface MapStep {
+  readonly asked: readonly string[];
+  readonly shown: readonly string[] | null;
+  readonly zoom: number | null;
+}
+
 /**
  * A map of how tables connect. It keeps names only and is drawn from the index, so it shows the
  * tables as they were read last.
@@ -439,10 +446,65 @@ export class MapTab implements TabBase {
   asked = $state.raw<readonly string[]>([]);
   /** The tables on it. Null until someone chose: then it is `asked` and the ones next to them. */
   shown = $state.raw<readonly string[] | null>(null);
+  /** Null while the map fits itself to its room. */
+  zoom = $state<number | null>(null);
+  /** What it held before, the last one at the end. */
+  #before = $state.raw<readonly MapStep[]>([]);
 
   constructor(connectionId: ConnectionId) {
     this.id = `map:${connectionId}`;
     this.connectionId = connectionId;
+  }
+
+  /** The table it is about, if that is one. */
+  get about(): string | null {
+    return this.asked.length === 1 ? (this.asked[0] ?? null) : null;
+  }
+
+  get canGoBack(): boolean {
+    return this.#before.length > 0;
+  }
+
+  /** Starts anew on these tables, from outside the map. */
+  start(asked: readonly string[], shown: readonly string[] | null): void {
+    this.#take({ asked, shown, zoom: null });
+    this.#before = [];
+  }
+
+  /** Keeps one table and the ones next to it. */
+  focus(key: string): void {
+    this.#go({ asked: [key], shown: null, zoom: null });
+  }
+
+  /** Adds tables to the ones that are there. */
+  grow(shown: readonly string[]): void {
+    this.#go({ asked: this.asked, shown, zoom: this.zoom });
+  }
+
+  /** Every table, at the size they had when they were there before. */
+  showAll(): void {
+    const all = this.#before.find(({ asked, shown }) => asked.length === 0 && shown === null);
+    this.#take(all ?? { asked: [], shown: null, zoom: null });
+    this.#before = [];
+  }
+
+  back(): void {
+    const last = this.#before.at(-1);
+    if (!last) return;
+    this.#before = this.#before.slice(0, -1);
+    this.#take(last);
+  }
+
+  #go(step: MapStep): void {
+    const { asked, shown, zoom } = this;
+    this.#before = [...this.#before, { asked, shown, zoom }];
+    this.#take(step);
+  }
+
+  #take({ asked, shown, zoom }: MapStep): void {
+    this.asked = asked;
+    this.shown = shown;
+    this.zoom = zoom;
   }
 
   label(lookup: TabLookup): string {

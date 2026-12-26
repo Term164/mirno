@@ -2,6 +2,7 @@
   import { Key, Link2, Plus } from "@lucide/svelte";
   import { counted, inert } from "@mirno/views";
   import { defaults } from "@mirno/contracts";
+  import { appear } from "../../lib/motion";
   import type { MapLayout } from "../../lib/map/layout";
 
   interface Props {
@@ -12,18 +13,21 @@
     /** How many tables next to one are not on the map. */
     hidden?: (key: string) => number;
     /** Without these it is a picture that nothing can be done in. */
-    onOpen?: (key: string) => void;
+    onChoose?: (key: string) => void;
     onGrow?: (key: string) => void;
   }
 
-  let { layout, scale, asked, hidden, onOpen, onGrow }: Props = $props();
+  let { layout, scale, asked, hidden, onChoose, onGrow }: Props = $props();
 
   const { headerPx, rowPx } = defaults.map;
   const arrow = $props.id();
-  /** The table under the pointer or with the focus. Its lines stand out. */
-  let lit = $state<string | null>(null);
+  /** The table under the pointer or with the focus. */
+  let touched = $state<string | null>(null);
+  const about = $derived(asked.length === 1 ? (asked[0] ?? null) : null);
+  /** The table whose lines stand out. */
+  const lit = $derived(touched ?? about);
   const near = $derived(
-    lit === null
+    touched === null
       ? null
       : new Set([
           lit,
@@ -82,18 +86,25 @@
         style:top="{box.y}px"
         style:width="{box.width}px"
         style:height="{box.height}px"
-        onpointerenter={() => (lit = box.key)}
-        onpointerleave={() => (lit = null)}
-        onfocusin={() => (lit = box.key)}
-        onfocusout={() => (lit = null)}
+        in:appear
+        onpointerenter={() => (touched = box.key)}
+        onpointerleave={() => (touched = null)}
+        onfocusin={() => (touched = box.key)}
+        onfocusout={() => (touched = null)}
       >
         <div class="head" style:height="{headerPx}px">
-          {#if onOpen}
+          {#if onChoose}
             <button
               type="button"
               class="name"
-              title="Structure of {inert(box.table.name)}"
-              onclick={() => onOpen(box.key)}
+              title={about === box.key
+                ? "Show all tables"
+                : `Show only ${inert(box.table.name)} and the tables next to it`}
+              aria-pressed={about === box.key}
+              onclick={({ detail }) => {
+                // The second click of a double click is not a second choice.
+                if (detail < 2) onChoose(box.key);
+              }}
             >
               {inert(box.table.name)}
             </button>
@@ -200,11 +211,29 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  button.name:hover {
-    color: var(--mirno-accent);
-    text-decoration: underline;
+  /* The whole table can be clicked. The name is what a screen reader and the keyboard get. */
+  button.name::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    content: "";
+    cursor: pointer;
+  }
+  button.name:focus-visible {
+    outline: none;
+  }
+  button.name:focus-visible::after {
+    border-radius: var(--mirno-radius-card);
+    outline: var(--mirno-ring) solid var(--mirno-focus);
+    outline-offset: 1px;
+  }
+  .box:has(button.name:hover) {
+    border-color: var(--mirno-accent);
   }
   .grow {
+    /* Above the area that belongs to the name. */
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     flex: none;
     align-items: center;

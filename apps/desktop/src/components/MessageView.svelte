@@ -153,6 +153,7 @@
   }
   .agent {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
     font-size: var(--mirno-text-chat);
     line-height: var(--mirno-leading-chat);

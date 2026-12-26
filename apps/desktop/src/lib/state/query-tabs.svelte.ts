@@ -229,8 +229,7 @@ export class QueryTabs {
     shown: readonly TableRef[] | null = null,
   ): void {
     const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
-    tab.asked = asked.map(tableKey);
-    tab.shown = shown?.map(tableKey) ?? null;
+    tab.start(asked.map(tableKey), shown?.map(tableKey) ?? null);
     void this.#host.connections.loadCatalog(connectionId);
   }
 

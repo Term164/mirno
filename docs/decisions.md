@@ -375,6 +375,8 @@ How it works is in [Changing data](changes.md).
   Why: Foreign keys of real schemas are mostly layers. A library would cost more than the rest of the window for a better drawing of the few that are not. (2026-12-24)
 - A map is drawn only from foreign keys. The list beside it says the same in words.
   Why: A guess from column names would look like a fact. (2026-12-24)
+- A click on a table keeps it and the tables next to it. Another click walks on, **Back** takes a step back, and **Show all tables** brings the rest at the size it had. **Show rows** and **Structure** stand above the map for the table it is about.
+  Why: The owner could not follow one table among 60. A click used to open the structure, which the Explorer does as well. (2026-12-26)
 - A table opened from the Explorer shows its rows, with the SQL on one line above them. **Edit SQL** opens the editor. So does a result opened from a conversation, with its parameters below that line. A tab a person writes in still shows SQL and result together.
   Why: The owner found that too much asked for attention at once. Someone who clicks a table wants its rows, and someone who opens an answer wants the answer. This departs from "Show SQL and results together by default" in section 03 of the design language, for these two cases. (2026-12-24)
 - The window starts as a conversation, with one question field in it. The tabs of SQL and data come to the middle when somebody opens one, and the conversation moves to a column beside them. **Show only the conversation** and **Tabs** go back and forth.

@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { Minus, Plus } from "@lucide/svelte";
+  import { ArrowLeft, Minus, Plus } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
   import { StateNotice, counted, inert, trackPointer } from "@mirno/views";
+  import { tick } from "svelte";
   import { useApp } from "../context";
+  import { announcer } from "../lib/announce.svelte";
   import { relations } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
   import { chooseTables, neighbours } from "../lib/map/choose";
@@ -15,7 +17,7 @@
 
   let { tab }: { tab: MapTab } = $props();
   const app = useApp();
-  const { zoomMin, zoomMax, zoomStep } = defaults.map;
+  const { dragPx, zoomMin, zoomMax, zoomStep } = defaults.map;
 
   const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const tables = $derived(cat?.catalog?.tables ?? []);
@@ -31,16 +33,15 @@
   });
 
   let view = $state<"map" | "list">("map");
+  let area = $state<HTMLElement>();
   let room = $state({ width: 0, height: 0 });
-  /** Null while the map fits itself to its room. */
-  let zoom = $state<number | null>(null);
   const clamp = (value: number) => Math.min(zoomMax, Math.max(zoomMin, value));
   const fitting = $derived(
     layout.width === 0 || room.width === 0
       ? 1
       : Math.min(1, clamp(Math.min(room.width / layout.width, room.height / layout.height))),
   );
-  const scale = $derived(zoom ?? fitting);
+  const scale = $derived(tab.zoom ?? fitting);
 
   const named = $derived(
     tab.asked
@@ -56,33 +57,65 @@
     return `${named.join(", ")} and ${counted(others, "connected table", "connected tables")}`;
   });
 
-  function grow(key: string): void {
-    tab.shown = [...new Set([...keys, ...(next.get(key) ?? [])])];
+  const connection = $derived(app.connection(tab.connectionId));
+  const about = $derived(tables.find((table) => tableKey(table) === tab.about));
+
+  /** Changes what is on the map, says it, and keeps the table in view that it was about. */
+  async function change(act: () => void): Promise<void> {
+    const before = tab.about;
+    const held = document.activeElement;
+    act();
+    await tick();
+    announcer.say(inert(title));
+    const key = tab.about ?? before;
+    const box = layout.boxes.find((candidate) => candidate.key === key);
+    if (!area || !box) return;
+    area.scrollLeft = (box.x + box.width / 2) * scale - area.clientWidth / 2;
+    area.scrollTop = (box.y + box.height / 2) * scale - area.clientHeight / 2;
+    // The keyboard goes on at the table when the button it was on is gone.
+    if (held !== document.body && document.activeElement === document.body) {
+      area.querySelectorAll<HTMLElement>("button.name")[layout.boxes.indexOf(box)]?.focus();
+    }
   }
 
-  function open(key: string): void {
-    const table = tables.find((candidate) => tableKey(candidate) === key);
-    if (table) app.queries.openSchema(tab.connectionId, tableId(table));
-  }
+  const choose = (key: string) =>
+    change(() => (key === tab.about ? tab.showAll() : tab.focus(key)));
+  const grow = (key: string) =>
+    change(() => tab.grow([...new Set([...keys, ...(next.get(key) ?? [])])]));
+
+  /** Whether the press that is ending pulled the map, so that it is no click on a table. */
+  let pulled = false;
 
   /** Pulls the map along, for a mouse without a sideways wheel. */
   function drag(event: PointerEvent): void {
-    const area = event.currentTarget as HTMLElement;
-    if (event.button !== 0 || (event.target as Element).closest(".box")) return;
-    const from = { x: event.clientX + area.scrollLeft, y: event.clientY + area.scrollTop };
+    const pane = event.currentTarget as HTMLElement;
+    // The floor covers all of the pane, so that only a scrollbar is the pane itself.
+    if (event.button !== 0 || event.target === pane) return;
+    const from = { x: event.clientX, y: event.clientY, left: pane.scrollLeft, top: pane.scrollTop };
+    pulled = false;
     trackPointer(event, {
-      onMove: (move) => {
-        area.scrollLeft = from.x - move.clientX;
-        area.scrollTop = from.y - move.clientY;
+      scope: "window",
+      onMove: ({ clientX, clientY }) => {
+        const by = { x: clientX - from.x, y: clientY - from.y };
+        pulled ||= Math.hypot(by.x, by.y) >= dragPx;
+        if (!pulled) return;
+        pane.scrollLeft = from.left - by.x;
+        pane.scrollTop = from.top - by.y;
       },
+      // The click comes right after the release.
+      onEnd: () => setTimeout(() => (pulled = false)),
     });
+  }
+
+  function click(event: MouseEvent): void {
+    if (pulled) event.stopPropagation();
   }
 
   function wheel(event: WheelEvent): void {
     // A pinch arrives as a wheel with the control key.
     if (!event.ctrlKey) return;
     event.preventDefault();
-    zoom = clamp(scale * Math.exp(-event.deltaY / 200));
+    tab.zoom = clamp(scale * Math.exp(-event.deltaY / 200));
   }
 </script>
 
@@ -106,18 +139,29 @@
     </div>
   {:else}
     <header>
+      {#if tab.canGoBack}
+        <IconButton icon={ArrowLeft} label="Back" onclick={() => void change(() => tab.back())} />
+      {/if}
       <h2>{inert(title)}</h2>
       {#if !whole}
+        <button type="button" class="m-btn small" onclick={() => void change(() => tab.showAll())}>
+          Show all tables
+        </button>
+      {/if}
+      {#if about && connection}
         <button
           type="button"
           class="m-btn small"
-          onclick={() => {
-            tab.asked = [];
-            tab.shown = null;
-            zoom = null;
-          }}
+          onclick={() => void app.tables.open(connection, about)}
         >
-          Show all tables
+          Show rows
+        </button>
+        <button
+          type="button"
+          class="m-btn small"
+          onclick={() => app.queries.openSchema(tab.connectionId, tableId(about))}
+        >
+          Structure
         </button>
       {/if}
       <span class="tools">
@@ -126,14 +170,14 @@
             icon={Minus}
             label="Zoom out"
             disabled={scale <= zoomMin}
-            onclick={() => (zoom = clamp(scale - zoomStep))}
+            onclick={() => (tab.zoom = clamp(scale - zoomStep))}
           />
           <button
             type="button"
             class="m-btn small percent"
             aria-label="{Math.round(scale * 100)} percent. Fit the map to the window"
             title="Fit the map to the window"
-            onclick={() => (zoom = null)}
+            onclick={() => (tab.zoom = null)}
           >
             {Math.round(scale * 100)}%
           </button>
@@ -141,7 +185,7 @@
             icon={Plus}
             label="Zoom in"
             disabled={scale >= zoomMax}
-            onclick={() => (zoom = clamp(scale + zoomStep))}
+            onclick={() => (tab.zoom = clamp(scale + zoomStep))}
           />
         {/if}
         <button
@@ -165,19 +209,23 @@
         role="group"
         aria-label="Map of {chosen.tables
           .length} tables with {drawn.length} foreign keys. The list says the same in words."
+        bind:this={area}
         bind:clientWidth={room.width}
         bind:clientHeight={room.height}
         onpointerdown={drag}
+        onclickcapture={click}
         onwheel={wheel}
       >
-        <MapCanvas
-          {layout}
-          {scale}
-          asked={tab.asked}
-          hidden={(key) => [...(next.get(key) ?? [])].filter((other) => !keys.has(other)).length}
-          onOpen={open}
-          onGrow={grow}
-        />
+        <div class="floor">
+          <MapCanvas
+            {layout}
+            {scale}
+            asked={tab.asked}
+            hidden={(key) => [...(next.get(key) ?? [])].filter((other) => !keys.has(other)).length}
+            onChoose={(key) => void choose(key)}
+            onGrow={(key) => void grow(key)}
+          />
+        </div>
       </div>
       {#if drawn.length === 0}
         <p class="cut">
@@ -261,7 +309,6 @@
     color: var(--mirno-muted);
   }
   .area {
-    display: flex;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -270,6 +317,13 @@
   }
   .area:active {
     cursor: grabbing;
+  }
+  .floor {
+    display: flex;
+    width: max-content;
+    min-width: 100%;
+    height: max-content;
+    min-height: 100%;
   }
   .list {
     flex: 1;

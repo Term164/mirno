@@ -234,6 +234,8 @@
     overflow: auto;
     padding: 16px;
     display: grid;
+    /* As wide as the pane, never as wide as the longest line in it. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 16px;
     align-content: start;
   }

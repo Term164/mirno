@@ -327,6 +327,7 @@
     "marginPx": 24,
     "stackedMax": 7,
     "loopPx": 40,
+    "dragPx": 4,
     "zoomMin": 0.4,
     "zoomMax": 1.5,
     "zoomStep": 0.2,

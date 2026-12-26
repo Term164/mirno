@@ -44,6 +44,26 @@ async function mountWindow(
 const conversation = (screen: Awaited<ReturnType<typeof mountWindow>>) =>
   screen.getByRole("main", { name: "Agent" });
 
+describe("the conversation beside the tabs", () => {
+  it("is never wider than its pane, however much the agent did", async () => {
+    prefs.setLayout({ ...defaultLayout(), agentOpen: true });
+    const screen = await mountWindow("investigation", (seed) => {
+      for (const message of Object.values(seed.messages ?? {}).flat())
+        message.parts = message.parts.map((part) =>
+          part.kind === "tool"
+            ? {
+                ...part,
+                activity: { ...part.activity, summary: "Looked at one more table. ".repeat(12) },
+              }
+            : part,
+        );
+    });
+    const log = screen.getByRole("log", { name: "Conversation" });
+    await expect.element(log.getByRole("button", { name: /^Looked at/ })).toBeVisible();
+    expect(log.element().scrollWidth).toBe(log.element().clientWidth);
+  });
+});
+
 describe("the conversation", () => {
   const question = "Show weekly signups by country for the last eight complete weeks.";
 
@@ -475,12 +495,153 @@ describe("the Explorer", () => {
     await screen.getByRole("button", { name: "As a list" }).click();
     await screen.getByRole("button", { name: "Show all tables" }).click();
     await expect.element(screen.getByRole("heading", { name: "All 9 tables" })).toBeVisible();
-    // A table on the map leads to its structure.
-    await screen.getByRole("button", { name: "ledger_entries", exact: true }).click();
-    const definition = screen.getByRole("region", { name: "Definition" });
-    await expect
-      .element(definition.getByRole("heading", { name: "ledger_entries", level: 2 }))
-      .toBeVisible();
+  });
+
+  describe("the map of all tables", () => {
+    async function openMap() {
+      const { screen } = await openExplorer();
+      await screen.getByRole("button", { name: "Show how the tables of Local connect" }).click();
+      await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+      return screen;
+    }
+    type Screen = Awaited<ReturnType<typeof openMap>>;
+    const heading = (screen: Screen, name: string) => screen.getByRole("heading", { name });
+    const map = (screen: Screen) => screen.getByRole("group", { name: /^Map of/ });
+    const table = (screen: Screen, name: string) =>
+      map(screen).getByRole("button", { name, exact: true });
+    const tables = (screen: Screen) =>
+      [...map(screen).element().querySelectorAll(".box")].map((box) =>
+        box.getAttribute("aria-label"),
+      );
+
+    it("keeps a table and the ones next to it, walks on from there, and goes back", async () => {
+      const screen = await openMap();
+      await table(screen, "events").click();
+      await expect.element(heading(screen, "events and 1 connected table")).toBeVisible();
+      expect(tables(screen).sort()).toEqual(["accounts", "events"]);
+      await expect.element(table(screen, "events")).toHaveAttribute("aria-pressed", "true");
+      await table(screen, "accounts").click();
+      await expect.element(heading(screen, "accounts and 2 connected tables")).toBeVisible();
+      const back = screen.getByRole("button", { name: "Back", exact: true });
+      await back.click();
+      await expect.element(heading(screen, "events and 1 connected table")).toBeVisible();
+      await back.click();
+      await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+      await expect.element(back).not.toBeInTheDocument();
+    });
+
+    it("takes a click anywhere on a table, and a second one brings all tables back", async () => {
+      const screen = await openMap();
+      const box = () => map(screen).getByRole("group", { name: "events", exact: true });
+      await box().click({ position: { x: 100, y: 60 } });
+      await expect.element(heading(screen, "events and 1 connected table")).toBeVisible();
+      await box().click({ position: { x: 100, y: 60 } });
+      await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+      // Two clicks of a double click are one choice.
+      await table(screen, "events").dblClick();
+      await expect.element(heading(screen, "events and 1 connected table")).toBeVisible();
+    });
+
+    it("comes back at the size it had, at the table that was looked at", async () => {
+      const screen = await openMap();
+      await screen.getByRole("button", { name: "Zoom in" }).click();
+      await screen.getByRole("button", { name: "Zoom in" }).click();
+      const size = () => screen.getByRole("button", { name: /percent/ }).element().textContent;
+      const large = size();
+      await table(screen, "events").click();
+      await expect.poll(size).not.toBe(large);
+      await screen.getByRole("button", { name: "Show all tables" }).click();
+      await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+      expect(size()).toBe(large);
+      await expect.element(table(screen, "events")).toBeInViewport();
+    });
+
+    it("keeps the place of the keyboard", async () => {
+      const screen = await openMap();
+      const focused = () => document.activeElement?.textContent?.trim();
+      table(screen, "accounts").element().focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(heading(screen, "accounts and 2 connected tables")).toBeVisible();
+      await expect.poll(focused).toBe("accounts");
+      // These buttons go away with what they undo.
+      for (const name of ["Show all tables", "Back"]) {
+        if (name === "Back") {
+          await userEvent.keyboard("{Enter}");
+          await expect.element(heading(screen, "accounts and 2 connected tables")).toBeVisible();
+        }
+        screen.getByRole("button", { name, exact: true }).element().focus();
+        await userEvent.keyboard("{Enter}");
+        await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+        await expect.poll(focused).toBe("accounts");
+      }
+    });
+
+    it("is pulled along by a table too, and that is not a click", async () => {
+      const screen = await openMap();
+      for (let i = 0; i < 3; i++) await screen.getByRole("button", { name: "Zoom in" }).click();
+      const area = map(screen).element();
+      area.scrollLeft = 100;
+      const from = area.scrollLeft;
+      expect(from).toBeGreaterThan(0);
+      const name = table(screen, "accounts").element();
+      const { left, top } = name.getBoundingClientRect();
+      const at = (x: number) => ({
+        bubbles: true,
+        cancelable: true,
+        button: 0,
+        pointerId: 1,
+        clientX: left + x,
+        clientY: top + 5,
+      });
+      name.dispatchEvent(new PointerEvent("pointerdown", at(40)));
+      window.dispatchEvent(new PointerEvent("pointermove", at(80)));
+      window.dispatchEvent(new PointerEvent("pointerup", at(80)));
+      name.dispatchEvent(new MouseEvent("click", { ...at(80), detail: 1 }));
+      expect(area.scrollLeft).toBe(from - 40);
+      await expect.element(heading(screen, "All 9 tables")).toBeVisible();
+      await table(screen, "accounts").click();
+      await expect.element(heading(screen, "accounts and 2 connected tables")).toBeVisible();
+    });
+
+    it("leaves a press on its scrollbar to the scrollbar", async () => {
+      const screen = await openMap();
+      const area = map(screen).element();
+      const { left, top } = area.getBoundingClientRect();
+      // Only a scrollbar is the area itself. Beside the map there is its floor.
+      const beside = document.elementFromPoint(left + 40, top + 40);
+      expect(beside !== area && area.contains(beside)).toBe(true);
+      for (let i = 0; i < 3; i++) await screen.getByRole("button", { name: "Zoom in" }).click();
+      area.scrollLeft = 100;
+      const at = (x: number) => ({
+        bubbles: true,
+        button: 0,
+        pointerId: 1,
+        clientX: left + x,
+        clientY: top + area.clientHeight - 2,
+      });
+      area.dispatchEvent(new PointerEvent("pointerdown", at(200)));
+      window.dispatchEvent(new PointerEvent("pointermove", at(160)));
+      window.dispatchEvent(new PointerEvent("pointerup", at(160)));
+      expect(area.scrollLeft).toBe(100);
+    });
+
+    it("leads from the table to its rows and its structure", async () => {
+      const screen = await openMap();
+      await expect
+        .element(screen.getByRole("button", { name: "Structure" }))
+        .not.toBeInTheDocument();
+      await table(screen, "events").click();
+      const strip = screen.getByRole("tablist", { name: "Open tabs" });
+      await screen.getByRole("button", { name: "Show rows" }).click();
+      await expect.element(screen.getByRole("grid")).toBeVisible();
+      await strip.getByRole("tab", { name: /^Map/ }).click();
+      await expect.element(heading(screen, "events and 1 connected table")).toBeVisible();
+      await screen.getByRole("button", { name: "Structure", exact: true }).click();
+      const definition = screen.getByRole("region", { name: "Definition" });
+      await expect
+        .element(definition.getByRole("heading", { name: "events", level: 2 }))
+        .toBeVisible();
+    });
   });
 
   it("filters the tables by name and says when nothing has that name", async () => {
