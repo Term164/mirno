@@ -80,6 +80,12 @@ impl CatalogTable {
 }
 
 contract! {
+    /// What a person calls an area of the map. `table` is one of the tables in it.
+    #[derive(Eq)]
+    pub struct AreaName { pub table: crate::TableRef, pub name: String }
+}
+
+contract! {
     #[derive(Eq, Copy)]
     #[serde(rename_all = "camelCase")]
     pub enum RoutineKind { Function, Procedure, Aggregate }

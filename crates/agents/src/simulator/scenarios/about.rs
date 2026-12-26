@@ -1,4 +1,5 @@
-//! Questions about the one thing a person has in front of them: a statement, a table or a change.
+//! Questions about the one thing a person has in front of them: a statement, a table, a
+//! change or the areas of a map.
 
 use super::super::data::{data, fill, join_names, plural};
 use super::super::read;
@@ -6,7 +7,7 @@ use super::super::sql::{self, Statement};
 use super::super::turn::{Halt, Turn, sentence};
 use super::{describe, run_read, unreadable};
 use crate::Topic;
-use mirno_contracts::{CatalogTable, ExplainNode, TableRef, ToolCall};
+use mirno_contracts::{AreaName, CatalogTable, ExplainNode, TableRef, ToolCall};
 
 pub(super) async fn run(turn: &mut Turn<'_>, topic: &Topic) -> Result<(), Halt> {
     match topic {
@@ -30,6 +31,7 @@ pub(super) async fn run(turn: &mut Turn<'_>, topic: &Topic) -> Result<(), Halt> 
         }
         Topic::Table(table) => describe_one(turn, table).await,
         Topic::Change { sql, rows } => change(turn, sql, *rows).await,
+        Topic::Areas(areas) => name_areas(turn, areas).await,
     }
 }
 
@@ -177,6 +179,42 @@ async fn describe_one(turn: &mut Turn<'_>, asked: &TableRef) -> Result<(), Halt>
         points.join(" ")
     });
     turn.say_all(&paragraphs).await
+}
+
+/// Makes a name of the table each area is known by: `order_items` becomes "Order items".
+async fn name_areas(turn: &mut Turn<'_>, areas: &[Vec<TableRef>]) -> Result<(), Halt> {
+    let names: Vec<AreaName> = areas
+        .iter()
+        .filter_map(|tables| tables.first())
+        .map(|table| AreaName {
+            table: table.clone(),
+            name: in_words(&table.name),
+        })
+        .collect();
+    let count = names.len() as i64;
+    let connection_id = turn.connection.id.clone();
+    let call = ToolCall::SuggestAreaNames {
+        connection_id,
+        names,
+    };
+    turn.call(&data().text.actions.suggest_area_names, call)
+        .await?;
+    let said = fill(
+        &data().text.about_areas.answer,
+        &[
+            ("count", &count.to_string()),
+            ("noun", &plural(count, "area", "areas")),
+        ],
+    );
+    turn.say_all(&[said]).await
+}
+
+fn in_words(name: &str) -> String {
+    let words = name.replace('_', " ");
+    let mut letters = words.trim().chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    })
 }
 
 /// Goes by the words of the statement alone, and names what a person has to look at.

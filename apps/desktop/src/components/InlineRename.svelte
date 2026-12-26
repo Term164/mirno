@@ -40,8 +40,11 @@
   aria-label={label}
   bind:value={draft}
   onkeydown={(event) => {
-    if (event.key === "Enter") commit();
-    else if (event.key === "Escape") {
+    if (event.key === "Enter") {
+      // The focus moves on, and the same press must not act on what gets it.
+      event.preventDefault();
+      commit();
+    } else if (event.key === "Escape") {
       event.stopPropagation();
       cancel();
     }

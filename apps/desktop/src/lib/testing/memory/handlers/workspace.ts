@@ -1,5 +1,6 @@
-import type { Connection } from "@mirno/contracts";
+import { defaults, type Connection } from "@mirno/contracts";
 import { providerStatusText } from "../../../rules/provider";
+import { tableKey } from "../../../sql";
 import { allCapabilities, definitionOf, lumenCatalog, noCapabilitiesYet } from "../../lumen";
 import { Failure } from "../failure";
 import { FIXTURE_VERSION, type MemoryState } from "../state";
@@ -73,6 +74,27 @@ export const workspaceHandlers = {
       kind: "getDefinition",
       definition: { sql: definitionOf(request.object), truncated: false },
     };
+  },
+  getAreaNames: (service, request) => {
+    service.connectionOf(request.connectionId);
+    return { kind: "getAreaNames", names: service.areaNames.get(request.connectionId) ?? [] };
+  },
+  nameAreas: (service, request) => {
+    service.connectionOf(request.connectionId);
+    const { nameMaxChars, keptMax } = defaults.limits.areaNames;
+    const given = request.names.map(({ table, name }) => ({ table, name: name.trim() }));
+    const refuse = (message: string) => new Failure({ code: "INVALID_REQUEST", message });
+    if (given.some(({ name }) => [...name].length > nameMaxChars))
+      throw refuse(`The name of an area can have up to ${nameMaxChars} characters.`);
+    let names = service.areaNames.get(request.connectionId) ?? [];
+    for (const one of given) {
+      names = names.filter(({ table }) => tableKey(table) !== tableKey(one.table));
+      if (one.name !== "") names = [...names, one];
+    }
+    if (names.length > keptMax)
+      throw refuse(`A connection keeps up to ${keptMax} names of areas. Remove one first.`);
+    service.areaNames.set(request.connectionId, names);
+    return { kind: "nameAreas", names };
   },
   listProviders: (service) => ({ kind: "listProviders", providers: service.providers }),
   openSetup: () => ({ kind: "openSetup" }),

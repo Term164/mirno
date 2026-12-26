@@ -1,5 +1,6 @@
 //! The tool surface offered to agents and MCP clients. No tool approves, commits or grants.
 
+mod area_names;
 mod artifacts;
 mod proposals;
 mod queries;
@@ -52,6 +53,7 @@ fn verb(call: &ToolCall) -> &'static str {
         ToolCall::SearchSchema { .. } => "search table definitions",
         ToolCall::DescribeTable { .. } => "read a table definition",
         ToolCall::ShowRelationships { .. } => "show how tables connect",
+        ToolCall::SuggestAreaNames { .. } => "suggest names",
         ToolCall::RunReadQuery { .. } => "run a query",
         ToolCall::ExplainQuery { .. } => "explain a query",
         ToolCall::ShowResult { .. } => "show a result",
@@ -67,6 +69,7 @@ fn doing(call: &ToolCall) -> &'static str {
         ToolCall::SearchSchema { .. } => "Searching table definitions",
         ToolCall::DescribeTable { .. } => "Reading a table definition",
         ToolCall::ShowRelationships { .. } => "Looking up how tables connect",
+        ToolCall::SuggestAreaNames { .. } => "Suggesting names",
         ToolCall::RunReadQuery { .. } => "Running a query",
         ToolCall::ExplainQuery { .. } => "Explaining a query",
         ToolCall::ShowResult { .. } => "Preparing a result",
@@ -175,6 +178,13 @@ impl Service {
                 tables,
             } => {
                 self.show_relationships(actor, turn, &connection_id, &tables)
+                    .await
+            }
+            ToolCall::SuggestAreaNames {
+                connection_id,
+                names,
+            } => {
+                self.suggest_area_names(actor, turn, &connection_id, names)
                     .await
             }
             ToolCall::RunReadQuery {

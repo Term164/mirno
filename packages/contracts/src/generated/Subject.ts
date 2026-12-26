@@ -10,4 +10,5 @@ import type { TableRef } from "./TableRef";
 export type Subject =
   | { kind: "statement"; sql: string; params: Array<QueryParam>; problem: string | null }
   | { kind: "table"; table: TableRef }
-  | { kind: "change"; proposalId: ProposalId };
+  | { kind: "change"; proposalId: ProposalId }
+  | { kind: "areas"; areas: Array<Array<TableRef>> };

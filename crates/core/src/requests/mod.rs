@@ -3,6 +3,7 @@
 //! [`Service::dispatch`] only routes. What a request does is in the module of its group.
 
 mod agent_programs;
+mod area_names;
 mod artifacts;
 mod grants;
 mod projects;
@@ -55,6 +56,15 @@ impl Service {
                     definition: self.definition(&rt, object).await?,
                 }
             }
+            Request::GetAreaNames { connection_id } => Response::GetAreaNames {
+                names: self.area_names(connection_id).await?,
+            },
+            Request::NameAreas {
+                connection_id,
+                names,
+            } => Response::NameAreas {
+                names: self.name_areas(connection_id, names).await?,
+            },
             Request::OpenSetup {
                 project_id,
                 connection_id,

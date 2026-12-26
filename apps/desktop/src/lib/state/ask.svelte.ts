@@ -31,11 +31,11 @@ export class Ask {
   constructor(readonly shows: "result" | "words") {}
 
   /**
-   * What the agent made of an answer that belongs beside the question: a drafted change, or the
-   * last result. An agent looks things up on its way, and that stays in the conversation.
+   * What the agent made of an answer that belongs beside the question: a drafted change, names for
+   * the map, or the last result. An agent looks things up on its way, and that stays in the conversation.
    */
   made(parts: readonly UiPart[]): UiPart[] {
-    const drafts = parts.filter((part) => part.kind === "proposal");
+    const drafts = parts.filter((part) => part.kind === "proposal" || part.kind === "areaNames");
     if (drafts.length > 0 || this.shows === "words") return drafts;
     return parts.filter((part) => part.kind === "artifact").slice(-1);
   }

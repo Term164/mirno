@@ -8,6 +8,7 @@ import {
   type ThreadId,
 } from "@mirno/contracts";
 import { closedToAgents } from "../rules/agent-reads";
+import { providerStatusText } from "../rules/provider";
 import { SvelteSet } from "svelte/reactivity";
 import type { UiPart } from "./conversation.svelte";
 import type { ConversationStore } from "./conversation-store.svelte";
@@ -93,6 +94,16 @@ export class Composer {
   /** Whether a question of the project in front is on its way. */
   get sending(): boolean {
     return this.#host.workspace.sending;
+  }
+
+  /** Why a button beside something on screen cannot ask now, or null. */
+  get wait(): string | null {
+    const provider = this.#host.providers.selected;
+    if (provider && provider.status.kind !== "ready")
+      return `${provider.name}: ${providerStatusText(provider.status)}.`;
+    if (this.#store.active?.running)
+      return "The agent is still answering. Stop it or wait for it to finish.";
+    return null;
   }
 
   /** Whether the thread in front is one the person talks in, rather than one a tab asked in. */

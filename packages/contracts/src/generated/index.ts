@@ -9,6 +9,7 @@ export type { AgentAccess } from "./AgentAccess";
 export type { AgentEvent } from "./AgentEvent";
 export type { AgentProgram } from "./AgentProgram";
 export type { AgentReads } from "./AgentReads";
+export type { AreaName } from "./AreaName";
 export type { Artifact } from "./Artifact";
 export type { ArtifactId } from "./ArtifactId";
 export type { ArtifactVersion } from "./ArtifactVersion";

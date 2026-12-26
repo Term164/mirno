@@ -5,6 +5,7 @@
   import { untrack } from "svelte";
   import { useApp, useUi } from "../context";
   import type { Ask } from "../lib/state/ask.svelte";
+  import AreaNamesPreview from "./AreaNamesPreview.svelte";
   import MessageView from "./MessageView.svelte";
   import ProposalPreview from "./ProposalPreview.svelte";
   import ResultPreview from "./ResultPreview.svelte";
@@ -116,6 +117,8 @@
           <ResultPreview {part} place="tab" {onUse} />
         {:else if part.kind === "proposal"}
           <ProposalPreview {part} place="tab" />
+        {:else if part.kind === "areaNames"}
+          <AreaNamesPreview {part} />
         {/if}
       {/each}
       {#if answer?.error}

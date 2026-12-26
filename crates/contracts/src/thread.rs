@@ -1,6 +1,6 @@
 use crate::{
-    AccessRequest, ArtifactId, ConnectionId, MessageId, ProjectId, ProposalId, QueryParam,
-    TableRef, Target, ThreadId, TurnId, contract,
+    AccessRequest, AreaName, ArtifactId, ConnectionId, MessageId, ProjectId, ProposalId,
+    QueryParam, TableRef, Target, ThreadId, TurnId, contract,
 };
 
 contract! {
@@ -12,6 +12,8 @@ contract! {
         Statement { sql: String, params: Vec<QueryParam>, problem: Option<String> },
         Table { table: TableRef },
         Change { proposal_id: ProposalId },
+        /// The areas of a map, each with its tables. The first table is the one the area is known by.
+        Areas { areas: Vec<Vec<TableRef>> },
     }
 }
 
@@ -68,6 +70,8 @@ contract! {
         Proposal { proposal_id: ProposalId, title: String },
         /// A map of how tables connect. `asked` is where it starts, and is among `tables`.
         Map { connection_id: ConnectionId, asked: Vec<TableRef>, tables: Vec<TableRef> },
+        /// Names an agent suggests for areas of the map. A person decides whether to use them.
+        AreaNames { connection_id: ConnectionId, names: Vec<AreaName> },
         Access { request: AccessRequest, decision: AccessDecision },
         Notice { text: String },
     }

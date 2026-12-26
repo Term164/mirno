@@ -31,6 +31,7 @@ const DOING: Record<ToolCall["tool"], string> = {
   search_schema: "Searching table definitions",
   describe_table: "Reading a table definition",
   show_relationships: "Looking up how tables connect",
+  suggest_area_names: "Suggesting names",
   run_read_query: "Running a query",
   explain_query: "Explaining a query",
   show_result: "Preparing a result",
@@ -199,6 +200,14 @@ export class SimulatedAgent {
           showTool(step.call, callId, "succeeded");
           const { asked, tables } = step;
           show({ kind: "map", connectionId: connection.id, asked, tables });
+          return null;
+        }
+        case "areaNames": {
+          const callId = state.id("call");
+          showTool(step.call, callId, "running");
+          await sleep(state.options.agentDelayMs);
+          showTool(step.call, callId, "succeeded");
+          show({ kind: "areaNames", connectionId: connection.id, names: step.names });
           return null;
         }
         case "query": {

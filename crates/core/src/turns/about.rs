@@ -1,4 +1,4 @@
-//! What a question is about when a person asks it beside a statement, a table or a change.
+//! What a question is about when a person asks it beside a statement, a table, a change or the map.
 //!
 //! The person sends this text themselves, and the window says so at the button. It carries no
 //! right to rows: whatever the agent reads after that is checked as always. A restricted column is
@@ -12,7 +12,7 @@ use crate::{
 };
 use mirno_agents::{About, Topic};
 use mirno_contracts::{
-    ErrorCode, ProposalId, ProposalState, QueryParam, ServiceError, Subject, TableRef,
+    ErrorCode, ProposalId, ProposalState, QueryParam, ServiceError, Subject, TableRef, defaults,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -31,6 +31,7 @@ impl Service {
             } => self.about_statement(rt, sql, params, problem),
             Subject::Table { table } => self.about_table(rt, table).await,
             Subject::Change { proposal_id } => self.about_change(rt, &proposal_id).await,
+            Subject::Areas { areas } => self.about_areas(rt, &areas).await,
         }
     }
 
@@ -86,6 +87,51 @@ impl Service {
                 &json!({ "schema": table.schema, "table": table.name }),
             ),
             topic: Topic::Table(table),
+        })
+    }
+
+    async fn about_areas(
+        self: &Arc<Self>,
+        rt: &Arc<ConnRuntime>,
+        areas: &[Vec<TableRef>],
+    ) -> Result<About, ServiceError> {
+        let limits = &defaults().limits.area_names;
+        if areas.is_empty() || areas.len() > limits.areas_max {
+            return Err(invalid(format!(
+                "Ask about 1 to {} areas at once.",
+                limits.areas_max
+            )));
+        }
+        let mut told = Vec::with_capacity(areas.len());
+        let mut known = Vec::with_capacity(areas.len());
+        for area in areas {
+            let first = &area[..area.len().min(limits.tables_told_max)];
+            let tables = self
+                .lookup_tables(rt, first)
+                .await?
+                .into_iter()
+                .map(|looked| match looked {
+                    Lookup::Found(table) => Ok(table),
+                    Lookup::Missing(_) | Lookup::Ambiguous(_) => Err(not_found("table")),
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let Some(lead) = tables.first() else {
+                return Err(invalid("An area has at least one table."));
+            };
+            let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
+            let mut facts = json!({ "schema": lead.schema, "table": lead.name, "tables": names });
+            if area.len() > first.len() {
+                facts["moreTables"] = json!(area.len() - first.len());
+            }
+            told.push(facts);
+            known.push(tables);
+        }
+        Ok(About {
+            line: line(
+                "Areas of the map of this database. Each is known by its first table.",
+                &json!({ "areas": told }),
+            ),
+            topic: Topic::Areas(known),
         })
     }
 

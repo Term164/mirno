@@ -51,6 +51,7 @@
     "searchResultTables": 25,
     "searchResultRoutines": 50,
     "mapTablesMax": 60,
+    "areaNames": { "nameMaxChars": 40, "keptMax": 256, "areasMax": 32, "tablesToldMax": 20 },
     "definitionMaxBytes": 262144,
     "resultHandlesMax": 2048,
     "threadTitleMaxChars": 60,

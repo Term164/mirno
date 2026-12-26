@@ -207,6 +207,47 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "getAreaNames"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "names"
+          ]
+        },
+        {
+          "description": "Every name the connection has now.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nameAreas"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "names"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "listThreads"
             },
             "threads": {
@@ -2587,6 +2628,23 @@
         "truncated"
       ]
     },
+    "AreaName": {
+      "description": "What a person calls an area of the map. `table` is one of the tables in it.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "name"
+      ]
+    },
     "ThreadSummary": {
       "type": "object",
       "properties": {
@@ -2842,6 +2900,31 @@
             "connectionId",
             "asked",
             "tables"
+          ]
+        },
+        {
+          "description": "Names an agent suggests for areas of the map. A person decides whether to use them.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "areaNames"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "names"
           ]
         },
         {

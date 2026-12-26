@@ -174,7 +174,7 @@ impl Db<'_> {
         }
         self.conn
             .execute("DELETE FROM user_connections WHERE id = ?1", [id.as_str()])?;
-        Ok(())
+        self.set_area_names(id, &[])
     }
 
     pub fn removed_connection_ids(&self) -> Result<Vec<ConnectionId>, StoreError> {

@@ -1,4 +1,4 @@
-import type { GrantAction, QueryParam, TableRef, ToolCall } from "@mirno/contracts";
+import type { AreaName, GrantAction, QueryParam, TableRef, ToolCall } from "@mirno/contracts";
 import { SIGNUP_SQL } from "../lumen";
 
 /** A tool call the agent shows in its message. */
@@ -30,6 +30,8 @@ export type ScenarioStep =
   | { kind: "propose"; call: ToolSpec; title: string; intent: string; sql: string }
   /** A map of the tables. Without tables that were asked for it is about all of them. */
   | { kind: "map"; call: ToolSpec; asked: TableRef[]; tables: TableRef[] }
+  /** Names for areas of the map. */
+  | { kind: "areaNames"; call: ToolSpec; names: AreaName[] }
   /** A chart of the first attached tab. `nothing` is the answer when it holds nothing to draw. */
   | {
       kind: "chart";

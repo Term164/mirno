@@ -153,9 +153,7 @@ impl Source for Linked {
     }
 
     async fn call(&self, name: &str, arguments: Option<&Map<String, Value>>) -> Option<Value> {
-        let known = tool_definitions().iter().any(|tool| tool.name == name)
-            || (self.has_view() && name == view::READ_VIEW);
-        if !known {
+        if !self.definitions().iter().any(|tool| tool["name"] == name) {
             return None;
         }
         let answer = self.answer(name, arguments).await;
@@ -167,6 +165,8 @@ impl Source for Linked {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    const NAMING: &str = "suggest_area_names";
 
     #[tokio::test]
     async fn without_the_app_every_tool_says_so() {
@@ -181,13 +181,19 @@ mod tests {
         for name in ["approve_change", view::READ_VIEW] {
             assert!(linked.call(name, None).await.is_none(), "{name}");
         }
+        let names = |linked: &Linked| linked.definitions().iter().any(|t| t["name"] == NAMING);
+        assert!(names(&linked), "an agent in a conversation has it");
+        let closed = Linked { way: Way::Closed };
+        assert!(!names(&closed), "a paired program has no map");
+        assert!(closed.call(NAMING, None).await.is_none());
         assert!(linked.definitions().iter().all(|t| t["_meta"].is_null()));
     }
 
     #[tokio::test]
     async fn closed_every_tool_is_app_not_running_and_the_list_is_the_same() {
         let closed = Linked { way: Way::Closed };
-        for tool in tool_definitions() {
+        let offered = tool_definitions().iter().filter(|t| !t.conversation_only);
+        for tool in offered {
             let out = closed.call(&tool.name, None).await.unwrap();
             let code = &out["structuredContent"]["error"]["code"];
             // A call that is wrong in itself is refused before the app is asked.

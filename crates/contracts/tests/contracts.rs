@@ -386,10 +386,10 @@ fn every_field_is_camel_case_on_the_wire() {
 }
 
 const TOOL_CALLS: &str = "describe_table explain_query list_targets open_workspace propose_change \
-    run_read_query search_schema show_relationships show_result";
+    run_read_query search_schema show_relationships show_result suggest_area_names";
 /// The review window asks for an approval. None of these gives one.
 const REVIEW_REQUESTS: &str = "loadReview preview askApproval testOnDump";
-const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog getDefinition listThreads \
+const REQUESTS: &str = "bootstrap connect disconnect setDefaultConnection getCatalog getDefinition getAreaNames nameAreas listThreads \
     createThread getThread updateThread deleteThread listArtifacts getArtifact openArtifact \
     createArtifact updateDraft setChart copyArtifact closeArtifact analyzeSql \
     runArtifact cancelQuery acknowledgeBatch getPage getCellValue saveResult explainArtifact listSavedQueries \
@@ -414,6 +414,10 @@ fn a_tool_is_called_by_its_name_on_the_wire() {
         ToolCall::ShowRelationships {
             connection_id: "con".into(),
             tables: Vec::new(),
+        },
+        ToolCall::SuggestAreaNames {
+            connection_id: "con".into(),
+            names: Vec::new(),
         },
         ToolCall::RunReadQuery {
             connection_id: "con".into(),
@@ -471,6 +475,7 @@ fn only_tools_that_leave_nothing_behind_are_called_read_only() {
             "search_schema",
             "describe_table",
             "show_relationships",
+            "suggest_area_names",
             "run_read_query",
             "explain_query"
         ]

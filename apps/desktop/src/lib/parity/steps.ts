@@ -45,6 +45,8 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   setDefaultConnection: "step",
   getCatalog: "step",
   getDefinition: "step",
+  getAreaNames: "step",
+  nameAreas: "step",
   listThreads: "step",
   createThread: "step",
   getThread: "step",
@@ -272,6 +274,12 @@ const aboutRefused: [name: string, about: Subject][] = [
     statement("x".repeat(defaults.limits.attachedSqlMaxChars + 1)),
   ],
   ["ask about an unknown table", { kind: "table", table: { schema: "", name: MISSING } }],
+  ["ask about no areas", { kind: "areas", areas: [] }],
+  ["ask about an area without tables", { kind: "areas", areas: [[]] }],
+  [
+    "ask about an area with an unknown table",
+    { kind: "areas", areas: [[{ schema: "", name: MISSING }]] },
+  ],
   ["ask about an unknown change", { kind: "change", proposalId: MISSING }],
 ];
 
@@ -290,6 +298,12 @@ const askAbout = (name: string, about: Subject): Step => ({
     attachments: [],
     about,
   }),
+});
+
+const nameArea = (name: string): Request => ({
+  kind: "nameAreas",
+  connectionId: LOCAL,
+  names: [{ table: { schema: "main", name: "accounts" }, name }],
 });
 
 export const STEPS: Step[] = [
@@ -347,6 +361,22 @@ export const STEPS: Step[] = [
       object: { kind: "view", schema: "main", name: "missing_view" },
     }),
     exact: (r) => (r.kind === "getDefinition" ? r.definition : undefined),
+  },
+  {
+    name: "name an area",
+    request: () => nameArea(" People "),
+    exact: (r) => (r.kind === "nameAreas" ? r.names : undefined),
+  },
+  { name: "give an area a name that is too long", request: () => nameArea("x".repeat(500)) },
+  {
+    name: "read the names of areas",
+    request: () => ({ kind: "getAreaNames", connectionId: LOCAL }),
+    exact: (r) => (r.kind === "getAreaNames" ? r.names : undefined),
+  },
+  {
+    name: "take the name of an area away",
+    request: () => nameArea(""),
+    exact: (r) => (r.kind === "nameAreas" ? r.names : undefined),
   },
   {
     name: "list threads",

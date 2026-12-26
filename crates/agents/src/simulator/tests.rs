@@ -3,15 +3,15 @@ use super::{
     sql::{AccountsShape, signup_change, weekly_signups},
     *,
 };
-use crate::{AgentProvider, Prompt, ProviderEvent, ToolHost};
+use crate::{About, AgentProvider, Prompt, ProviderEvent, ToolHost, Topic};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use mirno_contracts::{
     AgentReads, ArtifactId, Capabilities, Capability, CatalogColumn, CatalogForeignKey,
     CatalogTable, Cell, ColumnType, Connection, ConnectionId, ConnectionStatus, Dialect,
     Environment, ErrorCode, Permission, ProjectId, RelationKind, ResultColumn, ResultId,
-    ResultPage, ResultSummary, ServiceError, Target, ThreadId, ToolCall, ToolOutput, ToolTarget,
-    ToolView,
+    ResultPage, ResultSummary, ServiceError, TableRef, Target, ThreadId, ToolCall, ToolOutput,
+    ToolTarget, ToolView,
 };
 use std::sync::Mutex;
 use tokio::sync::{mpsc, watch};
@@ -853,6 +853,36 @@ async fn relationships_names_the_tables_that_point_at_the_one_asked_for() {
         alone.contains("No foreign key points at accounts."),
         "{alone}"
     );
+}
+
+#[tokio::test]
+async fn areas_get_a_name_from_the_table_each_is_known_by() {
+    let table = |name: &str| TableRef {
+        schema: "main".to_owned(),
+        name: name.to_owned(),
+    };
+    let areas = vec![
+        vec![table("order_items"), table("orders")],
+        vec![table("users")],
+    ];
+    let host = FakeHost::new(|_| shown());
+    let mut question = prompt("Suggest names", Dialect::Sqlite);
+    question.about = Some(About {
+        line: String::new(),
+        topic: Topic::Areas(areas),
+    });
+    let run = run_with(&fast(), question, host.clone()).await;
+    let calls = host.calls();
+    let [ToolCall::SuggestAreaNames { names, .. }] = calls.as_slice() else {
+        panic!("{calls:?}")
+    };
+    let given: Vec<_> = names
+        .iter()
+        .map(|given| (given.table.name.as_str(), given.name.as_str()))
+        .collect();
+    assert_eq!(given, [("order_items", "Order items"), ("users", "Users")]);
+    let text = run.text();
+    assert!(text.contains("I suggested names for 2 areas"), "{text}");
 }
 
 #[tokio::test]

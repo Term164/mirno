@@ -53,6 +53,11 @@ export const MAKE_IT_FASTER: Idea = {
   question: "Look at how the database runs this statement. What would make it faster?",
 };
 
+export const NAME_AREAS: Idea = {
+  label: "Suggest names",
+  question: "Suggest a short name for each of these areas of the map.",
+};
+
 export const TABLE_IDEAS: readonly Idea[] = [
   { label: "What is it for?", question: "What is this table for, and what does a row stand for?" },
   { label: "How is it used?", question: "How do other tables use this table?" },

@@ -441,9 +441,21 @@ fn a_user_connection_round_trips_and_removal_keeps_history() {
             .unwrap(),
         Some(next)
     );
+    let name = AreaName {
+        table: TableRef {
+            schema: "main".into(),
+            name: "orders".into(),
+        },
+        name: "Sales".into(),
+    };
+    store
+        .with(|db| db.set_area_names(&"con_a".into(), &[name]))
+        .unwrap();
     store
         .with(|db| db.mark_connection_removed(&"con_a".into(), "2026-01-01T00:00:00Z"))
         .unwrap();
+    let left = store.with(|db| db.area_names(&"con_a".into())).unwrap();
+    assert!(left.is_empty());
     assert!(
         store
             .with(|db| db.list_user_connections())
@@ -488,7 +500,7 @@ fn later_migrations_run_forward_on_an_older_file_and_keeps_its_data() {
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
     raw.execute_batch(
-        "ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 2;",
+        "ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; DROP TABLE agent_programs; DROP TABLE clients; DROP TABLE content_key; DROP TABLE user_connections; ALTER TABLE connections DROP COLUMN removed_at; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 2;",
     )
     .unwrap();
     drop(raw);
@@ -546,7 +558,7 @@ fn an_older_answer_is_given_to_the_agent_that_its_name_meant() {
             .unwrap();
     }
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
+    raw.execute_batch("ALTER TABLE proposals DROP COLUMN format; ALTER TABLE receipts DROP COLUMN format; ALTER TABLE messages DROP COLUMN provider_id; DROP TABLE recoveries; DROP TABLE area_names; ALTER TABLE user_connections DROP COLUMN change_password_home; ALTER TABLE connections DROP COLUMN agent_reads; PRAGMA user_version = 6;")
         .unwrap();
     drop(raw);
     let store = Store::open(&path, &secrets).unwrap();

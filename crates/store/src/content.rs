@@ -1,7 +1,7 @@
 //! Keeps what people and agents write unreadable in the metadata file.
 //!
 //! Messages, SQL, titles, parameter values, proposals, receipts and ways back from a
-//! change are sealed with AES-256-GCM.
+//! change, and what people call the areas of a map, are sealed with AES-256-GCM.
 //! The key is made here and lives in the operating system's credential store, never in the file.
 //! Names of projects, connections, tables and columns, times, grants and audit events stay
 //! readable: the service needs them before it has a key.
@@ -56,6 +56,7 @@ const SEALED: &[(&str, &str, &[&str])] = &[
     ("proposals", "id", &["json"]),
     ("receipts", "id", &["json"]),
     ("recoveries", "receipt_id", &["json"]),
+    ("area_names", "connection_id", &["json"]),
 ];
 
 /// The key for sealed content.

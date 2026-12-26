@@ -15,6 +15,8 @@ pub struct ToolDefinition {
     pub input_schema: Value,
     /// It leaves nothing behind that a person did not ask for. Hosts may run such a tool unasked.
     pub read_only: bool,
+    /// It only means something in a conversation in Mirno.
+    pub conversation_only: bool,
 }
 
 /// One call of each tool, to ask [`ToolCall::is_read_only`] by name. A test keeps it complete.
@@ -35,6 +37,10 @@ fn one_of_each() -> Vec<ToolCall> {
         ToolCall::ShowRelationships {
             connection_id: connection_id.clone(),
             tables: Vec::new(),
+        },
+        ToolCall::SuggestAreaNames {
+            connection_id: connection_id.clone(),
+            names: Vec::new(),
         },
         ToolCall::RunReadQuery {
             connection_id: connection_id.clone(),
@@ -113,12 +119,12 @@ fn definition(variant: &Value, shared: &Map<String, Value>) -> Option<ToolDefini
     }
     let name = variant["properties"]["tool"]["const"].as_str()?;
     // A tool that is not in the list is not read-only.
-    let read_only = one_of_each()
-        .iter()
-        .any(|call| call.name() == name && call.is_read_only());
+    let calls = one_of_each();
+    let call = calls.iter().find(|call| call.name() == name);
     Some(ToolDefinition {
         name: name.to_owned(),
-        read_only,
+        read_only: call.is_some_and(ToolCall::is_read_only),
+        conversation_only: call.is_some_and(ToolCall::is_conversation_only),
         description: variant["description"].as_str()?.to_owned(),
         input_schema,
     })
@@ -171,6 +177,7 @@ mod tests {
                 "search_schema",
                 "describe_table",
                 "show_relationships",
+                "suggest_area_names",
                 "run_read_query",
                 "explain_query",
                 "show_result",

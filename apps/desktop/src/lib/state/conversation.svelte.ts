@@ -20,7 +20,7 @@ export type UiPart =
   | { kind: "tool"; activity: ToolActivity }
   | { kind: "artifact"; artifactId: string; version: number | null; title: string }
   | { kind: "proposal"; proposalId: string; title: string }
-  | Extract<MessagePart, { kind: "map" }>
+  | Extract<MessagePart, { kind: "map" | "areaNames" }>
   | { kind: "access"; request: AccessRequest }
   | { kind: "notice"; text: string };
 

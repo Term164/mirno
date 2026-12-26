@@ -1,7 +1,7 @@
 use crate::{
-    AccessRequest, AccessRequestId, AgentEvent, Artifact, ArtifactId, Catalog, CatalogTable,
-    CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect, ErrorCode,
-    ExplainPlan, ExportFormat, Grant, GrantId, HelpPlace, MenuAction, Message, NewValue,
+    AccessRequest, AccessRequestId, AgentEvent, AreaName, Artifact, ArtifactId, Catalog,
+    CatalogTable, CellEdit, ChartSpec, ClientId, Connection, ConnectionId, DefinedObject, Dialect,
+    ErrorCode, ExplainPlan, ExportFormat, Grant, GrantId, HelpPlace, MenuAction, Message, NewValue,
     ObjectDefinition, PairedClient, Project, ProjectId, Proposal, ProposalId, Provider, QueryEvent,
     QueryId, QueryParam, Receipt, ReceiptId, ResultEditing, ResultId, ResultPage, SavedFile,
     SavedQuery, SavedQueryId, ServiceError, StatementSpan, Subject, SummaryDraft, TableRef, Thread,
@@ -33,6 +33,9 @@ contract! {
         GetCatalog { connection_id: ConnectionId, refresh: bool },
         /// Reads how a view, a function or a trigger is defined. Nothing of it runs.
         GetDefinition { connection_id: ConnectionId, object: DefinedObject },
+        GetAreaNames { connection_id: ConnectionId },
+        /// Replaces the names of these tables' areas and leaves the others. An empty name removes one.
+        NameAreas { connection_id: ConnectionId, names: Vec<AreaName> },
 
         ListThreads { project_id: ProjectId, search: Option<String> },
         CreateThread { project_id: ProjectId, title: Option<String> },
@@ -166,6 +169,9 @@ contract! {
         SetDefaultConnection { project: Project },
         GetCatalog { catalog: Catalog },
         GetDefinition { definition: ObjectDefinition },
+        GetAreaNames { names: Vec<AreaName> },
+        /// Every name the connection has now.
+        NameAreas { names: Vec<AreaName> },
 
         ListThreads { threads: Vec<ThreadSummary> },
         CreateThread { thread: ThreadSummary },
@@ -322,6 +328,12 @@ contract! {
             #[serde(default)]
             tables: Vec<TableRef>,
         },
+        /// Suggest names for areas of the map, when the person asks for them. They see the names and decide whether to use them.
+        SuggestAreaNames {
+            connection_id: ConnectionId,
+            /// One for each area, with the `schema` and `table` the area came with, and a name of one to three words.
+            names: Vec<AreaName>,
+        },
         /// Run one read-only SELECT statement. It opens as a tab the person can see. The answer holds a result id and, where a person allowed it, the first rows.
         RunReadQuery {
             connection_id: ConnectionId,
@@ -361,6 +373,7 @@ impl ToolCall {
             Self::SearchSchema { .. } => "search_schema",
             Self::DescribeTable { .. } => "describe_table",
             Self::ShowRelationships { .. } => "show_relationships",
+            Self::SuggestAreaNames { .. } => "suggest_area_names",
             Self::RunReadQuery { .. } => "run_read_query",
             Self::ExplainQuery { .. } => "explain_query",
             Self::ShowResult { .. } => "show_result",
@@ -378,12 +391,20 @@ impl ToolCall {
             | Self::SearchSchema { .. }
             | Self::DescribeTable { .. }
             | Self::ShowRelationships { .. }
+            | Self::SuggestAreaNames { .. }
             | Self::RunReadQuery { .. }
             | Self::ExplainQuery { .. } => true,
             Self::ShowResult { .. } | Self::OpenWorkspace { .. } | Self::ProposeChange { .. } => {
                 false
             }
         }
+    }
+
+    /// Whether the call only means something in a conversation in Mirno. Paired programs are not
+    /// offered such a tool.
+    #[must_use]
+    pub fn is_conversation_only(&self) -> bool {
+        matches!(self, Self::SuggestAreaNames { .. })
     }
 }
 

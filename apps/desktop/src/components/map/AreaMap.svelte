@@ -1,10 +1,14 @@
 <script lang="ts">
+  import { Pencil } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
   import { inert } from "@mirno/views";
+  import { tick } from "svelte";
   import { appear } from "../../lib/motion";
   import { holds, sizesOf } from "../../lib/map/area-size";
-  import type { Overview } from "../../lib/map/areas";
+  import { REST, type Overview } from "../../lib/map/areas";
   import { arrange } from "../../lib/map/arrange";
+  import IconButton from "../IconButton.svelte";
+  import InlineRename from "../InlineRename.svelte";
 
   /** The areas of a database, each as large as what it holds, and the lines between them. */
   interface Props {
@@ -12,9 +16,13 @@
     /** How wide the pane is. The areas keep their size and take as many columns as fit. */
     room: number;
     onOpen: (key: string) => void;
+    /** Gives an area another name. Null where they have none of their own. */
+    onRename: ((key: string, text: string) => void) | null;
+    /** Areas that show a suggested name, with the one they have now. */
+    without: ReadonlyMap<string, string> | null;
   }
 
-  let { overview, room, onOpen }: Props = $props();
+  let { overview, room, onOpen, onRename, without }: Props = $props();
 
   const { cellWidthPx, cellHeightPx, gapXPx, gapYPx, smallest, namesShown } = defaults.map.areas;
   const { marginPx } = defaults.map;
@@ -59,6 +67,18 @@
     });
   });
 
+  let renaming = $state<string | null>(null);
+  let list: HTMLElement;
+
+  /** Closes the field. The keyboard goes on at the area, unless the person clicked elsewhere. */
+  async function settle(key: string): Promise<void> {
+    renaming = null;
+    await tick();
+    if (document.activeElement !== document.body) return;
+    const own = [...list.children].find((li) => (li as HTMLElement).dataset["key"] === key);
+    own?.querySelector<HTMLElement>("button.name")?.focus();
+  }
+
   /** The area under the pointer or with the focus. */
   let touched = $state<string | null>(null);
   const near = $derived(
@@ -89,7 +109,7 @@
       />
     {/each}
   </svg>
-  <ul aria-label="Areas">
+  <ul aria-label="Areas" bind:this={list}>
     {#each placed as { area, x, y, width: wide, height: high } (area.key)}
       <li
         class={near !== null && !near.has(area.key) ? "far" : undefined}
@@ -104,23 +124,46 @@
         onfocusin={() => (touched = area.key)}
         onfocusout={() => (touched = null)}
       >
-        <button
-          type="button"
-          class="name"
-          title="Show the tables of {inert(area.label)}"
-          onclick={() => onOpen(area.key)}
-        >
-          {inert(area.label)}
-        </button>
+        {#if renaming === area.key}
+          <InlineRename
+            class="m-input area-name"
+            label="Name of {inert(area.label)}"
+            value={area.label}
+            onCommit={(text) => {
+              if (text !== area.label) onRename?.(area.key, text);
+              void settle(area.key);
+            }}
+            onCancel={() => void settle(area.key)}
+          />
+        {:else}
+          <button
+            type="button"
+            class="name"
+            title="Show the tables of {inert(area.label)}"
+            onclick={() => onOpen(area.key)}
+          >
+            {inert(area.label)}
+          </button>
+          {#if onRename && area.key !== REST}
+            <span class="rename">
+              <IconButton
+                icon={Pencil}
+                size={14}
+                label="Rename {inert(area.label)}"
+                onclick={() => (renaming = area.key)}
+              />
+            </span>
+          {/if}
+        {/if}
         <span class="holds">{holds(area)}</span>
         <span class="examples">
-          {inert(
-            area.tables
-              .map((table) => table.name)
-              .filter((name) => name !== area.label)
-              .slice(0, namesShown)
-              .join(", "),
-          )}
+          {#if without?.has(area.key)}Now {inert(without.get(area.key) ?? "")}{:else}{inert(
+              area.tables
+                .map((table) => table.name)
+                .filter((name) => name !== area.label)
+                .slice(0, namesShown)
+                .join(", "),
+            )}{/if}
         </span>
       </li>
     {/each}
@@ -201,6 +244,25 @@
     border-radius: var(--mirno-radius-card);
     outline: var(--mirno-ring) solid var(--mirno-focus);
     outline-offset: 1px;
+  }
+  /* Lies over the area, so that it can be clicked by itself. */
+  .rename {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    border-radius: var(--mirno-radius-control);
+    background: var(--mirno-surface);
+    opacity: 0;
+  }
+  li:hover .rename,
+  .rename:focus-within {
+    transition: opacity var(--mirno-duration-hover);
+    opacity: 1;
+  }
+  li :global(.area-name) {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
   }
   .holds,
   .examples {

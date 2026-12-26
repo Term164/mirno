@@ -141,6 +141,48 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "getAreaNames"
+            },
+            "connectionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId"
+          ]
+        },
+        {
+          "description": "Replaces the names of these tables' areas and leaves the others. An empty name removes one.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "nameAreas"
+            },
+            "connectionId": {
+              "type": "string"
+            },
+            "names": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/AreaName"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "connectionId",
+            "names"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "listThreads"
             },
             "projectId": {
@@ -1463,6 +1505,39 @@
         "aggregate"
       ]
     },
+    "AreaName": {
+      "description": "What a person calls an area of the map. `table` is one of the tables in it.",
+      "type": "object",
+      "properties": {
+        "table": {
+          "$ref": "#/$defs/TableRef"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "name"
+      ]
+    },
+    "TableRef": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "name"
+      ]
+    },
     "QueryParam": {
       "description": "A positional binding. `value: null` means it still has to be filled in; SQL NULL is `{t: \"null\"}`.",
       "type": "object",
@@ -1899,23 +1974,31 @@
             "kind",
             "proposalId"
           ]
-        }
-      ]
-    },
-    "TableRef": {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string"
         },
-        "name": {
-          "type": "string"
+        {
+          "description": "The areas of a map, each with its tables. The first table is the one the area is known by.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "areas"
+            },
+            "areas": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/TableRef"
+                }
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "areas"
+          ]
         }
-      },
-      "additionalProperties": false,
-      "required": [
-        "schema",
-        "name"
       ]
     },
     "ClientId": {

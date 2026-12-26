@@ -167,6 +167,12 @@ pub struct AboutTableText {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AboutAreasText {
+    pub answer: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AboutChangeText {
     pub updates: String,
     pub deletes: String,
@@ -196,6 +202,7 @@ pub struct ActionText {
     pub run_query: String,
     pub show_result: String,
     pub show_relationships: String,
+    pub suggest_area_names: String,
     pub propose_change: String,
     pub list_targets: String,
     pub search_schema: String,
@@ -219,6 +226,7 @@ pub struct Text {
     pub about_plan: AboutPlanText,
     pub about_table: AboutTableText,
     pub about_change: AboutChangeText,
+    pub about_areas: AboutAreasText,
     pub fallback: FallbackText,
     pub denied: String,
     pub failed: String,

@@ -435,6 +435,8 @@ interface MapStep {
 export interface MapArea {
   readonly key: string;
   readonly label: string;
+  /** Whether it is one of the whole database. Those can have a name of the person. */
+  readonly nameable: boolean;
 }
 
 /**
@@ -458,6 +460,8 @@ export class MapTab implements TabBase {
   area = $state.raw<MapArea | null>(null);
   /** Null while the map fits itself to its room. */
   zoom = $state<number | null>(null);
+  /** Names the agent was asked for. */
+  readonly naming = new Ask("words");
   /** What it held before, the last one at the end. */
   #before = $state.raw<readonly MapStep[]>([]);
 
@@ -532,8 +536,8 @@ export class MapTab implements TabBase {
     return `Map · ${lookup.connection(this.connectionId)?.name ?? ""}`;
   }
 
-  askInFront(): null {
-    return null;
+  askInFront(): Ask {
+    return this.naming;
   }
 
   connectionOf(): ConnectionId {

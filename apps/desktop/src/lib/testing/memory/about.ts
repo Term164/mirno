@@ -53,24 +53,36 @@ export function checkSubject(state: MemoryState, connection: Connection, about: 
       return;
     case "table":
       // A closed connection still knows its tables. Only an unknown one would be looked up.
-      if (!findTable(about.table) && connection.status.kind !== "connected")
+      if (!findTable(state, about.table) && connection.status.kind !== "connected")
         throw new Failure(disconnected(connection));
-      tableOf(about.table);
+      tableOf(state, about.table);
       return;
     case "change": {
       const { target, proposedSql, title, intent } = changeOf(state, about.proposalId);
       if (target.connectionId !== connection.id)
         throw invalid("That change is for another connection.");
       maySend(proposedSql, [], title, intent);
+      return;
+    }
+    case "areas": {
+      const { areasMax } = defaults.limits.areaNames;
+      if (about.areas.length === 0 || about.areas.length > areasMax)
+        throw invalid(`Ask about 1 to ${areasMax} areas at once.`);
+      for (const tables of about.areas) {
+        if (tables.length === 0) throw invalid("An area has at least one table.");
+        for (const table of tables) tableOf(state, table);
+      }
     }
   }
 }
 
-const findTable = (ref: TableRef) =>
-  lumenTables().find((t) => t.name === ref.name && (ref.schema === "" || t.schema === ref.schema));
+const findTable = (state: MemoryState, ref: TableRef) =>
+  (state.tables ?? lumenTables()).find(
+    (t) => t.name === ref.name && (ref.schema === "" || t.schema === ref.schema),
+  );
 
-function tableOf(ref: TableRef) {
-  const found = findTable(ref);
+function tableOf(state: MemoryState, ref: TableRef) {
+  const found = findTable(state, ref);
   if (!found) throw notFound("table");
   return found;
 }
@@ -97,7 +109,7 @@ export function stepsAbout(state: MemoryState, about: Subject): ScenarioStep[] {
     case "statement":
       return about.problem === null ? explain(about.sql) : repair(about);
     case "table":
-      return describe(tableOf(about.table));
+      return describe(tableOf(state, about.table));
     case "change": {
       const { proposedSql, state: now } = changeOf(state, about.proposalId);
       const rows = now.kind === "previewed" ? now.plan.rows.length : null;
@@ -113,7 +125,33 @@ export function stepsAbout(state: MemoryState, about: Subject): ScenarioStep[] {
         say("I read only the statement. The decision is yours."),
       ];
     }
+    case "areas":
+      return nameAreas(about.areas);
   }
+}
+
+/** Makes a name of the table each area is known by: `order_items` becomes "Order items". */
+function nameAreas(areas: readonly TableRef[][]): ScenarioStep[] {
+  const names = areas.flatMap(([table]) => {
+    if (!table) return [];
+    const words = table.name.replaceAll("_", " ").trim();
+    return [{ table, name: words.charAt(0).toUpperCase() + words.slice(1) }];
+  });
+  const count = names.length;
+  return [
+    {
+      kind: "areaNames",
+      call: {
+        tool: "suggest_area_names",
+        summary: `Suggested ${count} ${count === 1 ? "name" : "names"}`,
+        detail: "",
+      },
+      names,
+    },
+    say(
+      `I suggested names for ${count} ${count === 1 ? "area" : "areas"}, from the names of the tables. You decide whether to use them.`,
+    ),
+  ];
 }
 
 function explain(sql: string): ScenarioStep[] {

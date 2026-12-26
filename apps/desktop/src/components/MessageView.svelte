@@ -6,6 +6,7 @@
   import type { UiMessage, UiPart } from "../lib/state/conversation.svelte";
   import AccessCard from "./AccessCard.svelte";
   import AgentText from "./AgentText.svelte";
+  import AreaNamesPreview from "./AreaNamesPreview.svelte";
   import MapPreview from "./MapPreview.svelte";
   import ProposalPreview from "./ProposalPreview.svelte";
   import ResultPreview from "./ResultPreview.svelte";
@@ -97,6 +98,8 @@
         <ResultPreview part={group.part} {place} {onUse} />
       {:else if group.part.kind === "map"}
         <MapPreview part={group.part} />
+      {:else if group.part.kind === "areaNames"}
+        <AreaNamesPreview part={group.part} />
       {:else if group.part.kind === "proposal"}
         <ProposalPreview part={group.part} {place} />
       {:else if group.part.kind === "access"}

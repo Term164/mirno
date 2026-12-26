@@ -517,6 +517,12 @@ How it works is in [Changing data](changes.md).
   Why: Fonts can draw two characters as one, and a person who reviews a change must see the ones that run. (2026-12-26)
 - Every view of SQL watches the size of one hidden letter in its font, and measures its lines again when that changes.
   Why: The editor has no event for it. Its line numbers and cursor stayed where the old font had them. (2026-12-26)
+- A database with 31 tables or more is first shown as up to 16 areas, larger where they hold more rows. A click opens an area to its tables. Foreign keys decide which tables belong together, and the first word of the name where a table has none.
+  Why: 60 boxes say nothing about 300 tables. The areas are worked out from the index alone, so they need no agent and no extra read. (2026-12-26)
+- A person can name an area. The name is kept with the table the area is known by, sealed like titles, and an area takes the name whose table it holds.
+  Why: Areas are worked out anew each time, and another table can stand for one after the database changed. (2026-12-26)
+- An agent can suggest names for areas without one. The map shows them, and nothing is kept until the person presses **Use these names**. The tool is not offered to paired programs.
+  Why: A name on the map itself is easier to judge than a list. A paired program has no map to show it on. (2026-12-26)
 
 ## The website
 

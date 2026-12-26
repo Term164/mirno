@@ -62,7 +62,12 @@ fn tool_json(tool: &ToolDefinition) -> Value {
 /// view may call, and adds its own tool.
 #[must_use]
 pub fn tool_list(tools: &[ToolDefinition], with_view: bool) -> Vec<Value> {
-    let mut tools: Vec<Value> = tools.iter().map(tool_json).collect();
+    let mut tools: Vec<Value> = tools
+        .iter()
+        // A host that shows the view is a paired program, with no conversation in Mirno.
+        .filter(|tool| !(with_view && tool.conversation_only))
+        .map(tool_json)
+        .collect();
     if with_view {
         add_view(&mut tools);
     }
@@ -176,8 +181,13 @@ mod tests {
                 .collect()
         };
         assert_eq!(with("app"), [OPEN_WORKSPACE, READ_VIEW]);
-        let model: Vec<&str> = tool_definitions().iter().map(|t| t.name.as_str()).collect();
+        let model: Vec<&str> = tool_definitions()
+            .iter()
+            .filter(|tool| !tool.conversation_only)
+            .map(|tool| tool.name.as_str())
+            .collect();
         assert_eq!(with("model"), model);
+        assert!(!model.contains(&"suggest_area_names"));
         let shows: Vec<&Value> = tools
             .iter()
             .filter(|tool| tool["_meta"]["ui"]["resourceUri"] == URI)

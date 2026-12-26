@@ -1,6 +1,7 @@
 import {
   defaults,
   type AccessRequest,
+  type AreaName,
   type Artifact,
   type CatalogTable,
   type Cell,
@@ -106,6 +107,8 @@ export class MemoryState {
   clients: PairedClient[];
   readonly results = new Map<string, Cell[][][]>();
   readonly tables: CatalogTable[] | null;
+  /** What a person calls the areas of the map of each connection. */
+  readonly areaNames = new Map<string, AreaName[]>();
   /** Requests received, for assertions. */
   readonly log: Request[] = [];
   #next = 0;

@@ -8,7 +8,8 @@
   import { relations } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
   import { measureOf } from "../lib/map/area-size";
-  import { areasOf } from "../lib/map/areas";
+  import { nameOf, naming, suggestedFor, withNames } from "../lib/map/area-names";
+  import { areasOf, REST } from "../lib/map/areas";
   import { chooseTables, neighbours } from "../lib/map/choose";
   import { layoutMap } from "../lib/map/layout";
   import { tableKey } from "../lib/sql";
@@ -17,6 +18,7 @@
   import IconButton from "./IconButton.svelte";
   import AreaList from "./map/AreaList.svelte";
   import AreaMap from "./map/AreaMap.svelte";
+  import AreaNaming from "./map/AreaNaming.svelte";
   import MapCanvas from "./map/MapCanvas.svelte";
 
   let { tab }: { tab: MapTab } = $props();
@@ -33,8 +35,8 @@
   const layout = $derived(layoutMap(chosen.tables, tab.asked));
   const whole = $derived(chosen.tables.length === tables.length);
 
-  /** The areas of what is on the map, while it is too much to draw table by table. */
-  const overview = $derived.by(() => {
+  /** The areas of what is on the map as they are found, while it is too much to draw by table. */
+  const found = $derived.by(() => {
     if (tab.asked.length > 0) return null;
     const { shown, area } = tab;
     if (shown === null) {
@@ -42,13 +44,37 @@
     } else if (!area || shown.length <= mapTablesMax) return null;
     const inside = shown && new Set(shown);
     const held = inside ? tables.filter((table) => inside.has(tableKey(table))) : tables;
-    const found = areasOf(held, areaDefaults.most);
-    return found.areas.length > 1 ? found : null;
+    const areas = areasOf(held, areaDefaults.most);
+    return areas.areas.length > 1 ? areas : null;
   });
+  const names = $derived(app.areaNames.of(tab.connectionId));
+  /** People name the areas of the whole database. The parts of one go by their tables. */
+  const nameable = $derived(tab.area === null);
+  const unnamed = $derived(
+    found?.areas.filter((area) => area.key !== REST && nameOf(area, names) === null) ?? [],
+  );
+  /** What the agent suggests for areas without a name. The map shows it until it is decided. */
+  const suggested = $derived.by(() => {
+    const answer = nameable ? app.threads.conversations.answerTo(tab.naming.asked) : null;
+    const part = answer?.parts.findLast((candidate) => candidate.kind === "areaNames");
+    return part ? suggestedFor(unnamed, part.names) : [];
+  });
+  const overview = $derived(found && nameable ? withNames(found, [...names, ...suggested]) : found);
+  /** What those areas are called without the suggestion, by their key. */
+  const without = $derived(
+    suggested.length === 0
+      ? null
+      : new Map(
+          unnamed
+            .filter((area) => nameOf(area, suggested) !== null)
+            .map(({ key, label }) => [key, label] as const),
+        ),
+  );
   const divided = $derived(tables.length >= areaDefaults.fromTables);
 
   $effect(() => {
     app.connections.ensureCatalog(tab.connectionId);
+    void app.areaNames.ensure(tab.connectionId);
   });
 
   let view = $state<"map" | "list">("map");
@@ -67,11 +93,19 @@
       .map((key) => tables.find((table) => tableKey(table) === key)?.name)
       .filter((name) => name !== undefined),
   );
+  /** What the area that is open is called now. */
+  const opened = $derived.by(() => {
+    const { area: open, shown } = tab;
+    if (!open) return null;
+    const held = new Set(shown);
+    const own = { key: open.key, tables: tables.filter((table) => held.has(tableKey(table))) };
+    return (open.nameable ? nameOf(own, names) : null) ?? open.label;
+  });
   const title = $derived.by(() => {
     if (tab.area || overview) {
       const within = overview ? ` in ${counted(overview.areas.length, "area", "areas")}` : "";
       const held = counted(tab.shown?.length ?? tables.length, "table", "tables");
-      return `${tab.area ? `${tab.area.label}, ` : "All "}${held}${within}`;
+      return `${opened === null ? "All " : `${opened}, `}${held}${within}`;
     }
     const count = chosen.tables.length;
     const all = counted(count, "table", "tables");
@@ -108,10 +142,15 @@
   }
 
   function openArea(key: string): void {
-    const found = overview?.areas.find((candidate) => candidate.key === key);
-    if (!found) return;
-    const { label, tables: held } = found;
-    void change(() => tab.openArea({ key, label }, held.map(tableKey)));
+    const area = found?.areas.find((candidate) => candidate.key === key);
+    if (!area) return;
+    const { label, tables: held } = area;
+    void change(() => tab.openArea({ key, label, nameable }, held.map(tableKey)));
+  }
+
+  function rename(key: string, text: string): void {
+    const area = found?.areas.find((candidate) => candidate.key === key);
+    if (area) void app.areaNames.give(tab.connectionId, naming(area, names, text));
   }
 
   const choose = (key: string) =>
@@ -247,6 +286,7 @@
         Grouped by foreign keys, and by the first word of the name where a table has none. Larger
         areas hold more {measureOf(overview.areas)}.
       </p>
+      {#if nameable}<AreaNaming {tab} {unnamed} {suggested} />{/if}
     {:else if chosen.wanted > chosen.tables.length}
       <p class="cut">
         Shows the {chosen.tables.length} tables with the most connections, of {chosen.wanted}.
@@ -268,7 +308,13 @@
       >
         <div class="floor">
           {#if overview}
-            <AreaMap {overview} room={room.width} onOpen={openArea} />
+            <AreaMap
+              {overview}
+              room={room.width}
+              onOpen={openArea}
+              onRename={nameable ? rename : null}
+              {without}
+            />
           {:else}
             <MapCanvas
               {layout}

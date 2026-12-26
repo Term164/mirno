@@ -18,6 +18,7 @@ import { prefs } from "../prefs.svelte";
 import { TAB_BLOCKED, openSurfacePage } from "../surface-page";
 import type { ConnectionState } from "../transport";
 import { AccessState } from "./access.svelte";
+import { AreaNamesState } from "./area-names.svelte";
 import { Clock } from "./clock.svelte";
 import { ConnectionsState } from "./connections.svelte";
 import type { ErrorPlace, StateHost } from "./host";
@@ -73,6 +74,7 @@ export class AppState implements StateHost {
   readonly clock = new Clock();
   readonly registry: WorkspaceRegistry;
   readonly connections: ConnectionsState;
+  readonly areaNames: AreaNamesState;
   readonly threads: ThreadsState;
   readonly queries: QueryTabs;
   readonly runner: QueryRunner;
@@ -101,6 +103,7 @@ export class AppState implements StateHost {
     this.registry = new WorkspaceRegistry((id) => this.connection(id)?.projectId);
     this.providers = new ProvidersState(this);
     this.connections = new ConnectionsState(this);
+    this.areaNames = new AreaNamesState(this);
     this.access = new AccessState(this);
     this.programs = new ProgramsState(this);
     this.agentPrograms = new AgentProgramsState(this, (provider) => this.providers.patch(provider));

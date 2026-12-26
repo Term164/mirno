@@ -275,6 +275,19 @@ pub struct LongValueLimits {
     pub result_max_bytes: usize,
 }
 
+/// Names for the areas of a map.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AreaNameLimits {
+    pub name_max_chars: usize,
+    /// Most names one connection keeps.
+    pub kept_max: usize,
+    /// Most areas one question is about.
+    pub areas_max: usize,
+    /// Most tables of one area that an agent hears of.
+    pub tables_told_max: usize,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Limits {
@@ -303,6 +316,7 @@ pub struct Limits {
     pub search_result_routines: usize,
     /// Most tables one map of relationships shows.
     pub map_tables_max: usize,
+    pub area_names: AreaNameLimits,
     /// How much of the code of one view, function or trigger is shown.
     pub definition_max_bytes: usize,
     /// Results whose rows are gone but which can still say so.

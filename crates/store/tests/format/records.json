@@ -539,6 +539,26 @@
             "properties": {
               "kind": {
                 "type": "string",
+                "const": "areaNames"
+              },
+              "connectionId": {
+                "type": "string"
+              },
+              "names": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/AreaName"
+                }
+              }
+            },
+            "additionalProperties": false,
+            "required": ["kind", "connectionId", "names"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
                 "const": "access"
               },
               "request": {
@@ -605,6 +625,19 @@
         },
         "additionalProperties": false,
         "required": ["schema", "name"]
+      },
+      "AreaName": {
+        "type": "object",
+        "properties": {
+          "table": {
+            "$ref": "#/$defs/TableRef"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": ["table", "name"]
       },
       "AccessRequest": {
         "type": "object",

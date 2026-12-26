@@ -3,7 +3,6 @@
   import { onMount } from "svelte";
   import { useApp, useUi } from "../context";
   import { NEXT_ACTION_LABELS } from "../lib/next-actions";
-  import { providerStatusText } from "../lib/rules/provider";
   import type { Ask, TabQuestion } from "../lib/state/ask.svelte";
   import type { Idea } from "../lib/suggest";
   import ProviderDisclosure from "./ProviderDisclosure.svelte";
@@ -50,14 +49,7 @@
 
   const provider = $derived(app.providers.selected);
 
-  /** Why nothing can be asked now. */
-  const wait = $derived.by(() => {
-    if (provider && provider.status.kind !== "ready")
-      return `${provider.name}: ${providerStatusText(provider.status)}.`;
-    if (app.threads.conversations.active?.running)
-      return "The agent is still answering. Stop it or wait for it to finish.";
-    return null;
-  });
+  const wait = $derived(app.threads.composer.wait);
   const blocked = $derived(wait !== null || app.threads.composer.sending);
 
   async function send(text: string, own: boolean): Promise<void> {

@@ -73,6 +73,8 @@ pub enum Topic {
         /// How many rows its preview found. `None` without one.
         rows: Option<usize>,
     },
+    /// Areas of the map, each with its tables. The first one is what the area is known by.
+    Areas(Vec<Vec<TableRef>>),
 }
 
 pub struct Prompt {

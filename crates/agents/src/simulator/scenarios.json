@@ -142,6 +142,9 @@
       "noPreview": "It has no preview yet. The review shows which rows it is about.",
       "decide": "I read only the statement. The decision is yours."
     },
+    "aboutAreas": {
+      "answer": "I suggested names for {count} {noun}, from the names of the tables. You decide whether to use them."
+    },
     "fallback": {
       "cannot": "I do not know that one.",
       "targets": "I can see {count} {targetNoun}: {targets}.",
@@ -159,6 +162,7 @@
       "runQuery": "run that query",
       "showResult": "show the result",
       "showRelationships": "read how the tables connect",
+      "suggestAreaNames": "suggest names",
       "proposeChange": "draft that change",
       "listTargets": "list the targets",
       "searchSchema": "read the table definitions",
