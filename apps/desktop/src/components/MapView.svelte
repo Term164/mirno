@@ -7,26 +7,45 @@
   import { announcer } from "../lib/announce.svelte";
   import { relations } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
+  import { measureOf } from "../lib/map/area-size";
+  import { areasOf } from "../lib/map/areas";
   import { chooseTables, neighbours } from "../lib/map/choose";
   import { layoutMap } from "../lib/map/layout";
   import { tableKey } from "../lib/sql";
   import type { MapTab } from "../lib/state/tabs.svelte";
   import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
+  import AreaList from "./map/AreaList.svelte";
+  import AreaMap from "./map/AreaMap.svelte";
   import MapCanvas from "./map/MapCanvas.svelte";
 
   let { tab }: { tab: MapTab } = $props();
   const app = useApp();
-  const { dragPx, zoomMin, zoomMax, zoomStep } = defaults.map;
+  const { dragPx, zoomMin, zoomMax, zoomStep, areas: areaDefaults } = defaults.map;
+  const { mapTablesMax } = defaults.limits;
 
   const cat = $derived(app.connections.catalogs.get(tab.connectionId));
   const tables = $derived(cat?.catalog?.tables ?? []);
   const next = $derived(neighbours(relations(tables)));
-  const chosen = $derived(chooseTables(tables, tab.asked, tab.shown, defaults.limits.mapTablesMax));
+  const chosen = $derived(chooseTables(tables, tab.asked, tab.shown, mapTablesMax));
   const keys = $derived(new Set(chosen.tables.map(tableKey)));
   const drawn = $derived(relations(chosen.tables));
   const layout = $derived(layoutMap(chosen.tables, tab.asked));
   const whole = $derived(chosen.tables.length === tables.length);
+
+  /** The areas of what is on the map, while it is too much to draw table by table. */
+  const overview = $derived.by(() => {
+    if (tab.asked.length > 0) return null;
+    const { shown, area } = tab;
+    if (shown === null) {
+      if (tables.length < areaDefaults.fromTables) return null;
+    } else if (!area || shown.length <= mapTablesMax) return null;
+    const inside = shown && new Set(shown);
+    const held = inside ? tables.filter((table) => inside.has(tableKey(table))) : tables;
+    const found = areasOf(held, areaDefaults.most);
+    return found.areas.length > 1 ? found : null;
+  });
+  const divided = $derived(tables.length >= areaDefaults.fromTables);
 
   $effect(() => {
     app.connections.ensureCatalog(tab.connectionId);
@@ -49,6 +68,11 @@
       .filter((name) => name !== undefined),
   );
   const title = $derived.by(() => {
+    if (tab.area || overview) {
+      const within = overview ? ` in ${counted(overview.areas.length, "area", "areas")}` : "";
+      const held = counted(tab.shown?.length ?? tables.length, "table", "tables");
+      return `${tab.area ? `${tab.area.label}, ` : "All "}${held}${within}`;
+    }
     const count = chosen.tables.length;
     const all = counted(count, "table", "tables");
     if (whole || named.length === 0) return whole ? `All ${all}` : all;
@@ -62,20 +86,32 @@
 
   /** Changes what is on the map, says it, and keeps the table in view that it was about. */
   async function change(act: () => void): Promise<void> {
-    const before = tab.about;
+    const before = tab.about ?? tab.area?.key;
     const held = document.activeElement;
     act();
     await tick();
     announcer.say(inert(title));
-    const key = tab.about ?? before;
-    const box = layout.boxes.find((candidate) => candidate.key === key);
-    if (!area || !box) return;
-    area.scrollLeft = (box.x + box.width / 2) * scale - area.clientWidth / 2;
-    area.scrollTop = (box.y + box.height / 2) * scale - area.clientHeight / 2;
+    if (!area) return;
+    const boxes = [...area.querySelectorAll<HTMLElement>("[data-key]")];
+    const box = [tab.about, before, tab.area?.key]
+      .map((key) => boxes.find((candidate) => candidate.dataset["key"] === key))
+      .find((found) => found !== undefined);
+    if (box) {
+      const [own, pane] = [box.getBoundingClientRect(), area.getBoundingClientRect()];
+      area.scrollLeft += own.left + own.width / 2 - pane.left - area.clientWidth / 2;
+      area.scrollTop += own.top + own.height / 2 - pane.top - area.clientHeight / 2;
+    }
     // The keyboard goes on at the table when the button it was on is gone.
     if (held !== document.body && document.activeElement === document.body) {
-      area.querySelectorAll<HTMLElement>("button.name")[layout.boxes.indexOf(box)]?.focus();
+      (box ?? boxes[0])?.querySelector<HTMLElement>("button.name")?.focus();
     }
+  }
+
+  function openArea(key: string): void {
+    const found = overview?.areas.find((candidate) => candidate.key === key);
+    if (!found) return;
+    const { label, tables: held } = found;
+    void change(() => tab.openArea({ key, label }, held.map(tableKey)));
   }
 
   const choose = (key: string) =>
@@ -112,8 +148,8 @@
   }
 
   function wheel(event: WheelEvent): void {
-    // A pinch arrives as a wheel with the control key.
-    if (!event.ctrlKey) return;
+    // A pinch arrives as a wheel with the control key. Areas are as large as they can be read.
+    if (!event.ctrlKey || overview) return;
     event.preventDefault();
     tab.zoom = clamp(scale * Math.exp(-event.deltaY / 200));
   }
@@ -143,9 +179,17 @@
         <IconButton icon={ArrowLeft} label="Back" onclick={() => void change(() => tab.back())} />
       {/if}
       <h2>{inert(title)}</h2>
-      {#if !whole}
+      {#if !whole && !(overview && !tab.area)}
         <button type="button" class="m-btn small" onclick={() => void change(() => tab.showAll())}>
-          Show all tables
+          {divided ? "Show all areas" : "Show all tables"}
+        </button>
+      {:else if overview && tables.length <= mapTablesMax}
+        <button
+          type="button"
+          class="m-btn small"
+          onclick={() => void change(() => tab.showEvery(tables.map(tableKey)))}
+        >
+          Show every table
         </button>
       {/if}
       {#if about && connection}
@@ -165,7 +209,7 @@
         </button>
       {/if}
       <span class="tools">
-        {#if view === "map"}
+        {#if view === "map" && !overview}
           <IconButton
             icon={Minus}
             label="Zoom out"
@@ -198,7 +242,12 @@
         </button>
       </span>
     </header>
-    {#if chosen.wanted > chosen.tables.length}
+    {#if overview}
+      <p class="cut">
+        Grouped by foreign keys, and by the first word of the name where a table has none. Larger
+        areas hold more {measureOf(overview.areas)}.
+      </p>
+    {:else if chosen.wanted > chosen.tables.length}
       <p class="cut">
         Shows the {chosen.tables.length} tables with the most connections, of {chosen.wanted}.
       </p>
@@ -207,8 +256,9 @@
       <div
         class="area"
         role="group"
-        aria-label="Map of {chosen.tables
-          .length} tables with {drawn.length} foreign keys. The list says the same in words."
+        aria-label="Map of {overview
+          ? `${overview.areas.length} areas with ${overview.links.length} connections`
+          : `${chosen.tables.length} tables with ${drawn.length} foreign keys`}. The list says the same in words."
         bind:this={area}
         bind:clientWidth={room.width}
         bind:clientHeight={room.height}
@@ -217,24 +267,31 @@
         onwheel={wheel}
       >
         <div class="floor">
-          <MapCanvas
-            {layout}
-            {scale}
-            asked={tab.asked}
-            hidden={(key) => [...(next.get(key) ?? [])].filter((other) => !keys.has(other)).length}
-            onChoose={(key) => void choose(key)}
-            onGrow={(key) => void grow(key)}
-          />
+          {#if overview}
+            <AreaMap {overview} room={room.width} onOpen={openArea} />
+          {:else}
+            <MapCanvas
+              {layout}
+              {scale}
+              asked={tab.asked}
+              hidden={(key) =>
+                [...(next.get(key) ?? [])].filter((other) => !keys.has(other)).length}
+              onChoose={(key) => void choose(key)}
+              onGrow={(key) => void grow(key)}
+            />
+          {/if}
         </div>
       </div>
-      {#if drawn.length === 0}
+      {#if !overview && drawn.length === 0}
         <p class="cut">
           The database has no foreign keys between these tables, so nothing says how they connect.
         </p>
       {/if}
     {:else}
       <div class="list">
-        {#if drawn.length === 0}
+        {#if overview}
+          <AreaList {overview} onOpen={openArea} />
+        {:else if drawn.length === 0}
           <p>No foreign keys between these tables.</p>
         {:else}
           <table>
@@ -331,18 +388,17 @@
     overflow: auto;
     padding: 0 16px 16px;
   }
-  table {
+  .list :global(table) {
     width: 100%;
     max-width: 760px;
     border-collapse: collapse;
   }
-  th,
-  td {
+  .list :global(:is(th, td)) {
     padding: 6px 12px 6px 0;
     border-bottom: 1px solid var(--mirno-rule);
     text-align: left;
   }
-  th {
+  .list :global(th) {
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
     font-weight: 600;

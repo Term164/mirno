@@ -332,7 +332,17 @@
     "zoomMax": 1.5,
     "zoomStep": 0.2,
     "cardTablesMax": 8,
-    "cardHeightPx": 280
+    "cardHeightPx": 280,
+    "areas": {
+      "fromTables": 31,
+      "most": 16,
+      "cellWidthPx": 220,
+      "cellHeightPx": 120,
+      "smallest": 0.76,
+      "gapXPx": 36,
+      "gapYPx": 24,
+      "namesShown": 3
+    }
   },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },
   "grid": {

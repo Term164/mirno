@@ -1,0 +1,216 @@
+<script lang="ts">
+  import { defaults } from "@mirno/contracts";
+  import { inert } from "@mirno/views";
+  import { appear } from "../../lib/motion";
+  import { holds, sizesOf } from "../../lib/map/area-size";
+  import type { Overview } from "../../lib/map/areas";
+  import { arrange } from "../../lib/map/arrange";
+
+  /** The areas of a database, each as large as what it holds, and the lines between them. */
+  interface Props {
+    overview: Overview;
+    /** How wide the pane is. The areas keep their size and take as many columns as fit. */
+    room: number;
+    onOpen: (key: string) => void;
+  }
+
+  let { overview, room, onOpen }: Props = $props();
+
+  const { cellWidthPx, cellHeightPx, gapXPx, gapYPx, smallest, namesShown } = defaults.map.areas;
+  const { marginPx } = defaults.map;
+  /** A little wider than high, as a window is. */
+  const WIDER = 1.25;
+
+  const columns = $derived(
+    Math.max(
+      1,
+      Math.min(
+        Math.ceil(Math.sqrt(overview.areas.length) * WIDER),
+        Math.floor((room - marginPx * 2 + gapXPx) / (cellWidthPx + gapXPx)),
+      ),
+    ),
+  );
+  const sizes = $derived(sizesOf(overview.areas, smallest));
+  const placed = $derived.by(() => {
+    const byKey = new Map(overview.areas.map((area) => [area.key, area]));
+    return arrange([...byKey.keys()], overview.links, columns).flatMap((key, at) => {
+      const area = byKey.get(key);
+      if (!area) return [];
+      const size = sizes.get(key) ?? 1;
+      return [
+        {
+          area,
+          x: (at % columns) * (cellWidthPx + gapXPx) + cellWidthPx / 2,
+          y: Math.floor(at / columns) * (cellHeightPx + gapYPx) + cellHeightPx / 2,
+          width: Math.round(cellWidthPx * size),
+          height: Math.round(cellHeightPx * size),
+        },
+      ];
+    });
+  });
+  const width = $derived(columns * (cellWidthPx + gapXPx) - gapXPx);
+  const height = $derived(Math.ceil(placed.length / columns) * (cellHeightPx + gapYPx) - gapYPx);
+
+  const lines = $derived.by(() => {
+    const at = new Map(placed.map((place) => [place.area.key, place]));
+    return overview.links.flatMap(({ between: [a, b], keys }) => {
+      const [from, to] = [at.get(a), at.get(b)];
+      return from && to ? [{ a, b, from, to, thick: 1 + Math.sqrt(keys) / 2 }] : [];
+    });
+  });
+
+  /** The area under the pointer or with the focus. */
+  let touched = $state<string | null>(null);
+  const near = $derived(
+    touched === null
+      ? null
+      : new Set([
+          touched,
+          ...lines.filter((l) => l.a === touched || l.b === touched).flatMap((l) => [l.a, l.b]),
+        ]),
+  );
+</script>
+
+<div
+  class="areas"
+  style:width="{width}px"
+  style:height="{height}px"
+  style:margin="{marginPx}px auto"
+>
+  <svg {width} {height} aria-hidden="true">
+    {#each lines as line (`${line.a} ${line.b}`)}
+      <line
+        class={["link", (line.a === touched || line.b === touched) && "loud"]}
+        x1={line.from.x}
+        y1={line.from.y}
+        x2={line.to.x}
+        y2={line.to.y}
+        stroke-width={line.thick}
+      />
+    {/each}
+  </svg>
+  <ul aria-label="Areas">
+    {#each placed as { area, x, y, width: wide, height: high } (area.key)}
+      <li
+        class={near !== null && !near.has(area.key) ? "far" : undefined}
+        data-key={area.key}
+        style:left="{x - wide / 2}px"
+        style:top="{y - high / 2}px"
+        style:width="{wide}px"
+        style:height="{high}px"
+        in:appear
+        onpointerenter={() => (touched = area.key)}
+        onpointerleave={() => (touched = null)}
+        onfocusin={() => (touched = area.key)}
+        onfocusout={() => (touched = null)}
+      >
+        <button
+          type="button"
+          class="name"
+          title="Show the tables of {inert(area.label)}"
+          onclick={() => onOpen(area.key)}
+        >
+          {inert(area.label)}
+        </button>
+        <span class="holds">{holds(area)}</span>
+        <span class="examples">
+          {inert(
+            area.tables
+              .map((table) => table.name)
+              .filter((name) => name !== area.label)
+              .slice(0, namesShown)
+              .join(", "),
+          )}
+        </span>
+      </li>
+    {/each}
+  </ul>
+</div>
+
+<style>
+  .areas {
+    position: relative;
+  }
+  svg {
+    position: absolute;
+    inset: 0;
+  }
+  .link {
+    stroke: var(--mirno-edge);
+    opacity: 0.6;
+  }
+  .link.loud {
+    stroke: var(--mirno-accent);
+    opacity: 1;
+  }
+  ul {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 4px;
+    box-sizing: border-box;
+    padding: 12px;
+    border: 1px solid var(--mirno-edge);
+    border-radius: var(--mirno-radius-card);
+    background: var(--mirno-surface);
+    color: var(--mirno-ink);
+  }
+  li.far {
+    border-color: var(--mirno-rule);
+  }
+  li:has(.name:hover) {
+    border-color: var(--mirno-accent);
+  }
+  .name {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: var(--mirno-text-heading);
+    font-weight: 600;
+    line-height: var(--mirno-leading-heading);
+    text-align: left;
+  }
+  .name,
+  .holds,
+  .examples {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* All of the area can be clicked. The name is what a screen reader and the keyboard get. */
+  .name::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    content: "";
+    cursor: pointer;
+  }
+  .name:focus-visible {
+    outline: none;
+  }
+  .name:focus-visible::after {
+    border-radius: var(--mirno-radius-card);
+    outline: var(--mirno-ring) solid var(--mirno-focus);
+    outline-offset: 1px;
+  }
+  .holds,
+  .examples {
+    font-size: var(--mirno-text-meta);
+    line-height: var(--mirno-leading-meta);
+  }
+  .holds {
+    font-variant-numeric: tabular-nums;
+  }
+  .examples {
+    color: var(--mirno-muted);
+  }
+</style>

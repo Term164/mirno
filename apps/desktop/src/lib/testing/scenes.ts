@@ -362,6 +362,13 @@ export const WINDOW_SCENES: Scenes = {
     await press("button", "Show how the tables of Local connect");
     await shows(".map .box");
   },
+  "the areas of a large database": async () => {
+    await openWindow("large-database");
+    await showProjectPane();
+    await press("tab", "Explorer");
+    await press("button", "Show how the tables of Local connect");
+    await shows(".map .areas li");
+  },
   "a map in the conversation": async () => {
     await openWindow("fresh");
     await page

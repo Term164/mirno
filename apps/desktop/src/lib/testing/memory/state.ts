@@ -2,6 +2,7 @@ import {
   defaults,
   type AccessRequest,
   type Artifact,
+  type CatalogTable,
   type Cell,
   type Connection,
   type ContentStorage,
@@ -73,6 +74,8 @@ export interface MemorySeed {
   accessRequests?: AccessRequest[];
   /** The version of the newest release. With one, the pages of Mirno on the web are public. */
   newestRelease?: string;
+  /** What every database holds, instead of the tables of Lumen. */
+  tables?: CatalogTable[];
   /** Result pages for versions that already ran. */
   results?: Record<string, Cell[][][]>;
 }
@@ -102,6 +105,7 @@ export class MemoryState {
   receipts: Receipt[];
   clients: PairedClient[];
   readonly results = new Map<string, Cell[][][]>();
+  readonly tables: CatalogTable[] | null;
   /** Requests received, for assertions. */
   readonly log: Request[] = [];
   #next = 0;
@@ -113,6 +117,7 @@ export class MemoryState {
       this.newestRelease = seed.newestRelease;
     }
     this.projects = seed.projects;
+    this.tables = seed.tables ?? null;
     this.connections = seed.connections;
     this.providers = seed.providers;
     this.foundPrograms = new Map(seed.providers.map((p) => [p.id, p.program?.path ?? null]));

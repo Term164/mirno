@@ -17,6 +17,7 @@ import {
   SIGNUP_SQL,
   EMPTY,
 } from "./lumen";
+import { largeTables } from "./large";
 import type { MemorySeed } from "./memory-transport";
 
 export const FIXTURE_NAMES = [
@@ -31,6 +32,7 @@ export const FIXTURE_NAMES = [
   "empty-project",
   "fresh",
   "first-start",
+  "large-database",
 ] as const;
 export type FixtureName = (typeof FIXTURE_NAMES)[number];
 
@@ -46,6 +48,7 @@ export const FIXTURE_TITLES: Record<FixtureName, string> = {
   "empty-project": "A project with no connections",
   fresh: "A fresh window on the Lumen sample",
   "first-start": "Mirno opens for the first time",
+  "large-database": "A database with some hundred tables",
 };
 
 export interface FixtureOpen {
@@ -322,6 +325,8 @@ export function fixture(name: FixtureName): Fixture {
   switch (name) {
     case "fresh":
       return { seed, open: {} };
+    case "large-database":
+      return { seed: { ...seed, tables: largeTables() }, open: {} };
     case "investigation": {
       seed.artifacts = [signupArtifact("res_seed_1")];
       seed.messages = { thr_signups: [userQuestion(), agentAnswer()] };

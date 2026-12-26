@@ -57,13 +57,14 @@ export const workspaceHandlers = {
   },
   getCatalog: (service, request) => {
     const connection = service.connectionOf(request.connectionId);
+    const catalog = lumenCatalog(
+      service.targetOf(connection),
+      new Date(Date.now() - INDEXED_AGO_MS).toISOString(),
+      connection.dialect,
+    );
     return {
       kind: "getCatalog",
-      catalog: lumenCatalog(
-        service.targetOf(connection),
-        new Date(Date.now() - INDEXED_AGO_MS).toISOString(),
-        connection.dialect,
-      ),
+      catalog: service.tables ? { ...catalog, tables: service.tables } : catalog,
     };
   },
   getDefinition: (service, request) => {

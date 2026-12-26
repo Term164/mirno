@@ -427,6 +427,14 @@ interface MapStep {
   readonly asked: readonly string[];
   readonly shown: readonly string[] | null;
   readonly zoom: number | null;
+  /** The area that `shown` is, while it is exactly that. */
+  readonly area?: MapArea | null;
+}
+
+/** An area of the database as the map keeps it: see `lib/map/areas`. */
+export interface MapArea {
+  readonly key: string;
+  readonly label: string;
 }
 
 /**
@@ -446,6 +454,8 @@ export class MapTab implements TabBase {
   asked = $state.raw<readonly string[]>([]);
   /** The tables on it. Null until someone chose: then it is `asked` and the ones next to them. */
   shown = $state.raw<readonly string[] | null>(null);
+  /** The area whose tables are on it, if they are those of one. */
+  area = $state.raw<MapArea | null>(null);
   /** Null while the map fits itself to its room. */
   zoom = $state<number | null>(null);
   /** What it held before, the last one at the end. */
@@ -481,7 +491,17 @@ export class MapTab implements TabBase {
     this.#go({ asked: this.asked, shown, zoom: this.zoom });
   }
 
-  /** Every table, at the size they had when they were there before. */
+  /** The tables of one area. */
+  openArea(area: MapArea, shown: readonly string[]): void {
+    this.#go({ asked: [], shown, zoom: null, area });
+  }
+
+  /** These tables and no areas, although there are enough of them for some. */
+  showEvery(shown: readonly string[]): void {
+    this.#go({ asked: [], shown, zoom: null });
+  }
+
+  /** Every table, or their areas, at the size they had when they were there before. */
   showAll(): void {
     const all = this.#before.find(({ asked, shown }) => asked.length === 0 && shown === null);
     this.#take(all ?? { asked: [], shown: null, zoom: null });
@@ -496,15 +516,16 @@ export class MapTab implements TabBase {
   }
 
   #go(step: MapStep): void {
-    const { asked, shown, zoom } = this;
-    this.#before = [...this.#before, { asked, shown, zoom }];
+    const { asked, shown, zoom, area } = this;
+    this.#before = [...this.#before, { asked, shown, zoom, area }];
     this.#take(step);
   }
 
-  #take({ asked, shown, zoom }: MapStep): void {
+  #take({ asked, shown, zoom, area = null }: MapStep): void {
     this.asked = asked;
     this.shown = shown;
     this.zoom = zoom;
+    this.area = area;
   }
 
   label(lookup: TabLookup): string {

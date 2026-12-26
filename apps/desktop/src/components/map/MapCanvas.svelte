@@ -82,6 +82,7 @@
         ]}
         role="group"
         aria-label={inert(box.table.name)}
+        data-key={box.key}
         style:left="{box.x}px"
         style:top="{box.y}px"
         style:width="{box.width}px"
