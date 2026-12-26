@@ -69,6 +69,46 @@ describe("the first start", () => {
     expect(prefs.welcomed).toBe(true);
   });
 
+  it("goes on with Enter alone, up to the choice of a database", async () => {
+    const transport = await open();
+    await expect.element(title("Make production less scary.")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(title("Your agent")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    // Two ways on here, so the one that Enter takes has the focus.
+    await expect.element(choice("Connect a database")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText(/The setup window is open/)).toBeVisible();
+    expect(transport.service.log.some((r) => r.kind === "openSetup")).toBe(true);
+  });
+
+  it("opens Mirno with Enter on the last screen", async () => {
+    await open();
+    await button("Get started").click();
+    await button("Continue").click();
+    await choice("Explore the sample shop").click();
+    await expect.element(title("Ask your first question")).toBeVisible();
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => page.getByRole("dialog").elements().length).toBe(0);
+    await expect.element(message()).toHaveFocus();
+  });
+
+  it("does not run through the screens while Enter is held down", async () => {
+    await open();
+    await expect.element(title("Make production less scary.")).toBeVisible();
+    await userEvent.keyboard("{Enter>5/}");
+    await expect.element(title("Your agent")).toBeVisible();
+  });
+
+  it("leaves Enter to the button that has the focus", async () => {
+    await open();
+    await button("Get started").click();
+    await expect.element(title("Your agent")).toBeVisible();
+    (button("Back").element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(title("Make production less scary.")).toBeVisible();
+  });
+
   it("holds back the window underneath", async () => {
     await open();
     await expect.element(title("Make production less scary.")).toBeVisible();

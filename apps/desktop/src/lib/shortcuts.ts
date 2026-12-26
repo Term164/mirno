@@ -1,4 +1,5 @@
 import { defaults, type ShortcutName } from "@mirno/contracts";
+import { isComposing } from "@mirno/views";
 
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -34,6 +35,20 @@ export function matchesShortcut(event: KeyboardEvent, spec: string, mac: boolean
 /** Whether a key asks to close a window that has no tabs: Escape, or what closes a tab elsewhere. */
 export function asksToClose(event: KeyboardEvent): boolean {
   return event.key === "Escape" || matchesShortcut(event, shortcut("closeTab"));
+}
+
+/** What does something of its own with Enter, or where a person looks for something. */
+const KEEPS_ENTER = "button, a[href], summary, textarea, [contenteditable], input[type='search']";
+
+/**
+ * Whether Enter asks for the main button of a page, as it does in a form. A key that is held down
+ * counts once, so that it does not run through pages nobody has seen.
+ */
+export function goesOn(event: KeyboardEvent): boolean {
+  if (event.key !== "Enter" || event.repeat || event.defaultPrevented || isComposing(event))
+    return false;
+  if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+  return !(event.target instanceof Element && event.target.closest(KEEPS_ENTER));
 }
 
 const KEY_NAMES: Record<string, string> = { enter: "Enter", escape: "Esc" };

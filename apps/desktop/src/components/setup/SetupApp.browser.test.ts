@@ -620,6 +620,68 @@ describe("a new connection", () => {
     await expect.element(question("What is this database?")).toBeVisible();
   });
 
+  it("is added with the keyboard alone: Enter goes on from any answer", async () => {
+    const { transport } = await mountSetup();
+    await fillServer();
+    // The first step opens on the choice of the engine.
+    (page.getByRole("radio", { name: "PostgreSQL" }).element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(question("What is this database?")).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: "Local" })).toHaveFocus();
+    // Enter does not answer the question for the person.
+    await userEvent.keyboard("{Enter}");
+    await expect.element(question("What is this database?")).toBeVisible();
+    expect(document.querySelector("input[name='environment']:checked")).toBeNull();
+    await userEvent.keyboard(" {Enter}");
+    await expect.element(question("What may agents do here?")).toBeVisible();
+    await expect.element(page.getByRole("radio", { name: /Ask me/ })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Added billing")).toBeVisible();
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    expect(save?.kind === "saveDraft" && save.draft.agentReads).toBe("ask");
+    await userEvent.keyboard("{Enter}");
+    // This page is no window of its own, so it says how to close it.
+    await expect.element(page.getByText(/with its own close button/)).toBeVisible();
+  });
+
+  it("goes on with Enter after a click beside the fields", async () => {
+    await mountSetup();
+    await fillServer();
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(question("What is this database?")).toBeVisible();
+  });
+
+  it("does not run through the steps while Enter is held down", async () => {
+    const { transport } = await mountSetup();
+    await toPurpose();
+    await page.getByRole("radio", { name: "Local" }).click();
+    await userEvent.keyboard("{Enter>5/}");
+    await expect.element(question("What may agents do here?")).toBeVisible();
+    expect(transport.requests.some((r) => r.kind === "saveDraft")).toBe(false);
+  });
+
+  it("does not add the connection with Enter in the search for columns", async () => {
+    const { transport } = await mountSetup();
+    await toAgents();
+    await button("Choose others").click();
+    await page.getByLabelText("Search columns").fill("email");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByRole("checkbox", { name: "email in accounts" })).toBeVisible();
+    expect(transport.requests.some((r) => r.kind === "saveDraft")).toBe(false);
+  });
+
+  it("does not go on behind the question about closing", async () => {
+    const { transport } = await mountSetup();
+    await fillServer();
+    await button("Cancel").click();
+    await expect.element(page.getByText("Close without saving?")).toBeVisible();
+    (document.activeElement as HTMLElement).blur();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Close without saving?")).toBeVisible();
+    expect(transport.requests.some((r) => r.kind === "checkDraft")).toBe(false);
+  });
+
   it("offers reading without a question for a local database only", async () => {
     await mountSetup();
     await toPurpose();

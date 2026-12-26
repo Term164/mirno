@@ -6,7 +6,8 @@
 </script>
 
 <p>Start with your own, or look around with made-up data first.</p>
-<div class="choices">
+<!-- The focus starts on a choice, so the group says which screen this is. -->
+<div class="choices" role="group" aria-labelledby="welcome-title">
   <WelcomeChoice
     title="Connect a database"
     note="SQLite, PostgreSQL or MySQL. Three short steps."

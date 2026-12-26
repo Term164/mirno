@@ -1,13 +1,13 @@
 <script lang="ts">
   import { defaults } from "@mirno/contracts";
-  import { Mark, StateNotice, isComposing } from "@mirno/views";
+  import { Mark, StateNotice } from "@mirno/views";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import { announcer } from "../../lib/announce.svelte";
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
   import { SETUP_STEPS, type SetupStep } from "../../lib/setup/wizard.svelte";
-  import { asksToClose } from "../../lib/shortcuts";
+  import { asksToClose, goesOn } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
   import AgentsStep from "./AgentsStep.svelte";
   import ConnectStep from "./ConnectStep.svelte";
@@ -84,17 +84,6 @@
   }
   $effect(() => setup?.wizard.focusStep.consume(focusStep));
 
-  /** Enter goes on, as in any form with one main button. */
-  function onEnter(event: KeyboardEvent): void {
-    if (event.key !== "Enter" || event.defaultPrevented || isComposing(event)) return;
-    if (!setup?.guided || setup.wizard.step === "agents") return;
-    const typing =
-      event.target instanceof HTMLInputElement && ["text", "password"].includes(event.target.type);
-    if (!typing) return;
-    event.preventDefault();
-    void setup.wizard.next();
-  }
-
   /**
    * Ends the window. Only the host can do that, so this asks it to. What was typed is dropped
    * when the window goes, not before: if the host does not close it, the person still has it.
@@ -111,7 +100,23 @@
     if (setup.requestClose()) closeWindow();
   }
 
+  /** Enter presses the main button of a step, and Close once the connection is added. */
+  function onEnter(event: KeyboardEvent): void {
+    if (!setup || setup.phase !== "ready" || setup.closeAsk) return;
+    if (setup.finished) {
+      event.preventDefault();
+      closeWindow();
+    } else if (setup.guided) {
+      event.preventDefault();
+      void setup.wizard.next();
+    }
+  }
+
   function onKeyDown(event: KeyboardEvent): void {
+    if (goesOn(event)) {
+      onEnter(event);
+      return;
+    }
     if (!asksToClose(event) || event.defaultPrevented || !setup) return;
     if (setup.phase !== "ready" || setup.busy) return;
     if (setup.closeAsk) {
@@ -217,8 +222,7 @@
     </main>
   {:else}
     <div class="scroll" bind:this={body}>
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <main class="body" onkeydown={onEnter}>
+      <main class="body">
         {#if setup.link === "disconnected"}
           <StateNotice
             tone="production"

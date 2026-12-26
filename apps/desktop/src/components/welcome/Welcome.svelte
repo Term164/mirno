@@ -1,8 +1,9 @@
 <script lang="ts">
   import { Wordmark } from "@mirno/views";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { useApp, useUi } from "../../context";
   import { canBeAsked } from "../../lib/rules/provider";
+  import { goesOn } from "../../lib/shortcuts";
   import { WELCOME_STEPS, type WelcomeStep } from "../../lib/state/welcome.svelte";
   import WelcomeAgent from "./WelcomeAgent.svelte";
   import WelcomeDatabase from "./WelcomeDatabase.svelte";
@@ -45,10 +46,11 @@
 
   let heading: HTMLElement | null = null;
 
-  /** Each screen is read from its title. */
+  /** Each screen is read from its title. Without a main button, Enter takes the first choice. */
   function focusOn(title: HTMLElement): void {
     heading = title;
-    title.focus();
+    const choice = untrack(() => onward) ? null : title.parentElement?.querySelector("button");
+    (choice ?? title).focus();
   }
 
   async function done(): Promise<void> {
@@ -64,6 +66,11 @@
   }
 
   function onKey(event: KeyboardEvent): void {
+    if (onward && goesOn(event)) {
+      event.preventDefault();
+      next();
+      return;
+    }
     if (event.key !== "Escape") return;
     event.preventDefault();
     void done();

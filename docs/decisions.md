@@ -226,6 +226,8 @@ How it works is in [Changing data](changes.md).
   Why: The owner wants to see that a connection works before going on. The form is longer than the window, so an answer at its end is out of sight. (2026-12-26)
 - The form asks how to reach the server first: address, password, SSH tunnel, encryption. The account for changes comes last.
   Why: A tunnel decides whether anything connects at all. The second account is for later. (2026-12-26)
+- Enter presses the main button of each step and of each welcome screen, also from a choice. It never answers a question for the person, and a key that is held down counts once. Buttons, the script and the column search keep Enter for themselves.
+  Why: The owner expects to go through with Enter alone. The steps open on a choice, where Enter did nothing. What agents may do starts at the answer that asks first, so a press too many opens nothing. (2026-12-26)
 - What a database is has no answer chosen in advance. A test copy counts as a production dump until the person says it holds no production data.
   Why: The answer decides the rules. A wrong guess to the safe side costs a question, and one to the other side costs data. (2026-12-25)
 - Columns to hide are ticked in a list of what the check found, and names like `password_hash` are ticked already for a new connection. The words are in `config/defaults.json`.
