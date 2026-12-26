@@ -71,11 +71,13 @@
       {#if plan}
         <ChangedValues action={plan.action} rows={plan.rows} max={defaults.changeTab.rowsListed} />
       {:else}
-        <SqlView
-          sql={proposal.proposedSql}
-          dialect={connection?.dialect ?? null}
-          label="Proposed SQL of {part.title}"
-        />
+        <div class="mirno-exact">
+          <SqlView
+            sql={proposal.proposedSql}
+            dialect={connection?.dialect ?? null}
+            label="Proposed SQL of {part.title}"
+          />
+        </div>
       {/if}
       {#if off}
         <p class="hint">Mirno cannot apply this change. {off}</p>

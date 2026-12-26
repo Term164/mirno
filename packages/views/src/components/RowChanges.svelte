@@ -24,7 +24,7 @@
   const firstAfter = $derived(columns.find((column) => column.role === "after"));
 </script>
 
-<table class="rows" aria-label={label}>
+<table class="rows mirno-exact" aria-label={label}>
   <thead>
     <tr>
       {#each columns as column (column.id)}

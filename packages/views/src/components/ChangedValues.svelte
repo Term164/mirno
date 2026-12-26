@@ -36,7 +36,7 @@
   };
 </script>
 
-<ul class="changes" aria-label={LABELS[action] ?? LABELS.update}>
+<ul class="changes mirno-exact" aria-label={LABELS[action] ?? LABELS.update}>
   {#each listed as row, index (index)}
     <li>
       {#if row.key.length > 0}

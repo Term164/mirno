@@ -97,7 +97,7 @@
     <StateNotice
       tone="neutral"
       title="{outcome.added} was added"
-      body="It is now the code font. The window that approves a change on Production does not use it."
+      body="It is now the code font. Changes that you review keep JetBrains Mono."
       live="status"
       compact
     />

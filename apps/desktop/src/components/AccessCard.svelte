@@ -91,7 +91,12 @@
   }
 </script>
 
-<section class="card" bind:this={section} aria-label="Access request" data-decision={card.decision}>
+<section
+  class="card mirno-exact"
+  bind:this={section}
+  aria-label="Access request"
+  data-decision={card.decision}
+>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
     <h2>{app.access.whoAsks(request)} is asking for access</h2>

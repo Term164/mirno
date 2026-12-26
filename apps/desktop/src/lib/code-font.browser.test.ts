@@ -1,8 +1,13 @@
 import "../app.css";
-import { defaults } from "@mirno/contracts";
+import { MirnoClient, defaults } from "@mirno/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { page } from "vitest/browser";
+import { render } from "vitest-browser-svelte";
+import App from "../App.svelte";
 import { codeFont } from "./code-font.svelte";
+import { fixture } from "./testing/fixtures";
 import { fontFile } from "./testing/font-files";
+import { createMemoryTransport } from "./testing/memory-transport";
 
 const root = document.documentElement;
 const { sizePx, sizesPx, fileMaxBytes } = defaults.codeFont;
@@ -164,14 +169,42 @@ describe("a font from a file", () => {
     expect(drawn().first).toMatch(/^Mirno own code font/);
   });
 
-  it("is not used in a window that shows a change for approval", async () => {
+  it.each(["review", "setup"])("is not used in the %s window", async (surface) => {
     await codeFont.addOwn(await fixed());
-    await codeFont.load({ own: false });
+    await codeFont.load(surface);
     expect(codeFont.chosen).toBe("jetbrains");
     expect(drawn().first).toBe("JetBrains Mono Variable");
     expect(localStorage.getItem("mirno.codeFont")).toBe("own");
     await codeFont.load();
     expect(codeFont.chosen).toBe("own");
+  });
+
+  it("is not used in the main window where a person decides about a change", async () => {
+    const { seed, open } = fixture("preview");
+    const transport = createMemoryTransport(seed);
+    await page.viewport(1440, 900);
+    await render(App, {
+      client: new MirnoClient(transport),
+      transport,
+      startupError: null,
+      initial: open,
+    });
+    await page.getByRole("button", { name: "Proposed SQL" }).click();
+    await codeFont.addOwn(await fixed());
+    const fonts = (within: Element) =>
+      [...within.querySelectorAll("*")].flatMap((element) => [
+        getComputedStyle(element).fontFamily,
+        ...[...(element.shadowRoot?.querySelectorAll("*") ?? [])].map(
+          (inner) => getComputedStyle(inner).fontFamily,
+        ),
+      ]);
+    const own = (font: string) => font.includes("Mirno own code font");
+    const change = fonts(document.querySelector(".proposal")!);
+    expect(change.some((font) => font.startsWith('"JetBrains Mono Variable"'))).toBe(true);
+    expect(change.filter(own)).toEqual([]);
+    expect(fonts(document.body).some(own)).toBe(true);
+    codeFont.choose("system");
+    expect(fonts(document.querySelector(".proposal")!).join()).toContain("ui-monospace");
   });
 
   it("gives way to the usual font when the file is gone", async () => {

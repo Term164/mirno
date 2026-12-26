@@ -27,7 +27,7 @@ SQL, names, values and timings are drawn in [JetBrains Mono](https://github.com/
 
 A font that you installed only for yourself is not in the list, because the Mac does not show it to Mirno's window. Add its file instead. On a Mac it is in `~/Library/Fonts`. Choose the regular weight. Mirno draws bold and slanted text from it.
 
-Two rules apply to a font from a file. All its letters need the same width, or plans would not line up. And the window that approves a change on Production does not use it, because a font can draw any letter as any other.
+Two rules apply to a font from a file. All its letters need the same width, or plans would not line up. And Mirno keeps JetBrains Mono where you compare letter by letter: a change to review, a receipt, a request for access, and the whole connection window with the fingerprint of a server. A font can draw any letter as any other.
 
 ## Your own theme
 

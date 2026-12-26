@@ -75,7 +75,7 @@
   onMount(() => cancelButton.focus());
 </script>
 
-<section class="card" aria-labelledby="review-heading">
+<section class="card mirno-exact" aria-labelledby="review-heading">
   <header class="target">
     <p class="crumbs">
       <!-- The target reads here as it does everywhere else: its own icon and its own colour. -->

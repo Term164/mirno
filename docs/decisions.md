@@ -509,7 +509,7 @@ How it works is in [Changing data](changes.md).
   Why: The owner asked for a nicer font and a choice. One font for all code keeps the window calm. (2026-12-26)
 - A font of a person's own comes from its file. There is no field for a name.
   Why: The Mac's web view does not show fonts that a person installed for themselves, so a name would do nothing and give no reason. (2026-12-26)
-- A font from a file must have letters of one width, and the window that approves a change on Production never uses it.
+- A font from a file must have letters of one width, and is not used for a change to review, a receipt, a request for access or in the connection window.
   Why: Plans line up by width. A font can draw any letter as any other, and Mirno can check colours but not letters. (2026-12-26)
 - Every character is drawn as it is written. Only where SQL is typed, a person can have symbols such as != joined.
   Why: Fonts can draw two characters as one, and a person who reviews a change must see the ones that run. (2026-12-26)

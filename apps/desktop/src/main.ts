@@ -6,9 +6,7 @@ import { prefs } from "./lib/prefs.svelte";
 import { surfaceAddress } from "./lib/surface-page";
 
 prefs.load();
-// A font from a file can draw any letter as any other. Where a change is approved, only fonts
-// that come with Mirno or with the system are used.
-void codeFont.load({ own: new URLSearchParams(location.search).get("surface") !== "review" });
+void codeFont.load(new URLSearchParams(location.search).get("surface"));
 
 const target = document.getElementById("app");
 if (!target) throw new Error("The page has no #app element.");

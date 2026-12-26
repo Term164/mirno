@@ -112,7 +112,7 @@
   );
 </script>
 
-<div class="proposal">
+<div class="proposal mirno-exact">
   <div class="page">
     {#if !proposal}
       <StateNotice

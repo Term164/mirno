@@ -99,9 +99,13 @@ class CodeFont {
     return this.#option.id;
   }
 
-  /** All but a font from a file counts at once. That one follows when it was read. */
-  async load({ own = true }: { own?: boolean } = {}): Promise<void> {
-    this.#ownAllowed = own;
+  /**
+   * All but a font from a file counts at once. That one follows when it was read, and only in the
+   * main window. The others show what a person compares letter by letter, such as a change to
+   * approve or the fingerprint of a server, and a font can draw any letter as any other.
+   */
+  async load(surface: string | null = null): Promise<void> {
+    this.#ownAllowed = surface === null;
     this.#read();
     this.#listen();
     await this.#loadOwn();
@@ -139,6 +143,8 @@ class CodeFont {
     const { id, family } = this.#option;
     const usualSize = this.sizePx === sizePx;
     set("--mirno-font-mono", id === USUAL.id ? null : family);
+    // The main window has such places too. They have the class `mirno-exact`.
+    set("--mirno-font-exact", id === USUAL.id || id === OWN ? null : family);
     set("--mirno-text-code", usualSize ? null : `${this.sizePx}px`);
     set("--mirno-leading-code", usualSize ? null : `${Math.round(this.sizePx * lineHeight)}px`);
     set("--mirno-code-ligatures", this.joinSymbols ? "normal" : null);

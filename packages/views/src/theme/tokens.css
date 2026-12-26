@@ -19,6 +19,8 @@
   --mirno-font-jetbrains: "JetBrains Mono Variable", var(--mirno-font-system-mono);
   /* SQL, names, values and timings. The settings can put another font here. */
   --mirno-font-mono: var(--mirno-font-jetbrains);
+  /* The same, but never a font from a file, which can draw any letter as any other. */
+  --mirno-font-exact: var(--mirno-font-jetbrains);
   /* Where SQL is written, a person can have != and >= drawn as one symbol. */
   --mirno-code-ligatures: none;
 
@@ -119,4 +121,9 @@
 .mirno-focusable:focus-visible {
   outline: var(--mirno-ring) solid var(--mirno-focus);
   outline-offset: 1px;
+}
+
+/* What a person decides about: a change, a receipt, a request for access. */
+.mirno-exact {
+  --mirno-font-mono: var(--mirno-font-exact);
 }
