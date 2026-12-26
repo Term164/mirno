@@ -397,6 +397,9 @@ pub struct Setup {
     pub script_user: String,
     /// The account for changes that the other script creates.
     pub script_change_user: String,
+    /// How many random characters follow those names in an account Mirno makes itself, so that it
+    /// never meets one that exists.
+    pub account_suffix_chars: usize,
     /// Written into the account script where the password belongs. Not valid SQL, so the script
     /// fails until the administrator replaces it.
     pub script_password_placeholder: String,

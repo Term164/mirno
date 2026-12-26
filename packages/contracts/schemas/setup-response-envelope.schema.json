@@ -136,6 +136,17 @@
             "identity": {
               "description": "`same` when the database Mirno expects is known after the save: it stayed, or it is\nthe one the person accepted. `willBeLearned` when the endpoint changed or nothing\nwas known yet, so the next connection decides which database this is.",
               "$ref": "#/$defs/IdentityFinding"
+            },
+            "accounts": {
+              "description": "`None` when none were asked for.",
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CreatedAccounts"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -744,6 +755,9 @@
         "agentAccess": {
           "$ref": "#/$defs/AgentAccess"
         },
+        "accountCreation": {
+          "$ref": "#/$defs/AccountCreation"
+        },
         "tables": {
           "description": "What a person can hide from agents. `None` when the definitions were not read.",
           "type": [
@@ -769,6 +783,7 @@
         "steps",
         "identity",
         "agentAccess",
+        "accountCreation",
         "accessScript",
         "changeScript"
       ]
@@ -999,6 +1014,55 @@
           "required": [
             "kind",
             "reasons"
+          ]
+        }
+      ]
+    },
+    "AccountCreation": {
+      "description": "Whether the login that was checked can make the accounts Mirno works with, so that a save\nmay ask for them. It says nothing about the environment, which can forbid it.",
+      "oneOf": [
+        {
+          "description": "Not connected, or a file, which has no accounts.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "notChecked"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "possible"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "impossible"
+            },
+            "reason": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "reason"
           ]
         }
       ]
@@ -1455,6 +1519,34 @@
             "reason"
           ]
         }
+      ]
+    },
+    "CreatedAccounts": {
+      "description": "The accounts a save made on the server. The connection signs in with them from now on.",
+      "type": "object",
+      "properties": {
+        "reader": {
+          "description": "The account that only reads.",
+          "type": "string"
+        },
+        "change": {
+          "description": "The account for changes. `None` when the connection has one already, or the server\ngave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "changeRefused": {
+          "description": "Why the server gave none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "reader"
       ]
     }
   }

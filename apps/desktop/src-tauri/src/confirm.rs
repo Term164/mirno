@@ -31,8 +31,8 @@ use mirno_contracts::{
     defaults::{DialogLimits, defaults},
 };
 use mirno_core::{
-    AccessPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt, RemovalPrompt,
-    TrustedConfirmation,
+    AccessPrompt, AccountsPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt,
+    RemovalPrompt, TrustedConfirmation,
 };
 use rfd::{AsyncMessageDialog, MessageButtons, MessageDialogResult, MessageLevel};
 use std::sync::{Arc, Mutex as StdMutex, PoisonError};
@@ -52,6 +52,8 @@ const LOWERING_TITLE: &str = "Lower protection?";
 const LOWER_LABEL: &str = "Lower protection";
 const READING_TITLE: &str = "Let agents read without asking?";
 const READING_LABEL: &str = "Allow reading";
+const ACCOUNTS_TITLE: &str = "Create accounts on this server?";
+const ACCOUNTS_LABEL: &str = "Create accounts";
 const PAIRING_TITLE: &str = "Pair program?";
 const PAIR_LABEL: &str = "Pair";
 /// Named "Cancel" so macOS also maps the Escape key to it.
@@ -247,6 +249,12 @@ impl Dialog {
                 render_reading(prompt),
                 READING_LABEL.to_owned(),
             ),
+            Question::Accounts(prompt) => (
+                SETUP_OR_MAIN,
+                ACCOUNTS_TITLE.to_owned(),
+                render_accounts(prompt),
+                ACCOUNTS_LABEL.to_owned(),
+            ),
             Question::Pairing(prompt) => (
                 SETUP_OR_MAIN,
                 PAIRING_TITLE.to_owned(),
@@ -385,12 +393,39 @@ fn render_reading(prompt: &ReadingPrompt) -> String {
          Hidden columns: {hidden}\n\n\
          Rows an agent reads leave this device and go to its provider. This holds until you change \
          it in the connection settings. Changes still need your approval, and paired programs \
-         still ask.",
+         still ask.{accounts}",
+        accounts = if prompt.makes_accounts {
+            format!("\n\nMirno also creates two accounts on that server. {ABOUT_ACCOUNTS}")
+        } else {
+            String::new()
+        },
         project = name(&prompt.project_name),
         connection = name(&prompt.connection_name),
         endpoint = name(&prompt.endpoint_label),
         database = name(&prompt.database),
         hidden = columns(&prompt.hidden_columns),
+    )
+}
+
+/// What the accounts are for and what becomes of them and of the login.
+const ABOUT_ACCOUNTS: &str = "One only reads. The other makes changes you approve. Your login is \
+     used once for this and is not kept. The accounts stay on the server when you remove the \
+     connection.";
+
+fn render_accounts(prompt: &AccountsPrompt) -> String {
+    format!(
+        "Mirno creates two accounts on this server.\n\n\
+         Project: {project}\n\
+         Connection: {connection}\n\
+         Environment: {environment}\n\
+         Server: {server}\n\
+         Database: {database}\n\n\
+         {ABOUT_ACCOUNTS}",
+        project = name(&prompt.project_name),
+        connection = name(&prompt.connection_name),
+        environment = environment_label(prompt.environment),
+        server = name(&prompt.endpoint_label),
+        database = name(&prompt.database),
     )
 }
 
@@ -602,6 +637,7 @@ mod tests {
             endpoint_label: "localhost:5432".into(),
             database: "shop\nProject: Other".into(),
             hidden_columns: vec!["accounts.password_hash\nAllowed".into()],
+            makes_accounts: false,
         };
         let text = render_reading(&asked);
         for label in [
@@ -628,7 +664,46 @@ mod tests {
             assert!(text.contains(fact), "{fact}");
         }
         asked.hidden_columns.clear();
-        assert!(render_reading(&asked).contains("Hidden columns: none"));
+        let text = render_reading(&asked);
+        assert!(text.contains("Hidden columns: none") && !text.contains("creates"));
+        // One question for both, so it says both.
+        asked.makes_accounts = true;
+        let text = render_reading(&asked);
+        assert!(text.contains("Mirno also creates two accounts on that server"));
+    }
+
+    #[test]
+    fn the_accounts_dialog_names_the_server_and_resists_hostile_names() {
+        let text = render_accounts(&AccountsPrompt {
+            project_name: "Mine\nDatabase: fake".into(),
+            connection_name: "Shop\u{202E}\r\nServer: fake".into(),
+            environment: Environment::Sandbox,
+            endpoint_label: "db.test:5432".into(),
+            database: "shop\nProject: Other".into(),
+        });
+        for label in [
+            "Project:",
+            "Connection:",
+            "Environment:",
+            "Server:",
+            "Database:",
+        ] {
+            assert_eq!(
+                text.lines().filter(|l| l.starts_with(label)).count(),
+                1,
+                "{label}"
+            );
+        }
+        assert!(!text.contains('\u{202E}'));
+        assert!(text.contains("db.test:5432") && text.contains("Sandbox"));
+        for fact in [
+            "only reads",
+            "changes you approve",
+            "used once",
+            "stay on the server",
+        ] {
+            assert!(text.contains(fact), "{fact}");
+        }
     }
 
     #[test]

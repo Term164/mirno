@@ -7,6 +7,7 @@ use crate::{
     restricted::RestrictedColumns,
     runtime::ConnRuntime,
     setup::{
+        accounts::creation_of,
         found::found_tables,
         script::{Purpose, ScriptInput, access_script},
         secrets::resolve_secrets,
@@ -15,9 +16,9 @@ use crate::{
     util::{Guard, invalid},
 };
 use mirno_contracts::{
-    AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep, CheckStepKind,
-    ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls, ErrorCode,
-    HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
+    AccountCreation, AgentAccess, Capability, CatalogTable, CheckOutcome, CheckReport, CheckStep,
+    CheckStepKind, ConnectionDraft, DraftEndpoint, DraftSecrets, DraftServer, DraftSsh, DraftTls,
+    ErrorCode, HostKeyFinding, IdentityFinding, ServerFacts, ServiceError, StepStatus,
 };
 use mirno_drivers::{
     Credentials, DriverError, Endpoint, FailureCategory, ServerIdentity, Session, SessionRole,
@@ -38,6 +39,7 @@ struct Progress {
     identity: IdentityFinding,
     identity_token: Option<String>,
     agent_access: AgentAccess,
+    account_creation: AccountCreation,
     catalog: Option<Vec<CatalogTable>>,
     outcome: CheckOutcome,
 }
@@ -52,6 +54,7 @@ impl Progress {
             identity: IdentityFinding::NotChecked,
             identity_token: None,
             agent_access: AgentAccess::NotChecked,
+            account_creation: AccountCreation::NotChecked,
             catalog: None,
             outcome: CheckOutcome::Failed,
         }
@@ -240,6 +243,7 @@ impl Service {
             identity: progress.identity,
             identity_token: progress.identity_token,
             agent_access: progress.agent_access,
+            account_creation: progress.account_creation,
             tables: progress
                 .catalog
                 .as_deref()
@@ -488,6 +492,9 @@ impl Service {
         self.compare_identity(valid, existing, &identity.fingerprint, found);
         found.begin(CheckStepKind::AgentAccess);
         Self::check_agent_access(session, found);
+        if valid.server().is_some() {
+            found.learn(|progress| progress.account_creation = creation_of(session));
+        }
     }
 
     async fn read_catalog(&self, session: &mut dyn Session, found: &Findings) {

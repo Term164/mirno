@@ -2872,6 +2872,7 @@ dependencies = [
  "mirno-policy",
  "mysql_async",
  "percent-encoding",
+ "postgres-protocol",
  "rcgen",
  "rusqlite",
  "russh",

@@ -64,13 +64,13 @@ Updated 2026-12-25. What was decided on the way is in [`docs/decisions.md`](docs
 - An audit of the code on 2026-12-24 found five faults and six places that were hard to maintain. All are fixed. What was decided is in [`docs/decisions.md`](docs/decisions.md). In the macOS app on the same day, an approval that was pressed after the question had run out changed nothing, and Mirno said why.
 - Of the six fixes before that audit, the whole focus frames of the table were seen in the macOS app. Covered by tests but not seen there: a change whose connection was removed, a preview that expires in the main window, the name of a MySQL database in the system dialog, the focus in the project menu, and the words of the removal dialog.
 
-| Part of M4                        | State                                                                                                                                                       |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Review, approval and receipts     | Works on SQLite, PostgreSQL and MySQL                                                                                                                       |
-| Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                                                                                       |
-| A person writes the change        | As a statement in a tab, or by editing cells of a result. On Local also with a form for a new row and by deleting selected rows. The review starts at once. |
-| An account of its own for changes | Built for PostgreSQL and MySQL, with a script that makes it. The check says whether it fits.                                                                |
-| Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                                                                                       |
+| Part of M4                        | State                                                                                                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Review, approval and receipts     | Works on SQLite, PostgreSQL and MySQL                                                                                                                                                      |
+| Revert and unknown outcomes       | Works on SQLite, PostgreSQL and MySQL                                                                                                                                                      |
+| A person writes the change        | As a statement in a tab, or by editing cells of a result. On Local also with a form for a new row and by deleting selected rows. The review starts at once.                                |
+| An account of its own for changes | Built for PostgreSQL and MySQL. Outside Production Mirno creates it with the connection, and the account that reads too. For Production there is a script. The check says whether it fits. |
+| Testing a change on a dump first  | Works on SQLite, PostgreSQL and MySQL                                                                                                                                                      |
 
 **M5 · Release candidate.** "Platform packaging, accessibility, performance, documentation, license review. Matrix and known limitations published internally, no untested production write pathway enabled." In progress.
 

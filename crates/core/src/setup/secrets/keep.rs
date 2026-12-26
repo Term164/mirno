@@ -184,9 +184,15 @@ impl Service {
 
     /// Refuses before anything is written when the plan needs a credential store that is down.
     pub(crate) async fn require_storage_for(&self, plan: &SecretPlan) -> Result<(), ServiceError> {
-        if !plan.writes_to_store() {
-            return Ok(());
+        if plan.writes_to_store() {
+            self.require_storage().await
+        } else {
+            Ok(())
         }
+    }
+
+    /// Refuses when the credential store cannot take a secret now.
+    pub(crate) async fn require_storage(&self) -> Result<(), ServiceError> {
         match self.blocking_secret(|store| store.status()).await {
             Ok(()) => Ok(()),
             Err(error) => Err(storage_error(&error)),

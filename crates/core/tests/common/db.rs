@@ -8,9 +8,9 @@ use mirno_contracts::{
 };
 use mirno_core::Connector;
 use mirno_drivers::{
-    CancelHandle, ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError,
-    DriverEvent, Endpoint, QueryStats, ReadQuery, Resolved, RowBatch, ServerIdentity, Session,
-    SessionRole, WriteLimits, WriteRights,
+    AccountGoal, AccountMaker, AccountStatements, CancelHandle, ChangeRequest, ChangeSet,
+    ChangeWriter, Compared, Credentials, DriverError, DriverEvent, Endpoint, QueryStats, ReadQuery,
+    Resolved, RowBatch, ServerIdentity, Session, SessionRole, WriteLimits, WriteRights,
 };
 use std::{
     collections::HashMap,
@@ -171,6 +171,7 @@ pub struct FakeSession {
     db: Arc<FakeDb>,
     identity: ServerIdentity,
     cancel: Arc<CancelNotify>,
+    maker: Option<AccountMaker>,
 }
 
 impl Drop for FakeSession {
@@ -238,11 +239,17 @@ impl Session for FakeSession {
         Capabilities {
             introspection: on(),
             cancellation: on(),
-            safe_reads: self.db.safe_reads.lock().unwrap().clone(),
+            safe_reads: match self.maker {
+                Some(_) => Capability::disabled(MAKER_REFUSED),
+                None => self.db.safe_reads.lock().unwrap().clone(),
+            },
             explain: on(),
             transactional_writes: writes.clone(),
             recovery: writes,
         }
+    }
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
     }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {
         self.cancel.clone()
@@ -412,7 +419,26 @@ pub fn endpoint_key(endpoint: &Endpoint) -> String {
     }
 }
 
+/// Why no agent uses an account that can make others.
+pub const MAKER_REFUSED: &str = "This account can change data.";
+
+/// Statements about accounts that a fake server was given.
+#[derive(Debug, Clone)]
+pub struct AccountRun {
+    /// Who was signed in.
+    pub user: String,
+    pub password: Option<String>,
+    pub account: String,
+    pub sql: Vec<String>,
+    pub goal: AccountGoal,
+}
+
 pub struct FakeConnector {
+    /// The accounts that can make others.
+    pub makers: Mutex<HashMap<String, AccountMaker>>,
+    pub account_runs: Mutex<Vec<AccountRun>>,
+    /// Statements about an account whose name starts like this fail.
+    pub account_refusal: Mutex<Option<(String, DriverError)>>,
     pub dbs: Mutex<HashMap<String, Arc<FakeDb>>>,
     /// Connection attempts to these keys fail with the given error.
     pub failures: Mutex<HashMap<String, DriverError>>,
@@ -433,6 +459,9 @@ pub struct FakeConnector {
 impl FakeConnector {
     pub fn new(dbs: HashMap<String, Arc<FakeDb>>) -> Arc<Self> {
         Arc::new(Self {
+            makers: Mutex::default(),
+            account_runs: Mutex::default(),
+            account_refusal: Mutex::default(),
             dbs: Mutex::new(dbs),
             failures: Mutex::new(HashMap::new()),
             attempts: Mutex::new(Vec::new()),
@@ -483,7 +512,14 @@ impl Connector for FakeConnector {
             server_version: "fake 1".into(),
             database: "main".into(),
         };
+        let maker = match endpoint {
+            Endpoint::Sqlite { .. } => None,
+            Endpoint::Postgres(server) | Endpoint::Mysql(server) => {
+                self.makers.lock().unwrap().get(&server.user).cloned()
+            }
+        };
         Ok(Box::new(FakeSession {
+            maker,
             number,
             db: Arc::clone(&db),
             identity,
@@ -526,6 +562,40 @@ impl Connector for FakeConnector {
             .unwrap()
             .clone()
             .map_or(Ok(()), Err)
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
+    ) -> Result<(), DriverError> {
+        let (Endpoint::Postgres(server) | Endpoint::Mysql(server)) = endpoint else {
+            panic!("a file has no accounts");
+        };
+        let db = self.dbs.lock().unwrap()[&endpoint_key(endpoint)].clone();
+        assert_eq!(*db.fingerprint.lock().unwrap(), expected.fingerprint);
+        self.account_runs.lock().unwrap().push(AccountRun {
+            user: server.user.clone(),
+            password: credentials.password.as_ref().map(|p| p.expose().to_owned()),
+            account: statements.account.clone(),
+            sql: statements
+                .sql
+                .iter()
+                .map(|s| s.expose().to_owned())
+                .collect(),
+            goal: statements.goal.clone(),
+        });
+        match &*self.account_refusal.lock().unwrap() {
+            Some((prefix, error))
+                if statements.account.starts_with(prefix)
+                    && statements.sql[0].expose().starts_with("CREATE") =>
+            {
+                Err(error.clone())
+            }
+            _ => Ok(()),
+        }
     }
 
     async fn finish_interrupted_write(&self, _endpoint: &Endpoint) -> Result<(), DriverError> {

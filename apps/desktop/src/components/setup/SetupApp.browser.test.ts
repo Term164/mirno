@@ -424,7 +424,70 @@ describe("the check", () => {
     });
     await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText("The account can write.")).toBeVisible();
+    // Signing in with another login is the shorter way, so the script waits behind its title.
+    await page.getByText("Script for a read-only account").click();
     await expect.element(page.getByRole("button", { name: /Copy/ })).toBeVisible();
+  });
+
+  it("creates the accounts for a stored connection, and shows the names it uses now", async () => {
+    const { transport } = await mountSetup({
+      draft: saved(),
+      reports: [
+        passedReport({
+          agentAccess: { kind: "refused", reasons: ["The account can write."] },
+          accountCreation: { kind: "possible" },
+        }),
+      ],
+    });
+    await button("Test connection").click();
+    await expect.element(page.getByRole("checkbox", { name: /Create them/ })).toBeChecked();
+    await button("Save changes").click();
+    await expect.element(page.getByText("Saved Billing", { exact: true })).toBeVisible();
+    await expect.element(page.getByText(/Mirno created/)).toBeVisible();
+    await expect
+      .element(page.getByLabelText("User name", { exact: true }))
+      .toHaveValue("mirno_reader_1a2b3c4d");
+    await expect
+      .element(page.getByLabelText(/User name for changes/))
+      .toHaveValue("mirno_writer_5e6f7a8b");
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    expect(save).toMatchObject({ createAccounts: true });
+    // The next save is an ordinary one.
+    await page.getByLabelText("Name", { exact: true }).fill("Bills");
+    await button("Save changes").click();
+    await expect.element(page.getByText("Saved Bills", { exact: true })).toBeVisible();
+    const last = transport.requests.filter((r) => r.kind === "saveDraft").at(-1);
+    expect(last).toMatchObject({ createAccounts: false });
+  });
+
+  it("offers no accounts for a stored connection that is closed to agents", async () => {
+    const refused = passedReport({
+      agentAccess: { kind: "refused", reasons: ["The account can write."] },
+      accountCreation: { kind: "possible" },
+    });
+    await mountSetup({ draft: { ...saved(), agentReads: "never" }, reports: [refused] });
+    await button("Test connection").click();
+    await expect.element(page.getByText("The account can write.")).toBeVisible();
+    expect(page.getByRole("checkbox", { name: /Create them/ }).elements()).toHaveLength(0);
+  });
+
+  it("says that a server on this computer needs no certificate", async () => {
+    const untrusted = passedReport({
+      outcome: "failed",
+      steps: [{ step: "tls", status: "failed", message: "The certificate is not trusted." }],
+      server: null,
+      tables: null,
+    });
+    await mountSetup({ draft: saved(), reports: [untrusted, untrusted] });
+    await button("Test connection").click();
+    await expect.element(page.getByText("The certificate is not trusted.")).toBeVisible();
+    expect(button("Connect without encryption").elements()).toHaveLength(0);
+    await page.getByLabelText("Host", { exact: true }).fill("localhost");
+    await button("Test connection").click();
+    await button("Connect without encryption").click();
+    await expect
+      .element(page.getByRole("radio", { name: /No encryption, for this computer only/ }))
+      .toBeChecked();
   });
 
   it("marks a report out of date after an edit", async () => {
@@ -726,6 +789,92 @@ describe("a new connection", () => {
     await expect
       .element(page.getByRole("checkbox", { name: "password_hash in accounts" }))
       .toBeChecked();
+  });
+
+  /** A login that can write, as most people have for a database of their own. */
+  const refused = (over: Partial<CheckReport> = {}) =>
+    passedReport({
+      agentAccess: { kind: "refused", reasons: ["The account can write."] },
+      accessScript: { kind: "script", sql: "CREATE ROLE mirno_reader;", notes: [] },
+      accountCreation: { kind: "possible" },
+      ...over,
+    });
+  const make = () => page.getByRole("checkbox", { name: /Create them/ });
+
+  it("creates the accounts with the connection, without a script to run", async () => {
+    const { transport } = await mountSetup({ reports: [refused()] });
+    await toAgents();
+    await expect.element(make()).toBeChecked();
+    expect(page.getByText("The account can write.").elements()).toHaveLength(0);
+    expect(button(/script/).elements()).toHaveLength(0);
+    // Another computer's server, so the system asks as well.
+    await expect.element(page.getByText(/Your system asks you to confirm/)).toBeVisible();
+    await button("Add connection").click();
+    await expect.element(page.getByText("Added Billing").first()).toBeVisible();
+    await expect.element(page.getByText(/mirno_reader_\w+/)).toBeVisible();
+    await expect.element(page.getByText(/mirno_writer_\w+/)).toBeVisible();
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    expect(save).toMatchObject({ createAccounts: true });
+  });
+
+  it("asks nothing more for a server on this computer", async () => {
+    await mountSetup({ reports: [refused()] });
+    await fillServer();
+    await page.getByLabelText("Host").fill("127.0.0.1");
+    await button("Continue").click();
+    await page.getByRole("radio", { name: "Local" }).click();
+    await button("Continue").click();
+    await page.getByRole("radio", { name: "Read without asking" }).click();
+    await expect.element(make()).toBeChecked();
+    expect(page.getByText(/Your system asks you/).elements()).toHaveLength(0);
+  });
+
+  it("keeps the typed login and shows the script to someone who wants that", async () => {
+    const { transport } = await mountSetup({ reports: [refused()] });
+    await toAgents();
+    await make().click();
+    await expect.element(page.getByText("The account can write.")).toBeVisible();
+    await expect.element(button(/Show a script/)).toBeVisible();
+    await button("Add connection").click();
+    await expect.element(page.getByText("Added Billing").first()).toBeVisible();
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    expect(save).toMatchObject({ createAccounts: false });
+  });
+
+  it("creates nothing when agents have no access, or when secrets cannot be kept", async () => {
+    const { transport } = await mountSetup({
+      reports: [refused()],
+      secureStorage: { available: false, reason: "The keychain is locked." },
+    });
+    await toAgents();
+    await expect.element(page.getByText("The account can write.")).toBeVisible();
+    expect(make().elements()).toHaveLength(0);
+    await page.getByRole("radio", { name: "No access" }).click();
+    await button("Add connection").click();
+    await expect.element(page.getByText("Added Billing").first()).toBeVisible();
+    const save = transport.requests.find((r) => r.kind === "saveDraft");
+    expect(save).toMatchObject({ createAccounts: false });
+  });
+
+  it("says which login to use when this one cannot create accounts", async () => {
+    await mountSetup({
+      reports: [refused({ accountCreation: { kind: "impossible", reason: "It cannot." } })],
+    });
+    await toAgents();
+    await expect.element(page.getByText(/such as postgres/)).toBeVisible();
+    expect(make().elements()).toHaveLength(0);
+    await expect.element(button(/Show a script/)).toBeVisible();
+  });
+
+  it("leaves production to a database administrator", async () => {
+    await mountSetup({ reports: [refused()] });
+    await toPurpose();
+    await page.getByRole("radio", { name: "Production", exact: true }).click();
+    await page.getByLabelText("Name", { exact: true }).fill("Billing");
+    await button("Continue").click();
+    await expect.element(page.getByText("The account can write.")).toBeVisible();
+    expect(make().elements()).toHaveLength(0);
+    await expect.element(button(/Show a script/)).toBeVisible();
   });
 
   it("says that agents need another account, with a script that fits the choice", async () => {

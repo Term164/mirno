@@ -171,6 +171,41 @@ pub(crate) mod change {
     }
 }
 
+/// About an account that Mirno makes or takes away. The statement can hold its password, so nothing
+/// the server said is repeated.
+pub(crate) mod account {
+    use crate::DriverError;
+    use mirno_contracts::ErrorCode;
+
+    pub(crate) fn wrong_database() -> DriverError {
+        DriverError::new(
+            ErrorCode::IdentityMismatch,
+            "Another database answered this time, so Mirno did nothing on it.",
+        )
+    }
+
+    pub(crate) fn not_allowed() -> DriverError {
+        DriverError::new(
+            ErrorCode::PermissionDenied,
+            "This login may not create an account with the rights Mirno needs.",
+        )
+    }
+
+    pub(crate) fn password_rules() -> DriverError {
+        DriverError::new(
+            ErrorCode::DatabaseError,
+            "The server's rules for passwords do not accept the one Mirno made.",
+        )
+    }
+
+    pub(crate) fn failed(code: &str) -> DriverError {
+        DriverError::new(
+            ErrorCode::DatabaseError,
+            format!("The server did not accept a statement about the account. Code {code}."),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

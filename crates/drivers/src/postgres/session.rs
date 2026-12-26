@@ -3,13 +3,13 @@
 use super::{
     account, change, error, limits,
     link::{Abandon, Link, Shared, Sup},
-    run, shadow,
+    new_account, run, shadow,
     transport::Dial,
 };
 use crate::stop::{self, closed};
 use crate::{
-    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
-    ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope, Resolved, ServerEndpoint,
+    AccountMaker, CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError,
+    DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, ReadScope, Resolved, ServerEndpoint,
     ServerIdentity, Session, SessionRole, StatementNames, session_capabilities,
 };
 use async_trait::async_trait;
@@ -280,6 +280,8 @@ pub(crate) async fn connect(
             Capability::disabled(reason)
         }
     };
+    let maker = (role == SessionRole::Metadata && new_account::may_create(&main.client).await)
+        .then(AccountMaker::default);
     let shared = Shared::new(
         main.client.cancel_token(),
         Arc::clone(&dial),
@@ -292,6 +294,7 @@ pub(crate) async fn connect(
             database: identity.database,
         },
         capabilities: session_capabilities(safe_reads, changes),
+        maker,
         role,
         dial,
         shared,
@@ -306,6 +309,7 @@ pub(crate) async fn connect(
 struct PgSession {
     identity: ServerIdentity,
     capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     role: SessionRole,
     dial: Arc<Dial>,
     shared: Arc<Shared>,
@@ -534,6 +538,10 @@ impl Session for PgSession {
 
     fn capabilities(&self) -> Capabilities {
         self.capabilities.clone()
+    }
+
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {

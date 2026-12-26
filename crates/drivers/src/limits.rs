@@ -16,6 +16,10 @@ pub(crate) const CHECK_TIMEOUT_MS: u64 = 5_000;
 /// session up. SQLite has its own, shorter one, because its engine runs on this machine.
 pub(crate) const SERVER_STOP_GRACE_MS: u64 = 2_000;
 
+/// Signing in and running every statement that makes one account. A schema has a grant for each table
+/// with a hidden column.
+pub(crate) const ACCOUNT_TIMEOUT_MS: u64 = 30_000;
+
 /// Longest engine message that is forwarded after it was cleaned.
 pub(crate) const MAX_ENGINE_MESSAGE_CHARS: usize = 240;
 

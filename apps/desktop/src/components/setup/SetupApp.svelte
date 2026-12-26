@@ -6,6 +6,7 @@
   import type { SetupClient } from "../../lib/setup/client";
   import { provideSetup } from "../../lib/setup/context";
   import { SetupState, type SetupTarget } from "../../lib/setup/state.svelte";
+  import { createdAccountsText } from "../../lib/setup/text";
   import { SETUP_STEPS, type SetupStep } from "../../lib/setup/wizard.svelte";
   import { asksToClose, goesOn } from "../../lib/shortcuts";
   import { closeThisWindowOrSay, watchWindowClose } from "../../lib/window-close";
@@ -215,7 +216,11 @@
           'the project'} now. You can change your answers with Edit connection."
         live="status"
         actions={[{ label: "Close", onclick: closeWindow }]}
-      />
+      >
+        {#if setup.saved.accounts}
+          <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
+        {/if}
+      </StateNotice>
       {#if setup.closeHint}
         <p class="hint">Close this window with its own close button.</p>
       {/if}
@@ -258,6 +263,9 @@
                 The settings are the same as before. Nothing was interrupted.
               {/if}
             </p>
+            {#if setup.saved.accounts}
+              <p class="hint accounts">{createdAccountsText(setup.saved.accounts)}</p>
+            {/if}
             {#if setup.saved.identity === "willBeLearned" && !setup.saved.created}
               <p class="hint">
                 Mirno will remember the database it finds at this address and tell you if another
@@ -314,6 +322,9 @@
   .count {
     margin-left: auto;
     color: var(--mirno-muted);
+  }
+  .accounts {
+    overflow-wrap: anywhere;
   }
   .scroll {
     flex: 1;

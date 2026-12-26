@@ -30,9 +30,9 @@ mod util;
 pub use changes::ReviewSession;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{
-    AccessPrompt, ChangeLogin, ChangePrompt, ConnectionSeed, Connector, DriverConnector,
-    ForgetPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt, RemovalPrompt,
-    ReviewedIn, ServiceConfig, ServiceOptions, SettlePrompt, TrustedConfirmation,
+    AccessPrompt, AccountsPrompt, ChangeLogin, ChangePrompt, ConnectionSeed, Connector,
+    DriverConnector, ForgetPrompt, LoweringPrompt, PairingPrompt, Question, ReadingPrompt,
+    RemovalPrompt, ReviewedIn, ServiceConfig, ServiceOptions, SettlePrompt, TrustedConfirmation,
 };
 pub use help::{HelpHost, NoHelpHost};
 pub use mirno_link::Gateway;

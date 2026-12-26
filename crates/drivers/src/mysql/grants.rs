@@ -385,6 +385,8 @@ pub(crate) struct Rights {
     tables: Vec<(String, String)>,
     columns: Vec<(String, String, Vec<String>)>,
     lock_list: bool,
+    /// It can create accounts, and pass on some right of its own.
+    makes_accounts: bool,
     /// `@@global.partial_revokes`, which decides whether a schema name in a grant is a pattern
     /// (off) or the literal name (on). `None` when it was not read.
     partial_revokes: Option<bool>,
@@ -405,6 +407,14 @@ impl Rights {
     #[cfg(test)]
     pub fn can_read_lock_list(&self) -> bool {
         self.lock_list
+    }
+
+    /// Whether the account can make others with the roles it has active. What it can give them is
+    /// for the server to say.
+    pub fn makes_accounts(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.makes_accounts)
     }
 
     /// Records which of these rights are active. `active` is assessed from the grants that apply
@@ -657,10 +667,28 @@ pub(crate) fn assess(lines: &[Line], complete: bool) -> (Rights, Option<Violatio
             }
         }
     }
+    rights.makes_accounts = makes_accounts(lines);
     if !rights.lock_list {
         found.push(Violation::NoLockList);
     }
     (rights, found.into_iter().min())
+}
+
+fn makes_accounts(lines: &[Line]) -> bool {
+    let creates = lines.iter().any(|line| {
+        matches!(line, Line::Grant { privileges, object: Object::Global, .. }
+            if privileges.iter().any(|p| matches!(p.name.as_str(), "CREATE USER" | "ALL" | "ALL PRIVILEGES")))
+    });
+    let passes_on = lines.iter().any(|line| {
+        matches!(
+            line,
+            Line::Grant {
+                grant_option: true,
+                ..
+            }
+        )
+    });
+    creates && passes_on
 }
 
 /// The rule that an account for changes breaks. It may do what a verified reader may and change

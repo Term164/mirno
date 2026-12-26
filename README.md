@@ -92,7 +92,7 @@ pnpm dev:desktop
 
 To use a browser instead of the native window, run `pnpm dev:web`. The [demo](docs/demo.md) leads through everything in about ten minutes.
 
-When you connect a real database, start with an account that can only read. Mirno writes the [script for it](docs/accounts.md).
+When you connect a real database, your own login is enough to start. Outside Production, Mirno uses it once to create an account that can only read. For Production it writes the [script](docs/accounts.md) for your administrator.
 
 ## How it stays careful
 

@@ -3,8 +3,8 @@
 use async_trait::async_trait;
 use mirno_core::{Connector, DriverConnector};
 use mirno_drivers::{
-    ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, Endpoint, NotApplied,
-    ServerIdentity, Session, SessionRole, WriteLimits, WriteRights,
+    AccountStatements, ChangeSet, ChangeWriter, CommitOutcome, Credentials, DriverError, Endpoint,
+    NotApplied, ServerIdentity, Session, SessionRole, WriteLimits, WriteRights,
 };
 use std::{
     path::{Path, PathBuf},
@@ -157,6 +157,16 @@ impl Connector for FileConnector {
         DriverConnector
             .check_writer(&self.at(endpoint), credentials, expected, rights)
             .await
+    }
+
+    async fn run_account_statements(
+        &self,
+        _endpoint: &Endpoint,
+        _credentials: &Credentials,
+        _expected: &ServerIdentity,
+        _statements: &AccountStatements,
+    ) -> Result<(), DriverError> {
+        panic!("a file has no accounts")
     }
 
     async fn finish_interrupted_write(&self, endpoint: &Endpoint) -> Result<(), DriverError> {

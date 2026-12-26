@@ -206,7 +206,7 @@ How it works is in [Changing data](changes.md).
   Why: The secret may be fine. Saying it is gone would make people retype it, and saving with a new one could replace a good one. (2026-12-22)
 - Check connects for real as the metadata role and reports step by step. It stops before login when an SSH host key is unknown or changed and shows its fingerprint. Failures are told apart as SSH, certificate, login, database or connection by the category the driver sets where the error is made, never by reading its message.
   Why: People fix a certificate, a password and a firewall differently, and trusting a host key on first sight is a decision only the person can make. (2026-12-22)
-- For PostgreSQL and MySQL the check also returns a script a database administrator can run to create a read-only account. Mirno never runs it. The password is a placeholder that is not valid SQL until replaced, and restricted columns become column-level grants. If the catalog cannot be read, no script is given.
+- For PostgreSQL and MySQL the check also returns a script a database administrator can run to create a read-only account. Mirno never runs that script. The password is a placeholder that is not valid SQL until replaced, and restricted columns become column-level grants. If the catalog cannot be read, no script is given.
   Why: The account is what really limits an agent, so Mirno helps people create the right one without ever holding an administrator login. (2026-12-22)
 - A name that is taken is `NAME_TAKEN`. `CONFLICT` means only that what the person looked at has changed.
   Why: The window offered to discard input and reload for both, which is wrong for a name. (2026-12-22)
@@ -232,6 +232,16 @@ How it works is in [Changing data](changes.md).
   Why: The answer decides the rules. A wrong guess to the safe side costs a question, and one to the other side costs data. (2026-12-25)
 - Columns to hide are ticked in a list of what the check found, and names like `password_hash` are ticked already for a new connection. The words are in `config/defaults.json`.
   Why: A name typed by hand can be misspelled, and then hides nothing without a word. (2026-12-25)
+- Outside Production, Mirno creates the two accounts itself when a connection is saved, with the login the person typed. It uses that login once and never keeps it. Where the rules of Production hold, the script stays the only way, and the service refuses anything else.
+  Why: With the login people have for their own database, every agent was refused until someone ran a script. The owner found that too much setup. Agents still get an account that can only read, so no rule was relaxed. (2026-12-26)
+- The passwords are random and go to the credential store only. PostgreSQL gets a verifier in place of the password. Without the store no account is created.
+  Why: A password that is kept for one session would leave an account behind that nobody can use. (2026-12-26)
+- Accounts that Mirno made are replaced when they are made again, and removed when the save fails. Accounts of other people are never changed. Removing a connection leaves its accounts on the server.
+  Why: By then Mirno no longer has a login that could remove them. The names carry an ending of their own, so two connections never share one. (2026-12-26)
+- A database on this computer needs no system dialog, neither to let agents read without asking nor to create accounts. Another computer's server does, and so does everything behind an SSH tunnel.
+  Why: The person has just answered the same question in the window, and the owner found the second one too much. An address that belongs to a tunnel does not say where the database is. (2026-12-26)
+- When the certificate of a server on this computer is not trusted, the test offers to connect without encryption. It is never chosen for the person.
+  Why: Local servers make certificates that nobody signed, and the way out was further down in the form. (2026-12-26)
 
 ## What Mirno stores
 
@@ -399,7 +409,7 @@ How it works is in [Changing data](changes.md).
   Why: With 27 columns, Deny and Allow were out of sight below the list. (2026-12-24)
 - On a connection marked Local, an agent asks once in a conversation. The yes covers the definitions and read-only queries on every table, and ends with the grant, after `grants.defaultTtlSeconds`. The card and the system dialog both say so. Restricted columns stay closed, changes need their review, paired programs are asked as before, and so is every other environment.
   Why: The real Claude Code asked three times in one short conversation about a local database. The owner chose one question. A paired program has no conversation, and Mirno cannot see where it sends what it reads. (2026-12-24)
-- The person can let agents in Mirno read a connection without asking. It is offered only on a connection marked Local, is confirmed once in a system dialog, and holds until it is changed. The dialog comes again when the address changes, another database is accepted or a hidden column is shown. Connections that exist keep asking.
+- The person can let agents in Mirno read a connection without asking. It is offered only on a connection marked Local and holds until it is changed. When the database is not on this computer, a system dialog confirms it once. The dialog comes again when the address changes, another database is accepted or a hidden column is shown. Connections that exist keep asking.
   Why: The owner did not want the question on local databases. Rows leave the computer without another question, so the window alone cannot turn it on, and a yes for one database is no yes for another. (2026-12-25)
 - That choice answers the question with a grant and does not go around it. Paired programs ask as before.
   Why: Everything that reads already checks grants, so there is no second path. Mirno cannot see where a program sends what it reads. (2026-12-25)

@@ -188,6 +188,7 @@ impl Rig {
                 secrets,
                 accept_database: None,
                 keep_secrets_for_session_only: false,
+                create_accounts: false,
             })
             .await
             .unwrap()
@@ -589,6 +590,9 @@ fn script_of(script: &AccessScript) -> String {
 /// Held while rights change. PostgreSQL refuses two grants on one table at the same time, and the
 /// tests of this file share their tables.
 static RIGHTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Held while the row of [`row`] changes. Several tests change it and put it back.
+static ROW: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Runs a script the way an administrator would, for an account with another name.
 async fn run_script(
@@ -1049,6 +1053,7 @@ async fn change_flow(rig: &mut Rig, admin: &mut Admin, dialect: Dialect, writer:
 }
 
 async fn change_script_flow(dialect: Dialect) {
+    let _turn = ROW.lock().await;
     let mut rig = Rig::start(dialect).await;
     let mut admin = Admin::connect(&rig.servers, dialect).await;
     let writer = account_name();
@@ -1218,4 +1223,162 @@ async fn postgres_a_test_changes_the_dump_and_not_production() {
 #[ignore = "needs a server"]
 async fn mysql_a_test_changes_the_dump_and_not_production() {
     dump_flow(Dialect::Mysql).await;
+}
+
+// ---------- the accounts Mirno makes itself ----------
+
+/// Adds the database with the administrator's login, the way a person does with one of their own.
+async fn add_with_accounts(rig: &Rig, draft: ConnectionDraft) -> (Connection, CreatedAccounts) {
+    let password = &rig.server().admin.password;
+    let _turn = RIGHTS.lock().await;
+    match rig
+        .call(SetupRequest::SaveDraft {
+            draft,
+            secrets: logs_in(password),
+            accept_database: None,
+            keep_secrets_for_session_only: false,
+            create_accounts: true,
+        })
+        .await
+        .unwrap()
+    {
+        SetupResponse::SaveDraft {
+            connection,
+            accounts: Some(accounts),
+            ..
+        } => (connection, accounts),
+        other => panic!("{other:?}"),
+    }
+}
+
+async fn made_accounts_flow(rig: &mut Rig, admin: &mut Admin, made: &mut Vec<String>) {
+    let dialect = rig.dialect;
+    let server = rig.server().clone();
+    let mut draft = rig.draft(
+        "Own accounts",
+        rig.server_draft(
+            &server.host,
+            server.port,
+            DATABASE,
+            &server.admin.user,
+            &rig.servers.ca_file,
+        ),
+    );
+    draft.environment = Environment::Local;
+    draft.agent_reads = AgentReads::WithoutAsking;
+    draft.restricted_columns = vec![RestrictedColumn {
+        table: "accounts".into(),
+        column: "recovery_code".into(),
+    }];
+    let report = rig.check(draft.clone(), &server.admin.password).await;
+    assert_eq!(report.account_creation, AccountCreation::Possible);
+    let (connection, first) = add_with_accounts(rig, draft).await;
+    made.extend(
+        [Some(first.reader.clone()), first.change.clone()]
+            .into_iter()
+            .flatten(),
+    );
+    assert_eq!(first.change_refused, None);
+
+    // The connection works as it was saved: agents may use it, and changes can be made.
+    let SetupResponse::LoadDraft { draft: saved, .. } = rig
+        .call(SetupRequest::LoadDraft {
+            project_id: None,
+            connection_id: Some(connection.id.clone()),
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    let keep = DraftSecrets {
+        password: SecretChange::Keep,
+        ..logs_in("")
+    };
+    let report = rig.check_with(saved.clone(), keep).await;
+    assert_eq!(
+        report.agent_access,
+        AgentAccess::Allowed,
+        "{:?}",
+        report.steps
+    );
+    assert_eq!(
+        step(&report, CheckStepKind::ChangeAccount).status,
+        StepStatus::Passed
+    );
+    assert!(matches!(
+        report.account_creation,
+        AccountCreation::Impossible { .. }
+    ));
+    let read = "select id from accounts order by id limit 2";
+    assert_eq!(rig.run(&connection.id, read).await.unwrap(), 2);
+    let hidden = "select recovery_code from accounts limit 1";
+    assert!(rig.run(&connection.id, hidden).await.is_err());
+    let before = row(admin).await;
+    let proposal = rig.draft_change(&connection, change(dialect)).await;
+    let receipt = rig.apply(&proposal).await;
+    assert_eq!((receipt.state, receipt.rows), (ReceiptState::Committed, 1));
+    let Response::RevertReceipt { proposal } = rig
+        .ask(Request::RevertReceipt {
+            receipt_id: receipt.id,
+        })
+        .await
+        .unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(rig.apply(&proposal).await.state, ReceiptState::Committed);
+    assert_eq!(row(admin).await, before);
+
+    // Signing in once more makes new ones, and the first two go.
+    let mut again = saved;
+    let (DraftEndpoint::Postgres { server: place } | DraftEndpoint::Mysql { server: place }) =
+        &mut again.endpoint
+    else {
+        panic!()
+    };
+    place.user.clone_from(&server.admin.user);
+    let (connection, second) = add_with_accounts(rig, again).await;
+    made.extend(
+        [Some(second.reader.clone()), second.change.clone()]
+            .into_iter()
+            .flatten(),
+    );
+    assert_eq!(rig.run(&connection.id, read).await.unwrap(), 2);
+    for gone in [Some(&first.reader), first.change.as_ref()]
+        .into_iter()
+        .flatten()
+    {
+        assert!(!admin.has_account(gone).await, "{gone} stayed");
+    }
+}
+
+async fn made_accounts(dialect: Dialect) {
+    let _turn = ROW.lock().await;
+    let mut rig = Rig::start(dialect).await;
+    let mut admin = Admin::connect(&rig.servers, dialect).await;
+    let mut made = Vec::new();
+    let outcome = std::panic::AssertUnwindSafe(made_accounts_flow(&mut rig, &mut admin, &mut made))
+        .catch_unwind()
+        .await;
+    for account in &made {
+        if admin.has_account(account).await {
+            drop_account(&mut admin, dialect, account).await;
+        }
+    }
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn postgres_accounts_mirno_makes_work_at_once() {
+    made_accounts(Dialect::Postgres).await;
+}
+
+#[tokio::test]
+#[ignore = "needs a server"]
+async fn mysql_accounts_mirno_makes_work_at_once() {
+    made_accounts(Dialect::Mysql).await;
 }

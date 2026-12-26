@@ -44,7 +44,7 @@ A person sets the environment of a connection. A new one is Unknown until then.
 | Production      | Asks                                 | Asks                                                                                                | Not kept                |
 | Unknown         | Asks, like production                | Asks, like production                                                                               | Not kept                |
 
-On a Local connection an agent with a remote model asks once in a conversation, for every table. Its access ends after an hour. The person can let agents read without asking there, which a system dialog confirms once. In every other environment, and for a paired program, the question names the tables.
+On a Local connection an agent with a remote model asks once in a conversation, for every table. Its access ends after an hour. The person can let agents read without asking there, which a system dialog confirms once when the database is not on this computer. In every other environment, and for a paired program, the question names the tables.
 
 Any connection can be closed to agents and programs. They then do not see it.
 

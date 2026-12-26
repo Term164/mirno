@@ -15,7 +15,8 @@ To refresh them after a change, run `MIRNO_WRITE_DOCS=1 cargo test -p mirno-core
 - `saveDraft` answers `identity`: `same` when the database Mirno already knows stays the expected one, `willBeLearned` when the endpoint changed or the person accepted a different database.
 - A check stops with `needsHostKey` before login when the SSH host key is not pinned. Show `hostKey.fingerprint`, and if the person accepts it, send the draft again with it in `ssh.hostKey`.
 - Failures name the step that failed: `file`, `transport`, `sshHostKey`, `ssh`, `connect`, `tls`, `login`, `database`, `catalog`, `identity`, `agentAccess` or `changeAccount`.
-- `agentReads` says what agents may do: `withoutAsking`, `ask` or `never`. `withoutAsking` is refused unless the environment is `local`. A save that lets agents read more without asking needs a native confirmation: a new choice, another database, or a column that is no longer hidden.
+- `agentReads` says what agents may do: `withoutAsking`, `ask` or `never`. `withoutAsking` is refused unless the environment is `local`. A save that lets agents read more without asking needs a native confirmation when the database is not on this computer: a new choice, another database, or a column that is no longer hidden.
+- `accountCreation` in a report says whether the login may create accounts: `notChecked`, `possible`, or `impossible` with a reason. `saveDraft` with `createAccounts` then makes an account that can only read and one for changes, and keeps their names and passwords in place of the login. It is refused for `production` and `unclassified`, and without secure storage. On another computer's server it needs a native confirmation. `accounts` in the answer has the names, and `changeRefused` the reason when there is none for changes.
 - `tables` in a report lists what a person can hide. Tables with one name in several schemas are one entry, because a column is hidden by the name of its table. `looksSensitive` is a suggestion made from the name.
 - Removing a connection and approving a change to a protected one need a native confirmation. The window cannot give it.
 
@@ -352,6 +353,10 @@ Outcome:
       "agentAccess": {
         "kind": "allowed"
       },
+      "accountCreation": {
+        "kind": "impossible",
+        "reason": "This login cannot create accounts on the server."
+      },
       "tables": [
         {
           "name": "accounts",
@@ -516,6 +521,9 @@ Outcome:
       "agentAccess": {
         "kind": "notChecked"
       },
+      "accountCreation": {
+        "kind": "notChecked"
+      },
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -622,6 +630,9 @@ Outcome:
       "agentAccess": {
         "kind": "notChecked"
       },
+      "accountCreation": {
+        "kind": "notChecked"
+      },
       "tables": null,
       "accessScript": {
         "kind": "unavailable",
@@ -690,7 +701,8 @@ Request:
     }
   },
   "acceptDatabase": null,
-  "keepSecretsForSessionOnly": false
+  "keepSecretsForSessionOnly": false,
+  "createAccounts": false
 }
 ```
 
@@ -751,7 +763,8 @@ Outcome:
       "sshPassphrase": "notSet"
     },
     "revisionChanged": false,
-    "identity": "willBeLearned"
+    "identity": "willBeLearned",
+    "accounts": null
   }
 }
 ```
@@ -907,7 +920,8 @@ Request:
     }
   },
   "acceptDatabase": null,
-  "keepSecretsForSessionOnly": false
+  "keepSecretsForSessionOnly": false,
+  "createAccounts": false
 }
 ```
 

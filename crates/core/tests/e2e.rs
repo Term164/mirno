@@ -4,7 +4,7 @@ use common::TestConfirmation;
 use mirno_agents::simulator::{SIMULATOR_ID, Simulator};
 use mirno_contracts::*;
 use mirno_core::{ConnectionSeed, FixedClock, Service, ServiceConfig, ServiceOptions};
-use mirno_drivers::{Credentials, Endpoint};
+use mirno_drivers::{Credentials, DriverError, Endpoint};
 use mirno_fixtures as fixtures;
 use std::sync::Arc;
 
@@ -347,6 +347,18 @@ impl mirno_core::Connector for Spy {
     ) -> Result<(), mirno_drivers::DriverError> {
         mirno_core::DriverConnector
             .check_writer(endpoint, credentials, expected, rights)
+            .await
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &mirno_drivers::ServerIdentity,
+        statements: &mirno_drivers::AccountStatements,
+    ) -> Result<(), DriverError> {
+        mirno_core::DriverConnector
+            .run_account_statements(endpoint, credentials, expected, statements)
             .await
     }
 

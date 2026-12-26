@@ -302,6 +302,14 @@ async fn with_roles(
     Ok((lines, complete))
 }
 
+/// The computers this account may sign in from, as the server writes them: the part after the last
+/// `@` of its name.
+pub(crate) async fn signed_in_from(conn: &mut Conn) -> Option<String> {
+    let row: Option<Row> = conn.query_first("SELECT CURRENT_USER()").await.ok()?;
+    let account = opt_text(&row?, 0)?;
+    account.rsplit_once('@').map(|(_, host)| host.to_owned())
+}
+
 /// Why this account cannot be used for changes, if anything speaks against it.
 pub(crate) async fn writer_violation(
     conn: &mut Conn,

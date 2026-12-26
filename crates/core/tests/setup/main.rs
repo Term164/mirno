@@ -11,6 +11,7 @@ mod check;
 #[path = "../common/mod.rs"]
 mod common;
 mod contract_document;
+mod created_accounts;
 mod identity;
 mod refusals;
 mod removal;

@@ -9,9 +9,9 @@ use mirno_contracts::{
     ProviderStatus, ServiceError, TurnOutcome,
 };
 use mirno_core::{
-    AccessPrompt, ChangePrompt, Clock, FileDialogs, ForgetPrompt, HelpHost, HostKeyProbe,
-    HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question, ReadingPrompt,
-    RemovalPrompt, SettlePrompt, SetupTarget, TrustedConfirmation,
+    AccessPrompt, AccountsPrompt, ChangePrompt, Clock, FileDialogs, ForgetPrompt, HelpHost,
+    HostKeyProbe, HostWindows, LoweringPrompt, ObservedHostKey, PairingPrompt, Question,
+    ReadingPrompt, RemovalPrompt, SettlePrompt, SetupTarget, TrustedConfirmation,
 };
 use mirno_drivers::DriverError;
 use std::{
@@ -59,6 +59,7 @@ pub struct TestConfirmation {
     pub removals: Mutex<Vec<RemovalPrompt>>,
     pub lowerings: Mutex<Vec<LoweringPrompt>>,
     pub readings: Mutex<Vec<ReadingPrompt>>,
+    pub accounts: Mutex<Vec<AccountsPrompt>>,
     pub pairings: Mutex<Vec<PairingPrompt>>,
     pub changes: Mutex<Vec<ChangePrompt>>,
     pub settlements: Mutex<Vec<SettlePrompt>>,
@@ -83,6 +84,7 @@ impl TestConfirmation {
             removals: Mutex::new(Vec::new()),
             lowerings: Mutex::new(Vec::new()),
             readings: Mutex::new(Vec::new()),
+            accounts: Mutex::new(Vec::new()),
             pairings: Mutex::new(Vec::new()),
             changes: Mutex::new(Vec::new()),
             settlements: Mutex::new(Vec::new()),
@@ -111,6 +113,7 @@ impl TrustedConfirmation for TestConfirmation {
             Question::Removal(prompt) => self.removals.lock().unwrap().push(prompt),
             Question::Lowering(prompt) => self.lowerings.lock().unwrap().push(prompt),
             Question::Reading(prompt) => self.readings.lock().unwrap().push(prompt),
+            Question::Accounts(prompt) => self.accounts.lock().unwrap().push(prompt),
             Question::Pairing(prompt) => self.pairings.lock().unwrap().push(prompt),
             Question::Change(prompt) => {
                 self.changes.lock().unwrap().push(prompt);

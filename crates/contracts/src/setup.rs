@@ -349,6 +349,33 @@ contract! {
 }
 
 contract! {
+    /// Whether the login that was checked can make the accounts Mirno works with, so that a save
+    /// may ask for them. It says nothing about the environment, which can forbid it.
+    #[derive(Eq)]
+    #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase", deny_unknown_fields)]
+    pub enum AccountCreation {
+        /// Not connected, or a file, which has no accounts.
+        NotChecked,
+        Possible,
+        Impossible { reason: String },
+    }
+}
+
+contract! {
+    /// The accounts a save made on the server. The connection signs in with them from now on.
+    #[derive(Eq)]
+    pub struct CreatedAccounts {
+        /// The account that only reads.
+        pub reader: String,
+        /// The account for changes. `None` when the connection has one already, or the server
+        /// gave none.
+        pub change: Option<String>,
+        /// Why the server gave none.
+        pub change_refused: Option<String>,
+    }
+}
+
+contract! {
     #[derive(Eq)]
     pub struct FoundColumn {
         pub name: String,
@@ -376,6 +403,7 @@ contract! {
         /// `acceptDatabase` and never show it. A save that accepts it binds to exactly this database.
         pub identity_token: Option<String>,
         pub agent_access: AgentAccess,
+        pub account_creation: AccountCreation,
         /// What a person can hide from agents. `None` when the definitions were not read.
         pub tables: Option<Vec<FoundTable>>,
         /// Creates an account that can only read.
@@ -393,7 +421,8 @@ contract! {
         LoadDraft { project_id: Option<ProjectId>, connection_id: Option<ConnectionId> },
         /// Connects for real as the metadata role, within a deadline. Saves nothing.
         CheckDraft { draft: ConnectionDraft, secrets: DraftSecrets },
-        /// Validates, then saves. Letting agents read without asking needs a native confirmation.
+        /// Validates, then saves. Letting agents read a database on another computer without asking
+        /// needs a native confirmation, and so does making accounts there.
         /// Changing the endpoint, user, TLS, SSH, secrets, environment, what agents may do or
         /// restricted columns moves the connection to a new revision: its grants end, its
         /// sessions close and its running queries stop. A new name alone does none of that.
@@ -406,6 +435,12 @@ contract! {
             accept_database: Option<String>,
             /// Keep new secrets in memory only. Needed when the credential store is unavailable.
             keep_secrets_for_session_only: bool,
+            /// Signs in once with this login, makes an account that only reads and, where the
+            /// connection has none, one for changes, and saves the connection with those. The
+            /// login itself is not kept. Refused where production's rules apply. Nothing is saved
+            /// and nothing stays on the server when the account that reads cannot be made.
+            #[serde(default)]
+            create_accounts: bool,
         },
         /// Asks for a native confirmation, then removes the connection. Threads and artifacts
         /// stay readable as history, but nothing can run on them.
@@ -438,6 +473,8 @@ contract! {
             /// the one the person accepted. `willBeLearned` when the endpoint changed or nothing
             /// was known yet, so the next connection decides which database this is.
             identity: IdentityFinding,
+            /// `None` when none were asked for.
+            accounts: Option<CreatedAccounts>,
         },
         RemoveConnection { connection_id: ConnectionId },
         CreateProject { project: Project },

@@ -14,6 +14,8 @@ import {
   type SetupLimits,
 } from "@mirno/contracts";
 
+import { isLoopbackHost } from "./validate";
+
 export type TlsChoice = "verify" | "loopbackOnly";
 export type SshAuthChoice = "agent" | "keyFile";
 
@@ -262,12 +264,18 @@ export function hides(hidden: readonly RestrictedColumn[], column: RestrictedCol
   return hidden.some((other) => isSameColumn(other, column));
 }
 
+/** Whether the database is on this computer. Behind a tunnel an address does not say so. */
+export function isOnThisComputer(values: FormValues): boolean {
+  return values.engine === "sqlite" || (!values.ssh && isLoopbackHost(values.host));
+}
+
 /**
  * Whether a save lets agents read something without a question that they could not read so before.
- * The service decides it and asks the person outside the window.
+ * The service decides it and asks the person outside the window. It asks nothing about a database
+ * on this computer.
  */
 export function opensReading(before: FormValues | null, after: FormValues): boolean {
-  if (after.agentReads !== "withoutAsking") return false;
+  if (after.agentReads !== "withoutAsking" || isOnThisComputer(after)) return false;
   return (
     before?.agentReads !== "withoutAsking" ||
     JSON.stringify(endpointOf(before)) !== JSON.stringify(endpointOf(after)) ||

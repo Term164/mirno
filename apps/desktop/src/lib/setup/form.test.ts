@@ -220,6 +220,7 @@ describe("lowering", () => {
 
 describe("a save that lets agents read without asking", () => {
   const before = server({
+    host: "db.example.test",
     environment: "local",
     agentReads: "withoutAsking",
     restricted: [{ table: "accounts", column: "Email" }],
@@ -240,5 +241,12 @@ describe("a save that lets agents read without asking", () => {
     ];
     expect(opensReading(before, same)).toBe(false);
     expect(opensReading(before, { ...before, agentReads: "never" })).toBe(false);
+  });
+
+  it("needs none for a database on this computer", () => {
+    expect(opensReading(null, { ...before, host: "127.0.0.1" })).toBe(false);
+    expect(opensReading(null, { ...before, engine: "sqlite", sqlitePath: "/a.db" })).toBe(false);
+    // Behind a tunnel the address says nothing about where the database is.
+    expect(opensReading(null, { ...before, host: "localhost", ssh: true })).toBe(true);
   });
 });

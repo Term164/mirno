@@ -12,6 +12,7 @@
   import { useSetup } from "../../lib/setup/context";
   import { checkTitle, identityText, statusLabel, stepLabel } from "../../lib/setup/text";
   import AccessScriptView from "./AccessScriptView.svelte";
+  import AgentAccount from "./AgentAccount.svelte";
   import HostKeyCard from "./HostKeyCard.svelte";
 
   interface Props {
@@ -54,6 +55,13 @@
   );
   const changeAccountUnfit = $derived(
     report.steps.some((step) => step.step === "changeAccount" && step.status !== "passed"),
+  );
+  /** A server on this computer often has a certificate nobody signed, and does not need one. */
+  const needsNoCertificate = $derived(
+    fresh &&
+      setup.onThisComputer &&
+      setup.values.tls === "verify" &&
+      report.steps.some(({ step, status }) => step === "tls" && status === "failed"),
   );
   const identity = $derived(identityText(report.identity));
   const different = $derived(fresh && report.identity === "different");
@@ -111,6 +119,21 @@
     {/each}
   </ol>
 
+  {#if needsNoCertificate}
+    <StateNotice
+      compact
+      title="This server is on your computer"
+      body="What Mirno sends to it does not leave the computer, so it works without a certificate."
+      actions={[
+        {
+          label: "Connect without encryption",
+          onclick: () => void setup.testWithoutEncryption(),
+          disabled: setup.busy,
+        },
+      ]}
+    />
+  {/if}
+
   {#if fresh && report.hostKey && report.outcome === "needsHostKey"}
     <HostKeyCard finding={report.hostKey} />
   {/if}
@@ -157,27 +180,23 @@
         title="Agents can use this account"
         body="The account can only read."
       />
-    {:else if report.agentAccess.kind === "refused"}
-      <StateNotice tone="review" compact title="Agents cannot use this account">
-        <ul class="reasons">
-          {#each report.agentAccess.reasons as reason (reason)}
-            <li>{reason}</li>
-          {/each}
-        </ul>
-        <p class="muted">You can still use the connection yourself.</p>
-      </StateNotice>
     {/if}
-
-    <AccessScriptView
-      creates="a read-only account"
-      script={report.accessScript}
-      open={report.agentAccess.kind === "refused"}
-    />
-    <AccessScriptView
-      creates="an account for changes"
-      script={report.changeScript}
-      open={changeAccountUnfit}
-    />
+    {#if report.agentAccess.kind === "refused"}
+      <AgentAccount reasons={report.agentAccess.reasons}>
+        {#snippet script(open)}
+          <AccessScriptView creates="a read-only account" script={report.accessScript} {open} />
+        {/snippet}
+      </AgentAccount>
+    {:else}
+      <AccessScriptView creates="a read-only account" script={report.accessScript} open={false} />
+    {/if}
+    {#if !setup.createsAccounts || changeAccountUnfit}
+      <AccessScriptView
+        creates="an account for changes"
+        script={report.changeScript}
+        open={changeAccountUnfit}
+      />
+    {/if}
   {/if}
 </div>
 
@@ -273,12 +292,5 @@
   }
   .muted {
     color: var(--mirno-muted);
-  }
-  .reasons {
-    margin: 0;
-    padding-left: 18px;
-    list-style: disc;
-    display: grid;
-    gap: 4px;
   }
 </style>

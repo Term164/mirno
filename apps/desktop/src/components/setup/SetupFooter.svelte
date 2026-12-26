@@ -20,7 +20,9 @@
         ? "Waiting for you to confirm the lower protection in the Mirno dialog. Nothing is saved until you do."
         : setup.wait === "reading"
           ? "Waiting for you to confirm in the Mirno dialog that agents may read without asking. Nothing is saved until you do."
-          : null,
+          : setup.wait === "accounts"
+            ? "Waiting for you to confirm in the Mirno dialog that Mirno may create accounts on this server. Nothing is saved until you do."
+            : null,
   );
   const reload = $derived(setup.reloadOffered);
   const failedTitle = $derived.by(() => {

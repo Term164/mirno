@@ -24,11 +24,11 @@ A call that no grant covers puts a question to the person. It names the tables t
 
 For each connection the person decides what agents may do there, when it is added and later under **Edit connection**:
 
-| Choice                      | What happens                                                                                                                                                         |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read without asking         | An agent in Mirno gets its grant without a question. Offered only for a connection marked Local, and confirmed once in a system dialog. A paired program still asks. |
-| Ask me in each conversation | The question above. Every connection starts with this.                                                                                                               |
-| No access                   | No agent and no program sees the connection or can use it.                                                                                                           |
+| Choice                      | What happens                                                                                                                                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read without asking         | An agent in Mirno gets its grant without a question. Offered only for a connection marked Local. When the database is not on this computer, a system dialog confirms it once. A paired program still asks. |
+| Ask me in each conversation | The question above. Every connection starts with this.                                                                                                                                                     |
+| No access                   | No agent and no program sees the connection or can use it.                                                                                                                                                 |
 
 Grants stay the one way to read. The choice only decides who answers the question, so hidden columns, the limits and the history work the same.
 

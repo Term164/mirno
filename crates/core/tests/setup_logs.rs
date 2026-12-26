@@ -130,6 +130,7 @@ async fn no_log_line_holds_a_secret() {
             secrets: secrets.clone(),
             accept_database: None,
             keep_secrets_for_session_only: false,
+            create_accounts: false,
         },
     )
     .await;
@@ -141,6 +142,7 @@ async fn no_log_line_holds_a_secret() {
             secrets,
             accept_database: None,
             keep_secrets_for_session_only: false,
+            create_accounts: false,
         },
     )
     .await

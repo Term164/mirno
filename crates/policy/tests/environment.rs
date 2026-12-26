@@ -32,6 +32,17 @@ fn only_a_local_database_may_be_read_without_asking() {
 }
 
 #[test]
+fn no_account_is_made_where_the_rules_of_production_apply() {
+    for environment in ALL {
+        let rules = EnvironmentRules::of(environment);
+        assert_eq!(
+            rules.makes_accounts, !rules.production_like,
+            "{environment:?}"
+        );
+    }
+}
+
+#[test]
 fn only_a_local_database_is_asked_for_once_in_a_conversation() {
     for environment in ALL {
         assert_eq!(

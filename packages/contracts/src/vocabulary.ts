@@ -43,6 +43,19 @@ export function mayReadWithoutAsking(environment: Environment): boolean {
   return READS_WITHOUT_ASKING[environment];
 }
 
+/** Where Mirno makes the accounts it needs itself. The service refuses it everywhere else. */
+const MAKES_ACCOUNTS: Record<Environment, boolean> = {
+  local: true,
+  sandbox: true,
+  productionDump: true,
+  production: false,
+  unclassified: false,
+};
+
+export function mayCreateAccounts(environment: Environment): boolean {
+  return MAKES_ACCOUNTS[environment];
+}
+
 /** Every engine, in the order the person is offered them. A new dialect fails the type check until it is placed. */
 const DIALECT_ORDER: Record<Dialect, number> = { sqlite: 0, postgres: 1, mysql: 2 };
 

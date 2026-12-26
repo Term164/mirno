@@ -232,6 +232,7 @@
     "postgresReservedPrefix": "pg_",
     "scriptUser": "mirno_reader",
     "scriptChangeUser": "mirno_writer",
+    "accountSuffixChars": 8,
     "scriptPasswordPlaceholder": "<REPLACE_WITH_A_STRONG_PASSWORD>",
     "scriptHostPlaceholder": "<CLIENT_HOST>",
     "fileExtensions": {

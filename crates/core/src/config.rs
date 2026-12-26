@@ -11,8 +11,8 @@ use mirno_contracts::{
     defaults::{Changes, Grants, Help, Limits, Pairing, Repository, Setup, defaults},
 };
 use mirno_drivers::{
-    ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity, Session, SessionRole,
-    WriteLimits, WriteRights,
+    AccountStatements, ChangeSet, ChangeWriter, Credentials, Endpoint, Secret, ServerIdentity,
+    Session, SessionRole, WriteLimits, WriteRights,
 };
 use mirno_link::Gateway;
 use std::{
@@ -145,6 +145,19 @@ pub struct ReadingPrompt {
     pub database: String,
     /// `table.column` of each column that stays hidden.
     pub hidden_columns: Vec<String>,
+    /// Mirno makes its own accounts on that server too.
+    pub makes_accounts: bool,
+}
+
+/// What the person is asked before Mirno makes accounts on a server elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountsPrompt {
+    pub project_name: String,
+    pub connection_name: String,
+    pub environment: Environment,
+    /// Host and port. Never a user name.
+    pub endpoint_label: String,
+    pub database: String,
 }
 
 /// What the person is asked before a program is paired.
@@ -220,6 +233,7 @@ pub enum Question {
     Removal(RemovalPrompt),
     Lowering(LoweringPrompt),
     Reading(ReadingPrompt),
+    Accounts(AccountsPrompt),
     Pairing(PairingPrompt),
     Change(ChangePrompt),
     Settlement(SettlePrompt),
@@ -277,6 +291,16 @@ pub trait Connector: Send + Sync {
         rights: WriteRights,
     ) -> Result<(), mirno_drivers::DriverError>;
 
+    /// See [`mirno_drivers::run_account_statements`]. Only a save that was asked to make accounts
+    /// gets here.
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
+    ) -> Result<(), mirno_drivers::DriverError>;
+
     /// See [`mirno_drivers::finish_interrupted_write`].
     async fn finish_interrupted_write(
         &self,
@@ -317,6 +341,16 @@ impl Connector for DriverConnector {
         rights: WriteRights,
     ) -> Result<(), mirno_drivers::DriverError> {
         mirno_drivers::check_writer(endpoint, credentials, expected, rights).await
+    }
+
+    async fn run_account_statements(
+        &self,
+        endpoint: &Endpoint,
+        credentials: &Credentials,
+        expected: &ServerIdentity,
+        statements: &AccountStatements,
+    ) -> Result<(), mirno_drivers::DriverError> {
+        mirno_drivers::run_account_statements(endpoint, credentials, expected, statements).await
     }
 
     async fn finish_interrupted_write(

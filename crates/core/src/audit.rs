@@ -97,6 +97,8 @@ pub(crate) enum Outcome {
     ConnectionChanged,
     ConnectionRenamed,
     ConnectionRemoved,
+    /// Mirno made the accounts a connection signs in with.
+    AccountsCreated,
     Paired,
     Unpaired,
     Connected,
@@ -128,6 +130,7 @@ impl fmt::Display for Outcome {
             Self::Granted => "granted",
             Self::Revoked => "revoked",
             Self::ConnectionCreated => "created",
+            Self::AccountsCreated => "accounts_created",
             Self::ConnectionChanged => "changed",
             Self::ConnectionRenamed => "renamed",
             Self::ConnectionRemoved | Self::Unpaired => "removed",

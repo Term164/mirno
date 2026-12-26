@@ -5,6 +5,7 @@
 //! enter through [`SetupSession::handle`] and leave only into the credential store or into a
 //! connection attempt. Nothing in this module logs, stores or returns one.
 
+mod accounts;
 mod check;
 mod found;
 mod host;
@@ -155,12 +156,14 @@ impl Service {
                 secrets,
                 accept_database,
                 keep_secrets_for_session_only,
+                create_accounts,
             } => {
                 let save = save::SaveDraft {
                     draft,
                     secrets,
                     accept_database,
                     keep_secrets_for_session_only,
+                    create_accounts,
                 };
                 self.save_draft(request_id, save).await
             }

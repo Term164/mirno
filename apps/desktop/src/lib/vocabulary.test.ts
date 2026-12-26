@@ -4,6 +4,7 @@ import {
   defaults,
   isStrictEnvironment,
   limitsFromDefaults,
+  mayCreateAccounts,
   mayReadWithoutAsking,
 } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
@@ -25,6 +26,11 @@ describe("the shared vocabulary", () => {
 
   it("lets agents read without asking on a local database only", () => {
     expect(ENVIRONMENTS.filter(mayReadWithoutAsking)).toEqual(["local"]);
+  });
+
+  it("creates accounts wherever the rules of production do not apply", () => {
+    for (const environment of ENVIRONMENTS)
+      expect(mayCreateAccounts(environment)).toBe(!isStrictEnvironment(environment));
   });
 
   it("offers the engines in a fixed order", () => {

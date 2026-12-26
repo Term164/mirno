@@ -17,6 +17,9 @@ pub struct EnvironmentRules {
     /// The person may let agents in Mirno read without a question, also one whose provider gets the
     /// rows. It is chosen for each connection and needs a trusted confirmation.
     pub may_read_without_asking: bool,
+    /// Mirno makes its own accounts on the server when the person asks for it. Elsewhere a database
+    /// administrator runs the script.
+    pub makes_accounts: bool,
     /// The strictest production rules apply. Leaving them needs a trusted confirmation.
     pub production_like: bool,
     /// Mirno adds and deletes rows there. Everywhere else it only updates them, until tests of its
@@ -36,6 +39,7 @@ impl EnvironmentRules {
             grants_local_agents: false,
             asks_once_per_conversation: false,
             may_read_without_asking: false,
+            makes_accounts: true,
             adds_and_deletes_rows: false,
             production_like: false,
             reviews_in_window: false,
@@ -60,6 +64,7 @@ impl EnvironmentRules {
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
                 may_read_without_asking: false,
+                makes_accounts: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,
@@ -70,6 +75,7 @@ impl EnvironmentRules {
                 grants_local_agents: false,
                 asks_once_per_conversation: false,
                 may_read_without_asking: false,
+                makes_accounts: false,
                 adds_and_deletes_rows: false,
                 production_like: true,
                 reviews_in_window: true,

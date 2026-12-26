@@ -23,6 +23,7 @@ mod grants;
 mod live_tests;
 mod locks;
 mod names;
+mod new_account;
 mod objects;
 mod plan;
 mod rows;
@@ -31,14 +32,15 @@ mod value;
 mod worker;
 
 pub(crate) use change::{check_writer, open_writer};
+pub(crate) use new_account::run as run_account_statements;
 
 use crate::limits;
 use crate::net::{LocalRoute, local_address, server_name, tls_config};
 use crate::stop::closed;
 use crate::{
-    CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError, DriverEvent,
-    ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerEndpoint, ServerIdentity, Session,
-    SessionRole, session_capabilities,
+    AccountMaker, CancelHandle, ChangeRequest, ChangeSet, Compared, Credentials, DriverError,
+    DriverEvent, ExplainRequest, Plan, QueryStats, ReadQuery, Resolved, ServerEndpoint,
+    ServerIdentity, Session, SessionRole, session_capabilities,
 };
 use async_trait::async_trait;
 use errors::{Phase, map};
@@ -176,11 +178,13 @@ pub(crate) async fn connect(
     let (jobs, inbox) = mpsc::unbounded_channel();
     let capabilities = established.capabilities.clone();
     let identity = established.identity.clone();
+    let maker = established.maker.clone();
     let worker = Worker::new(conn, route, Arc::clone(&shared), role, established);
     tokio::spawn(worker.run(inbox));
     Ok(Box::new(MysqlSession {
         identity,
         capabilities,
+        maker,
         jobs,
         shared,
         next_job: 0,
@@ -193,6 +197,7 @@ pub(crate) struct Established {
     pub identity: ServerIdentity,
     pub names: names::Names,
     pub capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     /// False when the lock list cannot be used, so checked statements are refused.
     pub lock_list_ok: bool,
     /// Name of the user lock taken before each checked statement.
@@ -217,7 +222,7 @@ async fn establish(
         }
         Err(error) => return Err(map(&error, Phase::Connect)),
     }
-    let (_, violation) = account::load_rights(conn, None)
+    let (rights, violation) = account::load_rights(conn, None)
         .await
         .map_err(|e| map(&e, Phase::Connect))?;
     let probe = format!("mirno_{}", uuid::Uuid::new_v4().simple());
@@ -244,7 +249,15 @@ async fn establish(
             .await
             .map_or(Capability::Available, Capability::disabled),
     );
+    let maker = if role == SessionRole::Metadata && rights.makes_accounts() {
+        account::signed_in_from(conn)
+            .await
+            .map(|host| AccountMaker { host: Some(host) })
+    } else {
+        None
+    };
     Ok(Established {
+        maker,
         identity: ServerIdentity {
             fingerprint: facts.fingerprint(),
             server_version: format!("MySQL {}", facts.version),
@@ -261,6 +274,7 @@ async fn establish(
 struct MysqlSession {
     identity: ServerIdentity,
     capabilities: Capabilities,
+    maker: Option<AccountMaker>,
     jobs: mpsc::UnboundedSender<Job>,
     shared: Arc<Shared>,
     next_job: u64,
@@ -320,6 +334,10 @@ impl Session for MysqlSession {
 
     fn capabilities(&self) -> Capabilities {
         self.capabilities.clone()
+    }
+
+    fn account_maker(&self) -> Option<AccountMaker> {
+        self.maker.clone()
     }
 
     fn cancel_handle(&self) -> Arc<dyn CancelHandle> {

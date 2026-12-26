@@ -1,7 +1,9 @@
 import {
   unknownKind,
   type CheckReport,
+  type CreatedAccounts,
   type CheckStepKind,
+  type Dialect,
   type IdentityFinding,
   type SecretState,
   type StepStatus,
@@ -25,6 +27,28 @@ const STEP_LABELS: Record<CheckStepKind, string> = {
 
 export function stepLabel(step: CheckStepKind): string {
   return STEP_LABELS[step];
+}
+
+/** The administrator a server usually comes with. A file has none. */
+const ADMINISTRATORS: Record<Dialect, string | null> = {
+  sqlite: null,
+  postgres: "postgres",
+  mysql: "root",
+};
+
+/** What to do when the login that was typed cannot create accounts. */
+export function signInText(engine: Dialect): string {
+  const usual = ADMINISTRATORS[engine];
+  const example = usual ? `, such as ${usual}` : "";
+  return `Mirno creates one when you sign in with a login that may create accounts${example}. That login is used once and is not kept.`;
+}
+
+/** What a save made on the server, in one sentence each. */
+export function createdAccountsText({ reader, change, changeRefused }: CreatedAccounts): string {
+  const made = change
+    ? `Mirno created ${reader} for reading and ${change} for changes.`
+    : `Mirno created ${reader} for reading.`;
+  return changeRefused ? `${made} It created no account for changes. ${changeRefused}` : made;
 }
 
 const STATUS_LABELS: Record<StepStatus, string> = {

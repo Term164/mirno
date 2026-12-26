@@ -121,6 +121,7 @@ export function passedReport(overrides: Partial<CheckReport> = {}): CheckReport 
     identity: "willBeLearned",
     identityToken: TOKEN,
     agentAccess: { kind: "allowed" },
+    accountCreation: { kind: "impossible", reason: "This login cannot create accounts." },
     accessScript: { kind: "notNeeded" },
     changeScript: { kind: "notNeeded" },
     tables: FOUND_TABLES,
@@ -240,6 +241,13 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
             request.acceptDatabase !== null || request.draft.connectionId !== null
               ? "same"
               : "willBeLearned",
+          accounts: request.createAccounts
+            ? {
+                reader: "mirno_reader_1a2b3c4d",
+                change: "mirno_writer_5e6f7a8b",
+                changeRefused: null,
+              }
+            : null,
         });
       }
       case "removeConnection":

@@ -1,4 +1,10 @@
-import { MirnoClient, defaults, type ChangeAction, type ProposalState } from "@mirno/contracts";
+import {
+  MirnoClient,
+  defaults,
+  type AccountCreation,
+  type ChangeAction,
+  type ProposalState,
+} from "@mirno/contracts";
 import type { Component } from "svelte";
 import { page, userEvent } from "vitest/browser";
 import { render } from "vitest-browser-svelte";
@@ -566,14 +572,22 @@ const openSetup = (options: MemorySetupOptions) => async () => {
 /** A new connection with its first step filled in. */
 const reachable = () => existing({ connectionId: null, baseRevision: null, name: "" });
 
-async function toPurpose(): Promise<void> {
-  await openSetup({ draft: reachable() })();
+/** A login that can write: agents need another account. */
+const canWrite = (creation: AccountCreation) =>
+  passedReport({
+    agentAccess: { kind: "refused", reasons: ["This account can change data."] },
+    accountCreation: creation,
+    accessScript: { kind: "script", sql: "CREATE ROLE mirno_reader;", notes: ["Run it once."] },
+  });
+
+async function toPurpose(options: MemorySetupOptions = {}): Promise<void> {
+  await openSetup({ draft: reachable(), ...options })();
   await press("button", "Continue");
   await until(() => document.body.innerText.includes("What is this database?"));
 }
 
-async function toAgents(): Promise<void> {
-  await toPurpose();
+async function toAgents(options: MemorySetupOptions = {}): Promise<void> {
+  await toPurpose(options);
   await press("radio", "Local");
   await press("button", "Continue");
   await until(() => document.body.innerText.includes("What may agents do here?"));
@@ -615,8 +629,16 @@ export const SETUP_SCENES: Scenes = {
     await press("button", "Continue");
     await until(() => document.body.innerText.includes("refused the login"));
   },
-  "what a new database is": toPurpose,
-  "what agents may do on a new connection": toAgents,
+  "what a new database is": () => toPurpose(),
+  "what agents may do on a new connection": () => toAgents(),
+  "accounts that Mirno creates": () => toAgents({ reports: [canWrite({ kind: "possible" })] }),
+  "a login that cannot create accounts": () =>
+    toAgents({ reports: [canWrite({ kind: "impossible", reason: "It cannot." })] }),
+  "accounts that were created": async () => {
+    await toAgents({ reports: [canWrite({ kind: "possible" })] });
+    await press("button", "Add connection");
+    await until(() => document.body.innerText.includes("Mirno created"));
+  },
   "the columns to hide from agents": async () => {
     await toAgents();
     await press("button", "Choose others");

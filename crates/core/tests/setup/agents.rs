@@ -14,6 +14,7 @@ struct Own {
     connection: Connection,
 }
 
+/// Marked Local, and on another computer.
 fn local(project: &ProjectId, reads: AgentReads) -> ConnectionDraft {
     let mut d = draft(project, "Shop");
     d.environment = Environment::Local;
@@ -66,7 +67,7 @@ impl Own {
 }
 
 #[tokio::test]
-async fn one_yes_when_it_is_saved_lets_agents_read_a_local_database_from_then_on() {
+async fn one_yes_when_it_is_saved_lets_agents_read_a_database_elsewhere_from_then_on() {
     let own = own(AgentReads::WithoutAsking).await;
     {
         let asked = own.h.confirm.readings.lock().unwrap();
@@ -93,6 +94,51 @@ async fn one_yes_when_it_is_saved_lets_agents_read_a_local_database_from_then_on
             .iter()
             .any(|e| e.kind == "grant" && e.authorization == "connection-setting")
     );
+}
+
+#[tokio::test]
+async fn a_database_on_this_computer_needs_no_second_yes() {
+    let h = Harness::build(None, |_| {}, true).await;
+    let project = project(&h, "Mine").await;
+    // Whoever would answer says no, so a save that works was not asked about.
+    h.confirm.allow_changes.store(false, Ordering::SeqCst);
+    for (name, host) in [
+        ("By name", "localhost"),
+        ("By number", "127.0.0.1"),
+        ("New number", "[::1]"),
+    ] {
+        let mut d = local(&project, AgentReads::WithoutAsking);
+        d.name = name.into();
+        d.endpoint = DraftEndpoint::Postgres {
+            server: server(host, 5432, "reader"),
+        };
+        save(&h, d, keep()).await.unwrap();
+    }
+    let mut file = local(&project, AgentReads::WithoutAsking);
+    file.name = "File".into();
+    file.endpoint = DraftEndpoint::Sqlite {
+        path: full_path("data/shop.sqlite"),
+    };
+    save(&h, file, keep()).await.unwrap();
+    assert!(h.confirm.readings.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn localhost_behind_a_tunnel_is_another_computer() {
+    let h = Harness::build(None, |_| {}, true).await;
+    let project = project(&h, "Mine").await;
+    let mut d = local(&project, AgentReads::WithoutAsking);
+    let mut far = server("localhost", 5432, "reader");
+    far.ssh = Some(DraftSsh {
+        host: "bastion.test".into(),
+        port: 22,
+        user: "deploy".into(),
+        host_key: Some(format!("SHA256:{}", "a".repeat(43))),
+        auth: DraftSshAuth::Agent,
+    });
+    d.endpoint = DraftEndpoint::Postgres { server: far };
+    save(&h, d, keep()).await.unwrap();
+    assert_eq!(h.confirm.readings.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

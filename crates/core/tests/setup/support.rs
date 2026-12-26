@@ -118,6 +118,7 @@ pub async fn save_with(
             secrets,
             accept_database: accept.map(str::to_owned),
             keep_secrets_for_session_only: session_only,
+            create_accounts: false,
         },
     )
     .await?

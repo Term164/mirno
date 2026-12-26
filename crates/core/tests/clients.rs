@@ -978,6 +978,7 @@ async fn paired_with(h: &Harness, reads: AgentReads) -> (ConnectionId, Arc<Clien
         },
         accept_database: None,
         keep_secrets_for_session_only: false,
+        create_accounts: false,
     })
     .await;
     let SetupResponse::SaveDraft { connection, .. } = saved else {

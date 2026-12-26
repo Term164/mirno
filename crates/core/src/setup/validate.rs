@@ -362,6 +362,14 @@ fn validate_server(
     })
 }
 
+/// Whether the database is on the person's own computer: a file, or a server at a loopback address
+/// without a tunnel. Behind a tunnel `localhost` is the SSH host.
+pub(crate) fn is_on_this_computer(draft: &ValidDraft) -> bool {
+    draft
+        .server()
+        .is_none_or(|server| server.ssh.is_none() && is_loopback(&server.host))
+}
+
 /// The loopback rule: no encryption is allowed only when the server is on this machine, reached
 /// directly or from the SSH host at the end of a tunnel. A check reports it as a step; a save
 /// refuses it.

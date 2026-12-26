@@ -1,12 +1,12 @@
 use crate::{
     ChangeRequest, ChangeSet, ChangeWriter, Compared, Credentials, DriverError, Endpoint, Resolved,
-    WriteLimits, WriteRights,
+    Secret, WriteLimits, WriteRights,
 };
 use async_trait::async_trait;
 use chrono::NaiveDate;
 use mirno_contracts::{
-    Capabilities, Capability, CatalogTable, Cell, DatabaseObjects, DefinedObject, ExplainNode,
-    QueryParam, ResultColumn, TableRef, TruncationReason,
+    Capabilities, Capability, CatalogTable, Cell, DatabaseObjects, DefinedObject, Dialect,
+    ErrorCode, ExplainNode, QueryParam, ResultColumn, TableRef, TruncationReason,
 };
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -179,10 +179,42 @@ pub trait CancelHandle: Send + Sync {
     async fn cancel(&self) -> bool;
 }
 
+/// An account that can make other accounts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccountMaker {
+    /// Where MySQL lets this account sign in from. An account made for the same computer gets the
+    /// same place. PostgreSQL has none.
+    pub host: Option<String>,
+}
+
+/// What has to be true after the statements about an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccountGoal {
+    /// It can read these tables of the connection's schema. PostgreSQL only warns when a right was
+    /// not passed on, so the driver asks.
+    Reads(Vec<String>),
+    /// There is no such account, also when there was none before.
+    Gone,
+}
+
+/// Statements that make an account or take it away.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountStatements {
+    pub account: String,
+    /// In order. One of them can hold a password, so none is ever printed.
+    pub sql: Vec<Secret>,
+    pub goal: AccountGoal,
+}
+
 #[async_trait]
 pub trait Session: Send {
     fn identity(&self) -> &ServerIdentity;
     fn capabilities(&self) -> Capabilities;
+    /// Whether this account can make others, as far as its rights say. Asked for a
+    /// [`SessionRole::Metadata`] session only. The server has the last word.
+    fn account_maker(&self) -> Option<AccountMaker> {
+        None
+    }
     fn cancel_handle(&self) -> Arc<dyn CancelHandle>;
     /// Re-reads the identity from the server or file. An open handle to a replaced file must fail.
     async fn verify_identity(&mut self) -> Result<(), DriverError>;
@@ -300,6 +332,55 @@ pub async fn check_writer(
             crate::mysql::check_writer(server, credentials, expected, rights).await
         }
     }
+}
+
+/// What stands in the statement that creates an account with this password. PostgreSQL takes what it
+/// would store itself, so the password reaches neither its log nor its list of running statements.
+/// MySQL leaves passwords out of its log.
+#[must_use]
+pub fn password_to_send(dialect: Dialect, password: &Secret) -> Secret {
+    match dialect {
+        Dialect::Postgres => Secret::new(postgres_protocol::password::scram_sha_256(
+            password.expose().as_bytes(),
+        )),
+        Dialect::Mysql | Dialect::Sqlite => password.clone(),
+    }
+}
+
+/// Runs statements that make an account or take one away, signed in as somebody who may. It is the
+/// one thing Mirno writes to a server besides an approved change, and only the save of a connection
+/// asks for it.
+///
+/// # Errors
+/// Fails when another database than `expected` answers or the server refuses a statement.
+/// PostgreSQL has done nothing then. On MySQL each statement stands by itself, so the caller has to
+/// take the account away.
+pub async fn run_account_statements(
+    endpoint: &Endpoint,
+    credentials: &Credentials,
+    expected: &ServerIdentity,
+    statements: &AccountStatements,
+) -> Result<(), DriverError> {
+    let limit = Duration::from_millis(crate::limits::ACCOUNT_TIMEOUT_MS);
+    let work = async {
+        match endpoint {
+            Endpoint::Sqlite { .. } => Err(DriverError::new(
+                ErrorCode::CapabilityDisabled,
+                "A file has no accounts.",
+            )),
+            Endpoint::Postgres(server) => {
+                crate::postgres::run_account_statements(server, credentials, expected, statements)
+                    .await
+            }
+            Endpoint::Mysql(server) => {
+                crate::mysql::run_account_statements(server, credentials, expected, statements)
+                    .await
+            }
+        }
+    };
+    tokio::time::timeout(limit, work)
+        .await
+        .unwrap_or_else(|_| Err(crate::stop::timed_out()))
 }
 
 /// Lets the engine undo a write that a stopped program left half done, as it would for any program

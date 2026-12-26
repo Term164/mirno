@@ -5,7 +5,8 @@
 //! tables the statement used, and rows leave the driver only after it has been compared with the
 //! scope. See `docs/server-engines.md` for the design.
 //!
-//! The one exception is `change::writer`, which writes one approved change with an account of its own.
+//! There are two exceptions. `change::writer` writes one approved change with an account of its own.
+//! `new_account` makes the accounts of a connection when a person asks for it as they save.
 
 mod account;
 mod catalog;
@@ -16,6 +17,7 @@ mod explain;
 mod inspect;
 mod limits;
 mod link;
+mod new_account;
 mod objects;
 mod params;
 mod run;
@@ -25,6 +27,7 @@ mod transport;
 mod value;
 
 pub(crate) use change::{check_writer, open_writer};
+pub(crate) use new_account::run as run_account_statements;
 #[cfg(test)]
 pub(crate) use run::IDENTITY_SQL;
 pub(crate) use session::connect;

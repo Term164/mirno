@@ -15,6 +15,7 @@ async fn a_secret_never_appears_in_an_answer_an_event_debug_output_or_a_file() {
         secrets: password(SENTINEL),
         accept_database: None,
         keep_secrets_for_session_only: false,
+        create_accounts: false,
     };
     assert!(!format!("{request:?}").contains(SENTINEL));
     let (connection, states, _) = save(&h, draft(&p, "Billing"), password(SENTINEL))

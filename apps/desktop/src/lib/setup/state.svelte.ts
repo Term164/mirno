@@ -1,10 +1,12 @@
 import {
   limitsFromDefaults,
+  mayCreateAccounts,
   mayReadWithoutAsking,
   toServiceError,
   type CheckReport,
   type Connection,
   type ConnectionId,
+  type CreatedAccounts,
   type Dialect,
   type Environment,
   type FilePurpose,
@@ -37,6 +39,7 @@ import {
   blankValues,
   fromDraft,
   isLowering,
+  isOnThisComputer,
   opensReading,
   portAfterEngineChange,
   toDraft,
@@ -53,7 +56,14 @@ export interface SetupTarget {
 
 export type SetupPhase = "loading" | "ready" | "failed";
 /** What the page is waiting for the host to ask the person, in a dialog of its own. */
-export type NativeWait = "none" | "lowering" | "reading" | "removal";
+export type NativeWait = "none" | "lowering" | "reading" | "accounts" | "removal";
+
+/**
+ * How agents get an account that can only read, when the one that signed in is not: Mirno creates
+ * it, the person signs in with a login that lets Mirno do so, it needs a place for the password
+ * first, or a database administrator runs the script.
+ */
+export type AccountWay = "create" | "signIn" | "store" | "script";
 
 export interface SavedNotice {
   connection: Connection;
@@ -63,6 +73,8 @@ export interface SavedNotice {
   renamed: boolean;
   /** `willBeLearned` after an edit means Mirno remembers the database it finds at this address. */
   identity: IdentityFinding;
+  /** What Mirno created on the server with this save. */
+  accounts: CreatedAccounts | null;
 }
 
 /** Why the last save or removal did not happen. */
@@ -122,6 +134,8 @@ export class SetupState {
   readonly secrets = new SecretFields();
   readonly checkSession = new CheckSession();
   sessionOnly = $state(false);
+  /** Mirno creates the accounts it needs, unless the person wants to do that. */
+  wantsAccounts = $state(true);
 
   /** What the checks of the window find, for `fields`. */
   found: FieldErrors = $derived.by(() => ({
@@ -271,6 +285,38 @@ export class SetupState {
   /** Whether a save lets agents read something new without a question, which the host confirms. */
   get opensReading(): boolean {
     return opensReading(this.editing ? this.original : null, this.values);
+  }
+
+  /** For a server on this computer. The person chose it, and the test says whether it works. */
+  async testWithoutEncryption(): Promise<void> {
+    this.values.tls = "loopbackOnly";
+    await this.check();
+  }
+
+  get onThisComputer(): boolean {
+    return isOnThisComputer(this.values);
+  }
+
+  /** Secrets of this connection stay in memory only. */
+  get #keepsNothing(): boolean {
+    return this.sessionOnly || !this.secureStorage.available;
+  }
+
+  get accountWay(): AccountWay {
+    if (this.values.engine === "sqlite" || !mayCreateAccounts(this.values.environment))
+      return "script";
+    if (this.connectionReport?.accountCreation.kind !== "possible") return "signIn";
+    return this.#keepsNothing ? "store" : "create";
+  }
+
+  /** Whether the next save creates the accounts. Only agents need them. */
+  get createsAccounts(): boolean {
+    return (
+      this.wantsAccounts &&
+      this.values.agentReads !== "never" &&
+      this.connectionReport?.agentAccess.kind === "refused" &&
+      this.accountWay === "create"
+    );
   }
 
   /**
@@ -593,7 +639,8 @@ export class SetupState {
         draft: this.draft,
         secrets: this.secrets.changes(sentValues, sentSecrets),
         acceptDatabase: accepted?.identityToken ?? null,
-        keepSecretsForSessionOnly: this.sessionOnly || !this.secureStorage.available,
+        keepSecretsForSessionOnly: this.#keepsNothing,
+        createAccounts: this.createsAccounts,
       });
       if (!sent.ok) {
         this.#saveFailed(sent.error);
@@ -606,6 +653,10 @@ export class SetupState {
         target.connectionId = connection.id;
         target.projectId = connection.projectId;
         target.baseRevision = connection.revision;
+        if (response.accounts) {
+          target.user = response.accounts.reader;
+          target.changeUser = response.accounts.change ?? target.changeUser;
+        }
       }
       this.secrets.states = response.secrets;
       this.secrets.dropSent(sentSecrets);
@@ -620,10 +671,11 @@ export class SetupState {
         created: wasNew,
         renamed: connection.name !== nameBefore,
         identity: response.identity,
+        accounts: response.accounts,
       };
-      // The decision was made for this report and is carried out. Another check says what
-      // answers now.
-      if (accepted) this.checkSession.clear();
+      // The decision was made for this report and is carried out, or the connection signs in with
+      // other accounts now. Another check says what holds from here on.
+      if (accepted || response.accounts) this.checkSession.clear();
       this.checkSession.differentChoice = null;
       announcer.say(`Saved ${connection.name}.`);
     } finally {
@@ -635,7 +687,8 @@ export class SetupState {
   /** What the host asks the person about when this form is saved. */
   #saveWait(): NativeWait {
     if (this.lowering) return "lowering";
-    return this.opensReading ? "reading" : "none";
+    if (this.opensReading) return "reading";
+    return this.createsAccounts && !this.onThisComputer ? "accounts" : "none";
   }
 
   #saveFailed(detail: ServiceError): void {
