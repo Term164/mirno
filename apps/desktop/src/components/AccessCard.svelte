@@ -2,19 +2,29 @@
   import { ShieldQuestion } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
   import { TargetBadge, counted, inert } from "@mirno/views";
-  import { useApp } from "../context";
+  import { untrack } from "svelte";
+  import { useApp, useUi } from "../context";
   import {
     actionLabel,
     coversConversation,
     hideableColumns,
     tablesText,
   } from "../lib/rules/grants";
+  import { appear } from "../lib/motion";
   import { tableKey } from "../lib/sql";
+  import { shortcutLabel } from "../lib/shortcuts";
   import { sentenceCase } from "../lib/text";
   import type { AccessCardState } from "../lib/state/access.svelte";
 
   let { card }: { card: AccessCardState } = $props();
   const app = useApp();
+  const ui = useUi();
+
+  let section: HTMLElement;
+  let deny = $state<HTMLButtonElement>();
+  let allow = $state<HTMLButtonElement>();
+  /** Where the person was when they came here with the keyboard. They go back there afterwards. */
+  let cameFrom: HTMLElement | null = null;
 
   const request = $derived(card.request);
   const connection = $derived(app.connection(request.target.connectionId));
@@ -22,13 +32,6 @@
   const catalog = $derived(loaded?.catalog ?? null);
 
   const program = $derived(request.actor.kind === "externalClient" ? request.actor.name : null);
-  /** The agent by the name the person chose it by, when the window knows it. */
-  const agent = $derived.by(() => {
-    const { actor } = request;
-    if (actor.kind !== "agent") return null;
-    const known = app.providers.list.find((provider) => provider.id === actor.providerId);
-    return known?.name ?? request.providerName ?? null;
-  });
   const project = $derived(app.projects.find((p) => p.id === request.target.projectId));
 
   const allColumns = $derived(hideableColumns(catalog, request.tables));
@@ -43,6 +46,43 @@
   const pending = $derived(card.decision === "pending");
   const minutes = Math.ceil(defaults.grants.defaultTtlSeconds / 60);
 
+  // A question never takes the focus by itself: the next key would answer it. The person comes here.
+  $effect(() => {
+    if (ui.answering !== request.id || !deny) return;
+    const button = deny;
+    untrack(() => {
+      ui.answering = null;
+      const { activeElement } = document;
+      if (activeElement instanceof HTMLElement && !section.contains(activeElement))
+        cameFrom = activeElement;
+      section.scrollIntoView({ block: "nearest" });
+      button.focus({ preventScroll: true });
+    });
+  });
+
+  $effect(() => {
+    if (!pending) goBack();
+  });
+
+  /** Unless the person went somewhere else meanwhile. */
+  function goBack(): void {
+    const { activeElement } = document;
+    const here = activeElement === document.body || section.contains(activeElement);
+    if (here && cameFrom?.isConnected) cameFrom.focus();
+    cameFrom = null;
+  }
+
+  function onKey(event: KeyboardEvent): void {
+    if (event.key === "Escape" && cameFrom) {
+      event.preventDefault();
+      goBack();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const next = event.key === "ArrowLeft" ? deny : allow;
+      event.preventDefault();
+      next?.focus();
+    }
+  }
+
   function toggleColumn(name: string): void {
     const next = new Set(denied);
     if (next.has(name)) next.delete(name);
@@ -51,10 +91,10 @@
   }
 </script>
 
-<section class="card" aria-label="Access request" data-decision={card.decision}>
+<section class="card" bind:this={section} aria-label="Access request" data-decision={card.decision}>
   <header>
     <ShieldQuestion size={18} aria-hidden="true" />
-    <h2>{program ?? agent ?? "An agent"} is asking for access</h2>
+    <h2>{app.access.whoAsks(request)} is asking for access</h2>
   </header>
   <p class="reason">{sentenceCase(request.reason)}</p>
   {#if connection}
@@ -181,9 +221,14 @@
       <p class="wait" role="status">Confirm in the Mirno dialog.</p>
     {/if}
     <div class="buttons">
+      {#if app.access.next === card}
+        <span class="keys">{shortcutLabel("answerAccess")} to answer with the keyboard</span>
+      {/if}
       <button
         type="button"
         class="m-btn"
+        bind:this={deny}
+        onkeydown={onKey}
         onclick={() => void app.access.resolve(request.id, false, [])}
       >
         Deny
@@ -191,6 +236,8 @@
       <button
         type="button"
         class="m-btn accent"
+        bind:this={allow}
+        onkeydown={onKey}
         disabled={card.confirming}
         onclick={() => void app.access.resolve(request.id, true, [...denied])}
       >
@@ -198,15 +245,15 @@
       </button>
     </div>
   {:else if card.decision === "allowed"}
-    <p class="done ok" role="status">
+    <p class="done ok" role="status" in:appear>
       <strong>Allowed.</strong> This grant ends automatically and can be revoked in Settings.
     </p>
   {:else if card.decision === "expired"}
-    <p class="done" role="status">
+    <p class="done" role="status" in:appear>
       <strong>Expired.</strong> Nobody answered in time. Nothing was shared.
     </p>
   {:else}
-    <p class="done" role="status"><strong>Denied.</strong> Nothing was shared.</p>
+    <p class="done" role="status" in:appear><strong>Denied.</strong> Nothing was shared.</p>
   {/if}
 </section>
 
@@ -319,8 +366,15 @@
   }
   .buttons {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: flex-end;
     gap: 8px;
+  }
+  .keys {
+    margin-right: auto;
+    color: var(--mirno-muted);
+    font-size: var(--mirno-text-meta);
   }
   .m-btn {
     padding-inline: var(--mirno-space-4);

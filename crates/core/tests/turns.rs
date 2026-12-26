@@ -783,14 +783,21 @@ async fn a_tool_that_was_running_when_its_turn_ended_is_shown_as_cancelled() {
         match h.rx.recv().await.unwrap() {
             ServiceEvent::Agent {
                 event: AgentEvent::Tool { activity, .. },
-            } => shown.push(activity.state),
+            } => shown.push((activity.state, activity.summary)),
             ServiceEvent::Agent {
                 event: AgentEvent::TurnFinished { .. },
             } => break,
             _ => {}
         }
     }
-    assert_eq!(shown, [ToolState::Running, ToolState::Cancelled]);
+    let said = |state, summary: &str| (state, summary.to_owned());
+    assert_eq!(
+        shown,
+        [
+            said(ToolState::Running, "Reading a table definition"),
+            said(ToolState::Cancelled, "Stopped: reading a table definition"),
+        ]
+    );
 }
 
 /// Runs one turn that answers with `text` after an optional query, and returns what the provider

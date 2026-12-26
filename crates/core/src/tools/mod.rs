@@ -60,6 +60,21 @@ fn verb(call: &ToolCall) -> &'static str {
     }
 }
 
+/// How a call that runs is shown. The window puts the time beside it.
+fn doing(call: &ToolCall) -> &'static str {
+    match call {
+        ToolCall::ListTargets {} => "Listing targets",
+        ToolCall::SearchSchema { .. } => "Searching table definitions",
+        ToolCall::DescribeTable { .. } => "Reading a table definition",
+        ToolCall::ShowRelationships { .. } => "Looking up how tables connect",
+        ToolCall::RunReadQuery { .. } => "Running a query",
+        ToolCall::ExplainQuery { .. } => "Explaining a query",
+        ToolCall::ShowResult { .. } => "Preparing a result",
+        ToolCall::OpenWorkspace { .. } => "Opening a workspace tab",
+        ToolCall::ProposeChange { .. } => "Drafting a change proposal",
+    }
+}
+
 /// How a call that failed is shown.
 fn failed_activity(verb: &str, error: &ServiceError) -> (ToolState, String) {
     match error.code {
@@ -97,7 +112,7 @@ impl Service {
         }
         // A connection that has ended calls nothing any more.
         self.client_session(actor)?;
-        let (tool, verb) = (call.name(), verb(&call));
+        let (tool, verb, doing) = (call.name(), verb(&call), doing(&call));
         let call_id = format!("call_{}", uuid::Uuid::now_v7().simple());
         let turn = self.turn_for(actor);
         let activity = |summary: String, detail: Option<String>, state: ToolState| ToolActivity {
@@ -114,11 +129,8 @@ impl Service {
                     "The turn was stopped.",
                 ));
             }
-            self.upsert_tool(
-                turn,
-                activity(format!("Working: {verb}"), None, ToolState::Running),
-            )
-            .await;
+            self.upsert_tool(turn, activity(doing.to_owned(), None, ToolState::Running))
+                .await;
         }
         let result = self.dispatch_tool(actor, call, turn.as_deref()).await;
         let (last, outcome) = match result {

@@ -10,6 +10,7 @@
   import ProposalPreview from "./ProposalPreview.svelte";
   import ResultPreview from "./ResultPreview.svelte";
   import ToolActivityView from "./ToolActivity.svelte";
+  import TurnProgress from "./TurnProgress.svelte";
 
   interface Props {
     message: UiMessage;
@@ -42,6 +43,10 @@
       ((part.kind === "artifact" || part.kind === "proposal") && !made.includes(part)) ||
       (part.kind === "access" && app.access.get(part.request.id)?.decision === "allowed"));
 
+  /** What the agent does now stands at the end, with its time. It joins the others once it is done. */
+  const underWay = (part: UiPart): boolean =>
+    message.streaming && part.kind === "tool" && part.activity.state === "running";
+
   /** Consecutive tool parts collapse into one line. A note that comes again is not repeated. */
   type Group =
     { kind: "tools"; items: Extract<UiPart, { kind: "tool" }>[] } | { kind: "part"; part: UiPart };
@@ -49,7 +54,7 @@
     const out: Group[] = [];
     const noted = new Set<string>();
     for (const part of message.parts) {
-      if (aside(part)) continue;
+      if (aside(part) || underWay(part)) continue;
       if (part.kind === "notice") {
         if (noted.has(humanizeTimestamps(part.text))) continue;
         noted.add(humanizeTimestamps(part.text));
@@ -109,9 +114,7 @@
     {#if place === "tab"}
       {#each notes as note (note)}<p class="note">{note}</p>{/each}
     {/if}
-    {#if message.streaming && message.parts.length === 0}<p class="working" role="status">
-        Working.
-      </p>{/if}
+    <TurnProgress {message} {place} />
     {#if message.error}<StateNotice
         tone="production"
         compact
@@ -158,9 +161,5 @@
     margin: 0;
     color: var(--mirno-muted);
     font-size: var(--mirno-text-meta);
-  }
-  .working {
-    margin: 0;
-    color: var(--mirno-muted);
   }
 </style>

@@ -49,6 +49,7 @@
     "dlopen2": "dlopen2.txt",
     "dlopen2_derive": "dlopen2.txt",
     "keyed_priority_queue": "keyed_priority_queue.txt",
+    "mac-notification-sys": "mac-notification-sys.txt",
     "objc2": "objc2.txt",
     "objc2-app-kit": "objc2.txt",
     "objc2-core-foundation": "objc2.txt",

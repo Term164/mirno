@@ -57,7 +57,16 @@
     if (event.key === "Enter" && !event.shiftKey && !isComposing(event)) {
       event.preventDefault();
       if (canSend) void app.threads.composer.send();
+      return;
     }
+    if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || isComposing(event))
+      return;
+    // From the first line up, and from the last line down. Between them the caret moves.
+    const { value, selectionStart, selectionEnd } = area;
+    const before = event.key === "ArrowUp" && !value.slice(0, selectionStart).includes("\n");
+    const after = event.key === "ArrowDown" && !value.slice(selectionEnd).includes("\n");
+    if ((before || after) && app.threads.composer.recall(before ? "before" : "after"))
+      event.preventDefault();
   }
 </script>
 

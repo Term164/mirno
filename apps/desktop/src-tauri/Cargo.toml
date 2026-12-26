@@ -39,6 +39,9 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tauri = { version = "2.13.1", features = [] }
+# What Tauri's notification plugin uses. The plugin itself would add a script and commands to every
+# page, and only Rust sends notifications here.
+notify-rust = "4.19.1"
 rfd = { version = "0.18", default-features = false, features = ["gtk3", "common-controls-v6"] }
 tauri-plugin-single-instance = "2.5.5"
 tokio.workspace = true

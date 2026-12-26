@@ -11,6 +11,7 @@ use tauri::{
 
 use crate::closing::{CloseDesk, Step};
 use crate::confirm::DialogParent;
+use crate::place::WindowPlace;
 use mirno_contracts::defaults::WindowSize;
 
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
@@ -25,6 +26,14 @@ pub(crate) fn on_window_event(window: &Window, event: &WindowEvent) {
     let label = window.label();
     if !is_ours(label) {
         return;
+    }
+    if label == MAIN_WINDOW {
+        let place = window.state::<WindowPlace>();
+        match event {
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => place.note(window),
+            WindowEvent::Focused(false) | WindowEvent::Destroyed => place.keep(),
+            _ => {}
+        }
     }
     match event {
         WindowEvent::CloseRequested { api, .. } => {

@@ -58,6 +58,10 @@
     if (pinned) void tick().then(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 
+  $effect(() => {
+    if (conversation?.unseen) conversation.unseen = false;
+  });
+
   function suggest(text: string): void {
     app.threads.composer.text = text;
     ui.composerFocus.request();

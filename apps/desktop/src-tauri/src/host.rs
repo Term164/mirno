@@ -39,6 +39,7 @@ use tauri::{Manager, State, Window};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::closing::{CloseAsk, CloseDesk, Decision};
+use crate::notices::{notice_of, tell};
 use crate::{MAIN_WINDOW, REVIEW_WINDOW, SETUP_WINDOW};
 
 #[derive(Clone)]
@@ -329,11 +330,18 @@ async fn forward(
             event,
             ServiceEvent::ArtifactRequested { .. } | ServiceEvent::Menu { .. }
         );
+        // Each window has its own events. One of them tells the person.
+        let notice = (window.label() == MAIN_WINDOW)
+            .then(|| notice_of(&event))
+            .flatten();
         if channel.send(event).is_err() {
             break;
         }
         if wanted_in_front {
             crate::windows::focus_main(window.app_handle());
+        }
+        if let Some(notice) = notice {
+            tell(window.app_handle(), notice);
         }
     }
 }

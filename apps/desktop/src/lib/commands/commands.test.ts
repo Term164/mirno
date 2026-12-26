@@ -33,6 +33,8 @@ function fake(overrides: Partial<CommandContext> = {}, tab: Partial<QueryTab> | 
     askAgent: note("askAgent"),
     chooseModel: note("chooseModel"),
     hasProvider: true,
+    accessWaits: false,
+    answerAccess: note("answerAccess"),
     hideTabs: note("hideTabs"),
     attachActiveTab: note("attach"),
     togglePane: note("toggle"),
@@ -135,6 +137,15 @@ describe("the command list", () => {
     expect(calls).toEqual(["chooseModel"]);
     const without = buildCommands(fake({ hasProvider: false }).context);
     expect(without.chooseModel.disabled).toBe("No provider is set up.");
+  });
+
+  it("goes to a request for access only while one waits", async () => {
+    const waiting = fake({ accessWaits: true });
+    await buildCommands(waiting.context).answerAccess.run();
+    expect(waiting.calls).toEqual(["answerAccess"]);
+    expect(buildCommands(fake().context).answerAccess.disabled).toBe(
+      "Nobody is asking for access.",
+    );
   });
 
   it("can stop only what runs", () => {

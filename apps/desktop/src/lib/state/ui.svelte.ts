@@ -1,3 +1,4 @@
+import type { AccessRequestId } from "@mirno/contracts";
 import { FocusSignal } from "../focus.svelte";
 import { WindowLayout } from "./window-layout.svelte";
 
@@ -18,6 +19,8 @@ export class UiState {
   #railView = $state<RailView | null>(null);
   /** Asks the composer to take focus. */
   readonly composerFocus = new FocusSignal();
+  /** The request for access whose buttons take the focus, once its card is there. */
+  answering = $state<AccessRequestId | null>(null);
 
   constructor(host: ConstructorParameters<typeof WindowLayout>[0]) {
     this.layout = new WindowLayout(host);

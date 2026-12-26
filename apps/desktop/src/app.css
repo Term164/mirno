@@ -234,6 +234,25 @@ p {
   background: rgb(0 0 0 / 0.3);
 }
 
+/*
+ * What opens over the window comes in softly and goes at once, so nobody waits for it. Only the
+ * opacity changes: nothing moves away from the pointer.
+ */
+.mirno-overlay,
+.mirno-modal {
+  animation: mirno-appear var(--mirno-duration-pane) var(--mirno-ease);
+}
+
+.mirno-menu {
+  animation: mirno-appear var(--mirno-duration-hover) var(--mirno-ease);
+}
+
+@keyframes mirno-appear {
+  from {
+    opacity: 0;
+  }
+}
+
 .mirno-modal {
   position: fixed;
   z-index: var(--mirno-z-modal);

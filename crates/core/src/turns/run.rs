@@ -180,6 +180,12 @@ impl Service {
             match part {
                 MessagePart::Tool { mut activity } if activity.state == ToolState::Running => {
                     activity.state = ToolState::Cancelled;
+                    // "Running a query" was what it did. The history says that it was stopped.
+                    let mut step = activity.summary.chars();
+                    if let Some(first) = step.next() {
+                        activity.summary =
+                            format!("Stopped: {}{}", first.to_lowercase(), step.as_str());
+                    }
                     self.upsert_tool(turn, activity).await;
                 }
                 MessagePart::Access {

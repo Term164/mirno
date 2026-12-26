@@ -8,6 +8,7 @@ import {
   type ServiceError,
   type Subject,
   type ToolActivity,
+  type ToolCall,
 } from "@mirno/contracts";
 import { stepsAbout, stepsToChange } from "./about";
 import type { AccessDesk } from "./access";
@@ -23,6 +24,19 @@ interface Turn {
 }
 
 type Outcome = "completed" | "stopped" | "failed";
+
+/** What a tool does while it runs, in the words of the service. */
+const DOING: Record<ToolCall["tool"], string> = {
+  list_targets: "Listing targets",
+  search_schema: "Searching table definitions",
+  describe_table: "Reading a table definition",
+  show_relationships: "Looking up how tables connect",
+  run_read_query: "Running a query",
+  explain_query: "Explaining a query",
+  show_result: "Preparing a result",
+  open_workspace: "Opening a workspace tab",
+  propose_change: "Drafting a change proposal",
+};
 
 /** Plays a scenario as an agent turn: events in order, the message kept as it grows. */
 export class SimulatedAgent {
@@ -116,7 +130,8 @@ export class SimulatedAgent {
       state.emit({ kind: "agent", event: { kind: "turnFinished", ...base, outcome, error } });
     };
     const showTool = (call: ToolSpec, callId: string, status: ToolActivity["state"]): void => {
-      const activity: ToolActivity = { callId, ...call, state: status };
+      const summary = status === "running" ? DOING[call.tool] : call.summary;
+      const activity: ToolActivity = { callId, ...call, summary, state: status };
       const number = change(() => {
         if (status === "running") parts.push({ kind: "tool", activity });
         else parts[parts.length - 1] = { kind: "tool", activity };

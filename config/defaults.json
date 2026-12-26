@@ -397,6 +397,7 @@
     "runStatement": "Mod-Enter",
     "attachSelection": "Mod-l",
     "chooseModel": "Mod-Shift-m",
+    "answerAccess": "Mod-Shift-a",
     "cancelQuery": "Escape",
     "toggleRail": "Mod-b",
     "toggleAgent": "Mod-j",

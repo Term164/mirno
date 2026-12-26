@@ -9,7 +9,7 @@ import {
 import { quoteIdentifier } from "@mirno/views/plain";
 import { lumenTables } from "../lumen";
 import { disconnected, Failure, notFound } from "./failure";
-import type { ScenarioStep } from "./scenario";
+import type { ScenarioStep, ToolSpec } from "./scenario";
 import type { MemoryState } from "./state";
 
 const invalid = (message: string) => new Failure({ code: "INVALID_REQUEST", message });
@@ -117,7 +117,7 @@ export function stepsAbout(state: MemoryState, about: Subject): ScenarioStep[] {
 }
 
 function explain(sql: string): ScenarioStep[] {
-  const call = { tool: "explain_query", summary: "Read the plan", detail: sql };
+  const call: ToolSpec = { tool: "explain_query", summary: "Read the plan", detail: sql };
   return [
     access("To read how the database runs this statement.", ["readMetadata"], []),
     { kind: "tool", call },

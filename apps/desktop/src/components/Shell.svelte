@@ -1,7 +1,7 @@
 <script lang="ts">
   import { defaults, type MenuAction } from "@mirno/contracts";
   import { Tooltip } from "bits-ui";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { provideUi, useApp } from "../context";
   import { announcer } from "../lib/announce.svelte";
   import { AGENT_RANGE, RAIL_RANGE, maxPaneWidth } from "../lib/layout";
@@ -62,6 +62,10 @@
       layout.show("agent");
       ui.modelPickerOpen = true;
     },
+    get accessWaits() {
+      return app.access.next !== null;
+    },
+    answerAccess: () => answerAccess(),
     hideTabs: () => {
       app.tabs.hide();
       layout.closeOverlay();
@@ -110,6 +114,18 @@
     ui.railView = "threads";
     await app.threads.list.create();
     ui.composerFocus.request();
+  }
+
+  /** The card may be on the screen already, also in a tab. Otherwise its conversation is shown. */
+  async function answerAccess(): Promise<void> {
+    const card = app.access.next;
+    if (!card) return;
+    ui.answering = card.request.id;
+    await tick();
+    if (ui.answering === null || card.threadId === null) return;
+    await app.selectProject(card.request.target.projectId);
+    layout.show("agent");
+    await app.threads.conversations.open(card.threadId);
   }
 
   function attachCurrent(): void {

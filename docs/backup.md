@@ -13,6 +13,7 @@ What Mirno keeps on the computer, how to back it up and put it back, and what to
 | Passwords of databases, passphrases of SSH keys                              | Credential store of the system, entry `mirno`  | No                                              |
 | The key that opens the encrypted part                                        | Credential store, entry `mirno`, `content-key` | No                                              |
 | Pairings of programs                                                         | `link` in Mirno's folder                       | Only by the same user. Treat it like a password |
+| Place and size of the main window                                            | `window.json` in Mirno's folder                | Yes, it holds only numbers                      |
 | Rows of a result                                                             | Memory only                                    | Gone when Mirno closes                          |
 
 On macOS the folder is `~/Library/Application Support/local.mirno.desktop`, and the credential store is the Keychain. Windows and Linux use the usual folder for app data, which has not been tried there.

@@ -481,6 +481,20 @@ How it works is in [Changing data](changes.md).
   Why: A new question goes to the first connection of the project in front, so it would have gone to the person's own database. (2026-12-26)
 - The data of the sample shop comes from one SQL script and the date, without chance.
   Why: The questions Mirno suggests need an answer worth seeing on every computer and every day. (2026-12-26)
+- A notification of the system says who asks for access, or that an answer is ready or failed. It comes only while no window of Mirno is in front, and never names a database, a question or a value.
+  Why: An agent can wait for a person who is in another program. A notification can show on a locked screen. (2026-12-26)
+- Rust sends the notifications with `notify-rust`, without Tauri's plugin for it.
+  Why: The plugin uses the same library, and adds a script and commands to every page. Pages have nothing to send. (2026-12-26)
+- The list of threads says "asks you" or "new" in words. "new" goes when the answer was on the screen.
+  Why: A person who asked in two threads must see which one waits, and colour alone does not reach everybody. (2026-12-26)
+- The main window opens where it was left, and always where a screen can show all of it. The place is a small file of its own beside the database.
+  Why: The window opens before the service has started, and a screen can be gone the next day. (2026-12-26)
+- Things that appear fade in, in the times of the design language, and nothing moves. They go at once.
+  Why: A fade shows what is new without making anybody wait, and a button never moves under the pointer. (2026-12-26)
+- While an agent works, one line says what it does now and for how long. A screen reader hears the step and not the seconds.
+  Why: "Working" does not tell a slow query from a stuck one. (2026-12-26)
+- A request for access never takes the focus. A shortcut goes to its answer, and starts at **Deny**.
+  Why: A person who is typing must not answer by accident. (2026-12-26)
 
 ## The website
 

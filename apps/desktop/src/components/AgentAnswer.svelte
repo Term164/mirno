@@ -69,6 +69,10 @@
     return `${who} ${elsewhere}`;
   });
 
+  $effect(() => {
+    if (conversation?.unseen) conversation.unseen = false;
+  });
+
   // The button that asked goes to sleep, so the focus moves to where the answer comes.
   let last = untrack(() => ask.asked);
   $effect(() => {

@@ -8,7 +8,9 @@ mod host;
 mod logging;
 #[cfg(target_os = "macos")]
 mod menu;
+mod notices;
 mod open_panel;
+mod place;
 mod review;
 mod sanitize;
 mod setup;
@@ -58,6 +60,7 @@ pub fn run() {
         .manage(host)
         .manage(CloseDesk::default())
         .manage(confirm::DialogParent::default())
+        .manage(place::WindowPlace::default())
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             host::request,
@@ -114,8 +117,12 @@ pub fn run() {
         }
         // The system can quit the app (Quit in the Dock on macOS, or logging out) without an exit request.
         // Stop the service here, still bounded by the same grace period.
-        RunEvent::Exit if !exiting.swap(true, Ordering::SeqCst) => {
-            tauri::async_runtime::block_on(stop_service(handle, &control));
+        RunEvent::Exit => {
+            // Quit in the Dock ends the app without closing its windows.
+            handle.state::<place::WindowPlace>().keep();
+            if !exiting.swap(true, Ordering::SeqCst) {
+                tauri::async_runtime::block_on(stop_service(handle, &control));
+            }
         }
         _ => {}
     });
@@ -130,11 +137,11 @@ fn create_main_window(app: &mut App) -> tauri::Result<()> {
         .find(|window| window.label == MAIN_WINDOW)
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
-    guarded(
+    let builder = guarded(
         WebviewWindowBuilder::from_config(app.handle(), &config)?,
         app.handle(),
-    )
-    .build()?;
+    );
+    place::placed(builder, app.handle(), &config).build()?;
     Ok(())
 }
 

@@ -1,9 +1,9 @@
-import type { GrantAction, QueryParam, TableRef } from "@mirno/contracts";
+import type { GrantAction, QueryParam, TableRef, ToolCall } from "@mirno/contracts";
 import { SIGNUP_SQL } from "../lumen";
 
 /** A tool call the agent shows in its message. */
 export interface ToolSpec {
-  tool: string;
+  tool: ToolCall["tool"];
   summary: string;
   detail: string;
 }

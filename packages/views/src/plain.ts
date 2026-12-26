@@ -22,7 +22,7 @@ export {
   pluralRows,
   type CellDisplay,
 } from "./format/cell";
-export { formatCountdown, formatDuration, formatUtc } from "./format/time";
+export { formatCountdown, formatDuration, formatElapsed, formatUtc } from "./format/time";
 export { inert } from "./format/inert";
 export { trackPointer, type PointerTrack } from "./drag";
 export { isComposing, nextIndex, type ListKey, type ListNavigation } from "./keys";

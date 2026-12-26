@@ -6,7 +6,6 @@
   let { activities }: { activities: ToolActivity[] } = $props();
   let open = $state(false);
 
-  const running = $derived(activities.filter((a) => a.state === "running").length);
   const problems = $derived(
     activities.filter((a) => a.state === "failed" || a.state === "denied").length,
   );
@@ -18,7 +17,6 @@
   <button type="button" class="toggle" aria-expanded={open} onclick={() => (open = !open)}>
     <ChevronRight size={14} class={open ? "open" : ""} aria-hidden="true" />
     <span class="sum">{summary}</span>
-    {#if running > 0}<LoaderCircle size={14} class="spin" aria-label="Working" />{/if}
     {#if problems > 0}<span class="problem">
         {counted(problems, "problem", "problems")}
       </span>{/if}
@@ -102,15 +100,5 @@
     padding-left: 20px;
     font-family: var(--mirno-font-mono);
     overflow-wrap: anywhere;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    .toggle :global(.spin) {
-      animation: spin 1s linear infinite;
-    }
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
   }
 </style>

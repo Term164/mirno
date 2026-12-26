@@ -35,6 +35,14 @@
     void app.threads.conversations.open(thread.id);
   }
 
+  /** What the person has to know of a thread without opening it. */
+  function mark({ id }: ThreadSummary): { text: string; kind: "asks" | "new" } | null {
+    if (app.access.waitsIn(id)) return { text: "asks you", kind: "asks" };
+    return app.threads.conversations.conversations.get(id)?.unseen
+      ? { text: "new", kind: "new" }
+      : null;
+  }
+
   async function commitRename(thread: ThreadSummary, title: string): Promise<void> {
     renaming = null;
     if (title.trim() !== thread.title) await app.threads.list.rename(thread.id, title);
@@ -54,6 +62,7 @@
   </label>
 
   {#snippet row(thread: ThreadSummary)}
+    {const marked = $derived(mark(thread))}
     <li class={["item", thread.id === app.threads.list.activeId && "selected"]}>
       {#if renaming === thread.id}
         <InlineRename
@@ -87,6 +96,7 @@
               Pinned.
             </span>{/if}
           <span class="text">{thread.title}</span>
+          {#if marked}<span class="mark {marked.kind}">{marked.text}</span>{/if}
         </button>
         <DropdownMenu.Root>
           <DropdownMenu.Trigger class="thread-actions" aria-label="Actions for {thread.title}">
@@ -206,6 +216,18 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .mark {
+    flex: none;
+    margin-left: auto;
+    font-size: var(--mirno-text-meta);
+    font-weight: 600;
+  }
+  .mark.asks {
+    color: var(--mirno-review);
+  }
+  .mark.new {
+    color: var(--mirno-info);
   }
   /* Takes no room until it is wanted, so a title is cut only where the pane ends. */
   .item :global(.thread-actions) {

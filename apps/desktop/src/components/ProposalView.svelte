@@ -35,6 +35,7 @@
     receiptOf,
     waitsForReview,
   } from "../lib/rules/proposal-state";
+  import { appear } from "../lib/motion";
   import { stateAt } from "../lib/rules/preview";
   import { copyTargets, meantFor } from "../lib/rules/proposal-view";
   import { useApp } from "../context";
@@ -162,17 +163,19 @@
           />
         {/if}
       {:else if receipt}
-        <ReceiptCard
-          {receipt}
-          environment={connection.environment}
-          permission={connection.permission}
-          connectionName={connection.name}
-          snapshotAt={connection.snapshotAt ?? null}
-          actions={receiptButtons}
-          quietActions={quietReceiptButtons}
-        />
+        <div in:appear>
+          <ReceiptCard
+            {receipt}
+            environment={connection.environment}
+            permission={connection.permission}
+            connectionName={connection.name}
+            snapshotAt={connection.snapshotAt ?? null}
+            actions={receiptButtons}
+            quietActions={quietReceiptButtons}
+          />
+        </div>
       {:else if notice && current && waitsForReview(current)}
-        <div class="waits" role="status">
+        <div class="waits" role="status" in:appear>
           <Clock size={16} aria-hidden="true" />
           <div>
             <p class="title">{notice.title}</p>
@@ -180,12 +183,14 @@
           </div>
         </div>
       {:else if notice}
-        <StateNotice
-          tone={notice.tone}
-          title={notice.title}
-          body={notice.body}
-          live={notice.live}
-        />
+        <div in:appear>
+          <StateNotice
+            tone={notice.tone}
+            title={notice.title}
+            body={notice.body}
+            live={notice.live}
+          />
+        </div>
       {/if}
 
       {#if current?.kind === "conflict" && current.rows.length > 0}

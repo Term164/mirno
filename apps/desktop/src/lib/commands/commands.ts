@@ -21,6 +21,7 @@ export type CommandName =
   | "toggleRail"
   | "toggleAgent"
   | "chooseModel"
+  | "answerAccess"
   | "showExplorer"
   | "showThreads"
   | "showSaved"
@@ -85,6 +86,10 @@ export interface CommandContext {
   readonly hasProvider: boolean;
   /** Opens the list of agents and models. */
   chooseModel(): void;
+  /** Whether an agent or a program waits for an answer on access. */
+  readonly accessWaits: boolean;
+  /** Goes to that question, wherever it is. */
+  answerAccess(): void | Promise<void>;
   /** Puts the open tabs aside, so the conversation has the window. */
   hideTabs(): void;
   attachActiveTab(): void;
@@ -211,6 +216,12 @@ export function buildCommands(ctx: CommandContext): Record<CommandName, Command>
       shortcut: "chooseModel",
       disabled: ctx.hasProvider ? undefined : "No provider is set up.",
       run: () => ctx.chooseModel(),
+    }),
+    answerAccess: define("answerAccess", {
+      label: "Answer the request for access",
+      shortcut: "answerAccess",
+      disabled: ctx.accessWaits ? undefined : "Nobody is asking for access.",
+      run: () => ctx.answerAccess(),
     }),
     hideTabs: define("hideTabs", {
       label: "Show only the conversation",

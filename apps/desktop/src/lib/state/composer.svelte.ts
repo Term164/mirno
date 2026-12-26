@@ -45,6 +45,8 @@ export class Composer {
   readonly #begunInTab = new SvelteSet<ThreadId>();
   /** The last question a tab asked in each thread, until its answer has ended. */
   readonly #open = new Map<ThreadId, { ask: Ask; asked: AskedQuestion }>();
+  /** An earlier question that the field shows again, until it is changed or sent. */
+  #recalled: { threadId: ThreadId; at: number; text: string } | null = null;
   error = $state.raw<ServiceError | null>(null);
 
   constructor(host: ComposerHost, list: ThreadList, store: ConversationStore) {
@@ -61,6 +63,31 @@ export class Composer {
 
   set text(text: string) {
     this.#host.workspace.message = text;
+  }
+
+  /**
+   * Shows the question before, or the one after. Only in a field that is empty or still shows an
+   * earlier question, so nothing that was written is lost. Returns whether it did something.
+   */
+  recall(direction: "before" | "after"): boolean {
+    const { active } = this.#store;
+    if (!active) return false;
+    const recalled =
+      this.#recalled?.threadId === active.threadId && this.#recalled.text === this.text
+        ? this.#recalled
+        : null;
+    if (!recalled && (this.text !== "" || direction === "after")) return false;
+    const asked = active.messages.flatMap((message) =>
+      message.role === "user"
+        ? [message.parts.flatMap((part) => (part.kind === "text" ? [part.text] : [])).join("\n")]
+        : [],
+    );
+    const at = (recalled?.at ?? asked.length) + (direction === "before" ? -1 : 1);
+    if (at < 0) return recalled !== null;
+    const text = asked[at] ?? "";
+    this.#recalled = text === "" ? null : { threadId: active.threadId, at, text };
+    this.text = text;
+    return true;
   }
 
   /** Whether a question of the project in front is on its way. */
