@@ -34,6 +34,7 @@ const STORED = {
   density: word<Density>("mirno.density", "compact", "comfortable"),
   checkForUpdates: flag("mirno.checkForUpdates"),
   welcomed: flag("mirno.welcomed"),
+  explorerByName: flag("mirno.explorerByName"),
   provider: text("mirno.provider"),
   model: text("mirno.model"),
   effort: text("mirno.effort"),
@@ -106,6 +107,8 @@ class Preferences {
   checkForUpdates = $state(false);
   /** Whether the welcome of the first start was seen or skipped. */
   welcomed = $state(false);
+  /** Whether the Explorer lists all tables by name, also where there are areas. */
+  explorerByName = $state(false);
   layout = $state<SavedLayout>(defaultLayout());
   provider = $state<string | null>(null);
   model = $state<string | null>(null);
@@ -139,6 +142,7 @@ class Preferences {
     this.#usedModels = STORED.usedModels.read();
     this.checkForUpdates = STORED.checkForUpdates.read();
     this.welcomed = STORED.welcomed.read();
+    this.explorerByName = STORED.explorerByName.read();
     this.#storePaint();
     this.apply();
     this.#listen();
@@ -252,6 +256,11 @@ class Preferences {
   setWelcomed(seen: boolean): void {
     this.welcomed = seen;
     STORED.welcomed.write(seen);
+  }
+
+  setExplorerByName(on: boolean): void {
+    this.explorerByName = on;
+    STORED.explorerByName.write(on);
   }
 
   setDensity(density: Density): void {

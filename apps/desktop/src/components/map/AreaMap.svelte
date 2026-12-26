@@ -1,11 +1,11 @@
 <script lang="ts">
   import { Pencil } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
-  import { inert } from "@mirno/views";
+  import { counted, inert } from "@mirno/views";
   import { tick } from "svelte";
   import { appear } from "../../lib/motion";
-  import { holds, sizesOf } from "../../lib/map/area-size";
-  import { REST, type Overview } from "../../lib/map/areas";
+  import { gridOf, holds, sizesOf } from "../../lib/map/area-size";
+  import { REST, type Area, type Overview } from "../../lib/map/areas";
   import { arrange } from "../../lib/map/arrange";
   import IconButton from "../IconButton.svelte";
   import InlineRename from "../InlineRename.svelte";
@@ -13,33 +13,25 @@
   /** The areas of a database, each as large as what it holds, and the lines between them. */
   interface Props {
     overview: Overview;
-    /** How wide the pane is. The areas keep their size and take as many columns as fit. */
+    /** How wide the pane is. The areas take as many columns as fit, and get small where few do. */
     room: number;
     onOpen: (key: string) => void;
     /** Gives an area another name. Null where they have none of their own. */
     onRename: ((key: string, text: string) => void) | null;
-    /** Areas that show a suggested name, with the one they have now. */
-    without: ReadonlyMap<string, string> | null;
+    /** The areas whose name is only suggested. */
+    suggested: ReadonlySet<string>;
   }
 
-  let { overview, room, onOpen, onRename, without }: Props = $props();
+  let { overview, room, onOpen, onRename, suggested }: Props = $props();
 
-  const { cellWidthPx, cellHeightPx, gapXPx, gapYPx, smallest, namesShown } = defaults.map.areas;
+  const { namesShown } = defaults.map.areas;
   const { marginPx } = defaults.map;
-  /** A little wider than high, as a window is. */
-  const WIDER = 1.25;
+  const { nameMaxChars } = defaults.limits.areaNames;
 
-  const columns = $derived(
-    Math.max(
-      1,
-      Math.min(
-        Math.ceil(Math.sqrt(overview.areas.length) * WIDER),
-        Math.floor((room - marginPx * 2 + gapXPx) / (cellWidthPx + gapXPx)),
-      ),
-    ),
-  );
-  const sizes = $derived(sizesOf(overview.areas, smallest));
+  const grid = $derived(gridOf(overview.areas.length, room));
+  const sizes = $derived(sizesOf(overview.areas, grid.smallest));
   const placed = $derived.by(() => {
+    const { columns, cellWidthPx, cellHeightPx, gapXPx, gapYPx } = grid;
     const byKey = new Map(overview.areas.map((area) => [area.key, area]));
     return arrange([...byKey.keys()], overview.links, columns).flatMap((key, at) => {
       const area = byKey.get(key);
@@ -56,8 +48,10 @@
       ];
     });
   });
-  const width = $derived(columns * (cellWidthPx + gapXPx) - gapXPx);
-  const height = $derived(Math.ceil(placed.length / columns) * (cellHeightPx + gapYPx) - gapYPx);
+  const width = $derived(grid.columns * (grid.cellWidthPx + grid.gapXPx) - grid.gapXPx);
+  const height = $derived(
+    Math.ceil(placed.length / grid.columns) * (grid.cellHeightPx + grid.gapYPx) - grid.gapYPx,
+  );
 
   const lines = $derived.by(() => {
     const at = new Map(placed.map((place) => [place.area.key, place]));
@@ -66,6 +60,16 @@
       return from && to ? [{ a, b, from, to, thick: 1 + Math.sqrt(keys) / 2 }] : [];
     });
   });
+
+  /** What an area holds, by name. A suggested name stands beside what it was made from. */
+  function examplesOf(area: Area): string {
+    const names = area.tables
+      .map((table) => table.name)
+      .filter((name) => name !== area.label)
+      .slice(0, namesShown)
+      .join(", ");
+    return suggested.has(area.key) ? `Suggested for ${names}` : names;
+  }
 
   let renaming = $state<string | null>(null);
   let list: HTMLElement;
@@ -92,7 +96,7 @@
 </script>
 
 <div
-  class="areas"
+  class={["areas", grid.compact && "compact"]}
   style:width="{width}px"
   style:height="{height}px"
   style:margin="{marginPx}px auto"
@@ -112,7 +116,10 @@
   <ul aria-label="Areas" bind:this={list}>
     {#each placed as { area, x, y, width: wide, height: high } (area.key)}
       <li
-        class={near !== null && !near.has(area.key) ? "far" : undefined}
+        class={[
+          near !== null && !near.has(area.key) && "far",
+          suggested.has(area.key) && "suggested",
+        ]}
         data-key={area.key}
         style:left="{x - wide / 2}px"
         style:top="{y - high / 2}px"
@@ -124,47 +131,44 @@
         onfocusin={() => (touched = area.key)}
         onfocusout={() => (touched = null)}
       >
-        {#if renaming === area.key}
-          <InlineRename
-            class="m-input area-name"
-            label="Name of {inert(area.label)}"
-            value={area.label}
-            onCommit={(text) => {
-              if (text !== area.label) onRename?.(area.key, text);
-              void settle(area.key);
-            }}
-            onCancel={() => void settle(area.key)}
-          />
-        {:else}
-          <button
-            type="button"
-            class="name"
-            title="Show the tables of {inert(area.label)}"
-            onclick={() => onOpen(area.key)}
-          >
-            {inert(area.label)}
-          </button>
-          {#if onRename && area.key !== REST}
-            <span class="rename">
-              <IconButton
-                icon={Pencil}
-                size={14}
-                label="Rename {inert(area.label)}"
-                onclick={() => (renaming = area.key)}
-              />
-            </span>
+        <div class="words">
+          {#if renaming === area.key}
+            <InlineRename
+              class="m-input area-name"
+              label="Name of {inert(area.label)}"
+              value={area.label}
+              maxLength={nameMaxChars}
+              onCommit={(text) => {
+                if (text !== area.label) onRename?.(area.key, text);
+                void settle(area.key);
+              }}
+              onCancel={() => void settle(area.key)}
+            />
+          {:else}
+            <button
+              type="button"
+              class="name"
+              title="Show the tables of {inert(area.label)}"
+              onclick={() => onOpen(area.key)}
+            >
+              {inert(area.label)}
+            </button>
           {/if}
+          <span class="holds">
+            {grid.compact ? counted(area.tables.length, "table", "tables") : holds(area)}
+          </span>
+          {#if !grid.compact}<span class="examples">{inert(examplesOf(area))}</span>{/if}
+        </div>
+        {#if onRename && area.key !== REST && renaming !== area.key}
+          <span class="rename">
+            <IconButton
+              icon={Pencil}
+              size={14}
+              label="Rename {inert(area.label)}"
+              onclick={() => (renaming = area.key)}
+            />
+          </span>
         {/if}
-        <span class="holds">{holds(area)}</span>
-        <span class="examples">
-          {#if without?.has(area.key)}Now {inert(without.get(area.key) ?? "")}{:else}{inert(
-              area.tables
-                .map((table) => table.name)
-                .filter((name) => name !== area.label)
-                .slice(0, namesShown)
-                .join(", "),
-            )}{/if}
-        </span>
       </li>
     {/each}
   </ul>
@@ -195,16 +199,34 @@
   }
   li {
     position: absolute;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
     box-sizing: border-box;
     padding: 12px;
     border: 1px solid var(--mirno-edge);
     border-radius: var(--mirno-radius-card);
     background: var(--mirno-surface);
     color: var(--mirno-ink);
+  }
+  /* One line after the other. What has no room below goes beside them, out of sight. */
+  .words {
+    display: flex;
+    flex-flow: column wrap;
+    justify-content: center;
+    gap: 4px;
+    height: 100%;
+    overflow: hidden;
+  }
+  .words > * {
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .compact li {
+    padding: 8px;
+  }
+  .compact .words {
+    gap: 0;
+  }
+  li.suggested {
+    border-style: dashed;
   }
   li.far {
     border-color: var(--mirno-rule);
@@ -222,9 +244,22 @@
     line-height: var(--mirno-leading-heading);
     text-align: left;
   }
-  .name,
+  .compact .name {
+    font-size: var(--mirno-text-ui);
+    line-height: var(--mirno-leading-ui);
+  }
+  .name {
+    display: -webkit-box;
+    flex: none;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
   .holds,
   .examples {
+    flex: none;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -260,8 +295,6 @@
     opacity: 1;
   }
   li :global(.area-name) {
-    box-sizing: border-box;
-    width: 100%;
     min-width: 0;
   }
   .holds,

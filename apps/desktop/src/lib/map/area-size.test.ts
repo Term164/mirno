@@ -1,6 +1,6 @@
 import type { CatalogTable } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
-import { holds, measureOf, sizesOf } from "./area-size";
+import { gridOf, holds, measureOf, sizesOf } from "./area-size";
 import type { Area } from "./areas";
 
 const area = (key: string, count: number, rows: number | null): Area => ({
@@ -34,5 +34,22 @@ describe("the size of an area", () => {
     expect(holds(area("a", 12, 1_234_567))).toBe("12 tables, ~1.2M rows");
     expect(holds(area("a", 1, null))).toBe("1 table");
     expect(holds(area("a", 2, 0))).toBe("2 tables, ~0 rows");
+  });
+});
+
+describe("the grid of the areas", () => {
+  it("is full size where the areas fit in a few rows", () => {
+    expect(gridOf(16, 1040)).toMatchObject({ columns: 4, compact: false });
+    expect(gridOf(4, 720)).toMatchObject({ columns: 2, compact: false });
+  });
+
+  it("is small where most of them would be out of sight", () => {
+    expect(gridOf(16, 720)).toMatchObject({ columns: 4, compact: true });
+    // A window of 1280 px with the lists and the conversation open.
+    expect(gridOf(16, 600)).toMatchObject({ columns: 4, compact: true });
+  });
+
+  it("has a column in any room", () => {
+    expect(gridOf(16, 0).columns).toBe(1);
   });
 });

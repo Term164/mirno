@@ -1,6 +1,7 @@
 import {
   defaults,
   toServiceError,
+  type AreaName,
   type Artifact,
   type ArtifactId,
   type ArtifactVersion,
@@ -14,6 +15,7 @@ import { announcer } from "../announce.svelte";
 import { EditorDocument } from "./editor.svelte";
 import type { StateHost, StillWanted } from "./host";
 import { canBeAsked } from "../rules/provider";
+import type { Area } from "../map/areas";
 import { tableKey } from "../sql";
 import type { QueryRunner } from "./query-runner.svelte";
 import { MapTab, QueryTab, SchemaTab, connectionForNewTab } from "./tabs.svelte";
@@ -230,6 +232,24 @@ export class QueryTabs {
   ): void {
     const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
     tab.start(asked.map(tableKey), shown?.map(tableKey) ?? null);
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /** Opens the map on one area of the database. Back leads to all of them. */
+  openArea(connectionId: ConnectionId, area: Pick<Area, "key" | "label" | "tables">): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    const { key, label, tables } = area;
+    tab.start([], null);
+    tab.openArea({ key, label, nameable: true }, tables.map(tableKey));
+    void this.#host.connections.loadCatalog(connectionId);
+  }
+
+  /** Shows names for areas on the map, where a person decides about them. */
+  showAreaNames(connectionId: ConnectionId, names: readonly AreaName[]): void {
+    const tab = this.#host.workspace.tabs.open(new MapTab(connectionId));
+    tab.start([], null);
+    tab.clearNames();
+    tab.offered = names;
     void this.#host.connections.loadCatalog(connectionId);
   }
 

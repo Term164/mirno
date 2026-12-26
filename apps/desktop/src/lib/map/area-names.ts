@@ -50,3 +50,9 @@ export const suggestedFor = (areas: readonly Area[], given: readonly AreaName[])
   areas
     .flatMap((area) => naming(area, [], nameOf(area, given) ?? ""))
     .filter(({ name }) => name !== "");
+
+const entries = (names: readonly AreaName[]): string =>
+  JSON.stringify(names.map(({ table, name }) => [tableKey(table), name]).sort());
+
+export const sameNames = (a: readonly AreaName[], b: readonly AreaName[]): boolean =>
+  entries(a) === entries(b);

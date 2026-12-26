@@ -102,21 +102,29 @@ impl Service {
                 limits.areas_max
             )));
         }
+        if areas.iter().any(Vec::is_empty) {
+            return Err(invalid("An area has at least one table."));
+        }
+        let firsts: Vec<&[TableRef]> = areas
+            .iter()
+            .map(|area| &area[..area.len().min(limits.tables_told_max)])
+            .collect();
+        // All at once, because the index is read again at most once for each look.
+        let mut looked = self.lookup_tables(rt, &firsts.concat()).await?.into_iter();
         let mut told = Vec::with_capacity(areas.len());
         let mut known = Vec::with_capacity(areas.len());
-        for area in areas {
-            let first = &area[..area.len().min(limits.tables_told_max)];
-            let tables = self
-                .lookup_tables(rt, first)
-                .await?
-                .into_iter()
-                .map(|looked| match looked {
-                    Lookup::Found(table) => Ok(table),
-                    Lookup::Missing(_) | Lookup::Ambiguous(_) => Err(not_found("table")),
+        for (area, first) in areas.iter().zip(&firsts) {
+            // The window can show an index that is older than the database.
+            let tables: Vec<TableRef> = looked
+                .by_ref()
+                .take(first.len())
+                .filter_map(|looked| match looked {
+                    Lookup::Found(table) => Some(table),
+                    Lookup::Missing(_) | Lookup::Ambiguous(_) => None,
                 })
-                .collect::<Result<Vec<_>, _>>()?;
+                .collect();
             let Some(lead) = tables.first() else {
-                return Err(invalid("An area has at least one table."));
+                continue;
             };
             let names: Vec<&str> = tables.iter().map(|table| table.name.as_str()).collect();
             let mut facts = json!({ "schema": lead.schema, "table": lead.name, "tables": names });
@@ -125,6 +133,9 @@ impl Service {
             }
             told.push(facts);
             known.push(tables);
+        }
+        if known.is_empty() {
+            return Err(not_found("table"));
         }
         Ok(About {
             line: line(

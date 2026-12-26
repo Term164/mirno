@@ -6,10 +6,13 @@ import type {
   CatalogType,
 } from "@mirno/contracts";
 import { formatCount, nextIndex } from "@mirno/views/plain";
+import { REST, type Area } from "../map/areas";
+import { tableKey } from "../sql";
 import { RELATION_LABELS, incoming } from "./relations";
 
 export type NodeKind =
   | "schema"
+  | "area"
   | "table"
   | "column"
   | "index"
@@ -30,11 +33,16 @@ export interface TreeNode {
   detail: string;
   expandable: boolean;
   table?: CatalogTable;
+  area?: ShownArea;
   /** The entry of the Structure tab that says more about it. */
   opens?: string;
   badges: string[];
 }
 
+/** An area of a large database, by the name it goes by now. */
+export type ShownArea = Pick<Area, "key" | "label" | "tables">;
+
+export const areaId = (area: Pick<Area, "key">): string => `a:${area.key}`;
 export const schemaId = (schema: string): string => `s:${schema}`;
 export const tableId = (table: Pick<CatalogTable, "schema" | "name">): string =>
   `t:${table.schema}.${table.name}`;
@@ -124,20 +132,30 @@ export const foundCount = (found: Found): number =>
   found.tables.length + found.routines.length + found.types.length + found.sequences.length;
 
 /**
- * What the filter keeps. A table stays for its own name, or for that of a column, an index or a
- * trigger. An empty filter keeps everything.
+ * What the filter keeps. A table stays for its own name, for that of its area, or for that of a
+ * column, an index or a trigger. An empty filter keeps everything.
  */
-export function filterCatalog(catalog: Catalog | null, filter: string): Found {
+export function filterCatalog(
+  catalog: Catalog | null,
+  filter: string,
+  areas: readonly ShownArea[] | null = null,
+): Found {
   if (!catalog) return NOTHING;
   const { routines, types, sequences } = catalog.objects;
   const needle = filter.trim().toLowerCase();
   if (needle === "") return { tables: catalog.tables, routines, types, sequences };
   const hit = (name: string) => name.toLowerCase().includes(needle);
   const named = (item: { name: string }) => hit(item.name);
+  const inArea = new Set(
+    (areas ?? [])
+      .filter((area) => area.key !== REST && hit(area.label))
+      .flatMap((area) => area.tables.map(tableKey)),
+  );
   return {
     tables: catalog.tables.filter(
       (table) =>
         named(table) ||
+        inArea.has(tableKey(table)) ||
         table.columns.some(named) ||
         table.indexes.some(named) ||
         table.triggers.some(hit),
@@ -220,19 +238,36 @@ function schemasOf(found: Found): string[] {
   return [...new Set(all.map((item) => item.schema))];
 }
 
+/** The areas with what the filter leaves of their tables, by name. The other tables come last. */
+function areasIn(
+  areas: readonly ShownArea[],
+  tables: readonly CatalogTable[],
+): { area: ShownArea; tables: CatalogTable[] }[] {
+  const last = ({ key }: ShownArea) => Number(key === REST);
+  return [...areas]
+    .sort((a, b) => last(a) - last(b) || a.label.localeCompare(b.label, "en"))
+    .map((area) => {
+      const own = new Set(area.tables.map(tableKey));
+      return { area, tables: tables.filter((table) => own.has(tableKey(table))) };
+    })
+    .filter((shown) => shown.tables.length > 0);
+}
+
 /**
- * What counts as open. With a filter every schema and group is, so that nothing found stays hidden
- * behind a closed one.
+ * What counts as open. With a filter every area, schema and group is, so that nothing found stays
+ * hidden behind a closed one.
  */
 export function openWith(
   catalog: Catalog | null,
   open: ReadonlySet<string>,
   filter: string,
+  areas: readonly ShownArea[] | null = null,
 ): ReadonlySet<string> {
   if (filter.trim() === "") return open;
-  const found = filterCatalog(catalog, filter);
+  const found = filterCatalog(catalog, filter, areas);
   return new Set([
     ...open,
+    ...(areas ?? []).map(areaId),
     ...schemasOf(found).flatMap((schema) => [
       schemaId(schema),
       ...groupsOf(found, schema).map((group) => group.node.id),
@@ -241,21 +276,63 @@ export function openWith(
 }
 
 /**
- * The rows the tree shows: every schema, and the children of whatever is open. With a filter only
- * what it keeps is listed.
+ * The rows the tree shows: every area or schema, and the children of whatever is open. With a filter
+ * only what it keeps is listed. An area can hold tables of several schemas, so with areas a schema
+ * is there only for what is not a table.
  */
 export function buildTree(
   catalog: Catalog | null,
   open: ReadonlySet<string>,
   filter = "",
+  areas: readonly ShownArea[] | null = null,
 ): TreeNode[] {
   if (!catalog) return [];
-  const found = filterCatalog(catalog, filter);
+  const found = filterCatalog(catalog, filter, areas);
   const out: TreeNode[] = [];
-  for (const schema of schemasOf(found)) {
-    const sid = schemaId(schema);
+  const add = (node: TreeNode, children: () => TreeNode[]) => {
+    out.push(node);
+    if (open.has(node.id)) out.push(...children());
+  };
+  const addTable = (table: CatalogTable, label: string) => {
+    const id = tableId(table);
+    add(
+      {
+        id,
+        level: 2,
+        kind: "table",
+        label,
+        detail: tableDetail(table),
+        expandable: true,
+        table,
+        badges: [],
+      },
+      () => tableChildren(table, catalog.tables, id),
+    );
+  };
+
+  const several = new Set(catalog.tables.map((table) => table.schema)).size > 1;
+  for (const { area, tables } of areasIn(areas ?? [], found.tables)) {
+    const id = areaId(area);
     out.push({
-      id: sid,
+      id,
+      level: 1,
+      kind: "area",
+      label: area.label,
+      detail: formatCount(tables.length),
+      expandable: true,
+      area,
+      badges: [],
+    });
+    if (!open.has(id)) continue;
+    for (const table of tables)
+      addTable(table, several ? `${table.schema}.${table.name}` : table.name);
+  }
+
+  const bySchema = areas ? { ...found, tables: [] } : found;
+  for (const schema of schemasOf(bySchema)) {
+    const id = schemaId(schema);
+    out.push({
+      id,
       level: 1,
       kind: "schema",
       label: schema,
@@ -263,25 +340,10 @@ export function buildTree(
       expandable: true,
       badges: [],
     });
-    if (!open.has(sid)) continue;
-    for (const table of found.tables.filter((candidate) => candidate.schema === schema)) {
-      const tid = tableId(table);
-      out.push({
-        id: tid,
-        level: 2,
-        kind: "table",
-        label: table.name,
-        detail: tableDetail(table),
-        expandable: true,
-        table,
-        badges: [],
-      });
-      if (open.has(tid)) out.push(...tableChildren(table, catalog.tables, tid));
-    }
-    for (const { node, children } of groupsOf(found, schema)) {
-      out.push(node);
-      if (open.has(node.id)) out.push(...children);
-    }
+    if (!open.has(id)) continue;
+    for (const table of bySchema.tables.filter((candidate) => candidate.schema === schema))
+      addTable(table, table.name);
+    for (const { node, children } of groupsOf(bySchema, schema)) add(node, () => children);
   }
   return out;
 }

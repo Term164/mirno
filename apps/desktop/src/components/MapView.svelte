@@ -2,17 +2,18 @@
   import { ArrowLeft, Minus, Plus } from "@lucide/svelte";
   import { defaults } from "@mirno/contracts";
   import { StateNotice, counted, inert, trackPointer } from "@mirno/views";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { useApp } from "../context";
   import { announcer } from "../lib/announce.svelte";
   import { relations } from "../lib/explorer/relations";
   import { tableId } from "../lib/explorer/tree";
   import { measureOf } from "../lib/map/area-size";
-  import { nameOf, naming, suggestedFor, withNames } from "../lib/map/area-names";
-  import { areasOf, REST } from "../lib/map/areas";
+  import { nameOf } from "../lib/map/area-names";
+  import { areasOf, areasOfDatabase } from "../lib/map/areas";
   import { chooseTables, neighbours } from "../lib/map/choose";
   import { layoutMap } from "../lib/map/layout";
   import { tableKey } from "../lib/sql";
+  import { MapNaming } from "../lib/state/map-naming.svelte";
   import type { MapTab } from "../lib/state/tabs.svelte";
   import CatalogError from "./CatalogError.svelte";
   import IconButton from "./IconButton.svelte";
@@ -23,7 +24,8 @@
 
   let { tab }: { tab: MapTab } = $props();
   const app = useApp();
-  const { dragPx, zoomMin, zoomMax, zoomStep, areas: areaDefaults } = defaults.map;
+  const howId = $props.id();
+  const { dragPx, zoomMin, zoomMax, zoomStep, zoomReadable, areas: areaDefaults } = defaults.map;
   const { mapTablesMax } = defaults.limits;
 
   const cat = $derived(app.connections.catalogs.get(tab.connectionId));
@@ -39,36 +41,25 @@
   const found = $derived.by(() => {
     if (tab.asked.length > 0) return null;
     const { shown, area } = tab;
-    if (shown === null) {
-      if (tables.length < areaDefaults.fromTables) return null;
-    } else if (!area || shown.length <= mapTablesMax) return null;
-    const inside = shown && new Set(shown);
-    const held = inside ? tables.filter((table) => inside.has(tableKey(table))) : tables;
-    const areas = areasOf(held, areaDefaults.most);
+    if (shown === null) return areasOfDatabase(tables);
+    if (!area || shown.length <= mapTablesMax) return null;
+    const inside = new Set(shown);
+    const areas = areasOf(
+      tables.filter((table) => inside.has(tableKey(table))),
+      areaDefaults.most,
+    );
     return areas.areas.length > 1 ? areas : null;
   });
-  const names = $derived(app.areaNames.of(tab.connectionId));
-  /** People name the areas of the whole database. The parts of one go by their tables. */
-  const nameable = $derived(tab.area === null);
-  const unnamed = $derived(
-    found?.areas.filter((area) => area.key !== REST && nameOf(area, names) === null) ?? [],
-  );
-  /** What the agent suggests for areas without a name. The map shows it until it is decided. */
-  const suggested = $derived.by(() => {
-    const answer = nameable ? app.threads.conversations.answerTo(tab.naming.asked) : null;
-    const part = answer?.parts.findLast((candidate) => candidate.kind === "areaNames");
-    return part ? suggestedFor(unnamed, part.names) : [];
+  const naming = new MapNaming({
+    tab: () => tab,
+    found: () => found,
+    kept: app.areaNames,
+    conversations: app.threads.conversations,
   });
-  const overview = $derived(found && nameable ? withNames(found, [...names, ...suggested]) : found);
-  /** What those areas are called without the suggestion, by their key. */
-  const without = $derived(
-    suggested.length === 0
-      ? null
-      : new Map(
-          unnamed
-            .filter((area) => nameOf(area, suggested) !== null)
-            .map(({ key, label }) => [key, label] as const),
-        ),
+  const overview = $derived(naming.overview);
+  const how = $derived(
+    overview &&
+      `Grouped by foreign keys, and by the first word of the name where a table has none. Larger areas hold more ${measureOf(overview.areas)}.`,
   );
   const divided = $derived(tables.length >= areaDefaults.fromTables);
 
@@ -81,12 +72,18 @@
   let area = $state<HTMLElement>();
   let room = $state({ width: 0, height: 0 });
   const clamp = (value: number) => Math.min(zoomMax, Math.max(zoomMin, value));
+  /** The size at which all of it is in the window. */
   const fitting = $derived(
     layout.width === 0 || room.width === 0
       ? 1
       : Math.min(1, clamp(Math.min(room.width / layout.width, room.height / layout.height))),
   );
-  const scale = $derived(tab.zoom ?? fitting);
+  /** The table to begin at where not everything can be seen. */
+  const start = $derived(tab.about ?? tab.area?.key ?? null);
+  const scale = $derived.by(() => {
+    if (tab.zoom === "whole") return fitting;
+    return tab.zoom ?? (start === null ? fitting : Math.max(fitting, zoomReadable));
+  });
 
   const named = $derived(
     tab.asked
@@ -99,7 +96,7 @@
     if (!open) return null;
     const held = new Set(shown);
     const own = { key: open.key, tables: tables.filter((table) => held.has(tableKey(table))) };
-    return (open.nameable ? nameOf(own, names) : null) ?? open.label;
+    return (open.nameable ? nameOf(own, naming.names) : null) ?? open.label;
   });
   const title = $derived.by(() => {
     if (tab.area || overview) {
@@ -118,6 +115,33 @@
   const connection = $derived(app.connection(tab.connectionId));
   const about = $derived(tables.find((table) => tableKey(table) === tab.about));
 
+  const boxOf = (key: string | null | undefined): HTMLElement | undefined =>
+    key && area
+      ? [...area.querySelectorAll<HTMLElement>("[data-key]")].find(
+          (box) => box.dataset["key"] === key,
+        )
+      : undefined;
+
+  function centre(box: HTMLElement): void {
+    if (!area) return;
+    const [own, pane] = [box.getBoundingClientRect(), area.getBoundingClientRect()];
+    area.scrollLeft += own.left + own.width / 2 - pane.left - area.clientWidth / 2;
+    area.scrollTop += own.top + own.height / 2 - pane.top - area.clientHeight / 2;
+  }
+
+  // Also when the map was opened or changed from elsewhere, once it knows its room.
+  const ready = $derived(room.width > 0 && layout.width > 0);
+  $effect(() => {
+    if (!ready || start === null) return;
+    untrack(() => {
+      const box = boxOf(start);
+      if (box) centre(box);
+    });
+  });
+
+  /** Puts the keyboard on the first area or table. */
+  const enter = () => area?.querySelector<HTMLElement>("button.name")?.focus();
+
   /** Changes what is on the map, says it, and keeps the table in view that it was about. */
   async function change(act: () => void): Promise<void> {
     const before = tab.about ?? tab.area?.key;
@@ -126,18 +150,13 @@
     await tick();
     announcer.say(inert(title));
     if (!area) return;
-    const boxes = [...area.querySelectorAll<HTMLElement>("[data-key]")];
-    const box = [tab.about, before, tab.area?.key]
-      .map((key) => boxes.find((candidate) => candidate.dataset["key"] === key))
-      .find((found) => found !== undefined);
-    if (box) {
-      const [own, pane] = [box.getBoundingClientRect(), area.getBoundingClientRect()];
-      area.scrollLeft += own.left + own.width / 2 - pane.left - area.clientWidth / 2;
-      area.scrollTop += own.top + own.height / 2 - pane.top - area.clientHeight / 2;
-    }
+    const box = boxOf(tab.about) ?? boxOf(before) ?? boxOf(tab.area?.key);
+    if (box) centre(box);
     // The keyboard goes on at the table when the button it was on is gone.
     if (held !== document.body && document.activeElement === document.body) {
-      (box ?? boxes[0])?.querySelector<HTMLElement>("button.name")?.focus();
+      const name = box?.querySelector<HTMLElement>("button.name");
+      if (name) name.focus();
+      else enter();
     }
   }
 
@@ -145,12 +164,9 @@
     const area = found?.areas.find((candidate) => candidate.key === key);
     if (!area) return;
     const { label, tables: held } = area;
+    const nameable = naming.possible;
+    naming.forget();
     void change(() => tab.openArea({ key, label, nameable }, held.map(tableKey)));
-  }
-
-  function rename(key: string, text: string): void {
-    const area = found?.areas.find((candidate) => candidate.key === key);
-    if (area) void app.areaNames.give(tab.connectionId, naming(area, names, text));
   }
 
   const choose = (key: string) =>
@@ -217,7 +233,7 @@
       {#if tab.canGoBack}
         <IconButton icon={ArrowLeft} label="Back" onclick={() => void change(() => tab.back())} />
       {/if}
-      <h2>{inert(title)}</h2>
+      <h2 title={how}>{inert(title)}</h2>
       {#if !whole && !(overview && !tab.area)}
         <button type="button" class="m-btn small" onclick={() => void change(() => tab.showAll())}>
           {divided ? "Show all areas" : "Show all tables"}
@@ -260,7 +276,7 @@
             class="m-btn small percent"
             aria-label="{Math.round(scale * 100)} percent. Fit the map to the window"
             title="Fit the map to the window"
-            onclick={() => (tab.zoom = null)}
+            onclick={() => (tab.zoom = "whole")}
           >
             {Math.round(scale * 100)}%
           </button>
@@ -270,6 +286,11 @@
             disabled={scale >= zoomMax}
             onclick={() => (tab.zoom = clamp(scale + zoomStep))}
           />
+        {/if}
+        {#if view === "list" && naming.possible && naming.names.length > 0}
+          <button type="button" class="m-btn small" onclick={() => void naming.clearAll()}>
+            Clear all names
+          </button>
         {/if}
         <button
           type="button"
@@ -282,11 +303,9 @@
       </span>
     </header>
     {#if overview}
-      <p class="cut">
-        Grouped by foreign keys, and by the first word of the name where a table has none. Larger
-        areas hold more {measureOf(overview.areas)}.
-      </p>
-      {#if nameable}<AreaNaming {tab} {unnamed} {suggested} />{/if}
+      <!-- Seen in the list. The picture has it as a description, and its title says it too. -->
+      <p id={howId} class={view === "list" ? "cut" : "mirno-sr-only"}>{how}</p>
+      {#if naming.possible}<AreaNaming {naming} onLeave={enter} />{/if}
     {:else if chosen.wanted > chosen.tables.length}
       <p class="cut">
         Shows the {chosen.tables.length} tables with the most connections, of {chosen.wanted}.
@@ -299,6 +318,7 @@
         aria-label="Map of {overview
           ? `${overview.areas.length} areas with ${overview.links.length} connections`
           : `${chosen.tables.length} tables with ${drawn.length} foreign keys`}. The list says the same in words."
+        aria-describedby={overview ? howId : undefined}
         bind:this={area}
         bind:clientWidth={room.width}
         bind:clientHeight={room.height}
@@ -312,8 +332,8 @@
               {overview}
               room={room.width}
               onOpen={openArea}
-              onRename={nameable ? rename : null}
-              {without}
+              onRename={naming.possible ? (key, text) => naming.rename(key, text) : null}
+              suggested={naming.suggestedKeys}
             />
           {:else}
             <MapCanvas

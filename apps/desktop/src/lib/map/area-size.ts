@@ -1,3 +1,4 @@
+import { defaults } from "@mirno/contracts";
 import { counted } from "@mirno/views/plain";
 import type { Area } from "./areas";
 
@@ -34,4 +35,41 @@ export function sizesOf(areas: readonly Area[], smallest: number): ReadonlyMap<s
       smallest + (1 - smallest) * ((power(area) - bottom) / (top - bottom)),
     ]),
   );
+}
+
+/** A little wider than high, as a window is. */
+const WIDER = 1.25;
+
+export interface AreaGrid {
+  columns: number;
+  cellWidthPx: number;
+  cellHeightPx: number;
+  gapXPx: number;
+  gapYPx: number;
+  /** How large the smallest area is, as a part of its cell. */
+  smallest: number;
+  /** Whether they are drawn small, with their name and their number of tables only. */
+  compact: boolean;
+}
+
+/** How this many areas stand in a pane of this width. They are small where many would be below it. */
+export function gridOf(count: number, roomPx: number): AreaGrid {
+  const { marginPx, areas } = defaults.map;
+  const wanted = Math.ceil(Math.sqrt(count) * WIDER);
+  const columnsOf = ({ cellWidthPx, gapXPx }: { cellWidthPx: number; gapXPx: number }) => {
+    const fitting = Math.floor((roomPx - marginPx * 2 + gapXPx) / (cellWidthPx + gapXPx));
+    return Math.max(1, Math.min(wanted, fitting));
+  };
+  const columns = columnsOf(areas);
+  const compact = Math.ceil(count / columns) > areas.rowsMax;
+  const { cellWidthPx, cellHeightPx, gapXPx, gapYPx, smallest } = compact ? areas.compact : areas;
+  return {
+    columns: compact ? columnsOf(areas.compact) : columns,
+    cellWidthPx,
+    cellHeightPx,
+    gapXPx,
+    gapYPx,
+    smallest,
+    compact,
+  };
 }

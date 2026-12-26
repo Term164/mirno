@@ -1,4 +1,5 @@
 import type {
+  AreaName,
   Artifact,
   ArtifactId,
   ArtifactVersion,
@@ -422,11 +423,17 @@ export class SchemaTab implements TabBase {
   }
 }
 
+/**
+ * How large a map is drawn, where 1 is its own size. "whole" brings all of it into the window. Null
+ * does so too, but not so small that it cannot be read.
+ */
+export type MapZoom = number | "whole" | null;
+
 /** What a map holds and how large it is drawn. */
 interface MapStep {
   readonly asked: readonly string[];
   readonly shown: readonly string[] | null;
-  readonly zoom: number | null;
+  readonly zoom: MapZoom;
   /** The area that `shown` is, while it is exactly that. */
   readonly area?: MapArea | null;
 }
@@ -458,10 +465,13 @@ export class MapTab implements TabBase {
   shown = $state.raw<readonly string[] | null>(null);
   /** The area whose tables are on it, if they are those of one. */
   area = $state.raw<MapArea | null>(null);
-  /** Null while the map fits itself to its room. */
-  zoom = $state<number | null>(null);
+  zoom = $state<MapZoom>(null);
   /** Names the agent was asked for. */
   readonly naming = new Ask("words");
+  /** Names from a conversation that a person wants to see here before they decide. */
+  offered = $state.raw<readonly AreaName[] | null>(null);
+  /** The areas, by their key, whose suggested name was turned down. */
+  refused = $state.raw<readonly string[]>([]);
   /** What it held before, the last one at the end. */
   #before = $state.raw<readonly MapStep[]>([]);
 
@@ -477,6 +487,13 @@ export class MapTab implements TabBase {
 
   get canGoBack(): boolean {
     return this.#before.length > 0;
+  }
+
+  /** Puts the suggested names away. */
+  clearNames(): void {
+    this.naming.clear();
+    this.offered = null;
+    this.refused = [];
   }
 
   /** Starts anew on these tables, from outside the map. */

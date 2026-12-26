@@ -4,6 +4,7 @@
     ChevronDown,
     ChevronRight,
     CornerUpLeft,
+    Group,
     Hash,
     Key,
     Link2,
@@ -34,6 +35,9 @@
     type TreeNode,
   } from "../lib/explorer/tree";
   import { relativeTime } from "../lib/dates";
+  import { withNames } from "../lib/map/area-names";
+  import { areasOfDatabase } from "../lib/map/areas";
+  import { prefs } from "../lib/prefs.svelte";
   import CatalogError from "./CatalogError.svelte";
   import ConnectionChoices from "./ConnectionChoices.svelte";
   import IconButton from "./IconButton.svelte";
@@ -50,12 +54,21 @@
 
   $effect(() => {
     app.connections.ensureCatalog(connection?.id);
+    if (connection) void app.areaNames.ensure(connection.id);
   });
 
+  /** The same areas as on the map, by the same names. A small database has none. */
+  const overview = $derived(catalog && areasOfDatabase(catalog.tables));
+  const areas = $derived(
+    overview && connection && !prefs.explorerByName
+      ? withNames(overview, app.areaNames.of(connection.id)).areas
+      : null,
+  );
+
   let filter = $state("");
-  const shownOpen = $derived(openWith(catalog, open, filter));
-  const nodes = $derived(buildTree(catalog, shownOpen, filter));
-  const found = $derived(foundCount(filterCatalog(catalog, filter)));
+  const shownOpen = $derived(openWith(catalog, open, filter, areas));
+  const nodes = $derived(buildTree(catalog, shownOpen, filter, areas));
+  const found = $derived(foundCount(filterCatalog(catalog, filter, areas)));
 
   $effect(() => {
     // Open the first schema once the catalog arrives.
@@ -109,6 +122,7 @@
 
   /** Read out for the kinds that only an icon tells apart. */
   const KIND_WORDS: Partial<Record<NodeKind, string>> = {
+    area: "Area",
     index: "Index",
     fk: "Foreign key",
     incoming: "Referenced by",
@@ -200,6 +214,14 @@
             ? " · refreshing"
             : ""}
         </span>
+      {/if}
+      {#if overview}
+        <IconButton
+          icon={Group}
+          label="Group tables by area"
+          pressed={!prefs.explorerByName}
+          onclick={() => prefs.setExplorerByName(!prefs.explorerByName)}
+        />
       {/if}
       {#if catalog && catalog.tables.length > 0}
         <IconButton
@@ -295,6 +317,21 @@
             <span class="label">{inert(node.label)}</span>
             {#each node.badges as badge (badge)}<span class="badge">{badge}</span>{/each}
             <span class="detail">{inert(node.detail)}</span>
+            {#if node.area}
+              <button
+                type="button"
+                class="structure"
+                tabindex="-1"
+                aria-label="Show {inert(node.area.label)} on the map"
+                title="Show {inert(node.area.label)} on the map"
+                onclick={(e) => {
+                  e.stopPropagation();
+                  if (connection && node.area) app.queries.openArea(connection.id, node.area);
+                }}
+              >
+                <Waypoints size={14} aria-hidden="true" />
+              </button>
+            {/if}
             {#if node.table}
               <button
                 type="button"

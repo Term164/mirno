@@ -1,6 +1,8 @@
 import type { Catalog, CatalogTable } from "@mirno/contracts";
 import { describe, expect, it } from "vitest";
+import { areasOf } from "../map/areas";
 import {
+  areaId,
   buildTree,
   filterCatalog,
   firstSchemaId,
@@ -221,5 +223,92 @@ describe("treeKey", () => {
     expect(treeKey(nodes, 1, " ", open)).toEqual({ kind: "activate", node: nodes[1] });
     expect(treeKey(nodes, 1, "a", open)).toEqual({ kind: "none" });
     expect(treeKey(nodes, 99, "Enter", open)).toEqual({ kind: "none" });
+  });
+});
+
+describe("the tree by area", () => {
+  const points = (...to: string[]) => ({
+    foreignKeys: to.map((other) => ({
+      columns: [`${other}_id`],
+      referencedTable: other,
+      referencedColumns: ["id"],
+    })) as CatalogTable["foreignKeys"],
+  });
+  const tables = [
+    table("public", "users", points()),
+    table("public", "user_roles", points("users")),
+    table("public", "orders", points()),
+    table("public", "order_items", points("orders")),
+    table("public", "settings", points()),
+  ];
+  const large = { tables, objects: none } as unknown as Catalog;
+  const areas = areasOf(tables, 16).areas;
+  const labels = (open: Set<string>, filter = "", of = large) =>
+    buildTree(of, openWith(of, open, filter, areas), filter, areas).map(
+      ({ level, label }) => `${level} ${label}`,
+    );
+
+  it("has the areas by name, and the other tables last", () => {
+    expect(labels(new Set())).toEqual(["1 orders", "1 users", "1 Other tables"]);
+    expect(buildTree(large, new Set(), "", areas)[0]).toMatchObject({ kind: "area", detail: "2" });
+  });
+
+  it("opens an area to its tables, and those to what they hold", () => {
+    const orders = areas.find((area) => area.label === "orders")!;
+    const open = new Set([areaId(orders), tableId(tables[2]!)]);
+    expect(labels(open)).toEqual([
+      "1 orders",
+      "2 orders",
+      "3 id",
+      "3 email",
+      "3 users_pkey",
+      "3 order_items → id",
+      "2 order_items",
+      "1 users",
+      "1 Other tables",
+    ]);
+  });
+
+  it("finds an area by its name, with all its tables, and a table in its area", () => {
+    const sales = areas.map((area) =>
+      area.label === "orders" ? { ...area, label: "Sales" } : area,
+    );
+    const found = (filter: string) =>
+      buildTree(large, openWith(large, new Set(), filter, sales), filter, sales).map(
+        (n) => n.label,
+      );
+    expect(found("sales")).toEqual(["Sales", "orders", "order_items"]);
+    expect(found("user_r")).toEqual(["users", "user_roles"]);
+    expect(foundCount(filterCatalog(large, "sales", sales))).toBe(2);
+  });
+
+  it("says the schema of a table where there are several, and keeps their functions", () => {
+    const routine = {
+      schema: "audit",
+      name: "stamp",
+      kind: "function",
+      arguments: "",
+      returns: "void",
+    };
+    const several = {
+      tables: [...tables.slice(0, 4), { ...tables[4]!, schema: "audit" }],
+      objects: { ...none, routines: [routine] },
+    } as unknown as Catalog;
+    const own = areasOf(several.tables, 16).areas;
+    const open = new Set([...own.map(areaId), schemaId("audit")]);
+    expect(
+      buildTree(several, open, "", own).map(({ level, label }) => `${level} ${label}`),
+    ).toEqual([
+      "1 orders",
+      "2 public.orders",
+      "2 public.order_items",
+      "1 users",
+      "2 public.users",
+      "2 public.user_roles",
+      "1 Other tables",
+      "2 audit.settings",
+      "1 audit",
+      "2 Functions",
+    ]);
   });
 });

@@ -1,4 +1,4 @@
-import type { CatalogTable } from "@mirno/contracts";
+import { defaults, type CatalogTable } from "@mirno/contracts";
 import { relations } from "../explorer/relations";
 import { tableKey } from "../sql";
 import { neighbours } from "./choose";
@@ -213,4 +213,22 @@ export function areasOf(given: readonly CatalogTable[], most: number): Overview 
     links.set(id, { between: [a, b], keys: (links.get(id)?.keys ?? 0) + 1 });
   }
   return { areas, links: [...links.values()] };
+}
+
+const whole = new WeakMap<readonly CatalogTable[], Overview | null>();
+
+/**
+ * The areas of a whole database, or null for one that is small enough to be seen by table. The map,
+ * the Explorer and the conversation ask for the same ones, so they are worked out once.
+ */
+export function areasOfDatabase(tables: readonly CatalogTable[]): Overview | null {
+  const { fromTables, most } = defaults.map.areas;
+  if (tables.length < fromTables) return null;
+  let known = whole.get(tables);
+  if (known === undefined) {
+    const found = areasOf(tables, most);
+    known = found.areas.length > 1 ? found : null;
+    whole.set(tables, known);
+  }
+  return known;
 }

@@ -162,6 +162,48 @@ describe("the areas of a large database", () => {
     }
   });
 
+  it("are all in sight where the map has little room", async () => {
+    await page.viewport(960, 720);
+    const screen = await openAreas();
+    await expect.element(area(screen, "orders")).toBeVisible();
+    const pane = document.querySelector<HTMLElement>(".map .area")!;
+    expect(pane.scrollWidth).toBeLessThanOrEqual(pane.clientWidth);
+    // What is left of 720 px under the head of the window and of the map.
+    expect(document.querySelector<HTMLElement>(".map .areas")!.offsetHeight).toBeLessThan(480);
+    expect(card(screen, "orders").textContent).toContain("25 tables");
+    for (const name of document.querySelectorAll(".map .areas .name"))
+      expect(name.scrollWidth, name.textContent!).toBeLessThanOrEqual(name.clientWidth);
+  });
+
+  it("open at a size that can be read, with the main table in sight", async () => {
+    const screen = await openAreas();
+    await area(screen, "orders").click();
+    await expect.element(heading(screen, "orders, 25 tables")).toBeVisible();
+    const percent = screen.getByRole("button", { name: /percent\. Fit the map/ });
+    expect(percent.element().textContent!.trim()).toBe("80%");
+    const pane = document.querySelector(".map .area")!.getBoundingClientRect();
+    const box = document.querySelector('.map [data-key$=".orders"]')!.getBoundingClientRect();
+    expect(box.left).toBeGreaterThanOrEqual(pane.left);
+    expect(box.right).toBeLessThanOrEqual(pane.right);
+    expect(box.top).toBeGreaterThanOrEqual(pane.top);
+    expect(box.bottom).toBeLessThanOrEqual(pane.bottom);
+    // The button still brings all of it into the window.
+    await percent.click();
+    await expect.poll(() => parseInt(percent.element().textContent!)).toBeLessThan(80);
+  });
+
+  it("say how they were made to whoever asks", async () => {
+    const screen = await openAreas();
+    const how = "Grouped by foreign keys";
+    await expect.element(heading(screen, ALL)).toBeVisible();
+    expect(heading(screen, ALL).element().getAttribute("title")).toContain(how);
+    await expect
+      .element(screen.getByRole("group", { name: /^Map of/ }))
+      .toHaveAccessibleDescription(expect.stringContaining(how));
+    await screen.getByRole("button", { name: "As a list" }).click();
+    await expect.element(screen.getByText(/^Grouped by foreign keys/)).toBeVisible();
+  });
+
   it("can give way to every table where a map holds them all", async () => {
     const screen = await openAreas((seed) => {
       seed.tables = seed.tables!.slice(0, 50);

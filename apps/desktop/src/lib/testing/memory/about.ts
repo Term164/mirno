@@ -68,13 +68,18 @@ export function checkSubject(state: MemoryState, connection: Connection, about: 
       const { areasMax } = defaults.limits.areaNames;
       if (about.areas.length === 0 || about.areas.length > areasMax)
         throw invalid(`Ask about 1 to ${areasMax} areas at once.`);
-      for (const tables of about.areas) {
-        if (tables.length === 0) throw invalid("An area has at least one table.");
-        for (const table of tables) tableOf(state, table);
-      }
+      if (about.areas.some((tables) => tables.length === 0))
+        throw invalid("An area has at least one table.");
+      if (areasHeld(state, about.areas).length === 0) throw notFound("table");
     }
   }
 }
+
+/** The areas without the tables that are gone. The window can show an index that is older. */
+const areasHeld = (state: MemoryState, areas: readonly TableRef[][]): TableRef[][] =>
+  areas
+    .map((tables) => tables.filter((table) => findTable(state, table)))
+    .filter((tables) => tables.length > 0);
 
 const findTable = (state: MemoryState, ref: TableRef) =>
   (state.tables ?? lumenTables()).find(
@@ -126,7 +131,7 @@ export function stepsAbout(state: MemoryState, about: Subject): ScenarioStep[] {
       ];
     }
     case "areas":
-      return nameAreas(about.areas);
+      return nameAreas(areasHeld(state, about.areas));
   }
 }
 

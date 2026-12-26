@@ -39,6 +39,13 @@ export class AreaNamesState {
     return names.every(({ table, name }) => own.get(tableKey(table)) === name);
   }
 
+  /** Puts all names back to these, which the connection had before. */
+  async restore(connectionId: ConnectionId, before: readonly AreaName[]): Promise<boolean> {
+    const kept = new Set(before.map(({ table }) => tableKey(table)));
+    const added = this.of(connectionId).filter(({ table }) => !kept.has(tableKey(table)));
+    return this.give(connectionId, [...added.map(({ table }) => ({ table, name: "" })), ...before]);
+  }
+
   /** Returns whether they were kept. */
   async give(connectionId: ConnectionId, names: AreaName[]): Promise<boolean> {
     if (names.length === 0) return true;

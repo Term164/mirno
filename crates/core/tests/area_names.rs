@@ -185,6 +185,25 @@ async fn areas_on_screen_have_to_hold_tables_of_the_database() {
     }
 }
 
+/// The window can show an index that is a little older than the database.
+#[tokio::test]
+async fn a_table_that_is_gone_does_not_keep_the_others_from_being_named() {
+    let mut h = Harness::new().await;
+    let areas = vec![
+        vec![table("gone"), table("accounts"), table("gone_too")],
+        vec![table("nowhere")],
+        vec![table("events")],
+    ];
+    let (about, _, _) = ask(&mut h, areas, vec![named("accounts", "People")])
+        .await
+        .unwrap();
+    assert_eq!(
+        about.topic,
+        Topic::Areas(vec![vec![table("accounts")], vec![table("events")]])
+    );
+    assert!(!about.line.contains("nowhere"), "{}", about.line);
+}
+
 #[tokio::test]
 async fn outside_a_conversation_nothing_is_suggested() {
     let h = Harness::new().await;

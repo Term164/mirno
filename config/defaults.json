@@ -330,6 +330,7 @@
     "loopPx": 40,
     "dragPx": 4,
     "zoomMin": 0.4,
+    "zoomReadable": 0.8,
     "zoomMax": 1.5,
     "zoomStep": 0.2,
     "cardTablesMax": 8,
@@ -342,7 +343,15 @@
       "smallest": 0.76,
       "gapXPx": 36,
       "gapYPx": 24,
-      "namesShown": 3
+      "namesShown": 3,
+      "rowsMax": 4,
+      "compact": {
+        "cellWidthPx": 128,
+        "cellHeightPx": 92,
+        "gapXPx": 12,
+        "gapYPx": 16,
+        "smallest": 0.86
+      }
     }
   },
   "editor": { "saveDelayMs": 500, "analysisDelayMs": 150, "restoredTabsMax": 12 },

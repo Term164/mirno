@@ -523,6 +523,12 @@ How it works is in [Changing data](changes.md).
   Why: Areas are worked out anew each time, and another table can stand for one after the database changed. (2026-12-26)
 - An agent can suggest names for areas without one. The map shows them, and nothing is kept until the person presses **Use these names**. The tool is not offered to paired programs.
   Why: A name on the map itself is easier to judge than a list. A paired program has no map to show it on. (2026-12-26)
+- Names for areas are decided on the map alone. A conversation that holds a suggestion has **Show on the map**. A name of the person is never replaced by one, and **Undo** brings the names before back.
+  Why: The same button in the conversation replaced names that the person had typed. One place cannot disagree with itself. (2026-12-27)
+- Where the areas would need more than four rows, they are drawn small, with their name and their number of tables. An area opens at 80% or more, at its main table, and the button with the percent brings all of it into the window.
+  Why: Beside the conversation, five of 16 areas were in sight, and the tables of an area opened at 64%, too small to read. (2026-12-27)
+- The Explorer of a database with areas lists its tables by area, under the same names as the map. One button goes back to the list by name, and Mirno remembers it. The filter finds an area by its name.
+  Why: 16 rows can be read and 300 cannot. A name is worth giving when it helps each time a table is looked for. (2026-12-27)
 
 ## The website
 
