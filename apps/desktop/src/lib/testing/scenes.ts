@@ -587,8 +587,13 @@ export const SETUP_SCENES: Scenes = {
   }),
   "a checked connection": async () => {
     await openSetup({ draft: existing(), reports: [passedReport()] })();
-    await press("button", "Check connection");
+    await press("button", "Test connection");
     await until(() => document.body.innerText.includes("Connected."));
+  },
+  "a new connection that works": async () => {
+    await openSetup({ draft: reachable() })();
+    await press("button", "Test connection");
+    await until(() => document.body.innerText.includes("Connected. Read"));
   },
   "a form with missing input": async () => {
     await openSetup({})();

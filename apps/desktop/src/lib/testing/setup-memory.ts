@@ -33,6 +33,8 @@ export interface MemorySetupOptions {
   /** Errors for `saveDraft`, one per call, then it succeeds. */
   saveErrors?: ServiceError[];
   removeError?: ServiceError;
+  /** The answer to every check that could not run at all. */
+  checkError?: ServiceError;
   loadError?: ServiceError;
   /**
    * Secrets the service would refuse to keep for the values in the form, as it does when the host
@@ -209,6 +211,11 @@ export function createMemorySetupTransport(options: MemorySetupOptions = {}): Me
         });
       }
       case "checkDraft": {
+        if (options.checkError) return fail(options.checkError);
+        // The service checks nothing that it could not save.
+        if (request.draft.name.trim() === "") {
+          return fail({ code: "INVALID_REQUEST", message: "Fill in the name." });
+        }
         const refused = refusal(request.secrets);
         if (refused) return refused;
         const report = reports[Math.min(checks, reports.length - 1)] as CheckReport;

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { useSetup } from "../../lib/setup/context";
+  import ConnectOutcome from "./ConnectOutcome.svelte";
 
   /** Cancel: asks first when there is unsaved input. */
   let { onClose }: { onClose: () => void } = $props();
@@ -11,12 +12,13 @@
   /** What the window is busy with is on the button already. */
   const reason = $derived(setup.busy ? null : blocker);
   const label = $derived.by(() => {
-    if (setup.checkSession.checking) return "Connecting";
+    if (setup.checkSession.checking && !wizard.testing) return "Connecting";
     if (setup.saving) return "Adding";
     return last ? "Add connection" : "Continue";
   });
 </script>
 
+{#if wizard.step === "connect"}<ConnectOutcome />{/if}
 <div class="buttons">
   {#if wizard.step === "connect"}
     <button type="button" class="m-btn" onclick={onClose}>Cancel</button>
@@ -29,6 +31,16 @@
   {#if wizard.skipOffered}
     <button type="button" class="m-btn" disabled={setup.busy} onclick={() => wizard.skip()}>
       Continue without connecting
+    </button>
+  {/if}
+  {#if wizard.step === "connect"}
+    <button
+      type="button"
+      class="m-btn"
+      aria-disabled={blocker ? "true" : undefined}
+      onclick={() => void wizard.test()}
+    >
+      {setup.checkSession.checking && wizard.testing ? "Testing" : "Test connection"}
     </button>
   {/if}
   <button

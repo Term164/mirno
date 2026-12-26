@@ -17,7 +17,7 @@ Why the account matters: Mirno checks SQL before it runs, but a check of text ca
 
 1. Add the connection with any account that sees the tables, for example your own. Then open **Edit connection**.
 2. Under **Hide these columns from agents**, tick the columns that agents may never see.
-3. Choose **Check connection**. Below the result is a script for a read-only account, and one for an account for changes.
+3. Choose **Test connection**. Below the result is a script for a read-only account, and one for an account for changes.
 4. Replace the placeholders and run the script as an administrator. Mirno never runs it.
 5. Enter the new accounts, check again and save. The check says **Agents can use this account** or gives the reason.
 

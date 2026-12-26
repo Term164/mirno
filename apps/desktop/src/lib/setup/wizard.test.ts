@@ -138,6 +138,65 @@ describe("the step that connects", () => {
   });
 });
 
+describe("testing the connection", () => {
+  it("stays on the step, and going on does not connect again", async () => {
+    const { state, transport } = await open();
+    server(state);
+    await state.wizard.test();
+    expect(state.wizard.step).toBe("connect");
+    expect(state.wizard.holding).toBe(false);
+    expect(state.connectionReport?.outcome).toBe("connected");
+    await state.wizard.next();
+    expect(state.wizard.step).toBe("purpose");
+    expect(sent(transport.requests, "checkDraft")).toHaveLength(1);
+  });
+
+  it("connects each time it is asked to", async () => {
+    const { state, transport } = await open();
+    server(state);
+    await state.wizard.test();
+    await state.wizard.test();
+    expect(sent(transport.requests, "checkDraft")).toHaveLength(2);
+  });
+
+  it("asks for what is missing first", async () => {
+    const { state, transport } = await open();
+    await state.wizard.test();
+    expect(state.fields.of("host")).toMatch(/Enter/);
+    expect(state.wizard.holding).toBe(false);
+    expect(sent(transport.requests, "checkDraft")).toHaveLength(0);
+  });
+
+  it("shows where it stopped, and clears that once it works", async () => {
+    const { state } = await open({ reports: [failed, passedReport()] });
+    server(state);
+    await state.wizard.test();
+    expect(state.wizard.holding).toBe(true);
+    expect(state.wizard.skipOffered).toBe(true);
+    await state.wizard.test();
+    expect(state.wizard.holding).toBe(false);
+    expect(state.wizard.skipOffered).toBe(false);
+  });
+
+  it("stays on the step after the yes to an SSH host key", async () => {
+    const needsKey = passedReport({
+      outcome: "needsHostKey",
+      steps: [{ step: "sshHostKey", status: "needsConfirmation", message: "Compare the key." }],
+      hostKey: { algorithm: "ssh-ed25519", fingerprint: FINGERPRINT, pinnedFingerprint: null },
+      server: null,
+      tables: null,
+    });
+    const { state } = await open({ reports: [needsKey, passedReport()] });
+    server(state);
+    Object.assign(state.values, { ssh: true, sshHost: "jump.example.test", sshPort: "22" });
+    state.values.sshUser = "me";
+    await state.wizard.test();
+    await state.acceptHostKey();
+    expect(state.wizard.step).toBe("connect");
+    expect(state.connectionReport?.outcome).toBe("connected");
+  });
+});
+
 describe("the step that says what the database is", () => {
   async function atPurpose(options: Parameters<typeof open>[0] = {}) {
     const opened = await open(options);

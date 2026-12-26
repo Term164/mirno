@@ -222,6 +222,10 @@ How it works is in [Changing data](changes.md).
   Why: The owner found the questions about access on a local database needless and wanted that decided when the connection is added. One long form asked for everything at once. (2026-12-25)
 - The first step connects before it goes on. After a failed check the person can go on without.
   Why: A wrong password is easiest to fix where it was typed, and the third step needs the names of the columns. A server that is off must not stop anyone from saving its address. (2026-12-25)
+- The first step has a button that only tests the connection. How it ended stands beside the buttons, and going on after a good test does not connect again.
+  Why: The owner wants to see that a connection works before going on. The form is longer than the window, so an answer at its end is out of sight. (2026-12-26)
+- The form asks how to reach the server first: address, password, SSH tunnel, encryption. The account for changes comes last.
+  Why: A tunnel decides whether anything connects at all. The second account is for later. (2026-12-26)
 - What a database is has no answer chosen in advance. A test copy counts as a production dump until the person says it holds no production data.
   Why: The answer decides the rules. A wrong guess to the safe side costs a question, and one to the other side costs data. (2026-12-25)
 - Columns to hide are ticked in a list of what the check found, and names like `password_hash` are ticked already for a new connection. The words are in `config/defaults.json`.

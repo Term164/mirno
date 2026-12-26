@@ -224,7 +224,7 @@
             tone="production"
             compact
             title="No connection to Mirno's service"
-            body="Your input is still here. Checking and saving wait until the link is back."
+            body="Your input is still here. Testing and saving wait until the link is back."
             live="alert"
           />
         {:else if setup.serviceGone}

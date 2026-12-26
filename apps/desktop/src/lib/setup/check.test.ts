@@ -116,7 +116,7 @@ describe("what the footer says about the check", () => {
     const fresh = await open();
     expect(fresh.state.checkNote).toEqual({
       checked: false,
-      text: "These settings have not been checked.",
+      text: "These settings have not been tested.",
     });
     const saved = await open({ draft: existing() });
     expect(saved.state.editing).toBe(true);
@@ -127,10 +127,10 @@ describe("what the footer says about the check", () => {
     const { state } = await open({ draft: existing() });
     await state.check();
     expect(state.checkNote.checked).toBe(true);
-    expect(state.checkNote.text).toMatch(/These settings were checked/);
+    expect(state.checkNote.text).toMatch(/These settings were tested/);
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
-    expect(state.checkNote.text).toMatch(/changed the settings after the last check/);
+    expect(state.checkNote.text).toMatch(/changed the settings after the last test/);
     state.values.host = "db.example.test";
     expect(state.checkNote.checked).toBe(true);
   });
@@ -151,7 +151,7 @@ describe("what the footer says about the check", () => {
     await state.check();
     expect(state.checkNote).toEqual({
       checked: true,
-      text: "These settings were checked and the check failed.",
+      text: "These settings were tested and the test failed.",
     });
   });
 
@@ -162,7 +162,7 @@ describe("what the footer says about the check", () => {
     await state.check();
     await state.save();
     expect(state.secrets.inputs.password).toEqual({ change: "keep", text: "" });
-    expect(state.checkNote.text).toBe("These settings were checked. Mirno connected.");
+    expect(state.checkNote.text).toBe("These settings were tested. Mirno connected.");
     state.values.host = "elsewhere.example.test";
     expect(state.checkNote.checked).toBe(false);
   });

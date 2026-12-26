@@ -92,13 +92,13 @@ export function checkSummary(report: CheckReport): string {
       return catalog ? `Connected. ${catalog.message}` : "Connected.";
     }
     case "needsHostKey":
-      return "The check stopped. Compare the SSH host key before going on.";
+      return "The test stopped. Compare the SSH host key before going on.";
     case "failed":
-      return "The check failed. The steps show where it stopped.";
+      return "The test failed. The steps show where it stopped.";
     default:
       return unknownKind(
         report.outcome,
-        "The check ended. The steps show what happened.",
+        "The test ended. The steps show what happened.",
         "check outcome",
       );
   }
@@ -112,9 +112,9 @@ export function checkTitle(report: CheckReport): string {
     case "needsHostKey":
       return "Stopped before login";
     case "failed":
-      return "The check failed";
+      return "The test failed";
     default:
-      return unknownKind(report.outcome, "The check ended", "check outcome");
+      return unknownKind(report.outcome, "The test ended", "check outcome");
   }
 }
 
@@ -126,17 +126,17 @@ export function checkTitle(report: CheckReport): string {
 export function checkedNote(fresh: CheckReport | null, hadReport: boolean): string {
   if (!fresh) {
     return hadReport
-      ? "You changed the settings after the last check. These settings have not been checked."
-      : "These settings have not been checked.";
+      ? "You changed the settings after the last test. These settings have not been tested."
+      : "These settings have not been tested.";
   }
   switch (fresh.outcome) {
     case "connected":
-      return "These settings were checked. Mirno connected.";
+      return "These settings were tested. Mirno connected.";
     case "needsHostKey":
-      return "These settings were checked. The check stopped at the SSH host key.";
+      return "These settings were tested. The test stopped at the SSH host key.";
     case "failed":
-      return "These settings were checked and the check failed.";
+      return "These settings were tested and the test failed.";
     default:
-      return unknownKind(fresh.outcome, "These settings were checked.", "check outcome");
+      return unknownKind(fresh.outcome, "These settings were tested.", "check outcome");
   }
 }

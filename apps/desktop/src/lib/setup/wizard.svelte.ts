@@ -33,12 +33,13 @@ export interface WizardHost {
   readonly projectEditor: ProjectEditor;
   readonly pins: { readonly key: string };
   readonly formKey: string;
+  readonly focusResults: FocusSignal;
   /** The report about the connection as it is now, or null. */
   readonly connectionReport: CheckReport | null;
   readonly busy: boolean;
   /** Shows the problems of the steps so far. Returns whether there are none. */
   validate(): boolean;
-  check(): Promise<void>;
+  check(options?: { quietly?: boolean }): Promise<void>;
   save(): Promise<void>;
 }
 
@@ -57,6 +58,8 @@ export class SetupWizard {
   step = $state<SetupStep>("connect");
   /** The step stays to show what a check found. */
   holding = $state(false);
+  /** The person asked to try the connection, not to go on. It lasts until they go on. */
+  testing = $state(false);
   /** What the check was about that the step stayed for. */
   #heldFor: string | null = null;
   /** The name the window filled in. It follows the database until the person types one. */
@@ -92,8 +95,31 @@ export class SetupWizard {
     return checkSession.error !== null || connectionReport?.outcome === "failed";
   }
 
+  /** Tries the connection and stays, so the person sees whether it works. */
+  async test(): Promise<void> {
+    const host = this.#host;
+    if (host.busy || this.step !== "connect") return;
+    this.#suggestName();
+    if (!host.validate()) return;
+    this.testing = true;
+    // Good news stands beside the button. Only trouble has a place to go to.
+    await host.check({ quietly: true });
+    if (this.connectedWell) {
+      this.holding = false;
+      return;
+    }
+    this.#hold();
+    if (host.connectionReport) host.focusResults.request();
+  }
+
+  /** Goes on with what was asked for before Mirno had a question of its own. */
+  resume(): Promise<void> {
+    return this.testing ? this.test() : this.next();
+  }
+
   async next(): Promise<void> {
     if (this.#host.busy) return;
+    this.testing = false;
     switch (this.step) {
       case "connect":
         return this.#connect();
@@ -122,8 +148,7 @@ export class SetupWizard {
     if (!host.validate()) return;
     if (host.connectionReport?.outcome !== "connected") {
       await host.check();
-      const report = host.connectionReport;
-      if (report?.outcome !== "connected" || warns(report)) return this.#hold();
+      if (!this.connectedWell) return this.#hold();
     }
     this.#goTo("purpose");
   }
@@ -147,6 +172,12 @@ export class SetupWizard {
       if (step?.status !== "passed") return this.#hold();
     }
     this.#goTo("agents");
+  }
+
+  /** Mirno connected with what is in the form, and found nothing to warn about. */
+  get connectedWell(): boolean {
+    const report = this.#host.connectionReport;
+    return report?.outcome === "connected" && !warns(report);
   }
 
   #hold(): void {

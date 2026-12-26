@@ -111,7 +111,7 @@
     <Field
       id="setup-user"
       label="User name"
-      hint="Use an account that can only read. Agents need one, and the check tells you if this one is."
+      hint="Use an account that can only read. Agents need one, and Mirno tells you if this one is."
       error={setup.fields.of("user")}
     >
       {#snippet children({ id, describedby, invalid })}

@@ -21,7 +21,7 @@
   {#if report?.outcome === "connected"}
     <p class="found">{checkSummary(report)}</p>
   {:else}
-    <p class="found">Mirno has not connected yet. You can check the connection later.</p>
+    <p class="found">Mirno has not connected yet. You can test the connection later.</p>
   {/if}
   <EnvironmentChoice labelledby="step-title" />
 </section>
@@ -33,7 +33,7 @@
   <StateNotice
     tone="production"
     compact
-    title="The account for changes was not checked"
+    title="The account for changes was not tested"
     body={setup.checkSession.error.message}
     live="alert"
   />

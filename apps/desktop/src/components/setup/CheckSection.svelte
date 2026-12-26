@@ -11,7 +11,7 @@
 </script>
 
 <section aria-labelledby="sec-check">
-  <h2 id="sec-check">Check</h2>
+  <h2 id="sec-check">Connection test</h2>
   <p class="intro">
     Mirno connects with these settings and reads the table definitions. Nothing is saved or changed.
   </p>
@@ -24,7 +24,7 @@
       aria-describedby={blocker ? "check-blocker" : undefined}
       onclick={() => void setup.check()}
     >
-      {setup.checkSession.checking ? "Checking" : "Check connection"}
+      {setup.checkSession.checking ? "Testing" : "Test connection"}
     </button>
     {#if setup.checkSession.checking}
       <span class="progress" role="status">Connecting. This can take up to {seconds} seconds.</span>
@@ -37,7 +37,7 @@
     <StateNotice
       tone="production"
       compact
-      title="The check could not run"
+      title="The test could not run"
       body={setup.checkSession.error.message}
       live="alert"
     />

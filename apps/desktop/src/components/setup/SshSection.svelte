@@ -118,12 +118,12 @@
         <p class="s-mono" aria-labelledby="hostkey-label">{pinned}</p>
       {:else if setup.pins.dropped}
         <p class="muted">
-          The host or port changed, so the pinned key no longer applies. Check the connection to see
+          The host or port changed, so the pinned key no longer applies. Test the connection to see
           the key again.
         </p>
       {:else}
         <p class="muted">
-          None yet. Check the connection to see the key the server presents, then confirm it.
+          None yet. Test the connection to see the key the server presents, then confirm it.
         </p>
       {/if}
     </div>

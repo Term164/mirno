@@ -39,7 +39,7 @@ describe("what a finished check says", () => {
     expect(checkTitle(stopped)).toBe("Stopped before login");
     const failed = passedReport({ outcome: "failed" });
     expect(checkSummary(failed)).toMatch(/failed/);
-    expect(checkTitle(failed)).toBe("The check failed");
+    expect(checkTitle(failed)).toBe("The test failed");
   });
 });
 

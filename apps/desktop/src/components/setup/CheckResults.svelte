@@ -78,8 +78,8 @@
     <StateNotice
       tone="review"
       compact
-      title="You changed the form after this check."
-      body="This is the result for the earlier settings. Check again to see the current ones."
+      title="You changed the form after this test."
+      body="This is the result for the earlier settings. Test again to see the current ones."
       live="status"
     />
   {/if}

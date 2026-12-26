@@ -29,7 +29,7 @@
       title={checkBlocker ?? undefined}
       onclick={() => void setup.check()}
     >
-      {setup.checkSession.checking ? "Checking" : "Check these settings"}
+      {setup.checkSession.checking ? "Testing" : "Test these settings"}
     </button>
   {/if}
   <button type="button" class="m-btn" disabled={setup.saving || setup.removing} onclick={onClose}>

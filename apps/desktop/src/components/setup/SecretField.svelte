@@ -19,23 +19,30 @@
   const problem = $derived(setup.fields.of(kind));
   const showInput = $derived(state === "notSet" || input.change === "set");
   const name = $derived(secretName(kind));
+  /** That a connection nobody saved yet has no saved secret goes without saying. */
+  const told = $derived(state !== "notSet" || setup.editing);
 
   const describedby = $derived(
-    [`${id}-state`, problem ? `${id}-error` : null].filter(Boolean).join(" "),
+    [told ? `${id}-state` : null, problem ? `${id}-error` : null].filter(Boolean).join(" ") ||
+      undefined,
   );
 </script>
 
-<div class="secret" role="group" aria-labelledby="{id}-label" aria-describedby={describedby}>
-  <span id="{id}-label" class="label">{label}</span>
+<div class="secret" role="group" aria-label={label} aria-describedby={describedby}>
+  {#if state !== "notSet"}
+    <span class="label">{label}</span>
+  {/if}
 
-  <p id="{id}-state" class="state" data-state={state}>
-    {#if state === "missing" || state === "unavailable"}
-      <CircleAlert size={14} aria-hidden="true" />
-    {:else}
-      <Info size={14} aria-hidden="true" />
-    {/if}
-    <span>{secretStateText(kind, state)}</span>
-  </p>
+  {#if told}
+    <p id="{id}-state" class="state" data-state={state}>
+      {#if state === "missing" || state === "unavailable"}
+        <CircleAlert size={14} aria-hidden="true" />
+      {:else}
+        <Info size={14} aria-hidden="true" />
+      {/if}
+      <span>{secretStateText(kind, state)}</span>
+    </p>
+  {/if}
 
   {#if state !== "notSet"}
     <div class="options" role="radiogroup" aria-label="What to do with the {name}">

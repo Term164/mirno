@@ -391,7 +391,7 @@ export class SetupState {
     const step = this.#stepBlocker();
     if (step) return step;
     if (this.values.engine !== "sqlite" && this.values.ssh && this.pins.key === "") {
-      return "Check the connection and confirm the SSH host key first.";
+      return "Test the connection and confirm the SSH host key first.";
     }
     const report = this.freshReport;
     if (report?.outcome === "needsHostKey") {
@@ -399,7 +399,7 @@ export class SetupState {
     }
     if (report?.identity === "different" && this.checkSession.differentChoice !== "use") {
       return this.checkSession.differentChoice === "decline"
-        ? "You chose not to use the other database. Change the address and check again."
+        ? "You chose not to use the other database. Change the address and test again."
         : "Choose whether to use the other database before saving.";
     }
     return null;
@@ -557,7 +557,7 @@ export class SetupState {
     if (this.pins.changedFrom(finding) !== null && !this.checkSession.keyChangeConfirmed) return;
     this.pins.pin(finding.fingerprint);
     this.fields.leave("sshHost");
-    await (this.guided && this.wizard.step === "connect" ? this.wizard.next() : this.check());
+    await (this.guided && this.wizard.step === "connect" ? this.wizard.resume() : this.check());
   }
 
   /* ---------- save and remove ---------- */

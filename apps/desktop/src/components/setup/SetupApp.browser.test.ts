@@ -171,14 +171,14 @@ describe("the setup form", () => {
 
   it("does not take the focus from someone who types while a check runs", async () => {
     await mountSetup({ draft: saved(), delayMs: 80 });
-    const start = page.getByRole("button", { name: "Check connection" });
+    const start = page.getByRole("button", { name: "Test connection" });
     await start.click();
     const name = page.getByLabelText("Name");
     await name.click();
     const results = page.getByRole("region", { name: "Connected" });
     await expect.element(results).toBeVisible();
     expect(document.activeElement).toBe(name.element());
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await vi.waitFor(() => expect(document.activeElement).toBe(results.element()));
   });
 
@@ -265,7 +265,7 @@ describe("the setup form", () => {
       refuseKeep: { password: true },
     });
     await page.getByLabelText("Host").fill("other.example.test");
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect
       .element(page.getByRole("group", { name: "Password" }).getByText(/Enter the password again/))
       .toBeVisible();
@@ -325,7 +325,7 @@ describe("the check", () => {
       message: "Changes will not work with this account. It owns objects.",
     });
     await mountSetup({ draft: saved(), reports: [report] });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText(/It owns objects/)).toBeVisible();
     await expect
       .element(page.getByRole("textbox", { name: "SQL script for an account for changes" }))
@@ -363,7 +363,7 @@ describe("the check", () => {
     await expect.element(save).toHaveAttribute("aria-disabled", "true");
     await save.click({ force: true });
     expect(transport.requests.some((r) => r.kind === "saveDraft")).toBe(false);
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText(FINGERPRINT)).toBeVisible();
     await expect.element(save).toHaveAttribute("aria-disabled", "true");
     await page.getByRole("button", { name: /Trust this key and continue/ }).click();
@@ -384,7 +384,7 @@ describe("the check", () => {
         },
       ],
     });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByRole("alert").getByText(OTHER_FINGERPRINT)).toBeVisible();
     await expect
       .element(page.getByRole("alert").getByText(FINGERPRINT, { exact: true }))
@@ -398,7 +398,7 @@ describe("the check", () => {
       draft: saved(),
       reports: [passedReport({ identity: "different" })],
     });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText(/another database/i).first()).toBeVisible();
     const save = button("Save changes");
     await expect.element(save).toHaveAttribute("aria-disabled", "true");
@@ -422,17 +422,17 @@ describe("the check", () => {
         }),
       ],
     });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText("The account can write.")).toBeVisible();
     await expect.element(page.getByRole("button", { name: /Copy/ })).toBeVisible();
   });
 
   it("marks a report out of date after an edit", async () => {
     await mountSetup({ draft: saved() });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText("Connected.")).toBeVisible();
     await userEvent.type(page.getByLabelText("Host"), "x");
-    await expect.element(page.getByText(/changed the form after this check/i)).toBeVisible();
+    await expect.element(page.getByText(/changed the form after this test/i)).toBeVisible();
   });
 });
 
@@ -440,14 +440,14 @@ describe("what the footer says about the check", () => {
   it("says it plainly before a check, after one, and after an edit, also for a saved connection", async () => {
     await mountSetup({ draft: saved() });
     const footer = page.getByRole("contentinfo");
-    await expect.element(footer.getByText("These settings have not been checked.")).toBeVisible();
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await expect.element(footer.getByText("These settings have not been tested.")).toBeVisible();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect
-      .element(footer.getByText(/These settings were checked\. Mirno connected/))
+      .element(footer.getByText(/These settings were tested\. Mirno connected/))
       .toBeVisible();
     await userEvent.type(page.getByLabelText("Host"), "x");
     await expect
-      .element(footer.getByText(/You changed the settings after the last check/))
+      .element(footer.getByText(/You changed the settings after the last test/))
       .toBeVisible();
   });
 
@@ -474,7 +474,7 @@ describe("what the footer says about the check", () => {
         }),
       ],
     });
-    await page.getByRole("button", { name: "Check connection" }).click();
+    await page.getByRole("button", { name: "Test connection" }).click();
     await expect.element(page.getByText("Connected, but the tables were not read")).toBeVisible();
   });
 });
@@ -541,6 +541,76 @@ describe("a new connection", () => {
     expect(transport.requests.some((r) => r.kind === "createProject" && r.name === "Shop")).toBe(
       true,
     );
+  });
+
+  it("says that a test worked, and that it no longer counts after an edit", async () => {
+    const { transport } = await mountSetup();
+    await fillServer();
+    await button("Test connection").click();
+    const footer = page.getByRole("contentinfo");
+    const result = footer.getByText("Connected. Read 12 tables and views.");
+    await expect.element(result).toBeVisible();
+    // The step stays, and so does the place of the person in it.
+    await expect.element(question("Connect to a database")).toBeVisible();
+    await expect.element(button("Test connection")).toHaveFocus();
+    await page.getByLabelText("Database").fill("shop");
+    await expect.element(result).not.toBeInTheDocument();
+    await expect
+      .element(page.getByText("You changed the connection after the test."))
+      .toBeVisible();
+    expect(transport.requests.some((r) => r.kind === "saveDraft")).toBe(false);
+  });
+
+  it("shows where a test stopped", async () => {
+    await mountSetup({
+      reports: [
+        passedReport({
+          outcome: "failed",
+          steps: [{ step: "login", status: "failed", message: "The server refused the login." }],
+          server: null,
+          identity: "notChecked",
+          agentAccess: { kind: "notChecked" },
+          tables: null,
+        }),
+        passedReport(),
+      ],
+    });
+    await fillServer();
+    await button("Test connection").click();
+    await expect.element(page.getByText("The server refused the login.")).toBeInViewport();
+    await button("Test connection").click();
+    await expect.element(page.getByText("The server refused the login.")).not.toBeInTheDocument();
+    await expect
+      .element(page.getByRole("contentinfo").getByText("Connected. Read 12 tables and views."))
+      .toBeVisible();
+  });
+
+  it("says beside the button when Mirno could not try at all", async () => {
+    await mountSetup({ checkError: { code: "INTERNAL", message: "The service is starting." } });
+    await fillServer();
+    await button("Test connection").click();
+    const footer = page.getByRole("contentinfo");
+    await expect.element(footer.getByText("The service is starting.")).toBeVisible();
+  });
+
+  it("asks how to reach the server before it asks for a second account", async () => {
+    await mountSetup();
+    await expect.element(button("Test connection")).toBeVisible();
+    const parts = page.getByRole("heading", { level: 2 }).elements();
+    expect(parts.map((part) => part.textContent?.trim())).toEqual([
+      "Server",
+      "Password",
+      "SSH tunnel",
+      "Encryption",
+      "Account for changes",
+    ]);
+  });
+
+  it("asks for a password once", async () => {
+    await mountSetup();
+    await expect.element(page.getByLabelText("Password (optional)")).toBeVisible();
+    expect(page.getByText("No password is saved.").elements()).toHaveLength(0);
+    expect(page.getByText("Password", { exact: true }).elements()).toHaveLength(1);
   });
 
   it("goes on with Enter in a field", async () => {
