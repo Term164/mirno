@@ -8,7 +8,7 @@
 //! - PostgreSQL: `postgres:<system identifier>:<database oid>:<role>`, where the role is
 //!   `primary`, or `standby` for a server that only replays another one
 //! - SQLite: `sqlite:<path>:<file id>:birth=<birth time>:app=<application id>`, where the file id
-//!   is `inode:<device>:<inode>`, `index:<volume>:<index>` or `fileid:<volume>:<id>`
+//!   is `inode:<device or 0>:<inode>`, `index:<volume>:<index>` or `fileid:<volume>:<id>`
 
 use std::path::Path;
 

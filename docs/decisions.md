@@ -102,6 +102,8 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: A laptop that slept must not show an error for the first query, and rights that were taken away must not live on in a pooled session. (2026-12-22)
 - A save keeps the learned database identity unless the endpoint changed (file, engine, host, port, database, schema, SSH host or port) or the person accepted a different database. The answer says `same` or `willBeLearned`.
   Why: A new environment, password or restricted column is not a new server. Wiping the identity on every revision would silently trust whatever answers next. (2026-12-22)
+- What is kept of a SQLite file is its path, its number, the time it was made and its application id. The number of the disk counts only while a connection is open, or when the system gives no time.
+  Why: macOS gives a disk another number at each start, so after a restart every SQLite database was refused. The owner's test found it. A deleted file's number is used again, and the time it was made tells the two apart. (2026-12-26)
 - A save that accepts another database carries the `identityToken` of the report that showed it, and the service stores that value as the database the connection expects.
   Why: A flag only forgot the old database, so whichever database answered next was learned. The token binds the acceptance to what the person was shown. (2026-12-22)
 - The names of SQLite functions a read may call come from one list, in `crates/policy`. What only the engine allows, or only the policy, is named beside it with the reason.
