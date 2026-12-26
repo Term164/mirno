@@ -4,6 +4,7 @@ import { EditorView } from "@codemirror/view";
 import { highlightCode, tagHighlighter, tags as t, type Tag } from "@lezer/highlight";
 import { MySQL, PostgreSQL, SQLite, sql, type SQLDialect } from "@codemirror/lang-sql";
 import { unknownKind, type Dialect } from "@mirno/contracts";
+import { measuresLetters } from "./measure";
 
 export function sqlDialect(dialect: Dialect): SQLDialect {
   switch (dialect) {
@@ -98,8 +99,7 @@ export function sqlOnOneLine(text: string, dialect: Dialect | null): SqlToken[] 
   return tokens;
 }
 
-/** Editor chrome shared by the read-only view and the desktop editor. */
-export const mirnoEditorTheme: Extension = EditorView.theme({
+const chrome: Extension = EditorView.theme({
   "&": {
     color: "var(--mirno-ink)",
     backgroundColor: "transparent",
@@ -158,6 +158,9 @@ export const mirnoEditorTheme: Extension = EditorView.theme({
     color: "var(--mirno-accent)",
   },
 });
+
+/** Editor chrome shared by the read-only view and the desktop editor. */
+export const mirnoEditorTheme: Extension = [chrome, measuresLetters];
 
 export const mirnoHighlighting: Extension = syntaxHighlighting(highlight);
 

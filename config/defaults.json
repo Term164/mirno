@@ -288,6 +288,23 @@
     "boundaryContrast": 3,
     "toneDifference": 0.1
   },
+  "codeFont": {
+    "sizePx": 13,
+    "sizesPx": [11, 12, 13, 14, 15, 16, 18],
+    "lineHeight": 1.6,
+    "fromSystem": [
+      "Menlo",
+      "Monaco",
+      "Cascadia Code",
+      "Cascadia Mono",
+      "Consolas",
+      "Ubuntu Mono",
+      "DejaVu Sans Mono",
+      "Noto Sans Mono"
+    ],
+    "fileMaxBytes": 16777216,
+    "nameMaxChars": 40
+  },
   "composer": { "maxHeightPx": 160, "modelsShownMax": 4 },
   "agentPane": {
     "stickToBottomPx": 48,

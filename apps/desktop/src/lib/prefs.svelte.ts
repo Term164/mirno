@@ -12,61 +12,13 @@ import {
   type ThemeKind,
 } from "@mirno/views/plain";
 import { clampSaved, defaultLayout, type SavedLayout } from "./layout";
+import { flag, stored, text, word } from "./stored";
 
 /** Whether the window is light or dark, or follows the system. */
 export type ThemeChoice = "system" | "light" | "dark";
 export type Density = "compact" | "comfortable";
 
 export type ThemeAdded = { added: Theme } | { refused: string };
-
-/** One preference as it is kept: its key, what its text means and how it is written. */
-interface Stored<T> {
-  readonly key: string;
-  read(): T;
-  write(value: T): void;
-}
-
-/** `text` gives null for a value that is not kept, such as the usual one. */
-function stored<T>(
-  key: string,
-  parse: (raw: string | null) => T,
-  text: (value: T) => string | null,
-): Stored<T> {
-  return {
-    key,
-    read: () => {
-      try {
-        return parse(localStorage.getItem(key));
-      } catch {
-        return parse(null);
-      }
-    },
-    write: (value) => {
-      const written = text(value);
-      try {
-        if (written === null) localStorage.removeItem(key);
-        else localStorage.setItem(key, written);
-      } catch {
-        // Storage can be unavailable or full. Preferences then last for this session only.
-      }
-    },
-  };
-}
-
-const text = (key: string): Stored<string | null> =>
-  stored<string | null>(
-    key,
-    (raw) => raw,
-    (value) => value,
-  );
-
-/** One of a few words. Anything else that was stored counts as the first of them. */
-const word = <const T extends string>(key: string, usual: T, ...others: T[]): Stored<T> =>
-  stored(
-    key,
-    (raw) => others.find((other) => other === raw) ?? usual,
-    (value) => value,
-  );
 
 /** Every key of a theme starts like this, which is how another window knows what changed. */
 const THEME_KEY = "mirno.theme";
@@ -80,16 +32,8 @@ const STORED = {
   /** The colours to paint with before the window's code has loaded. `theme-boot.js` reads it. */
   paint: text(`${THEME_KEY}.paint`),
   density: word<Density>("mirno.density", "compact", "comfortable"),
-  checkForUpdates: stored(
-    "mirno.checkForUpdates",
-    (raw) => raw === "yes",
-    (on) => (on ? "yes" : null),
-  ),
-  welcomed: stored(
-    "mirno.welcomed",
-    (raw) => raw === "yes",
-    (seen) => (seen ? "yes" : null),
-  ),
+  checkForUpdates: flag("mirno.checkForUpdates"),
+  welcomed: flag("mirno.welcomed"),
   provider: text("mirno.provider"),
   model: text("mirno.model"),
   effort: text("mirno.effort"),

@@ -505,6 +505,16 @@ How it works is in [Changing data](changes.md).
   Why: "Working" does not tell a slow query from a stuck one. (2026-12-26)
 - A request for access never takes the focus. A shortcut goes to its answer, and starts at **Deny**.
   Why: A person who is typing must not answer by accident. (2026-12-26)
+- SQL, names, values and timings are drawn in JetBrains Mono, which comes with Mirno. A person can choose the font of the system, another code font the system has, or one from a file, and a size for SQL. This replaces the system font that the design language names.
+  Why: The owner asked for a nicer font and a choice. One font for all code keeps the window calm. (2026-12-26)
+- A font of a person's own comes from its file. There is no field for a name.
+  Why: The Mac's web view does not show fonts that a person installed for themselves, so a name would do nothing and give no reason. (2026-12-26)
+- A font from a file must have letters of one width, and the window that approves a change on Production never uses it.
+  Why: Plans line up by width. A font can draw any letter as any other, and Mirno can check colours but not letters. (2026-12-26)
+- Every character is drawn as it is written. Only where SQL is typed, a person can have symbols such as != joined.
+  Why: Fonts can draw two characters as one, and a person who reviews a change must see the ones that run. (2026-12-26)
+- Every view of SQL watches the size of one hidden letter in its font, and measures its lines again when that changes.
+  Why: The editor has no event for it. Its line numbers and cursor stayed where the old font had them. (2026-12-26)
 
 ## The website
 

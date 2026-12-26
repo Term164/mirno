@@ -106,7 +106,11 @@
           placeholder("Write SQL. Nothing runs until you press Run."),
           mirnoHighlighting,
           mirnoEditorTheme,
-          EditorView.theme({ "&": { height: "100%" }, ".cm-scroller": { overflow: "auto" } }),
+          EditorView.theme({
+            "&": { height: "100%" },
+            ".cm-scroller": { overflow: "auto" },
+            ".cm-content": { fontVariantLigatures: "var(--mirno-code-ligatures)" },
+          }),
           Prec.highest(
             keymap.of(
               keys.map(({ key, run: action }) => ({

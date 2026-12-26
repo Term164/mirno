@@ -9,10 +9,18 @@
   /* Fixed brand field. The site hero and the icon use it in every theme. */
   --mirno-deep-water: #102528;
 
+  /* Every character is drawn as it is written, so what a person reads is what runs. */
+  font-variant-ligatures: none;
+
   /* Type */
   --mirno-font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mirno-font-display: "DM Sans", "Inter", ui-sans-serif, system-ui, sans-serif;
-  --mirno-font-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --mirno-font-system-mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --mirno-font-jetbrains: "JetBrains Mono Variable", var(--mirno-font-system-mono);
+  /* SQL, names, values and timings. The settings can put another font here. */
+  --mirno-font-mono: var(--mirno-font-jetbrains);
+  /* Where SQL is written, a person can have != and >= drawn as one symbol. */
+  --mirno-code-ligatures: none;
 
   --mirno-text-ui: 13px;
   --mirno-leading-ui: 20px;
