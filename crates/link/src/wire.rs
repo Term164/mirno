@@ -93,6 +93,7 @@ pub(crate) async fn write(
     message: &impl Serialize,
     most: usize,
 ) -> io::Result<()> {
-    to.write_all(&encode(message, most)?).await?;
-    to.flush().await
+    // Nothing here keeps a part back, so there is nothing to flush. On Windows a flush waits until
+    // the other side has read everything.
+    to.write_all(&encode(message, most)?).await
 }

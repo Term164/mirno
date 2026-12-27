@@ -1,4 +1,4 @@
-use crate::wire::{FromClient, encode};
+use crate::wire::{FromClient, FromServer, LINK_VERSION, encode, read, write};
 use mirno_contracts::{
     Defaults, ErrorCode, ServiceError, ToolCall, ViewPage, ViewRequest, ViewTicket,
 };
@@ -10,17 +10,21 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
+    time::Duration,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
+    sync::{mpsc, oneshot},
+};
 
-/// The way in is a private socket, which only some systems have.
+/// How a system reaches the socket of the app.
 #[cfg_attr(unix, path = "client/unix.rs")]
-#[cfg_attr(not(unix), path = "client/none.rs")]
+#[cfg_attr(windows, path = "client/windows.rs")]
 mod platform;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectError {
-    /// Nobody listens, so the app is closed or this system has no link.
+    /// Nobody listens, so the app is closed.
     #[error("Mirno is not running.")]
     NotRunning,
     /// The app answered and said no. The key may have been taken back.
@@ -79,6 +83,57 @@ impl Drop for Asked<'_> {
     }
 }
 
+/// Returns when the client is dropped.
+async fn send(mut lines: mpsc::UnboundedReceiver<Vec<u8>>, mut writer: impl AsyncWrite + Unpin) {
+    while let Some(line) = lines.recv().await {
+        if writer.write_all(&line).await.is_err() {
+            // The app has gone. Answers it sent before that can still be read.
+            return std::future::pending().await;
+        }
+    }
+}
+
+/// Returns when the app has closed the connection.
+async fn receive(
+    mut reader: BufReader<impl AsyncRead + Unpin>,
+    answers: &Mutex<Option<HashMap<u64, oneshot::Sender<Told>>>>,
+    most: usize,
+) {
+    while let Ok(Some(message)) = read::<FromServer>(&mut reader, most).await {
+        let (id, answer) = match message {
+            FromServer::Answer { id, text, ticket } => {
+                (id, Ok(Reply::Answer(Answer { text, ticket })))
+            }
+            FromServer::Page { id, page } => (id, Ok(Reply::Page(page))),
+            FromServer::Failed { id, error } => (id, Err(error)),
+            FromServer::Welcome | FromServer::Refused { .. } => return,
+        };
+        let asked = answers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            .and_then(|open| open.remove(&id));
+        if let Some(asked) = asked {
+            let _ = asked.send(answer);
+        }
+    }
+}
+
+/// Opens the way in without a greeting, for tests that speak for themselves.
+///
+/// # Errors
+/// Returns an error when nobody listens.
+#[doc(hidden)]
+pub async fn open_silently(
+    socket: &Path,
+    defaults: &Defaults,
+) -> io::Result<(
+    impl AsyncRead + Unpin + Send + 'static,
+    impl AsyncWrite + Unpin + Send + 'static,
+)> {
+    platform::open(socket, defaults.link.message_max_bytes).await
+}
+
 fn gone() -> ServiceError {
     ServiceError::new(
         ErrorCode::AppNotRunning,
@@ -94,7 +149,48 @@ impl Client {
         key: &str,
         defaults: &Defaults,
     ) -> Result<Self, ConnectError> {
-        platform::connect(socket, key, defaults).await
+        let limits = &defaults.link;
+        let most = limits.message_max_bytes;
+        let hello = FromClient::Hello {
+            version: LINK_VERSION,
+            key: key.to_owned(),
+        };
+        let greeting = async {
+            let (reader, mut writer) = platform::open(socket, most).await?;
+            let mut reader = BufReader::new(reader);
+            write(&mut writer, &hello, most).await?;
+            let answer = read::<FromServer>(&mut reader, most).await?;
+            Ok::<_, io::Error>((reader, writer, answer))
+        };
+        let patience = Duration::from_millis(limits.hello_timeout_ms);
+        let (reader, writer) = match tokio::time::timeout(patience, greeting).await {
+            Ok(Ok((reader, writer, Some(FromServer::Welcome)))) => (reader, writer),
+            Ok(Ok((_, _, Some(FromServer::Refused { error })))) => {
+                return Err(ConnectError::Refused(error));
+            }
+            _ => return Err(ConnectError::NotRunning),
+        };
+        let waiting: Waiting = Arc::new(Mutex::new(Some(HashMap::new())));
+        let (outgoing, lines) = mpsc::unbounded_channel::<Vec<u8>>();
+        let answers = Arc::clone(&waiting);
+        tokio::spawn(async move {
+            // Whichever ends first ends the other, and both ends of the connection with it.
+            tokio::select! {
+                () = send(lines, writer) => {}
+                () = receive(reader, &answers, most) => {}
+            }
+            // Dropping the senders ends every call that still waits.
+            answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        });
+        Ok(Self {
+            waiting,
+            next: AtomicU64::new(0),
+            outgoing,
+            most,
+        })
     }
 
     /// False once Mirno has closed the connection. No call made after that was sent.

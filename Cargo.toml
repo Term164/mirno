@@ -23,6 +23,13 @@ mirno-samples = { path = "crates/samples" }
 
 async-trait = "0.1.92"
 chrono = { version = "0.4.46", features = ["serde"] }
+# Windows only: private named pipes, ending a program with everything it started, and telling
+# whether a caller belongs to it.
+interprocess = { version = "2.4.11", features = ["tokio"] }
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "job-object", "kill-on-drop", "creation-flags"] }
+win32job = "2.1.0"
+# Text for the calls of interprocess, which brings it.
+widestring = "1.2.1"
 mysql_async = { version = "0.37.1", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "ring"] }
 rcgen = { version = "0.14.12", default-features = false, features = ["pem", "ring"] }
 russh = { version = "0.66.2", default-features = false, features = ["ring", "cipher-aes-gcm", "cipher-aes-ctr", "key-ecdsa", "key-rsa", "key-encryption"] }

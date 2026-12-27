@@ -1,12 +1,12 @@
 mod key_files;
-
-/// Listening is done on a private socket, which only some systems have.
+/// How a system lets programs of this user connect, and nobody else.
 #[cfg_attr(unix, path = "server/unix.rs")]
-#[cfg_attr(not(unix), path = "server/none.rs")]
+#[cfg_attr(windows, path = "server/windows.rs")]
 mod platform;
+mod session;
 
 use crate::{Guest, Key, KeyDigest, ToolHost};
-use mirno_contracts::Defaults;
+use mirno_contracts::{Defaults, defaults::Link};
 use std::{
     collections::HashMap,
     io,
@@ -15,8 +15,15 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
-use tokio::sync::{Semaphore, watch};
+use tokio::{
+    sync::{Semaphore, watch},
+    task::JoinSet,
+};
+
+/// Says whether the program with this number is one that Mirno started, or was started by it.
+type Family = Arc<dyn Fn(u32) -> bool + Send + Sync>;
 
 /// Whom a key lets in.
 #[derive(Clone)]
@@ -24,8 +31,8 @@ enum Holder {
     /// A program Mirno started, once.
     Started {
         host: Arc<dyn ToolHost>,
-        /// The process group the key is for. Empty until that program has been started.
-        group: watch::Receiver<Option<u32>>,
+        /// Who may use the key. Empty until that program has been started.
+        owner: watch::Receiver<Option<Family>>,
     },
     /// A program a person paired, as often as there are places.
     Paired {
@@ -127,10 +134,26 @@ impl LinkServer {
     /// Starts to listen in a folder of `data_dir` that only this user can open.
     ///
     /// # Errors
-    /// Returns an error when the folder or the socket cannot be made private, when another Mirno
-    /// already listens there, and on systems where a private socket is not supported yet.
+    /// Returns an error when the folder or the socket cannot be made private, and when another
+    /// Mirno already listens there.
     pub async fn start(data_dir: &Path, defaults: &Defaults) -> io::Result<Self> {
-        platform::start(data_dir, defaults).await
+        let limits = defaults.link.clone();
+        let folder = data_dir.join(&limits.folder);
+        platform::private_folder(&folder).await?;
+        let key_files = folder.join(&defaults.pairing.folder);
+        platform::private_folder(&key_files).await?;
+        let socket = folder.join(&limits.socket);
+        let listener = platform::Listener::bind(&socket).await?;
+        let keys = Keys::default();
+        let listening = tokio::spawn(listen(listener, keys.clone(), limits));
+        Ok(Self {
+            keys,
+            socket,
+            key_files,
+            sessions_per_client: defaults.pairing.sessions_per_client_max,
+            sessions: Arc::new(Semaphore::new(defaults.pairing.sessions_max)),
+            listening,
+        })
     }
 
     /// Makes a key for `host`. It opens one connection, for the program named with
@@ -138,12 +161,12 @@ impl LinkServer {
     #[must_use]
     pub fn admit(&self, host: Arc<dyn ToolHost>) -> Pass {
         let key = Key::generate();
-        let (owner, group) = watch::channel(None);
-        let holder = Holder::Started { host, group };
+        let (family, owner) = watch::channel(None);
+        let holder = Holder::Started { host, owner };
         Pass {
             hold: Hold::new(&self.keys, key.digest(), holder),
             key,
-            owner,
+            family,
             socket: self.socket.clone(),
         }
     }
@@ -163,6 +186,54 @@ impl LinkServer {
     }
 }
 
+async fn listen(mut listener: platform::Listener, keys: Keys, limits: Link) {
+    let places = Arc::new(Semaphore::new(limits.connections_max));
+    let mut open = JoinSet::new();
+    loop {
+        while open.try_join_next().is_some() {}
+        let Ok(place) = Arc::clone(&places).acquire_owned().await else {
+            return;
+        };
+        match listener.accept().await {
+            Ok(caller) => {
+                let (keys, limits) = (keys.clone(), limits.clone());
+                open.spawn(async move {
+                    let _place = place;
+                    if let Err(error) = session::serve(caller, &keys, &limits).await {
+                        tracing::debug!(%error, "a link ended with an error");
+                    }
+                });
+            }
+            Err(error) => {
+                tracing::warn!(%error, "a link could not be accepted");
+                // For example no free file handles. Trying again at once would spin.
+                tokio::time::sleep(Duration::from_millis(limits.hello_timeout_ms)).await;
+            }
+        }
+    }
+}
+
+fn not_a_folder() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "something else is in the place of the link folder",
+    )
+}
+
+fn not_a_socket() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "something else is in the place of the socket",
+    )
+}
+
+fn in_use() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AddrInUse,
+        "another Mirno already listens here",
+    )
+}
+
 impl Drop for LinkServer {
     fn drop(&mut self) {
         self.listening.abort();
@@ -174,7 +245,7 @@ impl Drop for LinkServer {
 pub struct Pass {
     hold: Hold,
     key: Key,
-    owner: watch::Sender<Option<u32>>,
+    family: watch::Sender<Option<Family>>,
     socket: PathBuf,
 }
 
@@ -189,10 +260,10 @@ impl Pass {
         &self.socket
     }
 
-    /// Names the process group that may use the key: the program it was made for and what that
-    /// starts. A connection that comes earlier waits for this.
-    pub fn hand_to(&self, group: u32) {
-        self.owner.send_replace(Some(group));
+    /// Says which programs may use the key: the one it was made for and what that starts. Each is
+    /// asked about by its number. A connection that comes earlier waits for this.
+    pub fn hand_to(&self, includes: impl Fn(u32) -> bool + Send + Sync + 'static) {
+        self.family.send_replace(Some(Arc::new(includes)));
     }
 
     /// Takes the key back and waits until no call made with it is running.

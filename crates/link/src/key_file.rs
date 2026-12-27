@@ -62,7 +62,7 @@ impl KeyFile {
     }
 }
 
-/// A new file that only this user can read. Where a file cannot be made private, none is made.
+/// A new file that only this user can read.
 #[cfg(unix)]
 fn new_private_file(path: &Path) -> io::Result<fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -73,7 +73,12 @@ fn new_private_file(path: &Path) -> io::Result<fs::File> {
         .open(path)
 }
 
-#[cfg(not(unix))]
-fn new_private_file(_path: &Path) -> io::Result<fs::File> {
-    Err(io::ErrorKind::Unsupported.into())
+/// A new file in a folder that was made private. On Windows a file gets the permissions of its
+/// folder.
+#[cfg(windows)]
+fn new_private_file(path: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
 }

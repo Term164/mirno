@@ -14,6 +14,8 @@
 //! view travel only when the view itself shows its ticket.
 
 mod client;
+#[cfg(windows)]
+mod door;
 mod gateway;
 mod key;
 mod key_file;
@@ -21,6 +23,8 @@ mod limited;
 mod server;
 mod wire;
 
+#[doc(hidden)]
+pub use client::open_silently;
 pub use client::{Answer, Client, ConnectError};
 pub use gateway::Gateway;
 pub use key::{Key, KeyDigest};
