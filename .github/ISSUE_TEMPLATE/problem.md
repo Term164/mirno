@@ -1,6 +1,7 @@
 ---
 name: Report a problem
 about: Something in Mirno does not work
+labels: bug
 ---
 
 **What did you do, and what happened?**

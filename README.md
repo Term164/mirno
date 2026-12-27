@@ -117,16 +117,16 @@ This covers what goes through Mirno. An agent with its own shell and its own pas
 
 ## Documents
 
-| To                                 | Read                                                                                                                                                                |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use it                             | [What works](docs/capabilities.md), [accounts](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md), [themes](docs/themes.md) |
-| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                                  |
-| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [security](SECURITY.md)                                                       |
-| Work on it                         | [Contributing](CONTRIBUTING.md), [progress](PROGRESS.md), [decisions](docs/decisions.md), [sample data](docs/fixtures.md), [the brief](docs/spec/README.md)         |
+| To                                 | Read                                                                                                                                                                                                                   |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use it                             | [What works](docs/capabilities.md), [accounts](docs/accounts.md), [changing data](docs/changes.md), [backup and recovery](docs/backup.md), [themes](docs/themes.md)                                                    |
+| Ask with agents and other programs | [Agents](docs/agents.md), [paired programs](docs/programs.md), [views in T3 Code](docs/t3-code.md)                                                                                                                     |
+| Judge its safety                   | [Threat model](docs/threat-model.md), [PostgreSQL and MySQL](docs/server-engines.md), [security](SECURITY.md)                                                                                                          |
+| Work on it                         | [Contributing](CONTRIBUTING.md), [progress](PROGRESS.md), [changelog](CHANGELOG.md), [releasing](docs/releasing.md), [decisions](docs/decisions.md), [sample data](docs/fixtures.md), [the brief](docs/spec/README.md) |
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up and what has to pass. Please use made-up data in reports, never rows from a real database.
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains where to start, how to set up and what has to pass, and there is a [code of conduct](CODE_OF_CONDUCT.md). Please use made-up data in reports, never rows from a real database.
 
 Mirno is written in Rust and Svelte, on [Tauri](https://tauri.app).
 

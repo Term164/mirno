@@ -25,6 +25,20 @@ The result is `apps/site/dist`. Any host of static files can serve it. `public/_
 
 `pnpm --filter @mirno/site test` builds the site for a public and for a private repository and opens both in a browser. It checks accessibility, five sizes of window, light and dark, the keyboard, every link, the security headers, and that nothing is asked of another host. It is part of `pnpm verify web`. It needs the same Chromium as the component tests.
 
+## Publish it
+
+It runs on Cloudflare as static files. `wrangler.json` names the addresses. Build it first, then publish with Cloudflare's [Wrangler](https://developers.cloudflare.com/workers/wrangler/), signed in to the account that has the domain:
+
+```bash
+pnpm build:site
+```
+
+```bash
+cd apps/site && wrangler deploy
+```
+
+`wrangler rollback` brings back the version before.
+
 ## Before it goes live
 
 - The repository is public, `product.repository.public` in `config/defaults.json` is `true`, and the links to it were opened once.

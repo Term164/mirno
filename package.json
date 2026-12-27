@@ -23,6 +23,7 @@
     "build:site": "pnpm --filter @mirno/site build",
     "test:parity": "node scripts/test-parity.mjs",
     "test:licenses": "node --test 'tests/licenses/*.test.mjs'",
+    "test:release": "node --test 'tests/release/*.test.mjs'",
     "test:mcp": "node --test 'tests/mcp/*.test.mjs'",
     "test:agents": "node --test 'tests/agents/*.test.mjs'",
     "test:agents:codex": "node --test tests/agents/codex.installed.mjs",

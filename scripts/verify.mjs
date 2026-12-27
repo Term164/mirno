@@ -5,7 +5,8 @@
 //
 // web        Format, types, component tests, the builds of the window and the website, and the
 //            bundled view.
-// licenses   What ships from others: its licenses, and the notices about it.
+// licenses   What ships from others: its licenses, and the notices about it. Also what a release
+//            has to agree on, such as its number.
 // rust       Generated contracts, Clippy and the Rust tests.
 // tools      The programs as others start them: MCP, agents, and the two services compared.
 // servers    The tests on PostgreSQL and MySQL. Needs Docker.
@@ -22,7 +23,7 @@ const GROUPS = {
   web: {
     beside: ["pnpm format:check", "pnpm check", "pnpm test", "pnpm build:web", "pnpm build:site"],
   },
-  licenses: { beside: ["pnpm licenses:check", "pnpm test:licenses"] },
+  licenses: { beside: ["pnpm licenses:check", "pnpm test:licenses", "pnpm test:release"] },
   rust: {
     inTurn: ["pnpm contracts:check", "pnpm lint:rust", "pnpm test:rust"],
   },
