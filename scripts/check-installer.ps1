@@ -32,8 +32,8 @@ Wait-For "the start of the service" {
     Get-ChildItem $log -ErrorAction SilentlyContinue | Select-String "service started" -Quiet
 }
 Wait-For "the window" { $app.Refresh(); $app.MainWindowHandle -ne 0 }
-# The page draws itself after the window is there, and the taskbar fetches the icon.
-Start-Sleep -Seconds 20
+# The page draws itself after the window is there.
+Start-Sleep -Seconds 5
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type -Namespace Native -Name Window -MemberDefinition @"
