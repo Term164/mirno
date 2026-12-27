@@ -146,3 +146,17 @@ jobs:
         run: pnpm test:mcp
       - if: matrix.part == 'programs'
         run: pnpm test:agents
+      - if: matrix.part == 'programs'
+        name: Claude Code and Codex, the way their makers say
+        shell: pwsh
+        run: |
+          $setup = (Get-Content config/defaults.json -Raw | ConvertFrom-Json).agents
+          powershell -ExecutionPolicy ByPass -Command $setup.claudeCode.setup.installWindows
+          powershell -ExecutionPolicy ByPass -Command $setup.codex.setup.installWindows
+          "$HOME\.local\bin" >> $env:GITHUB_PATH
+          "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin" >> $env:GITHUB_PATH
+      # Their model is a script on the same machine, so no account is needed.
+      - if: matrix.part == 'programs'
+        run: pnpm test:agents:codex
+      - if: matrix.part == 'programs'
+        run: pnpm test:agents:views

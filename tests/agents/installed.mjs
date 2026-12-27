@@ -2,14 +2,21 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { fileOf } from "../../scripts/lib/tools.mjs";
 import { JsonLines } from "../lib/json-lines.mjs";
 
 /** The program with this name on this computer, and its version. */
 export function installed(name) {
   try {
-    const program = execFileSync("/bin/sh", ["-c", `command -v ${name}`], {
+    const [find, args] =
+      process.platform === "win32"
+        ? ["where.exe", [fileOf(name)]]
+        : ["/bin/sh", ["-c", `command -v ${name}`]];
+    const found = execFileSync(find, args, {
       encoding: "utf8",
-    }).trim();
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+    const program = found.split(/\r?\n/)[0];
     const version = execFileSync(program, ["--version"], { encoding: "utf8" }).trim();
     return { program, version: /\d+\.\d+\.\d+\S*/.exec(version)[0] };
   } catch {

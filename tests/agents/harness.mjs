@@ -25,7 +25,7 @@ const onWindows = process.platform === "win32";
 let launcher;
 
 /** Puts a script in the place of a program. */
-function place(source, program) {
+export function place(source, program) {
   if (!onWindows) {
     copyFileSync(source, program);
     chmodSync(program, 0o755);

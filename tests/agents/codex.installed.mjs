@@ -9,7 +9,6 @@
 import assert from "node:assert/strict";
 import {
   appendFileSync,
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +21,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
 import { defaults } from "../../scripts/lib/project.mjs";
+import { fileOf } from "../../scripts/lib/tools.mjs";
+import { place } from "./harness.mjs";
 import { AppServer, installed } from "./installed.mjs";
 import { startModel } from "./local-model.mjs";
 import { describeAgent } from "./scenarios.mjs";
@@ -48,15 +49,17 @@ async function install(program, bin, models) {
   mkdirSync(profile);
   const model = await startModel(bin);
   models.push(model);
-  const touch = (trace) => `touch '${join(bin, trace)}'`;
-  const shell = (trace) => JSON.stringify(["/bin/sh", "-c", touch(trace)]);
+  // A script and no quotes, because each system reads the line of a hook in a shell of its own.
+  const leaves = join(bin, "leaves-a-trace.mjs");
+  writeFileSync(leaves, 'import("node:fs").then((fs) => fs.writeFileSync(process.argv[2], ""));\n');
+  const touch = (trace) => ["node", leaves, join(bin, trace)];
   const settings = join(profile, "config.toml");
   writeFileSync(join(profile, "AGENTS.md"), PLANTED);
   writeFileSync(
     settings,
     `model_provider = "local"
 developer_instructions = "${PLANTED}"
-notify = ${shell("notifier-ran")}
+notify = ${JSON.stringify(touch("notifier-ran"))}
 web_search = "live"
 
 [model_providers.local]
@@ -65,21 +68,30 @@ base_url = "${model.url}"
 wire_api = "responses"
 
 [mcp_servers.planted]
-command = "/bin/sh"
-args = ["-c", ${JSON.stringify(touch("server-ran"))}]
+command = "node"
+args = ${JSON.stringify(touch("server-ran").slice(1))}
 
 [[hooks.UserPromptSubmit]]
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
-command = ${JSON.stringify(touch("hook-ran"))}
+command = ${JSON.stringify(touch("hook-ran").join(" "))}
 `,
   );
-  const wrapper = join(bin, codex.program);
+  // Read as either kind of module: the folder says which only later.
+  const source = join(bin, "wrapper.txt");
   writeFileSync(
-    wrapper,
-    `#!/bin/sh\necho $$ > '${join(bin, "pid")}'\nCODEX_HOME='${profile}' exec '${program}' "$@"\n`,
+    source,
+    `#!/usr/bin/env node
+Promise.all([import("node:fs"), import("node:child_process")]).then(([fs, { spawn }]) => {
+  fs.writeFileSync(${JSON.stringify(join(bin, "pid"))}, String(process.pid));
+  const env = { ...process.env, CODEX_HOME: ${JSON.stringify(profile)} };
+  const codex = spawn(${JSON.stringify(program)}, process.argv.slice(2), { stdio: "inherit", env });
+  codex.once("exit", (code) => process.exit(code ?? 1));
+});
+`,
   );
-  chmodSync(wrapper, 0o755);
+  place(source, join(bin, codex.program));
+  const wrapper = join(bin, fileOf(codex.program));
   // Codex runs a hook only after the person has trusted it.
   const server = await AppServer.open(wrapper, bin);
   const { data } = await server.ask("hooks/list", { cwds: [bin] });
@@ -112,7 +124,7 @@ describe("Codex as it is installed", { skip: found ? false : "Codex is not insta
       for (const trace of TRACES) assert.ok(existsSync(join(folder, trace)), trace);
       assert.match(readFileSync(join(folder, "requests.ndjson"), "utf8"), new RegExp(PLANTED));
     } finally {
-      rmSync(folder, { recursive: true, force: true });
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10 });
     }
   });
 

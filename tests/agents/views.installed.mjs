@@ -34,7 +34,11 @@ before(async () => {
 after(() => app?.stop());
 
 /** What a program needs to run on its own. Nothing of the person is in it. */
-const bare = (home) => ({ PATH: process.env.PATH, TMPDIR: process.env.TMPDIR, HOME: home });
+function bare(home) {
+  const { PATH, TMPDIR, SystemRoot, ComSpec, PATHEXT, TEMP, TMP } = process.env;
+  const windows = { SystemRoot, ComSpec, PATHEXT, TEMP, TMP, USERPROFILE: home };
+  return { PATH, HOME: home, ...(process.platform === "win32" ? windows : { TMPDIR }) };
+}
 
 const notes = (folder, name) =>
   readFileSync(join(folder, name), "utf8").trim().split("\n").map(JSON.parse);
