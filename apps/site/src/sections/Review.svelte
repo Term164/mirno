@@ -32,7 +32,10 @@
 <section class="wide section" id="review">
   <div class="stack">
     <h2>Three rows. One decision.</h2>
-    <p>A proposed change does nothing until you approve the exact rows.</p>
+    <p>
+      A proposed change does nothing until you approve the exact rows. Production has a window of
+      its own for that. On a local database the system dialog asks at once.
+    </p>
   </div>
   <div class="halves">
     <div>

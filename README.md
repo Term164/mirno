@@ -25,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/investigation-dark.png">
-    <img src="docs/images/investigation-light.png" alt="Mirno with a question on the right, and in the middle the SQL that answered it, a line chart of weekly signups by country and the label Production, Read only">
+    <img src="docs/images/investigation-light.png" alt="Mirno with the conversation on the right, and in the middle the SQL that answered it, a line chart of weekly signups by country and the label Production, Read only">
   </picture>
 </p>
 
@@ -38,12 +38,24 @@ You have the right SQL open, two connections that look alike, and your finger ab
 
 - **You always know where you are.** Every tab keeps the database it was opened on, with its name, colour and symbol. Switching to another environment never moves your work.
 - **Answers you can check.** The agent shows its SQL, its dates and its rows, as a table or a chart. You can edit the query and run it yourself.
+- **Your way through a large database.** Hundreds of tables open as a map of areas. Click a table to keep what it is connected to, or open a row and walk to the rows that belong to it.
 - **Your own agent.** Mirno starts the Claude Code or Codex you have installed and signed in to. It sells no tokens and never reads your sign-in. No agent? The client works without one.
-- **Agents ask first.** Before an agent reads, you see which tables it wants and whether rows go to a remote model. You can hide columns, and take the access back.
+- **Agents ask first.** Before an agent reads, you see which tables it wants and whether rows go to a remote model. You can hide columns, and take the access back. On a local database you decide how often it asks.
 - **Changes you review.** An agent can only draft a change. You see each row with its old and new value, and a system dialog has the last word.
 - **A way back.** A saved change can be reverted for seven days, as long as nobody has touched those rows since.
 - **Made to look at all day.** Light and dark, the four flavours of Catppuccin, or [a theme of your own](docs/themes.md). SQL is in JetBrains Mono, or in [the font you like](docs/themes.md#the-code-font). Production stands out in every one of them.
 - **Local and quiet.** No account, no telemetry. Mirno looks for a newer version only when you ask it to. Conversations and SQL are encrypted on your computer, and passwords stay in its credential store.
+
+## 276 tables. One picture.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
+    <img src="docs/images/map-light.png" alt="A map of a made-up shop with 276 tables in 16 areas, such as orders, products and users, and lines between the areas that are connected">
+  </picture>
+</p>
+
+Mirno puts tables that belong together into areas, from their foreign keys and names. You can name the areas yourself, or let your agent suggest names. The Explorer uses the same ones.
 
 ## Three rows. One decision.
 

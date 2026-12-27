@@ -17,7 +17,8 @@ The result is `apps/site/dist`. Any host of static files can serve it. `public/_
 - `config/site.json` has the address of the site. `product.repository` in `config/defaults.json` has the one of the repository. While its `public` is `false`, the site has no link to the repository, no commands to build Mirno and no list of documents.
 - Limits such as the number of rows come from `config/defaults.json`.
 - `src/sections` has the parts of the page. The words must agree with [`docs/capabilities.md`](../../docs/capabilities.md) and [`docs/threat-model.md`](../../docs/threat-model.md), and follow [section 05 of the design language](../../docs/spec/design-language.md).
-- `public/pictures` comes from the real app on sample data. After a change to how the window looks, run `pnpm screenshots site`.
+- What the site says of Codex must agree with `docs/agents.md`. A test compares the two, and the number of tables with the sample.
+- `public/pictures` comes from the real app on sample data. The map comes from the in-memory service of the component tests, because no sample file has that many tables. After a change to how the window looks, run `pnpm screenshots site`.
 - `public/share.png` is what others show when they link to the site. After a change to the headline, run `pnpm --filter @mirno/site share`.
 
 ## Tests
@@ -27,6 +28,5 @@ The result is `apps/site/dist`. Any host of static files can serve it. `public/_
 ## Before it goes live
 
 - The repository is public, `product.repository.public` in `config/defaults.json` is `true`, and the links to it were opened once.
-- Codex has given a real answer through Mirno. The site presents Codex as working, and `docs/capabilities.md` still says that this was not seen.
 - Cloudflare adds nothing of its own. Its Web Analytics adds a script and its bot protection can set a cookie, and the site says it has neither.
 - The headers of `public/_headers` arrive with the live page, an unknown address shows the error page, and `mirno.dev` answers over HTTPS.

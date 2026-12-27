@@ -1,7 +1,7 @@
 {
   "access": {
-    "width": 400,
-    "height": 512
+    "width": 392,
+    "height": 365
   },
   "gain": {
     "width": 1440,
@@ -11,13 +11,21 @@
     "width": 620,
     "height": 1000
   },
+  "map": {
+    "width": 992,
+    "height": 567
+  },
+  "map-narrow": {
+    "width": 421,
+    "height": 640
+  },
   "receipt": {
-    "width": 616,
-    "height": 282
+    "width": 608,
+    "height": 274
   },
   "receipt-narrow": {
-    "width": 376,
-    "height": 322
+    "width": 368,
+    "height": 314
   },
   "review": {
     "width": 860,
@@ -26,5 +34,13 @@
   "review-narrow": {
     "width": 400,
     "height": 720
+  },
+  "row": {
+    "width": 924,
+    "height": 262
+  },
+  "row-narrow": {
+    "width": 384,
+    "height": 517
   }
 }

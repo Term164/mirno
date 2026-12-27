@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { largeTables } from "../../desktop/src/lib/testing/large.ts";
 import { build, openBrowser, serve, site } from "../scripts/serve.mjs";
 
 const root = join(site, "..", "..");
@@ -232,6 +233,22 @@ describe("the page", () => {
       const cells = row.split(/\s*\t\s*/);
       if (cells[0] !== "Country") assert.ok(totals.includes(`| ${cells.join(" | ")} |`), row);
     }
+    await close();
+  });
+
+  it("counts the tables of the map as the sample does", async () => {
+    const { page, close } = await open("public");
+    const heading = await page.locator("#around h2").innerText();
+    assert.match(heading, new RegExp(`\\b${largeTables().length} tables\\b`));
+    await close();
+  });
+
+  it("says of Codex what the documents say", async () => {
+    const unseen = /has not answered a real question/;
+    assert.match(read("docs/agents.md"), unseen, "say on the site that Codex answers");
+    const { page, close } = await open("public");
+    assert.match(await page.locator("#agents").innerText(), unseen);
+    assert.match(await page.locator("#works").innerText(), unseen);
     await close();
   });
 

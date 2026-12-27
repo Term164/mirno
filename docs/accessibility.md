@@ -4,7 +4,7 @@ What Mirno does for people who use the keyboard, a screen reader or a large zoom
 
 ## What is tested
 
-`pnpm test` opens some forty states of the windows: every sample, each settings section, menus, the command palette, results, the cell editor, the review window and the connection window. Each one is opened on these screens:
+`pnpm test` opens more than sixty states of the windows: every sample, each settings section, menus, the command palette, results, the cell editor, the maps, a followed row, the welcome, the review window and the connection window. Each one is opened on these screens:
 
 | Screen                                 | Theme                                                  |
 | -------------------------------------- | ------------------------------------------------------ |

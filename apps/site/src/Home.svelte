@@ -1,6 +1,7 @@
 <script lang="ts">
   import { address, sourceIsPublic } from "./links";
   import Agents from "./sections/Agents.svelte";
+  import Around from "./sections/Around.svelte";
   import Bottom from "./sections/Bottom.svelte";
   import Build from "./sections/Build.svelte";
   import Documents from "./sections/Documents.svelte";
@@ -13,7 +14,7 @@
 
   const title = "Mirno: make production less scary";
   const description =
-    "An open-source desktop client for PostgreSQL, MySQL and SQLite. Ask with Claude Code or Codex, see the SQL, and review the exact rows of a change before you approve it.";
+    "An open-source desktop client for PostgreSQL, MySQL and SQLite. Ask with the coding agent you already use, see the SQL, and review the exact rows of a change before you approve it.";
 </script>
 
 <svelte:head>
@@ -34,6 +35,7 @@
   <Hero />
   <Targets />
   <Evidence />
+  <Around />
   <Review />
   <Agents />
   <Works />

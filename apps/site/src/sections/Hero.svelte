@@ -8,8 +8,8 @@
   <div class="wide text">
     <h1>Make production less scary.</h1>
     <p class="lead">
-      Mirno is an open-source desktop client for PostgreSQL, MySQL and SQLite. Ask with the Claude
-      Code or Codex you already use. See the SQL, check the rows and decide what changes.
+      Mirno is an open-source desktop client for PostgreSQL, MySQL and SQLite. Ask with the coding
+      agent you already use. See the SQL, check the rows and decide what changes.
     </p>
     <div class="actions">
       {#if sourceIsPublic}
@@ -36,7 +36,7 @@
       narrow
       first
       drawn="(min-width: 1296px) 1200px, 100vw"
-      alt="Mirno with a question and its answer on the right: Slovenia gained 19 signups, from 48 to 67. In the middle are the SQL that answered it, the button Run on Production, a bar chart of the change in each country and the label Production, Read only."
+      alt="Mirno with the conversation on the right: Slovenia gained 19 signups, from 48 to 67. In the middle are the SQL that answered it, the button Run on Production, a bar chart of the change in each country and the label Production, Read only."
       caption="A question to Production, and the SQL that answered it. Sample data and a simulated agent."
     />
   </div>

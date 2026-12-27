@@ -11,18 +11,24 @@
     },
     {
       area: "Change and undo",
-      today: `Update up to ${defaults.changes.rowsMax} rows of one table, on SQLite, PostgreSQL 18 and MySQL 8.4`,
-      later: "Inserting and deleting rows, changing table definitions",
+      today: `Update up to ${defaults.changes.rowsMax} rows of one table, on SQLite, PostgreSQL 18 and MySQL 8.4. Add and delete rows on a local database`,
+      later: "Adding and deleting rows elsewhere, changing table definitions",
     },
     {
       area: "Agents",
-      today: "Claude Code and Codex. Other programs that speak MCP can be paired",
-      later: "An agent whose model runs on your computer",
+      today: "Claude Code. Other programs that speak MCP can be paired",
+      later:
+        "Codex is built in, but has not answered a real question. An agent whose model runs on your computer",
     },
     {
       area: "Results",
-      today: "Table, chart and plan. Rows can be copied, or exported as CSV or JSON",
+      today: "Table, chart and plan. Rows can be copied, or saved as CSV or JSON",
       later: "Excel files",
+    },
+    {
+      area: "Look",
+      today: "Light and dark, Catppuccin, your own theme and your own code font",
+      later: "",
     },
     {
       area: "Platforms",
@@ -57,7 +63,9 @@
           <td>
             {#if today}<span class="label">Today:{" "}</span>{today}{/if}
           </td>
-          <td><span class="label">Not yet:{" "}</span>{later}</td>
+          <td>
+            {#if later}<span class="label">Not yet:{" "}</span>{later}{/if}
+          </td>
         </tr>
       {/each}
     </tbody>
