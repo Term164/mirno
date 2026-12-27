@@ -81,12 +81,7 @@ async fn closing_the_dialog_or_picking_something_else_changes_nothing() {
     let text = h.dir.join("notes.txt");
     std::fs::write(&text, "not a program").unwrap();
     let gone = h.dir.join("gone");
-    let mut wrong = vec![h.dir.clone(), gone, "claude".into()];
-    // Elsewhere every file counts as one that can be started.
-    if cfg!(unix) {
-        wrong.push(text);
-    }
-    for file in wrong {
+    for file in [h.dir.clone(), gone, "claude".into(), text] {
         let refused = choose(&h, Some(file)).await.unwrap_err();
         assert_eq!(refused.code, ErrorCode::InvalidRequest);
     }

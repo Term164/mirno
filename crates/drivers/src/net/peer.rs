@@ -180,6 +180,9 @@ mod imp {
     use std::{net::SocketAddr, path::PathBuf};
     use tokio::process::Command;
 
+    /// The app has no console, so this would open a window for a moment.
+    const NO_WINDOW: u32 = 0x0800_0000;
+
     fn netstat_path() -> Option<PathBuf> {
         let root = std::env::var_os("SystemRoot")?;
         Some(PathBuf::from(root).join("System32").join("netstat.exe"))
@@ -194,7 +197,9 @@ mod imp {
             return false;
         };
         let mut command = Command::new(path);
-        command.args(["-ano", "-p", "TCP"]);
+        command
+            .args(["-ano", "-p", "TCP"])
+            .creation_flags(NO_WINDOW);
         let Some(output) = run::output(command).await else {
             return false;
         };
