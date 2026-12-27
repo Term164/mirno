@@ -144,19 +144,37 @@ jobs:
           retention-days: 7
       - if: matrix.part == 'programs'
         run: pnpm test:mcp
-      - if: matrix.part == 'programs'
+      - if: ${{ !cancelled() && matrix.part == 'programs' }}
         run: pnpm test:agents
-      - if: matrix.part == 'programs'
-        name: Claude Code and Codex, the way their makers say
+
+  windows-agents:
+    # Runs what the makers of the agents offer today, which nobody here has checked. So it saves no
+    # cache that another job reads, and makes nothing that people install.
+    name: Claude Code and Codex on Windows
+    if: ${{ inputs.windows-only || inputs.system == 'all' }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Install them the way their makers say
         shell: pwsh
         run: |
-          $setup = (Get-Content config/defaults.json -Raw | ConvertFrom-Json).agents
-          powershell -ExecutionPolicy ByPass -Command $setup.claudeCode.setup.installWindows
-          powershell -ExecutionPolicy ByPass -Command $setup.codex.setup.installWindows
+          $agents = (Get-Content config/defaults.json -Raw | ConvertFrom-Json).agents
+          powershell -ExecutionPolicy ByPass -Command $agents.claudeCode.setup.installWindows
+          powershell -ExecutionPolicy ByPass -Command $agents.codex.setup.installWindows
           "$HOME\.local\bin" >> $env:GITHUB_PATH
           "$env:LOCALAPPDATA\Programs\OpenAI\Codex\bin" >> $env:GITHUB_PATH
       # Their model is a script on the same machine, so no account is needed.
-      - if: matrix.part == 'programs'
-        run: pnpm test:agents:codex
-      - if: matrix.part == 'programs'
+      - run: pnpm test:agents:codex
+      - if: ${{ !cancelled() }}
         run: pnpm test:agents:views
