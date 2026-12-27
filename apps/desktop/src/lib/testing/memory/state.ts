@@ -76,6 +76,8 @@ export interface MemorySeed {
   accessRequests?: AccessRequest[];
   /** The version of the newest release. With one, the pages of Mirno on the web are public. */
   newestRelease?: string;
+  /** Whether everyone can open the repository. What the settings say, unless a test says it. */
+  publicPages?: boolean;
   /** What every database holds, instead of the tables of Lumen. */
   tables?: CatalogTable[];
   /** Result pages for versions that already ran. */
@@ -122,6 +124,7 @@ export class MemoryState {
 
   constructor(seed: MemorySeed, options: Partial<MemoryOptions> = {}) {
     this.options = { ...defaultMemoryOptions, ...options };
+    if (seed.publicPages !== undefined) this.publicPages = seed.publicPages;
     if (seed.newestRelease !== undefined) {
       this.publicPages = true;
       this.newestRelease = seed.newestRelease;

@@ -10,11 +10,9 @@ import { createMemoryTransport } from "../../lib/testing/memory-transport";
 beforeEach(() => page.viewport(1100, 800));
 afterEach(() => prefs.setCheckForUpdates(false));
 
-async function openWindow(newestRelease?: string) {
+async function openWindow(help: { newestRelease?: string; publicPages?: boolean } = {}) {
   const { seed } = fixture("fresh");
-  const transport = createMemoryTransport(
-    newestRelease === undefined ? seed : { ...seed, newestRelease },
-  );
+  const transport = createMemoryTransport({ ...seed, ...help });
   await render(App, {
     client: new MirnoClient(transport),
     transport,
@@ -35,7 +33,7 @@ const newer = page.getByRole("button", { name: "Mirno 9.0.0 is available" });
 
 describe("updates", () => {
   it("are looked for when a person asks, and lead to the download page", async () => {
-    const service = await openWindow("9.0.0");
+    const service = await openWindow({ newestRelease: "9.0.0" });
     await openHelp();
     await expect.element(newer).not.toBeInTheDocument();
     await updates.getByRole("button", { name: "Check for updates" }).click();
@@ -45,7 +43,7 @@ describe("updates", () => {
   });
 
   it("are looked for at the start only once a person turned that on", async () => {
-    await openWindow("9.0.0");
+    await openWindow({ newestRelease: "9.0.0" });
     await openHelp();
     await updates.getByRole("checkbox", { name: "Check when Mirno starts" }).click();
     expect(prefs.checkForUpdates).toBe(true);
@@ -53,12 +51,12 @@ describe("updates", () => {
     // A start knows only what was stored.
     prefs.checkForUpdates = false;
     prefs.load();
-    await openWindow("9.0.0");
+    await openWindow({ newestRelease: "9.0.0" });
     await expect.element(newer.first()).toBeVisible();
   });
 
   it("have a reason and no button while there are no public releases", async () => {
-    await openWindow();
+    await openWindow({ publicPages: false });
     await openHelp();
     await expect.element(updates.getByText(/no public releases yet/)).toBeVisible();
     await expect.element(updates.getByRole("button")).not.toBeInTheDocument();
@@ -82,7 +80,7 @@ describe("the problem report", () => {
 
 describe("the menu bar of the system", () => {
   it("opens the help, the update check and the shortcuts in the window", async () => {
-    const service = await openWindow("9.0.0");
+    const service = await openWindow({ newestRelease: "9.0.0" });
     await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     service.emit({ kind: "menu", action: "reportProblem" });
     await expect.element(problem).toBeVisible();

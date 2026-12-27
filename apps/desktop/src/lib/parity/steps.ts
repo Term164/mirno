@@ -102,7 +102,9 @@ export const COVERAGE: Record<RequestKind, "step" | { exempt: string }> = {
   settleOutcome: "step",
   forgetRecovery: "step",
   addSample: "step",
-  checkForUpdate: "step",
+  checkForUpdate: {
+    exempt: "The real service asks the page of the releases from the app, which the bridge cannot.",
+  },
   getProblemReport: "step",
   openHelp: {
     exempt: "The real service opens a page or a folder, which the bridge has no screen for.",
@@ -959,7 +961,6 @@ export const STEPS: Step[] = [
     request: () => ({ kind: "addSample" }),
     exact: (response) => response.kind === "addSample" && response.connection.name,
   },
-  { name: "look for a newer version", request: () => ({ kind: "checkForUpdate" }) },
   { name: "read a problem report", request: () => ({ kind: "getProblemReport" }) },
   { name: "list paired programs", request: () => ({ kind: "listClients" }) },
   {
