@@ -32,7 +32,7 @@
 You have the right SQL open, two connections that look alike, and your finger above Enter. Mirno is built for that moment. Ask a question in plain English, follow the answer back to the SQL, and see exactly which rows a change would touch before you decide.
 
 > [!NOTE]
-> Mirno is in early development. There are no downloads yet, so you build it from source. It has only been tested on made-up data.
+> Mirno is in early development, and has only been tested on made-up data. [Download it](https://github.com/Term164/mirno/releases/latest) for a Mac with Apple silicon and macOS 14 or later, or [build it from source](#build-it-from-source).
 
 ## What you get
 
@@ -88,6 +88,12 @@ Rows can be added and deleted on local databases only. Not there yet: changing t
 
 ## Try it
 
+[Download the disk image](https://github.com/Term164/mirno/releases/latest), open it and drag Mirno into your Applications folder. It works without an account. On the first start you can open a sample shop with made-up data, or connect a database of your own.
+
+When you connect a real database, your own login is enough to start. Outside Production, Mirno uses it once to create an account that can only read. For Production it writes the [script](docs/accounts.md) for your administrator.
+
+## Build it from source
+
 You need [`rustup`](https://rustup.rs), Node 22 or later and pnpm 11. Mirno opens with made-up data, so you can look around before you connect anything.
 
 ```bash
@@ -103,8 +109,6 @@ pnpm dev:desktop
 ```
 
 To use a browser instead of the native window, run `pnpm dev:web`. The [demo](docs/demo.md) leads through everything in about ten minutes.
-
-When you connect a real database, your own login is enough to start. Outside Production, Mirno uses it once to create an account that can only read. For Production it writes the [script](docs/accounts.md) for your administrator.
 
 ## How it stays careful
 

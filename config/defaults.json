@@ -6,7 +6,7 @@
     "repository": {
       "url": "https://github.com/Term164/mirno",
       "branch": "main",
-      "public": false
+      "public": true
     }
   },
   "help": {

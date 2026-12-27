@@ -1,8 +1,8 @@
 # Releasing
 
-How a version of Mirno gets its number, its tag and its page. No version has been released yet.
+How a version of Mirno gets its number, its tag and its page.
 
-## Before the first one
+## What it takes
 
 - **A certificate.** Without one, macOS refuses a downloaded Mirno until its owner allows it in the settings of the system. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/) and a certificate called "Developer ID Application". Only the holder of the account can make it.
 - **Terms.** The app comes with the MIT licence of its source. Other terms for official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
@@ -32,7 +32,7 @@ An installed Mirno has its own data folder and its own credentials, apart from a
 
 1. Choose the number. A fault that is fixed raises the last part. Something new raises the middle one.
 2. Write it into `Cargo.toml` at the root, into `apps/desktop/src-tauri/tauri.conf.json` and into every `package.json` that has a version. Run `cargo check`, so that `Cargo.lock` follows. `pnpm test:release` fails when one was missed.
-3. In [`CHANGELOG.md`](../CHANGELOG.md), describe what changed for the people who use Mirno, and replace "not released" with the day.
+3. In [`CHANGELOG.md`](../CHANGELOG.md), describe what changed for the people who use Mirno, and give it the day.
 4. Run every check, also the ones that need Docker and the installed agents:
 
    ```sh

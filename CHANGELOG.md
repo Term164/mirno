@@ -4,9 +4,9 @@ What changed for the people who use Mirno, newest version first. The reasons are
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version can change how something works.
 
-## 0.1.0 · not released
+## 0.1.0 · 2026-12-27
 
-The first version. Until it has a tag, build Mirno from `main`.
+The first version, for Macs with Apple silicon and macOS 14 or later. It has been tried on macOS 27.3 only.
 
 - **Databases.** PostgreSQL, MySQL and SQLite, with TLS or an SSH tunnel.
 - **Agents.** Questions to the Claude Code you have installed. They ask before they read, and can only draft a change. Codex is built in and has not answered a real question yet.
