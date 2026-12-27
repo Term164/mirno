@@ -13,7 +13,7 @@ Measured with `pnpm measure` on a release build (`pnpm build:release`), on macOS
 | 50,000 rows, the most a run may keep | None set      | Median 86 ms, slowest 99 ms of 10                                                                          |
 | Stopping a running query             | None set      | Median 0.4 ms, slowest 0.4 ms of 10                                                                        |
 | Peak memory of the service           | Bounded       | 178 MiB after 10 results of 50,000 rows, and 179 MiB after 40, so it does not grow with the number of runs |
-| Size of the app                      | None set      | 49 MiB, or 18 MiB as a zip archive. There is no installer yet                                              |
+| Size of the app                      | None set      | 49 MiB, or 18 MiB as a zip archive. As a disk image it was 18 MiB on 2026-12-27                            |
 
 ## Where the memory goes
 

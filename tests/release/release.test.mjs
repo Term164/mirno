@@ -47,3 +47,16 @@ it("sends security problems to the private page of this repository", () => {
   const page = `${product.repository.url}/security/advisories/new`;
   assert.ok(read(".github/ISSUE_TEMPLATE/config.yml").includes(page));
 });
+
+it("installs under a name of its own, so a build for development keeps its data apart", () => {
+  const { identifier, bundle } = json("apps/desktop/src-tauri/tauri.bundle.conf.json");
+  const domain = new URL(json("config/site.json").address).hostname.split(".").reverse().join(".");
+  assert.equal(identifier, `${domain}.desktop`);
+  assert.notEqual(identifier, product.developmentIdentifier);
+  assert.ok(bundle.targets.includes("dmg"), "there is something to download");
+});
+
+it("leaves the sample projects and the simulated agent out of what people install", () => {
+  assert.equal(json("package.json").scripts["build:release"], "node scripts/build-release.mjs");
+  assert.match(read("scripts/build-release.mjs"), /"--", "--no-default-features"/);
+});

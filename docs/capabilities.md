@@ -97,7 +97,7 @@ On Windows, agents and paired programs are off. The reason is in [agents](agents
 
 ### The app
 
-- There are no installers yet, and nothing is signed.
+- There is no download yet. `pnpm build:release` makes a disk image for macOS on Apple silicon. Without a certificate from Apple, macOS refuses a downloaded copy until its owner allows it. Windows and Linux have not been built as installers.
 - Quit from the Dock and logging out end the app without asking about unsaved input.
 - The menu bar with its Help menu is there on macOS only. Elsewhere the same is in **Settings → Help**.
 - The update check waits for the first public release. It uses no proxy.

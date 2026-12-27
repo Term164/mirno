@@ -4,9 +4,29 @@ How a version of Mirno gets its number, its tag and its page. No version has bee
 
 ## Before the first one
 
-- There are no installers. A first release can be source code only, and its page has to say so.
-- Signed builds wait for the owner and a lawyer, see [the limits of agents](agents.md#limits) and [licences](licenses.md).
-- The app looks for newer versions on the page of the newest release. Such a release must not be marked as a pre-release, because GitHub leaves those out.
+- **A certificate.** Without one, macOS refuses a downloaded Mirno until its owner allows it in the settings of the system. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/) and a certificate called "Developer ID Application". Only the holder of the account can make it.
+- **Terms.** The app comes with the MIT licence of its source. Other terms for official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
+- **Systems.** Only macOS on Apple silicon has been built and tried. Windows and Linux need a build and a try of their own.
+
+The app looks for newer versions on the page of the newest release. Such a release must not be marked as a pre-release, because GitHub leaves those out.
+
+## Build the download
+
+```sh
+pnpm build:release
+```
+
+It makes a disk image in `target/release/bundle/dmg`. Then it checks that the signature fits, that no program names the home folder of the person who built it, and whether macOS would accept a downloaded copy.
+
+For a build that others download, set these first. Tauri reads them, signs the app and sends it to Apple for the check:
+
+| Variable                            | What it holds                                                                      |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `APPLE_SIGNING_IDENTITY`            | The name of the certificate. `security find-identity -v -p codesigning` lists them |
+| `APPLE_API_ISSUER`, `APPLE_API_KEY` | The issuer and the ID of a key from App Store Connect                              |
+| `APPLE_API_KEY_PATH`                | Where the file of that key is. It stays out of the repository                      |
+
+An installed Mirno has its own data folder and its own credentials, apart from a build for development. macOS knows an app by its signature. With a certificate a new version is the same app to the Keychain. Without one, every version is a new app, and the Keychain asks again.
 
 ## Each time
 
@@ -20,7 +40,8 @@ How a version of Mirno gets its number, its tag and its page. No version has bee
    ```
 
 5. Merge it into `main` through a pull request.
-6. Tag that commit. The name is `v` and the number, because the app reads it from there:
+6. Build the download from that commit, install it from the disk image, and open it once.
+7. Tag that commit. The name is `v` and the number, because the app reads it from there:
 
    ```sh
    git tag -a v0.1.0 -m "Mirno 0.1.0"
@@ -30,10 +51,10 @@ How a version of Mirno gets its number, its tag and its page. No version has bee
    git push origin v0.1.0
    ```
 
-7. Make the page of the release from the part of the changelog:
+8. Make the page of the release from the part of the changelog, with the disk image:
 
    ```sh
-   gh release create v0.1.0 --verify-tag --title "Mirno 0.1.0" --notes-file notes.md
+   gh release create v0.1.0 --verify-tag --title "Mirno 0.1.0" --notes-file notes.md target/release/bundle/dmg/*.dmg
    ```
 
 A tag that is public is not moved. A mistake gets a new number.

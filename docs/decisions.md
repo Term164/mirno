@@ -12,6 +12,12 @@ What was decided and why, by subject. A new decision goes at the end of its subj
   Why: Their terms are not final. The About page already stated one of them. (2026-12-24)
 - Development identifier `local.mirno.desktop`.
   Why: Signing identity and domain are not confirmed. (2026-12-22)
+- An installed Mirno is `dev.mirno.desktop`, with a data folder and credentials of its own.
+  Why: The domain is the owner's now. macOS asks for a password before one program reads what another one wrote to the Keychain, and a build for development is another program after every change. (2026-12-27)
+- A release build has no sample projects and no simulated agent.
+  Why: They are for development. Someone who installs Mirno gets the sample shop, when they ask for it. (2026-12-27)
+- The download is made and checked by one script, `scripts/build-release.mjs`. macOS 14 is the oldest version it opens on.
+  Why: A build can succeed and still be refused on another computer, or name folders of the person who built it. Older versions of macOS were never tried, and 14 has not been either. (2026-12-27)
 - There is no `changes` crate. Previewing, approving and undoing a change is the module `changes` in `mirno-core`.
   Why: The brief lists a crate. Every step needs the store, the audit log and the connection of the service, so a crate of its own would only have passed them through. What can be judged without them is in `mirno-policy` and the drivers. (2026-12-23)
 - No ESLint.

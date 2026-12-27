@@ -62,7 +62,9 @@ print_stdout = "deny"
 [profile.release]
 lto = "thin"
 codegen-units = 1
-strip = "debuginfo"
+# Cargo strips by itself unless it is told not to. With a minimum version of macOS 26.0 or 14.0, what
+# it leaves cannot be loaded: "mis-aligned LINKEDIT string pool". (Rust 1.95, macOS 27.3)
+strip = "none"
 
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3

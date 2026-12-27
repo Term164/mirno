@@ -8,6 +8,17 @@ use mirno_store::KeyringStore;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
+/// The name of Mirno's entries in the credential store. An installed app has its own, because macOS
+/// asks before one program reads what another one wrote.
+fn credential_service(identifier: &str) -> &str {
+    let product = &mirno_contracts::defaults().product;
+    if identifier == product.development_identifier {
+        &product.slug
+    } else {
+        identifier
+    }
+}
+
 pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceError> {
     let data_dir = handle.path().app_data_dir().map_err(|_| {
         ServiceError::new(
@@ -18,9 +29,9 @@ pub async fn build_service(handle: &AppHandle) -> Result<Arc<Service>, ServiceEr
     let host = Arc::new(NativeHost::new(handle.clone()));
     // Secrets go to the operating system credential store and nowhere else.
     let setup = SetupConfig::new(
-        Arc::new(KeyringStore::new(
-            mirno_contracts::defaults().product.slug.clone(),
-        )),
+        Arc::new(KeyringStore::new(credential_service(
+            &handle.config().identifier,
+        ))),
         host.clone(),
         host,
     );
@@ -64,4 +75,20 @@ fn start_failure(message: &str, error: &dyn std::fmt::Display) -> ServiceError {
         ErrorCode::Internal,
         format!("{message} The cause is in the log file of Mirno."),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::credential_service;
+    use mirno_contracts::defaults;
+
+    /// macOS asks before one program reads what another one wrote. An installed app must not ask
+    /// for what a build for development left behind.
+    #[test]
+    fn an_installed_app_has_credentials_of_its_own() {
+        let product = &defaults().product;
+        let development = credential_service(&product.development_identifier);
+        assert_eq!(development, product.slug);
+        assert_eq!(credential_service("dev.mirno.desktop"), "dev.mirno.desktop");
+    }
 }
