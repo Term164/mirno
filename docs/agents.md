@@ -32,7 +32,7 @@ For each connection the person decides what agents may do there, when it is adde
 
 Grants stay the one way to read. The choice only decides who answers the question, so hidden columns, the limits and the history work the same.
 
-When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything in its process group is stopped.
+When the answer is done, stopped or has failed, its tool calls end first, and their queries with them. Then the program and everything it started is stopped. On macOS and Linux that is its process group, on Windows the job it runs in.
 
 What was said before comes from Mirno's encrypted store, up to `limits.agentHistoryMaxChars`. A provider only gets back what it said itself, together with the questions and the SQL behind its answers. The programs are told to save nothing about the session.
 
@@ -56,7 +56,7 @@ A summary gives no access. The new agent asks for its own.
 ### Claude Code
 
 1. Mirno makes a key for this answer and starts `claude` with it in the environment.
-2. Claude Code starts `mirno-mcp`, which connects to a private socket and shows the key. The key opens one connection, and only for the process group of the program it was made for.
+2. Claude Code starts `mirno-mcp`, which connects to a private socket and shows the key. The key opens one connection, and only for the program it was made for and what that started.
 3. Claude Code lists its tools. Until they are exactly Mirno's, no tool call passes.
 4. When the answer ends, the key ends first.
 
@@ -92,7 +92,8 @@ The tests are listed in [`CONTRIBUTING.md`](../CONTRIBUTING.md). `pnpm test:agen
 
 ## Limits
 
-- Not on Windows yet. Mirno cannot end everything an agent starts there, and the private pipe for Claude Code needs code this project does not allow itself. Both agents are shown as unavailable.
+- On Windows, Mirno starts `.exe` files only. An agent that was installed with npm is a batch file there and is not found. Use the installer of its maker, which Mirno shows.
+- On Windows an agent is not told to stop. Its input ends, and after a moment it is ended.
 - On a Mac, Mirno asks the file dialog for the link a person picks and not for the file behind it, so an update that moves the link is followed.
 - Mirno does not check who made a picked program. It runs with the rights of the person, like one started from a terminal.
 - Codex has not answered a real question in Mirno yet. That needs an account with usage left. Everything up to its service was tested with version 0.180.0.

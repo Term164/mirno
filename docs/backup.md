@@ -16,7 +16,7 @@ What Mirno keeps on the computer, how to back it up and put it back, and what to
 | Place and size of the main window                                            | `window.json` in Mirno's folder                            | Yes, it holds only numbers                      |
 | Rows of a result                                                             | Memory only                                                | Gone when Mirno closes                          |
 
-On macOS the folder of an installed Mirno is `~/Library/Application Support/dev.mirno.desktop`, and the credential store is the Keychain. A Mirno that runs from its source with `pnpm dev:desktop` keeps its data apart: its folder ends in `local.mirno.desktop`, and its entries in the credential store are called `mirno`. Windows and Linux use the usual folder for app data, which has not been tried there.
+On macOS the folder of an installed Mirno is `~/Library/Application Support/dev.mirno.desktop`, and the credential store is the Keychain. A Mirno that runs from its source with `pnpm dev:desktop` keeps its data apart: its folder ends in `local.mirno.desktop`, and its entries in the credential store are called `mirno`. On Windows the folder is `%APPDATA%\dev.mirno.desktop`, and the credential store is the Credential Manager. Linux uses the usual folder for app data, which has not been tried.
 
 SQLite databases that you opened stay where they are. They are not in Mirno's folder.
 

@@ -4,6 +4,10 @@ What changed for the people who use Mirno, newest version first. The reasons are
 
 Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version can change how something works.
 
+## Not released yet
+
+- **Windows.** Mirno runs on Windows, with a setup program. Agents and paired programs work there too.
+
 ## 0.1.0 · 2026-12-27
 
 The first version, for Macs with Apple silicon and macOS 14 or later. It has been tried on macOS 27.3 only.

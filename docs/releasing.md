@@ -5,8 +5,9 @@ How a version of Mirno gets its number, its tag and its page.
 ## What it takes
 
 - **A certificate.** Without one, macOS refuses a downloaded Mirno until its owner allows it in the settings of the system. It takes a membership in the [Apple Developer Program](https://developer.apple.com/programs/) and a certificate called "Developer ID Application". Only the holder of the account can make it.
+- **A certificate for Windows.** There is none yet. Without one, Windows warns that it does not know who made Mirno, and a person has to choose **More info** and **Run anyway**.
 - **Terms.** The app comes with the MIT licence of its source, for everyone. Other terms for later official builds wait for the owner and a lawyer, see the [first decision](decisions.md#product-and-process).
-- **Systems.** Only macOS on Apple silicon has been built and tried. Windows and Linux need a build and a try of their own.
+- **Systems.** macOS on Apple silicon is released. Windows is built and tested on a machine of GitHub, and has not been released. Linux needs a build and a try of its own.
 
 The app looks for newer versions on the page of the newest release. Such a release must not be marked as a pre-release, because GitHub leaves those out.
 
@@ -25,6 +26,12 @@ For a build that others download, set these first. Tauri reads them, signs the a
 | `APPLE_SIGNING_IDENTITY`            | The name of the certificate. `security find-identity -v -p codesigning` lists them |
 | `APPLE_API_ISSUER`, `APPLE_API_KEY` | The issuer and the ID of a key from App Store Connect                              |
 | `APPLE_API_KEY_PATH`                | Where the file of that key is. It stays out of the repository                      |
+
+The setup program for Windows is made on Windows. Without such a computer, a machine of GitHub does it. The run also installs Mirno, opens it, takes a picture and removes it again. The setup program and the picture stay on the page of the run for a week:
+
+```sh
+gh workflow run CI --ref main -f system=windows-2025 -f windows-only=true
+```
 
 An installed Mirno has its own data folder and its own credentials, apart from a build for development. macOS knows an app by its signature. With a certificate a new version is the same app to the Keychain. Without one, every version is a new app, and the Keychain asks again.
 

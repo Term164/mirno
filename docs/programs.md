@@ -38,7 +38,6 @@ Before the answer, the question makes no connection to the database. Columns to 
 
 ## Limits
 
-- Not on Windows yet, for the reason given in [agents](agents.md). Settings says so.
 - A table or chart is drawn only in a program that shows views, such as T3 Code. It has not been looked at in T3 Code itself. How it works is in [views](t3-code.md).
 - A system dialog stays on screen when its question has ended, for example because the program left. Allowing it then does nothing.
 - A program can connect and leave as often as it likes. Each time is written to the audit log.
