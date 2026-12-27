@@ -36,6 +36,10 @@ impl Access {
 
 /// URI for a Unix-style absolute path given as raw bytes.
 #[must_use]
+#[cfg_attr(
+    windows,
+    allow(dead_code, reason = "used elsewhere; covered by tests everywhere")
+)]
 pub(crate) fn unix_uri(path: &[u8], access: Access) -> String {
     format!("file://{}?mode={}", encode(path), access.mode())
 }
