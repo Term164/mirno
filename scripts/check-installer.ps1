@@ -52,6 +52,8 @@ $bitmap = [System.Drawing.Bitmap]::new($screen.Width, $screen.Height)
 [System.Drawing.Graphics]::FromImage($bitmap).CopyFromScreen(0, 0, 0, 0, $bitmap.Size)
 $bitmap.Save([System.IO.Path]::GetFullPath($Picture, $PWD))
 
+# Windows counts the line around it, which has no content.
+$room.Inflate(1, 1)
 $fits = $seen.Right -gt $seen.Left -and $seen.Left -ge $room.Left -and $seen.Top -ge $room.Top -and
     $seen.Right -le $room.Right -and $seen.Bottom -le $room.Bottom
 if (-not $fits) { throw "a part of the window lies outside the screen" }
