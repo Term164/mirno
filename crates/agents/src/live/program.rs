@@ -129,6 +129,10 @@ mod tests {
             line(r"C:\My $(tools)\it's\claude.exe"),
             r"& 'C:\My $(tools)\it''s\claude.exe' login"
         );
+        assert_eq!(
+            line("C:\\it\u{2019}s; calc\\claude.exe"),
+            "& 'C:\\it\u{2019}\u{2019}s; calc\\claude.exe' login"
+        );
     }
 
     /// A batch file reads its arguments in its own way.

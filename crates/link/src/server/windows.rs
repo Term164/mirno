@@ -15,7 +15,7 @@ use interprocess::os::windows::{
 use mirno_contracts::defaults;
 use std::{
     ffi::OsStr,
-    fs::{create_dir_all, symlink_metadata},
+    fs::{create_dir_all, read_dir, symlink_metadata},
     io,
     path::{Path, PathBuf},
     process::Stdio,
@@ -97,25 +97,36 @@ pub(super) async fn private_folder(folder: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => create_dir_all(folder)?,
         Err(error) => return Err(error),
     }
-    let only = format!("*{}:(OI)(CI)F", this_user().await?);
-    let rights = async |arguments: &[&str]| {
-        let arguments = arguments.iter().map(OsStr::new);
-        let all: Vec<_> = std::iter::once(folder.as_os_str())
-            .chain(arguments)
-            .collect();
-        system("icacls.exe", &all).await
-    };
-    // Entries somebody added by hand would stay otherwise, here and on the files inside.
-    rights(&["/reset", "/t", "/q"]).await?;
-    rights(&["/inheritance:r", "/grant:r", &only, "/q"]).await?;
-    // Each entry is printed as a name and its rights.
-    let entries = rights(&[]).await?.matches(":(").count();
-    if entries != 1 {
-        return Err(io::Error::other(
-            "the link folder could not be made private",
-        ));
+    if entries_when_restricted(folder).await? != 1 {
+        // Somebody added an entry by hand. What the folder gets from the one above it is less than
+        // that, and it is taken away again right after.
+        rights(folder, &["/reset", "/q"]).await?;
+        if entries_when_restricted(folder).await? != 1 {
+            return Err(io::Error::other(
+                "the link folder could not be made private",
+            ));
+        }
+    }
+    // What is inside could have entries of its own too.
+    if read_dir(folder)?.next().is_some() {
+        rights(&folder.join("*"), &["/reset", "/t", "/q"]).await?;
     }
     Ok(())
+}
+
+async fn rights(of: &Path, arguments: &[&str]) -> io::Result<String> {
+    let arguments = arguments.iter().map(OsStr::new);
+    let all: Vec<_> = std::iter::once(of.as_os_str()).chain(arguments).collect();
+    system("icacls.exe", &all).await
+}
+
+/// Takes away what the folder gets from the one above it and gives everything to this user. Returns
+/// how many entries there are then, which is more than one if somebody added one by hand.
+async fn entries_when_restricted(folder: &Path) -> io::Result<usize> {
+    let only = format!("*{}:(OI)(CI)F", this_user().await?);
+    rights(folder, &["/inheritance:r", "/grant:r", &only, "/q"]).await?;
+    // Each entry is printed as a name and its rights.
+    Ok(rights(folder, &[]).await?.matches(":(").count())
 }
 
 async fn answers(socket: &Path) -> bool {

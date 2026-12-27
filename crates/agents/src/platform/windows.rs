@@ -18,15 +18,25 @@ pub(crate) fn can_run(file: &Path) -> bool {
     program && file.is_file()
 }
 
+/// PowerShell takes each of these for the end of a text in single quotes. Two of them stand for one.
+const QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+
 /// The program as a person types it into PowerShell.
 pub(crate) fn command_line(program: &Path, _home: Option<&Path>) -> String {
     let whole = program.display().to_string();
     let plain = |c: char| c.is_ascii_alphanumeric() || r"\/:._-+".contains(c);
     if whole.chars().all(plain) {
-        whole
-    } else {
-        format!("& '{}'", whole.replace('\'', "''"))
+        return whole;
     }
+    let mut quoted = String::from("& '");
+    for c in whole.chars() {
+        quoted.push(c);
+        if QUOTES.contains(&c) {
+            quoted.push(c);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// Writes down who belongs to the program, before it runs its first step. Everything a member
