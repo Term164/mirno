@@ -18,7 +18,7 @@ pnpm build:release
 
 It makes a disk image in `target/release/bundle/dmg`. Then it checks that the signature fits, that no program names the home folder of the person who built it, and whether macOS would accept a downloaded copy.
 
-For a build that others download, set these first. Tauri reads them, signs the app and sends it to Apple for the check:
+For a build that others download, set these first. Tauri reads them, signs the app and sends it to Apple for the check. The script then does the same with the disk image. The first time, Apple took half an hour. Answer the question of macOS about the certificate at once, because a signature that waits for minutes is refused:
 
 | Variable                            | What it holds                                                                      |
 | ----------------------------------- | ---------------------------------------------------------------------------------- |

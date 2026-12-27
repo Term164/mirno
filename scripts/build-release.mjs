@@ -59,11 +59,25 @@ const images = readdirSync(join(bundles, "dmg")).filter((name) => name.endsWith(
 if (images.length !== 1) fail(`one disk image was expected, not ${images.length}`);
 
 const image = join(bundles, "dmg", images[0]);
-const accepted = run("spctl", "--assess", "--type", "execute", app).status === 0;
+// Tauri has Apple check the app, and leaves out the disk image around it.
+const { APPLE_API_ISSUER: issuer, APPLE_API_KEY: id, APPLE_API_KEY_PATH: key } = process.env;
+if (issuer && id && key) {
+  const login = ["--key", key, "--key-id", id, "--issuer", issuer];
+  const checked = run("xcrun", "notarytool", "submit", image, "--wait", ...login);
+  if (checked.status !== 0 || !checked.stdout.includes("status: Accepted"))
+    fail(`Apple did not accept the disk image\n${checked.stdout}${checked.stderr}`);
+  if (run("xcrun", "stapler", "staple", image).status !== 0)
+    fail("the approval of Apple could not be put into the disk image");
+}
+
+const opens = ["--assess", "--type", "open", "--context", "context:primary-signature"];
+const accepted =
+  run("spctl", "--assess", "--type", "execute", app).status === 0 &&
+  run("spctl", ...opens, image).status === 0;
 process.stdout.write(
   `${image}\n${
     accepted
-      ? "macOS accepts the app when it is downloaded."
-      : "macOS will refuse this app when it is downloaded, because Apple has not checked it."
+      ? "macOS accepts the download."
+      : "macOS will refuse the download, because Apple has not checked it."
   }\n`,
 );
