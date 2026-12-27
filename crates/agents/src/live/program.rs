@@ -20,7 +20,8 @@ fn expand(folder: &str, home: Option<&Path>) -> Option<PathBuf> {
 }
 
 /// The folders to look in, in order and without repeats: the search path first, then `usual`.
-/// Relative entries are left out, because they would depend on where Mirno was started.
+/// Relative entries are left out, because they would depend on where Mirno was started. On Windows
+/// `/usr/bin` is one of them: it names no drive, and anyone could make such a folder.
 pub(super) fn folders(usual: &[String]) -> Vec<PathBuf> {
     let home = std::env::home_dir();
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -133,6 +134,18 @@ mod tests {
             line("C:\\it\u{2019}s; calc\\claude.exe"),
             "& 'C:\\it\u{2019}\u{2019}s; calc\\claude.exe' login"
         );
+    }
+
+    /// Anyone on the computer could make such a folder and put a program into it.
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_without_a_drive_is_not_searched() {
+        let usual = ["/usr/bin", "/bin", "~/bin"].map(str::to_owned);
+        let found = folders(&usual);
+        assert!(found.contains(&std::env::home_dir().unwrap().join("bin")));
+        assert!(!found.contains(&PathBuf::from("/usr/bin")));
+        assert!(!found.contains(&PathBuf::from("/bin")));
+        assert!(found.iter().all(|folder| folder.is_absolute()));
     }
 
     /// A batch file reads its arguments in its own way.
